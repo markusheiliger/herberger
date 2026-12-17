@@ -1,0 +1,86 @@
+schema_version: "1.0"
+
+extension:
+  id: "factory"
+  name: "Spec Kit Factory"
+  version: "0.0.0"
+  description: "Commands that automate spec-driven development, including the Graduate skill and UTC spec prefixes."
+  author: "Markus Heiliger"
+  repository: "https://github.com/markusheiliger/speckit-factory"
+  license: "MIT"
+
+requires:
+  # Verified for the graduate workflow: local YAML runs, do-while, gate verdict inputs,
+  # command capture, shell env bindings, expression filters and resume --input.
+  speckit_version: ">=1.4.8"
+  tools:
+    - name: "copilot"
+      required: true
+    - name: "python3"
+      required: true
+  commands:
+    - "speckit.clarify"
+    - "speckit.plan"
+    - "speckit.tasks"
+    - "speckit.analyze"
+
+provides:
+  commands:
+    - name: "speckit.factory.graduate"
+      file: "commands/graduate.md"
+      description: "Drive an existing feature specification to ready-to-implement."
+      resources:
+        - "workflows/graduate.yml"
+        - "workflows/phase.py"
+    - name: "speckit.factory.timestamp"
+      file: "commands/timestamp.md"
+      description: "Use UTC for timestamp-based spec directory prefixes before specification."
+    - name: "speckit.factory.status"
+      file: "commands/status.md"
+      description: "Apply a spec lifecycle transition or report artifact freshness."
+
+hooks:
+  before_specify:
+    command: "speckit.factory.timestamp"
+    optional: false
+    description: "Use a UTC timestamp prefix for the new spec directory"
+  after_specify:
+    command: "speckit.factory.status"
+    optional: false
+    description: "Set the successfully created feature specification to Draft"
+  after_clarify:
+    command: "speckit.factory.status"
+    optional: false
+    description: "Keep the specification in Draft after successful clarification"
+  before_plan:
+    command: "speckit.factory.status"
+    optional: false
+    description: "Start a plan generation evidence attempt without editing the feature"
+  after_plan:
+    command: "speckit.factory.status"
+    optional: false
+    description: "Keep the specification in Draft after successful planning"
+  before_tasks:
+    command: "speckit.factory.status"
+    optional: false
+    description: "Start a task generation evidence attempt without editing the feature"
+  after_tasks:
+    command: "speckit.factory.status"
+    optional: false
+    description: "Keep the specification in Draft after successful task generation"
+  after_analyze:
+    command: "speckit.factory.status"
+    optional: false
+    description: "Update lifecycle status from a successful analysis result"
+  after_implement:
+    command: "speckit.factory.status"
+    optional: false
+    description: "Mark the specification Completed only when every task is checked"
+  after_converge:
+    command: "speckit.factory.status"
+    optional: false
+    description: "Return the specification to Ready when convergence appends tasks"
+
+tags:
+  - "utility"
+  - "workflow"

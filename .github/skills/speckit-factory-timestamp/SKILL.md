@@ -1,0 +1,1 @@
+../../../.specify/extensions/factory/.specify-dev/extension-skills/speckit-factory-timestamp/SKILL.md

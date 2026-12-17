@@ -1,0 +1,136 @@
+<svg width="1080" height="761" class="architecture-diagram" viewBox="0 0 1240 874" role="img" aria-labelledby="architecture-title architecture-description" xmlns="http://www.w3.org/2000/svg">
+  <title id="architecture-title">Herberger fundamental architecture</title>
+  <desc id="architecture-description">Coaches use the Client and administrators use the browser-based Management Web UI. A native Staff Manager supervises Linux Detector and Render Containers. Users, the Manager and the Staff SDK connect to the Platform. The Platform owns PostgreSQL, RustFS, workflow coordination, media delivery and initialization.</desc>
+  <style>
+    .architecture-diagram { color: #d4d4d4; color-scheme: dark; font-family: "Segoe UI", Arial, sans-serif; }
+    .architecture-diagram text { fill: currentColor; }
+    .architecture-diagram .canvas { fill: #1e1e1e; }
+    .architecture-diagram .panel { fill: #252526; stroke: #454545; stroke-width: 2; }
+    .architecture-diagram .staff-panel { fill: #252526; stroke: #454545; }
+    .architecture-diagram .stamp-panel { fill: #252526; stroke: #454545; }
+    .architecture-diagram .box, .architecture-diagram .manager, .architecture-diagram .container { fill: #2d2d30; stroke: #6e6e6e; stroke-width: 2; }
+    .architecture-diagram .platform, .architecture-diagram .database, .architecture-diagram .storage { fill: #252526; stroke: #3794ff; stroke-width: 2; }
+    .architecture-diagram .initialization { fill: #252526; stroke: #3794ff; stroke-dasharray: 6 4; stroke-width: 2; }
+    .architecture-diagram .panel-title { font-size: 15px; font-weight: 700; letter-spacing: .4px; }
+    .architecture-diagram .title { font-size: 23px; font-weight: 700; }
+    .architecture-diagram .heading { font-size: 14px; font-weight: 700; }
+    .architecture-diagram .body { font-size: 12.5px; }
+    .architecture-diagram .small { font-size: 11.5px; }
+    .architecture-diagram .muted { fill: #9da0a6; }
+    .architecture-diagram .flow { fill: none; stroke: #a6aeb8; stroke-width: 2.2; marker-end: url(#arrow); }
+    .architecture-diagram .flow-dashed { fill: none; stroke: #3794ff; stroke-width: 2.2; stroke-dasharray: 6 4; marker-end: url(#arrow-accent); }
+    .architecture-diagram .flow-label { font-size: 11px; font-weight: 700; }
+  </style>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L8,4 L0,8 z" fill="#a6aeb8"/>
+    </marker>
+    <marker id="arrow-accent" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L8,4 L0,8 z" fill="#3794ff"/>
+    </marker>
+  </defs>
+
+  <rect class="canvas" x="0" y="0" width="1240" height="874"/>
+  <text class="title" x="20" y="32">HERBERGER — FUNDAMENTAL ARCHITECTURE</text>
+
+  <rect class="panel" x="16" y="48" width="340" height="434" rx="14"/>
+  <rect class="panel staff-panel" x="376" y="48" width="848" height="434" rx="14"/>
+  <rect class="panel stamp-panel" x="16" y="502" width="1208" height="354" rx="14"/>
+  <text class="panel-title" x="32" y="76">USER DEVICES</text>
+  <text class="panel-title" x="392" y="76">TRUSTED CONTRIBUTOR COMPUTER</text>
+  <text class="panel-title" x="32" y="530">ONE CLUB PLATFORM STAMP · DOCKER COMPOSE</text>
+
+  <rect class="box" x="32" y="96" width="308" height="114" rx="10"/>
+  <text class="heading" x="48" y="120">Client · Coach's workplace</text>
+  <text class="body" x="48" y="142">Electron · React · TypeScript · Vite</text>
+  <text class="body" x="48" y="162">HTTPS coaching API + mediated media</text>
+  <text class="small muted" x="48" y="186">Camera-normalization encoder not selected</text>
+
+  <rect class="box" x="32" y="224" width="308" height="92" rx="10"/>
+  <text class="heading" x="48" y="248">Management Web UI · browser</text>
+  <text class="body" x="48" y="270">React · TypeScript · Vite</text>
+  <text class="small muted" x="48" y="292">Served by Platform; not a separate container</text>
+
+  <rect class="box" x="32" y="330" width="308" height="100" rx="10"/>
+  <text class="heading" x="46" y="350">Client OS targets</text>
+  <text class="small" x="46" y="368">Windows 11 · x64</text>
+  <text class="small" x="46" y="386">Ubuntu Desktop · latest 2 LTS releases · x64</text>
+  <text class="small" x="46" y="404">macOS · latest 2 stable releases</text>
+  <text class="small" x="46" y="422">Supported x64 / ARM64 where available</text>
+
+  <rect class="manager" x="392" y="96" width="304" height="170" rx="10"/>
+  <text class="heading" x="408" y="120">Staff Manager · native application</text>
+  <text class="body" x="408" y="143">C# · .NET 10 LTS</text>
+  <text class="body" x="408" y="164">Avalonia tray UI or headless mode</text>
+  <text class="body" x="408" y="185">Docker Engine API via .NET client</text>
+  <text class="body" x="408" y="206">HTTPS identity + job discovery / claiming</text>
+  <text class="small muted" x="408" y="230">Supervises Containers; does not process video</text>
+
+  <rect class="manager" x="392" y="292" width="304" height="108" rx="10"/>
+  <text class="heading" x="408" y="314">Manager OS targets</text>
+  <text class="small" x="408" y="334">Windows 11 x64 · Ubuntu latest 2 LTS x64</text>
+  <text class="small" x="408" y="353">Tray: Desktop · Headless: also Server</text>
+  <text class="small" x="408" y="372">macOS latest 2 stable releases</text>
+  <text class="small" x="408" y="391">x64 / ARM64 where supported by OS release</text>
+
+  <rect class="container" x="720" y="96" width="492" height="78" rx="10"/>
+  <text class="heading" x="736" y="121">Docker runtime · Linux Containers</text>
+  <text class="body" x="736" y="145">Windows / macOS: Docker Desktop Linux VM</text>
+  <text class="body" x="736" y="163">Linux: native Docker Engine</text>
+
+  <rect class="container" x="720" y="198" width="236" height="106" rx="10"/>
+  <text class="heading" x="734" y="221">Detector Container</text>
+  <text class="small" x="734" y="242">Linux · object detection</text>
+  <text class="small" x="734" y="261">Python Staff SDK · HTTPX</text>
+  <text class="small" x="734" y="280">uv · uv.lock · uv_build</text>
+
+  <rect class="container" x="976" y="198" width="236" height="106" rx="10"/>
+  <text class="heading" x="990" y="221">Render Container</text>
+  <text class="small" x="990" y="242">Linux · overlay-video rendering</text>
+  <text class="small" x="990" y="261">Python Staff SDK · HTTPX</text>
+  <text class="small muted" x="990" y="280">Renderer framework not selected</text>
+
+  <rect class="container" x="720" y="332" width="492" height="90" rx="10"/>
+  <text class="heading" x="736" y="355">Shared Staff SDK · Python · synchronous HTTPX</text>
+  <text class="small" x="736" y="376">Job-scoped HTTPS API + media reads</text>
+  <text class="small" x="736" y="393">Python wheel: uv / uv_build</text>
+  <text class="small muted" x="736" y="410">CPU targets below · GPU combinations unqualified</text>
+
+  <rect class="platform" x="32" y="564" width="1176" height="120" rx="12"/>
+  <text class="heading" x="50" y="588">Platform container · Linux image · C# / ASP.NET Core / .NET 10 LTS</text>
+  <text class="body" x="50" y="609">REST API · serves the built React / TypeScript / Vite Management Web UI · Workflow Core embedded</text>
+  <text class="body" x="50" y="630">Dapper / CQRS · FluentMigrator · YARP media reads · AWS SDK for .NET (AWSSDK.S3)</text>
+  <text class="body" x="50" y="651">ffprobe / FFmpeg from .NET · MailKit / Fluid · SMTP relay is operator-configured and external</text>
+  <text class="small muted" x="50" y="671">Compose secrets via key-per-file · Aspire + Vite for development · no separate UI container, workflow server, broker or cache</text>
+
+  <rect class="database" x="330" y="724" width="240" height="96" rx="10"/>
+  <path class="flow" d="M340 153 H362 V486 H160 V564"/>
+  <path class="flow" d="M340 270 H370 V490 H420 V564"/>
+  <path class="flow" d="M696 185 H704 V486 H560 V564"/>
+  <path class="flow" d="M696 130 H720"/>
+  <path class="flow" d="M838 174 V198"/>
+  <path class="flow" d="M1094 174 V198"/>
+  <path class="flow" d="M838 304 V332"/>
+  <path class="flow" d="M1094 304 V332"/>
+  <path class="flow" d="M966 422 V486 H750 V564"/>
+  <path class="flow" d="M450 684 V724"/>
+  <path class="flow" d="M725 684 V724"/>
+  <path class="flow-dashed" d="M1000 724 V684"/>
+  <text class="flow-label" x="426" y="710">SQL</text>
+  <text class="flow-label" x="703" y="710">S3</text>
+  <text class="flow-label" x="1008" y="710">One-shot gate</text>
+
+  <text class="heading" x="450" y="754" text-anchor="middle">PostgreSQL container</text>
+  <text class="body" x="450" y="777" text-anchor="middle">Club metadata</text>
+  <text class="body" x="450" y="797" text-anchor="middle">Durable workflow state</text>
+
+  <rect class="storage" x="605" y="724" width="240" height="96" rx="10"/>
+  <text class="heading" x="725" y="754" text-anchor="middle">RustFS container</text>
+  <text class="body" x="725" y="777" text-anchor="middle">Default S3-compatible store</text>
+  <text class="body" x="725" y="797" text-anchor="middle">Private media + artifacts</text>
+
+  <rect class="initialization" x="880" y="724" width="240" height="96" rx="10"/>
+  <text class="heading" x="1000" y="754" text-anchor="middle">One-shot initialization</text>
+  <text class="body" x="1000" y="777" text-anchor="middle">FluentMigrator app migrations</text>
+  <text class="body" x="1000" y="797" text-anchor="middle">Gates Platform readiness</text>
+</svg>
