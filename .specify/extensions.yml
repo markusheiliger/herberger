@@ -1,95 +1,23 @@
 installed:
-- factory
+- herberger
 settings:
   auto_execute_hooks: true
 hooks:
   before_specify:
-  - extension: factory
-    command: speckit.factory.timestamp
+  - extension: herberger
+    command: speckit.herberger.timestamp
     enabled: true
     optional: false
     priority: 10
-    prompt: Execute speckit.factory.timestamp?
+    prompt: Execute speckit.herberger.timestamp?
     description: Use a UTC timestamp prefix for the new spec directory
     condition: null
-  after_specify:
-  - extension: factory
-    command: speckit.factory.status
-    enabled: true
-    optional: false
-    priority: 10
-    prompt: Execute speckit.factory.status?
-    description: Set the successfully created feature specification to Draft
-    condition: null
-  after_clarify:
-  - extension: factory
-    command: speckit.factory.status
-    enabled: true
-    optional: false
-    priority: 10
-    prompt: Execute speckit.factory.status?
-    description: Keep the specification in Draft after successful clarification
-    condition: null
-  before_plan:
-  - extension: factory
-    command: speckit.factory.status
-    enabled: true
-    optional: false
-    priority: 10
-    prompt: Execute speckit.factory.status?
-    description: Start a plan generation evidence attempt without editing the feature
-    condition: null
-  after_plan:
-  - extension: factory
-    command: speckit.factory.status
-    enabled: true
-    optional: false
-    priority: 10
-    prompt: Execute speckit.factory.status?
-    description: Keep the specification in Draft after successful planning
-    condition: null
-  before_tasks:
-  - extension: factory
-    command: speckit.factory.status
-    enabled: true
-    optional: false
-    priority: 10
-    prompt: Execute speckit.factory.status?
-    description: Start a task generation evidence attempt without editing the feature
-    condition: null
-  after_tasks:
-  - extension: factory
-    command: speckit.factory.status
-    enabled: true
-    optional: false
-    priority: 10
-    prompt: Execute speckit.factory.status?
-    description: Keep the specification in Draft after successful task generation
-    condition: null
   after_analyze:
-  - extension: factory
-    command: speckit.factory.status
+  - extension: herberger
+    command: speckit.herberger.remediate
     enabled: true
     optional: false
     priority: 10
-    prompt: Execute speckit.factory.status?
-    description: Update lifecycle status from a successful analysis result
-    condition: null
-  after_implement:
-  - extension: factory
-    command: speckit.factory.status
-    enabled: true
-    optional: false
-    priority: 10
-    prompt: Execute speckit.factory.status?
-    description: Mark the specification Completed only when every task is checked
-    condition: null
-  after_converge:
-  - extension: factory
-    command: speckit.factory.status
-    enabled: true
-    optional: false
-    priority: 10
-    prompt: Execute speckit.factory.status?
-    description: Return the specification to Ready when convergence appends tasks
+    prompt: Execute speckit.herberger.remediate?
+    description: Fix HIGH and MEDIUM analysis findings, all at once or one by one
     condition: null

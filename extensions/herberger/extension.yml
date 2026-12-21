@@ -1,0 +1,34 @@
+schema_version: "1.0"
+
+extension:
+  id: "herberger"
+  name: "Herberger"
+  version: "0.2.0"
+  description: "Use UTC for timestamp-based spec directory prefixes and remediate HIGH and MEDIUM analysis findings."
+  author: "Markus Heiliger"
+  license: "MIT"
+
+requires:
+  speckit_version: ">=1.4.8"
+  commands:
+    - "speckit.specify"
+    - "speckit.analyze"
+
+provides:
+  commands:
+    - name: "speckit.herberger.timestamp"
+      file: "commands/timestamp.md"
+      description: "Use UTC for timestamp-based spec directory prefixes before Specify."
+    - name: "speckit.herberger.remediate"
+      file: "commands/remediate.md"
+      description: "Fix the HIGH and MEDIUM findings from the latest analysis report."
+
+hooks:
+  before_specify:
+    command: "speckit.herberger.timestamp"
+    optional: false
+    description: "Use a UTC timestamp prefix for the new spec directory"
+  after_analyze:
+    command: "speckit.herberger.remediate"
+    optional: false
+    description: "Fix HIGH and MEDIUM analysis findings, all at once or one by one"

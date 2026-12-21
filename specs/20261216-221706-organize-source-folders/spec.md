@@ -1,5 +1,7 @@
 # Feature Specification: Organize Source Folders
 
+> **Superseded by [Source Layout by Building Block](../20261221-190308-src-building-blocks/spec.md).**
+
 **Feature Branch**: `main` (no feature branch created)
 
 **Created**: 2026-12-16

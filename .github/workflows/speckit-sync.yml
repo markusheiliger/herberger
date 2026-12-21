@@ -1,0 +1,16 @@
+# Placeholder installed by Spec Kit Factory's /speckit-factory-prepare.
+# It only runs when started manually and performs no synchronization or deployment.
+name: Spec Kit sync
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  placeholder:
+    name: Placeholder
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report placeholder
+        run: echo "Spec Kit sync is a placeholder. No synchronization or deployment is performed."
