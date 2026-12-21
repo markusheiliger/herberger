@@ -6,7 +6,7 @@ compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: Markus Heiliger
   source: extension:herberger
-  version: 0.2.0
+  version: 0.3.0
 ---
 
 # Herberger Timestamp Skill

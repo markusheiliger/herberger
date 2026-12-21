@@ -6,7 +6,7 @@ compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: Markus Heiliger
   source: extension:herberger
-  version: 0.2.0
+  version: 0.3.0
 ---
 
 # Herberger Remediate Skill
@@ -31,8 +31,8 @@ The input is optional. Recognize these forms and ignore anything else:
 ## Rules
 
 - Work from the most recent `## Specification Analysis Report` in this conversation. Never run
-  `/speckit-analyze` yourself: it triggers this command again. If there is no report, report
-  outcome `none` and recommend `/speckit-analyze`.
+  `/speckit-analyze` yourself: it triggers this command again. If there is no report, say so and
+  recommend `/speckit-analyze`.
 - This command is the approval that analyze asks for in its "Offer Remediation" step. Do not ask
   that question again.
 - Fix only findings with severity HIGH or MEDIUM. List LOW findings as optional and CRITICAL findings
@@ -55,7 +55,7 @@ The input is optional. Recognize these forms and ignore anything else:
 1. Locate the report and the feature directory it analyzed (the directory containing the analyzed
    `spec.md`, `plan.md` and `tasks.md`). Build the work list: every HIGH and MEDIUM finding,
    limited to the IDs given in the input, in report order (HIGH first). If the work list is empty,
-   report outcome `none` and go to step 5.
+   say that there is nothing to fix and go to step 5.
 2. Choose the mode. If the input sets `mode`, use it. Otherwise ask the user, with **All at once**
    as the default option:
    - **All at once** (`all`): apply every fix in the work list in one pass.
@@ -63,9 +63,10 @@ The input is optional. Recognize these forms and ignore anything else:
    If the user cannot be asked (for example in an unattended run), use `all`.
 3. Apply the fixes.
    - `all`: read the affected files, apply all edits, then list each finding with the files changed.
-   - `each`: for each finding in order, show its ID, severity, summary and the exact proposed edit
-     (file, before and after), then ask the user to **Apply** (default), **Skip** or **Adjust**.
-     For Adjust, revise the edit with the user's guidance and ask again. Apply only approved edits.
+   - `each`: for each finding in order, present the finding as described in
+     [Presenting a finding](#presenting-a-finding), then ask the user to **Apply** (default),
+     **Skip** or **Adjust**. For Adjust, revise the edit with the user's guidance, present the
+     revised edit, and ask again. Apply only approved edits.
 4. Check for stale documents. Spec Kit derives documents in this order:
    `spec.md` → plan artifacts (`plan.md`, `research.md`, `data-model.md`, `contracts/`,
    `quickstart.md`) → `tasks.md` → implementation. A downstream document is stale when an applied
@@ -85,6 +86,30 @@ The input is optional. Recognize these forms and ignore anything else:
    - Otherwise, with unchecked tasks remaining and no CRITICAL findings: `/speckit-implement`.
    - Otherwise: no command.
 
+## Presenting a finding
+
+In `each` mode the analysis report has usually scrolled out of view, so each finding must stand on
+its own. Never refer to a finding, task, requirement or success criterion by its ID alone; always add
+a short description of what it is. Write in plain language for someone who has not read the report
+recently. Present each finding in this order:
+
+1. **Heading**: position, ID, severity and a plain-language title, for example
+   `Finding 2 of 3 · C2 · MEDIUM: Staff contract tests don't check responses against the contract`.
+2. **What's wrong**: one or two sentences explaining the problem. Quote the conflicting or missing
+   text from each affected location, naming the file and the section, requirement or task it is in,
+   so the user can see the problem without opening the files.
+3. **Why it matters**: what goes wrong during implementation, testing or review if it stays as is.
+4. **Proposed fix**: for each file, the location and the exact text before and after. Include every
+   place you will also update to keep the documents consistent. When you deviate from the report's
+   recommendation, say how and why.
+5. **If you skip it**: what remains inconsistent or uncovered, and whether a later command (for
+   example `/speckit-implement`) is likely to stumble over it.
+6. **Alternatives** (only when a reasonable different fix exists): each with its main trade-off.
+
+Then ask for the decision. The question must also stand on its own: include the ID and the
+plain-language title (for example "Apply the fix for C2, Staff contract tests don't check
+responses?"), not the ID alone.
+
 ## Output
 
 Write a short summary:
@@ -92,17 +117,9 @@ Write a short summary:
 - **Fixed**: each finding ID with a one-line description of the edit and the files changed.
 - **Skipped**: each finding ID with the reason (user skipped, needs a decision, outside the
   feature directory).
-- **Not in scope**: CRITICAL findings (unresolved) and LOW findings (optional), by ID.
+- **Not in scope**: CRITICAL findings (unresolved) and LOW findings (optional), each by ID with a
+  short description.
 - **Stale**: the documents found stale in step 4 and why, or "none".
 
 Then give the next command from step 5 in its own fenced `text` code block, ready to copy and
 paste, with one sentence explaining why. Omit the code block when there is no next command.
-
-End your response with this line:
-
-```text
-REMEDIATE_OUTCOME=<fixed|partial|none>
-```
-
-Use `fixed` when every finding in the work list was fixed, `partial` when some were skipped, and
-`none` when nothing was fixed.

@@ -3,7 +3,7 @@ schema_version: "1.0"
 extension:
   id: "herberger"
   name: "Herberger"
-  version: "0.2.0"
+  version: "0.3.0"
   description: "Use UTC for timestamp-based spec directory prefixes and remediate HIGH and MEDIUM analysis findings."
   author: "Markus Heiliger"
   license: "MIT"
