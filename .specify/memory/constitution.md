@@ -1,28 +1,31 @@
 <!--
 Sync Impact Report
 ==================
-Version change: (unfilled template) → 1.0.0
-Bump rationale: Initial ratification; all principles and sections defined for the first time.
+Version change: 1.0.0 → 1.1.0
+Bump rationale: MINOR. Four principles added and governance materially expanded; no existing
+principle removed or redefined.
 
-Modified principles (template placeholder → new title):
-- [PRINCIPLE_1_NAME] → I. Component Boundaries
-- [PRINCIPLE_2_NAME] → II. Platform-Enforced Access
-- [PRINCIPLE_3_NAME] → III. Explicit Persistence and Deployment
-- [PRINCIPLE_4_NAME] → IV. Qualified Support Claims
-- [PRINCIPLE_5_NAME] → V. Reviewable Compliance
+Modified principles: none renamed.
 
-Added sections:
-- Architecture Constraints (from [SECTION_2_NAME])
-- Development Workflow and Quality Gates (from [SECTION_3_NAME])
-- Governance (filled)
+Added principles:
+- VI. Code Quality
+- VII. Testing Standards
+- VIII. User Experience Consistency
+- IX. Performance Requirements
+
+Modified sections:
+- Development Workflow and Quality Gates: Constitution Check now covers Principles I–IX; added
+  test, UX, and performance gates.
+- Governance: added decision-making guidance for technical and implementation choices.
 
 Removed sections: none
 
 Templates reviewed (read constitution at runtime; not modified by this command):
-- .specify/templates/plan-template.md — Constitution Check gate derives from this file ✅ no edit needed
+- .specify/templates/plan-template.md: Constitution Check derives from this file ✅ no edit needed
 - .specify/templates/spec-template.md ✅ no edit needed
 - .specify/templates/tasks-template.md ✅ no edit needed
 
+Deferred TODOs: none
 -->
 
 # Herberger Constitution
@@ -105,6 +108,73 @@ claims cause failures that the project cannot diagnose remotely.
 Rationale: Compliance that is written down can be checked in review instead of rediscovered
 after release.
 
+### VI. Code Quality
+
+- Code MUST follow the formatting and analyzer configuration checked into the repository for its
+  language; builds MUST treat new analyzer warnings as errors.
+- Each module, class, and function MUST have one clear responsibility. Duplicated logic MUST be
+  extracted once it appears a third time.
+- Public interfaces (Platform HTTP contracts, the Staff SDK, and shared libraries) MUST be
+  documented where they are defined.
+- Errors MUST be handled explicitly: failures are either recovered with a stated reason or
+  surfaced with enough context to diagnose them. Silent catch-and-ignore is prohibited.
+- Dead code, commented-out code, and unexplained TODOs MUST NOT be merged.
+- Every change MUST be reviewed by someone other than its author before merge.
+
+Rationale: Herberger is maintained by a small group of contributors; consistent, readable code
+keeps changes cheap and reviews meaningful.
+
+### VII. Testing Standards
+
+- Every behavior change MUST ship with automated tests that fail without the change and pass
+  with it. Bug fixes MUST include a regression test.
+- Unit tests MUST cover domain logic in isolation. Integration tests MUST cover Platform
+  persistence (PostgreSQL, migrations), object-store access, and Staff SDK interaction against
+  real or containerized dependencies, not mocks of those dependencies.
+- Contract tests MUST verify every Platform interface consumed by another component.
+- Tests MUST be deterministic: no reliance on wall-clock time, test order, or external network
+  services. A flaky test MUST be fixed or quarantined with a tracked issue before further merges
+  to the affected area.
+- The full automated suite MUST pass in CI before merge; skipping or disabling tests requires a
+  documented justification in the pull request.
+
+Rationale: Components run on hardware the project does not control; automated evidence is the
+only scalable way to know a change works before it reaches a club.
+
+### VIII. User Experience Consistency
+
+- The Client and the Management Web UI MUST each follow one shared set of interaction patterns,
+  terminology, and visual conventions; a new pattern MUST NOT be introduced where an existing
+  one fits.
+- Domain terms (club, team, match, job, artifact, and similar) MUST be used identically across
+  UI text, API contracts, and documentation.
+- Every user-initiated action MUST give visible feedback; long-running work (uploads, processing
+  jobs, renders) MUST show progress and a final success or failure state.
+- Error messages shown to users MUST state what happened and what the user can do next, and
+  MUST NOT expose stack traces, internal identifiers, or other users' data.
+- User-facing features MUST meet WCAG 2.2 Level AA for the surfaces they change, including
+  keyboard operability and sufficient contrast.
+
+Rationale: Coaches and club administrators use Herberger occasionally and under time pressure;
+predictable behavior reduces errors and support effort.
+
+### IX. Performance Requirements
+
+- Every spec that affects user-facing latency, processing throughput, or resource use MUST
+  state measurable performance targets for the affected flows.
+- Interactive Client and Management Web UI actions MUST acknowledge input within 100 ms and
+  SHOULD complete within 1 s; work that cannot meet this MUST move to background processing
+  with progress feedback (Principle VIII).
+- Platform endpoints MUST NOT load unbounded result sets; collections MUST be paginated or
+  streamed, and media MUST be streamed rather than buffered in full.
+- Staff jobs MUST declare their expected resource needs (CPU, memory, GPU) and MUST fail with a
+  clear error rather than degrade silently when those needs are not met.
+- A change that regresses a stated target MUST NOT merge without an approved justification in
+  the plan's Complexity Tracking.
+
+Rationale: Clubs run Herberger on modest, self-managed hardware; explicit budgets keep the
+product usable without requiring operators to scale infrastructure.
+
 ## Architecture Constraints
 
 - The [Fundamental Architecture](../../docs/Herberger-Fundamental-Architecture.md) is the source of truth for runtime target matrices and
@@ -119,7 +189,7 @@ after release.
 
 ## Development Workflow and Quality Gates
 
-- Plans MUST pass the Constitution Check against Principles I–V before design work and again
+- Plans MUST pass the Constitution Check against Principles I–IX before design work and again
   after design.
 - Any deviation MUST be justified in the plan's Complexity Tracking with the simpler alternative
   that was rejected.
@@ -128,6 +198,11 @@ after release.
   rejected.
 - Changes to initialization or migrations MUST verify that Platform readiness stays gated on
   successful initialization.
+- Changes MUST pass formatting, analyzers, and the full automated test suite in CI.
+- User-facing changes MUST be checked against the shared UX conventions and accessibility
+  requirements of Principle VIII.
+- Changes to flows with stated performance targets MUST include a measurement showing the
+  targets are still met.
 - Reviewers MUST block merges that violate a principle without an approved justification.
 
 ## Governance
@@ -140,5 +215,15 @@ after release.
   - MINOR: a new principle or section, or materially expanded guidance.
   - PATCH: clarifications and wording fixes with no change in meaning.
 - Compliance is reviewed on every spec, plan, and pull request through the gates above.
+- Technical decisions and implementation choices MUST be justified against these principles:
+  - Specs MUST state UX and performance expectations; plans MUST show how the design meets
+    Principles VI–IX and record any trade-off between them.
+  - When principles conflict, security and data protection (Principle II) take precedence,
+    followed by correctness verified by tests (Principle VII), then user experience
+    (Principle VIII), then performance (Principle IX). The chosen trade-off MUST be documented.
+  - Prefer the simplest option that satisfies all principles; additional complexity MUST be
+    justified in Complexity Tracking with the simpler alternative that was rejected.
+  - A principle MUST NOT be waived silently. A temporary exception requires maintainer approval,
+    a tracked follow-up issue, and a stated removal condition.
 
-**Version**: 1.0.0 | **Ratified**: 2026-12-15 | **Last Amended**: 2026-12-15
+**Version**: 1.1.0 | **Ratified**: 2026-12-15 | **Last Amended**: 2026-12-21
