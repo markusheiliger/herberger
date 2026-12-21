@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "type": "command",
+        "bash": "python3 .github/hooks/sync-extensions.py",
+        "powershell": "python .github/hooks/sync-extensions.py",
+        "cwd": ".",
+        "timeoutSec": 120
+      }
+    ]
+  }
+}

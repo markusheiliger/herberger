@@ -1,1 +1,0 @@
-../../../.specify/extensions/factory/.specify-dev/extension-skills/speckit-factory-status/SKILL.md
