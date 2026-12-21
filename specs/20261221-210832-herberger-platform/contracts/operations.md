@@ -1,0 +1,73 @@
+# Contract: Operations (Compose stamp)
+
+**Consumer**: the operator who deploys a club stamp. **Owner**: the Platform. The definitions
+live in `src/platform/deploy` (research R8, R9). This contract makes no claim about supported
+host operating systems, CPU architectures or hardware (Principle IV; FR-045).
+
+## Services
+
+| Service | Image | Role | Exposed |
+|---|---|---|---|
+| `platform` | Herberger Platform (Linux) | Serves the API and the Management Web UI | HTTPS port (default `443`) |
+| `init` | The same image, run with the `initialize` command | One-shot initialization: migrations, bucket, first administrator | Nothing; exits |
+| `postgres` | PostgreSQL | Club data and workflow state | Internal network only |
+| `rustfs` | RustFS | Private media and artifacts | Internal network only |
+
+- `platform` depends on `init` with `condition: service_completed_successfully`, and on
+  `postgres` and `rustfs` with `condition: service_healthy`.
+- No other service exists: no UI container, workflow server, broker or cache.
+
+## Secrets
+
+Secrets are files mounted under `/run/secrets`. They are never committed and never set as
+environment variables.
+
+| Secret | Used by |
+|---|---|
+| `postgres_password` | `postgres`, `init`, `platform` |
+| `s3_access_key`, `s3_secret_key` | `rustfs`, `init`, `platform` |
+| `smtp_password` | `platform` (optional when the relay needs no authentication) |
+| `tls_certificate`, `tls_certificate_password` | `platform` (omitted in trusted reverse-proxy mode) |
+
+When a required secret is missing, `init` or `platform` exits with a non-zero code. The message
+names the secret but never shows its value (User Story 1, scenario 3).
+
+## Configuration (environment)
+
+| Setting | Required | Meaning |
+|---|---|---|
+| `Herberger__Club__Name` | Yes, on first initialization | The club's display name |
+| `Herberger__Club__FirstAdministratorEmail` | Yes, on first initialization | Receives the first invitation |
+| `Herberger__PublicBaseUrl` | Yes | Used in email links |
+| `Herberger__Smtp__Host`, `__Port`, `__UserName`, `__From`, `__UseStartTls` | Yes | The external relay, configured by the operator |
+| `Herberger__Media__MaxSizeBytes`, `__MaxDurationSeconds`, `__MaxWidth`, `__MaxHeight` | No | Media limits (research R10) |
+| `Herberger__ReverseProxy__Trusted` | No | Accept forwarded headers from the operator's proxy |
+
+## `initialize` command
+
+1. Validate the configuration and secrets.
+2. Apply pending migrations in order. Every migration runs in a transaction, and a failure
+   stops initialization.
+3. Ensure the media bucket exists and denies public access.
+4. On first initialization only, create the club and queue the first administrator's
+   invitation.
+5. Exit with `0`.
+
+Running it again on a stamp that is already up to date changes nothing and exits `0`
+(FR-036). Every failure exits non-zero and names the step that failed (User Story 1,
+scenario 2).
+
+## Readiness
+
+| `/health/ready` status | Meaning | Non-health requests |
+|---|---|---|
+| `initializing` | The schema version hasn't been confirmed yet | `503 not-ready` |
+| `initialization-failed` | The schema is older than the Platform expects | `503 not-ready` |
+| `dependency-unavailable` | PostgreSQL or the object store can't be reached | Affected operations get `503` with a retryable problem |
+| `ready` | Serving | Served normally |
+
+## Local development (not a deployment)
+
+`Herberger.Platform.AppHost` starts PostgreSQL, RustFS, the `initialize` step, the Platform
+and the Vite development server for the Management Web UI with one command. Staff components
+are not started (FR-040).

@@ -1,0 +1,331 @@
+# Data Model: Herberger Platform
+
+**Feature**: [spec.md](spec.md) | **Plan**: [plan.md](plan.md) | **Research**: [research.md](research.md)
+
+All tables live in PostgreSQL, in the `app` schema, and are created by FluentMigrator
+migrations. Workflow Core keeps its own tables in the `workflow` schema (research R7). Media
+bytes live in the object store, never in the database. A stamp serves exactly one club
+(FR-034), so tables carry no club key.
+
+**Conventions**:
+- **Identifiers**: UUIDv7 primary keys (`id`).
+- **Timestamps**: `timestamptz` columns written from the Platform's `TimeProvider`.
+- **Optimistic concurrency**: `version` integers on records that the Web UI or the Client
+  edits.
+- **Lists**: keyset pagination on `(created_at, id)` unless stated otherwise (research R12).
+
+## Club
+
+The single organization a stamp serves.
+
+| Field | Type | Rules |
+|---|---|---|
+| `id` | uuid | Exactly one row, created by initialization |
+| `name` | text | Required, 1–120 characters |
+| `created_at` | timestamptz | |
+
+## Member
+
+A person with an account in the club.
+
+| Field | Type | Rules |
+|---|---|---|
+| `id` | uuid | |
+| `email` | citext | Required, unique, valid address |
+| `display_name` | text | Required, 1–120 characters |
+| `is_administrator` | boolean | Required, default `false`; grants the Management Web UI and nothing extra in the Client (FR-004) |
+| `status` | enum `invited` \| `active` \| `revoked` | See state transitions below |
+| `password_hash` | text | Null until activated |
+| `security_stamp` | text | Rotated on revocation, administrator-access change or password change |
+| `notification_emails_enabled` | boolean | Default `true` (FR-038b) |
+| `access_failed_count` | integer | Default 0; failed sign-ins counted for Identity lockout |
+| `lockout_end` | timestamptz | Null when the member is not locked out |
+| `invited_by`, `invited_at`, `activated_at`, `revoked_at` | | Audit fields |
+| `version` | integer | Optimistic concurrency |
+
+**Rules**:
+- At least one member with `is_administrator = true` and `status = active` must always exist.
+  The rule is enforced in the same transaction as the change (FR-012).
+- A revoked member's next request is rejected. Each request compares `status` and
+  `security_stamp` (research R2).
+
+**State transitions**: `invited → active` (activates the invitation); `invited → revoked`
+(withdraws the invitation); `active → revoked`; `revoked → invited` (re-invited by an
+administrator).
+
+## Member Token
+
+Single-use invitation and account-recovery tokens.
+
+| Field | Type | Rules |
+|---|---|---|
+| `id` | uuid | |
+| `member_id` | uuid → Member | |
+| `purpose` | enum `invitation` \| `recovery` | |
+| `token_hash` | bytea | SHA-256 hash; the token itself is only emailed |
+| `expires_at` | timestamptz | 7 days for invitations, 1 hour for recovery |
+| `used_at` | timestamptz | Set once; the token cannot be used again |
+
+## Member Refresh Token
+
+Refresh tokens for the desktop Client's sign-in, which rotate on every use (research R2).
+
+| Field | Type | Rules |
+|---|---|---|
+| `id` | uuid | |
+| `member_id` | uuid → Member | |
+| `token_hash` | bytea | SHA-256 hash; the token itself is only returned to the Client |
+| `expires_at` | timestamptz | 14 days after issue |
+| `revoked_at` | timestamptz | Set on sign-out, on rotation, or when the member is revoked |
+| `replaced_by` | uuid → Member Refresh Token | The token issued when this one was rotated |
+
+**Rules**: A token can be exchanged only once, before `expires_at` and while `revoked_at` is null.
+Using an already-rotated token revokes every refresh token of that member.
+
+## Team
+
+A group within the club that coaches are assigned to.
+
+| Field | Type | Rules |
+|---|---|---|
+| `id` | uuid | |
+| `name` | text | Required, 1–120 characters, unique among non-archived teams |
+| `archived_at` | timestamptz | Null while active; archiving hides the team from coaches (FR-026) |
+| `version` | integer | |
+
+## Team Assignment
+
+Links a member to a team they coach; any member who isn't revoked can be assigned, including
+administrators.
+
+| Field | Type | Rules |
+|---|---|---|
+| `team_id` | uuid → Team | Primary key with `member_id` |
+| `member_id` | uuid → Member | The member must not be revoked |
+| `assigned_at` | timestamptz | |
+
+## Match
+
+A fixture belonging to a team.
+
+| Field | Type | Rules |
+|---|---|---|
+| `id` | uuid | |
+| `team_id` | uuid → Team | Required; the coach must be assigned to it |
+| `title` | text | Required, 1–200 characters (for example, the opponent) |
+| `kickoff_at` | timestamptz | Optional |
+| `notes` | text | Optional, at most 10,000 characters; stored as plain text, never rendered as HTML |
+| `archived_at` | timestamptz | Hidden from coaches when set |
+| `version` | integer | |
+
+## Upload Session
+
+A resumable upload of a video or a job artifact (research R5).
+
+| Field | Type | Rules |
+|---|---|---|
+| `id` | uuid | |
+| `purpose` | enum `video` \| `artifact` | |
+| `owner_member_id` / `owner_job_attempt_id` | uuid | Exactly one is set |
+| `target_key` | text | The object-store key; never returned to callers |
+| `s3_upload_id` | text | Internal |
+| `declared_size` | bigint | At most the configured limit (20 GiB by default) |
+| `parts` | one row per part | Part number (1–10,000), ETag and size |
+| `status` | enum `open` \| `completed` \| `aborted` | |
+| `last_activity_at` | timestamptz | Sessions inactive for 24 hours are aborted |
+
+## Video
+
+Uploaded match footage.
+
+| Field | Type | Rules |
+|---|---|---|
+| `id` | uuid | |
+| `match_id` | uuid → Match | |
+| `uploaded_by` | uuid → Member | |
+| `original_file_name` | text | Display only |
+| `source_key` | text | Object-store key of the original file |
+| `playback_key` | text | Key of the prepared fast-start MP4; set when accepted |
+| `inspection_state` | enum `pending` \| `accepted` \| `rejected` | |
+| `rejection_reason` | text | Required when rejected; user-safe text with a next step (FR-025) |
+| `container`, `video_codec`, `audio_codec`, `duration_ms`, `width`, `height`, `frame_rate` | | Recorded by inspection (FR-024) |
+| `size_bytes` | bigint | |
+| `deleted_at` | timestamptz | Set when an administrator deletes the video; the stored objects are removed (FR-026) |
+
+**State transitions**: `pending → accepted`; `pending → rejected`. Only an `accepted` video
+can be analysed (FR-025).
+
+## Analysis
+
+The durable record of one analysis request for one video.
+
+| Field | Type | Rules |
+|---|---|---|
+| `id` | uuid | |
+| `video_id` | uuid → Video | The video must be `accepted` |
+| `requested_by` | uuid → Member | The coach who receives the outcome email (FR-038a) |
+| `workflow_instance_id` | text | The Workflow Core instance |
+| `stage` | enum `waiting` \| `detecting` \| `rendering` \| `completed` \| `failed` \| `withdrawn` | |
+| `stage_changed_at` | timestamptz | Shown to coaches (FR-033) |
+| `failure_reason` | text | User-safe; set when the analysis failed |
+
+**State transitions**:
+- `waiting → detecting` (a detection attempt was claimed) → `waiting` (the attempt failed and
+  is retried) → … → `rendering` → `completed`
+- Any non-final stage → `failed` (a job ran out of attempts) or `withdrawn` (the video was
+  deleted or its match or team archived)
+- `completed`, `failed` and `withdrawn` are final.
+
+## Job
+
+One unit of work within an analysis.
+
+| Field | Type | Rules |
+|---|---|---|
+| `id` | uuid | |
+| `analysis_id` | uuid → Analysis | |
+| `kind` | enum `detection` \| `render` | |
+| `required_cpu_cores` | numeric | Declared resource needs (FR-028a) |
+| `required_memory_mib` | integer | |
+| `requires_gpu` | boolean | No GPU setup is qualified as supported |
+| `state` | enum `available` \| `claimed` \| `succeeded` \| `failed` \| `withdrawn` | |
+| `attempt_count` | integer | 0–3 |
+| `max_attempts` | integer | Fixed at 3 (FR-030) |
+| `failure_reason` | text | |
+| `version` | integer | Guards claims (SC-010) |
+
+**State transitions**:
+- `available → claimed`: a guarded update `WHERE state = 'available'`; exactly one claimant
+  wins.
+- `claimed → succeeded`: the outcome was reported as success.
+- `claimed → available`: the attempt failed or its claim expired, and fewer than 3 attempts
+  have been made.
+- `claimed → failed`: the attempt failed or expired on the third attempt. This is a final
+  failure: administrators are emailed (FR-038a).
+- `available` or `claimed → withdrawn`: the analysis was withdrawn.
+
+## Job Attempt
+
+One claim of a job by a Staff Manager.
+
+| Field | Type | Rules |
+|---|---|---|
+| `id` | uuid | |
+| `job_id` | uuid → Job | |
+| `attempt_number` | integer | 1–3 |
+| `manager_id` | uuid → Staff Manager Registration | |
+| `credential_hash` | bytea | The job credential's hash (research R3) |
+| `claimed_at` | timestamptz | |
+| `last_progress_at` | timestamptz | Each progress report renews the claim |
+| `progress_percent` | smallint | 0–100, optional |
+| `ended_at` | timestamptz | Once set, the credential is invalid |
+| `result` | enum `succeeded` \| `failed` \| `expired` \| `withdrawn` | Null while running |
+| `outcome_payload` | jsonb | The first reported outcome; a duplicate report returns it (FR-031) |
+
+**Rules**: A claim expires when `last_progress_at` (or `claimed_at` before the first report)
+is 5 minutes old (FR-030). The credential works only while `ended_at` is null, and only for
+this attempt's job. After the attempt ends, it works only for a repeated outcome report, which
+returns `outcome_payload` (FR-031).
+
+## Artifact
+
+A stored processing result.
+
+| Field | Type | Rules |
+|---|---|---|
+| `id` | uuid | |
+| `analysis_id` | uuid → Analysis | |
+| `job_attempt_id` | uuid → Job Attempt | Must belong to the analysis (edge case) |
+| `kind` | enum `detection-results` \| `overlay-video` | |
+| `object_key` | text | Private |
+| `content_type` | text | |
+| `size_bytes` | bigint | |
+| `deleted_at` | timestamptz | |
+
+**Uniqueness**: At most one artifact per `(analysis_id, kind)`. A duplicate outcome report
+reuses the existing artifact (FR-031).
+
+## Staff Manager Registration
+
+A trusted contributor's Manager.
+
+| Field | Type | Rules |
+|---|---|---|
+| `id` | uuid | |
+| `display_name` | text | Required |
+| `contact_email` | citext | Required; receives the revocation email (FR-010, FR-038a) |
+| `secret_hash` | bytea | The secret is shown only once (research R3) |
+| `status` | enum `active` \| `revoked` | |
+| `registered_by`, `registered_at`, `revoked_by`, `revoked_at` | | Audit fields |
+| `last_seen_at` | timestamptz | |
+
+Revoking a registration ends every open attempt it claimed (each is counted as a failed
+attempt) and invalidates its job credentials.
+
+## Email Delivery
+
+The email outbox (research R11).
+
+| Field | Type | Rules |
+|---|---|---|
+| `id` | uuid | |
+| `template` | enum `invitation` \| `recovery` \| `analysis-completed` \| `analysis-failed` \| `job-failed` \| `manager-revoked` | |
+| `recipient` | citext | |
+| `model` | jsonb | Template values; no secrets except single-use tokens, which are removed once the email is sent |
+| `status` | enum `queued` \| `sent` \| `failed` | |
+| `attempt_count` | integer | Up to 3 automatic attempts |
+| `next_attempt_at` | timestamptz | |
+| `last_error` | text | Shown to administrators |
+
+**State transitions**: `queued → sent`; `queued → queued` (an automatic retry);
+`queued → failed`; `failed → queued` (an administrator retries).
+
+## Access Denial
+
+The audit trail for FR-005.
+
+| Field | Type | Rules |
+|---|---|---|
+| `id` | uuid | |
+| `occurred_at` | timestamptz | Entries are kept 90 days by default |
+| `caller_kind` | enum `anonymous` \| `member` \| `manager` \| `job` | |
+| `caller_id` | uuid | Null for anonymous callers |
+| `operation` | text | The route template, without values |
+| `reason` | enum `unauthenticated` \| `revoked` \| `forbidden` \| `out-of-scope` \| `expired` | |
+
+## Data Protection Key
+
+ASP.NET Core Data Protection keys persisted in PostgreSQL (research R2), stored as
+`(friendly_name, xml)`.
+
+## Relationships
+
+```mermaid
+erDiagram
+    MEMBER ||--o{ TEAM_ASSIGNMENT : "is assigned"
+    TEAM ||--o{ TEAM_ASSIGNMENT : has
+    TEAM ||--o{ MATCH : has
+    MATCH ||--o{ VIDEO : has
+    VIDEO ||--o{ ANALYSIS : "is analysed by"
+    ANALYSIS ||--|{ JOB : contains
+    JOB ||--o{ JOB_ATTEMPT : "is claimed as"
+    STAFF_MANAGER_REGISTRATION ||--o{ JOB_ATTEMPT : claims
+    ANALYSIS ||--o{ ARTIFACT : produces
+    JOB_ATTEMPT ||--o{ ARTIFACT : uploads
+    MEMBER ||--o{ ANALYSIS : requests
+    MEMBER ||--o{ MEMBER_TOKEN : has
+    MEMBER ||--o{ MEMBER_REFRESH_TOKEN : has
+```
+
+## Authorization Rules
+
+These rules are implemented in `Herberger.Platform.Domain` and checked before any data is
+read (FR-003).
+
+| Caller | May access |
+|---|---|
+| Administrator (`is_administrator`) | All Management operations. On Client endpoints, exactly the same access as any other member (FR-004, FR-013). |
+| Member on Client endpoints (coach) | Teams they are assigned to that aren't archived, and those teams' matches, videos, analyses and artifacts that aren't archived or deleted. Their own notification setting. |
+| Staff Manager (active) | Job discovery (kind and resource needs only), claiming, and releasing its own claims. |
+| Job credential (open attempt) | That job's descriptor and input media, progress and outcome reports, and artifact uploads for that attempt. |
+| Anyone else | Health endpoints and the sign-in, invitation and recovery flows. |

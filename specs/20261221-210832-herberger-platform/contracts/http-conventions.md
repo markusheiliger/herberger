@@ -1,0 +1,101 @@
+# Contract: HTTP Conventions
+
+These rules apply to every Platform HTTP interface: [Client](client-api.md),
+[Staff](staff-api.md) and [Management](management-api.md). The OpenAPI documents published in
+`src/shared/platform-api` must follow them (research R4).
+
+## Transport and authentication
+
+- **Transport**: HTTPS only. Plain HTTP is never served; local development is the only
+  exception (FR-002).
+- **Authentication** by caller:
+
+  | Caller | Mechanism | Prefix |
+  |---|---|---|
+  | Management Web UI | Cookie plus antiforgery header `X-XSRF-TOKEN` on unsafe methods | `/api/management/v1` |
+  | Desktop Client | `Authorization: Bearer <access token>` | `/api/client/v1` |
+  | Staff Manager | `Authorization: Bearer hm_<secret>` | `/api/staff/v1/manager` |
+  | Staff Container (via the SDK) | `Authorization: Bearer hj_<credential>` | `/api/staff/v1/job` |
+
+- **Credential checks**: a credential presented on the wrong prefix is rejected with 401.
+  Every request re-checks that the caller is still valid (research R2, R3).
+
+## Versioning
+
+- The major version is part of the path (`v1`). Within a major version, changes only add
+  things: new optional fields, new endpoints, and new enum values that consumers must
+  tolerate.
+- A request for an unknown or retired version returns `400` with the problem type
+  `unsupported-version` and the versions the Platform supports (FR-007).
+
+## Errors
+
+Every error is an RFC 9457 problem document (`application/problem+json`):
+
+```json
+{
+  "type": "https://herberger.app/problems/<slug>",
+  "title": "Short, user-safe summary",
+  "status": 409,
+  "detail": "What happened and what the caller can do next.",
+  "traceId": "00-…"
+}
+```
+
+| Status | Problem `slug` | When |
+|---|---|---|
+| 400 | `validation-failed` | The request is invalid; an `errors` map lists each field |
+| 400 | `unsupported-version` | See Versioning |
+| 401 | `unauthenticated` | Credentials are missing, invalid, revoked or expired |
+| 403 | `forbidden` | The caller is known and the resource's existence isn't sensitive, but the caller's administrator access or team assignments don't allow the action |
+| 404 | `not-found` | The resource doesn't exist, or the caller may not know it exists (FR-005) |
+| 409 | `conflict` | A version mismatch, or a state that doesn't allow the action (for example, the job is already claimed or a video isn't accepted) |
+| 409 | `last-administrator` | The change would remove the last active administrator (FR-012) |
+| 413 | `too-large` | Above the configured media limits |
+| 428 | `precondition-required` | An update was sent without `If-Match` |
+| 503 | `not-ready` | Initialization hasn't succeeded (FR-035) |
+
+Problem documents never contain stack traces, SQL, object-store keys or other members' data
+(FR-017). Every 401, 403 and 404 caused by authorization is recorded as an Access Denial.
+
+## Collections
+
+- **Request**: lists take `?limit=` (default 50, at most 100) and `?cursor=` (an opaque
+  string).
+- **Response**: `{ "items": [...], "nextCursor": "…" | null }`. No endpoint returns an
+  unbounded list (FR-021).
+
+## Concurrency
+
+- Records that can be edited return an `ETag` holding their version. Updates require
+  `If-Match`.
+- A missing `If-Match` returns `428`; a stale one returns `409 conflict`.
+
+## Upload sessions
+
+Video uploads (Client) and artifact uploads (Staff) use the same flow (research R5):
+
+1. **Create**: `POST …/uploads` with `{ "fileName", "sizeBytes", "contentType" }`. The response
+   is `201` with `{ "uploadId", "partSizeBytes", "partCount" }`.
+2. **Send parts**: `PUT …/uploads/{uploadId}/parts/{partNumber}` with a raw body. The response
+   is `204`. Re-sending a part replaces it.
+3. **Check progress**: `GET …/uploads/{uploadId}` lists the parts received, so an interrupted
+   upload can be resumed.
+4. **Complete**: `POST …/uploads/{uploadId}/complete` makes the upload visible. Completing a
+   session that is already complete returns the same result.
+5. **Cancel**: `DELETE …/uploads/{uploadId}` aborts the session and removes its parts.
+
+## Media reads
+
+Media reads are `GET` requests that support `Range`, `If-Range`, `ETag` and `HEAD`. A partial
+read returns `206 Partial Content`. Responses always stream, and object-store locations are
+never exposed (research R6).
+
+## Health
+
+These endpoints need no authentication and contain no club data:
+
+| Endpoint | Returns |
+|---|---|
+| `GET /health/live` | `200` while the process is running |
+| `GET /health/ready` | `200` with `{ "status": "ready" }`. Otherwise `503` with `status` set to `initializing`, `initialization-failed` or `dependency-unavailable`, plus the failed check's name (FR-039) |

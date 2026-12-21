@@ -1,0 +1,112 @@
+# Quickstart: Validating the Herberger Platform
+
+**Feature**: [spec.md](spec.md) | **Plan**: [plan.md](plan.md)
+
+This guide shows how to prove that the Platform meets the spec once it is implemented. It
+lists commands and expected outcomes; contracts and data rules are linked, not repeated. The
+commands assume a Windows or Linux development machine with Docker running. These are
+development prerequisites, not support claims (Principle IV).
+
+## Prerequisites
+
+- .NET 10 SDK, Node.js LTS with npm, and Docker (Docker Desktop on Windows and macOS).
+- FFmpeg with `ffprobe` on `PATH`, needed by the media integration tests.
+- k6, needed only for the performance check (§6).
+- Run every command from the repository root.
+
+## 1. Quality gates (Principle VI)
+
+```powershell
+dotnet format src/platform --verify-no-changes
+dotnet build src/platform -warnaserror
+npm --prefix src/platform/src/Herberger.Platform.ManagementUi run lint
+npm --prefix src/platform/src/Herberger.Platform.ManagementUi run typecheck
+```
+
+**Expected**: no formatting changes, no warnings, and no lint or type errors.
+
+## 2. Automated suites (Principle VII)
+
+```powershell
+dotnet test src/platform/tests/unit
+dotnet test src/platform/tests/integration   # Testcontainers: PostgreSQL + RustFS
+dotnet test src/platform/tests/contract      # drift + shape checks against src/shared/platform-api and the Management API document
+npm --prefix src/platform/src/Herberger.Platform.ManagementUi test
+npm --prefix src/platform/src/Herberger.Platform.ManagementUi run e2e   # Playwright + axe
+```
+
+**Expected**: all suites pass. The scenarios below name the tests that must exist and pass.
+
+| Scenario | Proves | Where |
+|---|---|---|
+| A fresh database is migrated; running `initialize` twice leaves the second run without changes | FR-035, FR-036 | integration |
+| A failing migration, a missing secret, or an old schema version keeps `/health/ready` at `503` and returns `503 not-ready` for API calls | User Story 1, scenarios 2, 3 and 5; SC-001 | integration |
+| Management API responses validate against `management.v1.openapi.yaml` | FR-041, SC-009 | integration |
+| Revoking the last administrator returns `409 last-administrator` | FR-012 | unit + integration |
+| An administrator not assigned to the team on Client endpoints, a coach on another team's match, a revoked coach, and an anonymous caller are each denied and recorded as Access Denials | FR-042, SC-003 | contract |
+| Interrupting an upload, resending a part and then completing it gives exactly one `pending` video | FR-019 | integration |
+| An unsupported codec is `rejected` with a reason; H.264 in MKV is `accepted` with a fast-start MP4 rendition | FR-024, FR-025 | integration (FFmpeg test fixtures) |
+| A `Range: bytes=1000000-` request returns `206` and streams the data, and Platform memory stays flat for a 2 GiB file | FR-023 | integration |
+| 20 concurrent claims on one job give exactly one `201` | SC-010 | contract |
+| A job credential is rejected for another job's input, for Manager endpoints and after its outcome | User Story 5, scenarios 5 and 6 | contract |
+| With the fake clock advanced 5 minutes without progress, the attempt expires, the job is available again, and the third expiry marks the job failed and queues one administrator email | FR-030, FR-038a | integration |
+| A duplicate outcome report creates no second artifact or workflow step | FR-031 | contract |
+| A completed analysis emails only the requesting coach; a coach who turned notification emails off receives nothing | FR-038a, FR-038b | integration (SMTP test server) |
+| When the relay is down, the triggering action still succeeds, the email ends `failed` after 3 attempts, and an administrator can retry it | Edge cases, FR-011 | integration |
+| Revoking a Manager queues the revocation email and makes its open credentials fail | FR-038a, User Story 5, scenario 2 | integration |
+| A job reported with `resourceNeedsUnmet` is recorded as a failure | FR-028a | contract |
+| Management Web UI tasks are completed by keyboard only, with axe reporting no violations | SC-007 | e2e |
+
+## 3. Local orchestration (User Story 7)
+
+```powershell
+dotnet run --project src/platform/src/Herberger.Platform.AppHost
+```
+
+**Expected**:
+- The Aspire dashboard shows PostgreSQL, RustFS, `initialize` (completed), the Platform and
+  the Vite development server.
+- `GET https://localhost:<port>/health/ready` returns `ready`.
+- No Staff or Client resource is listed (FR-040).
+
+## 4. Restart recovery (User Story 6)
+
+1. With local orchestration running, start three analyses. Let a test Staff Manager claim one
+   job, use the [Staff API](contracts/staff-api.md) to complete a second, and leave the third
+   waiting.
+2. Restart the Platform resource from the Aspire dashboard.
+3. Within 60 seconds of readiness, every analysis shows the same stage as before. The claimed
+   job accepts its outcome, and the waiting job can still be claimed (SC-004).
+
+The integration suite automates the same check
+(`WorkflowRecoveryTests` restarts the Platform host against the same database).
+
+## 5. Compose stamp smoke test (User Story 1)
+
+```powershell
+docker compose -f src/platform/deploy/compose.yaml --env-file <operator.env> up -d
+docker compose -f src/platform/deploy/compose.yaml ps
+```
+
+**Expected**:
+- `init` exits with `0` before `platform` starts, and `platform` becomes healthy.
+- `postgres` and `rustfs` publish no host ports.
+- Removing `smtp_password` from the secrets makes the next start fail with a message naming
+  the secret ([operations contract](contracts/operations.md)).
+
+To check that the operator steps take under 30 minutes (SC-002), time this test from a clean
+machine.
+
+## 6. Performance check (Principle IX)
+
+```powershell
+k6 run src/platform/tests/integration/performance/management-ui.js
+k6 run src/platform/tests/integration/performance/media-range.js
+```
+
+**Expected**:
+- Management actions: 95% complete within 1 second.
+- Media range reads: first byte within 500 ms.
+- The Platform container stays under 1 GiB of memory (research R16).
+
+Record the results in the pull request.
