@@ -138,27 +138,45 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.object_deletion"));
     }
 
-    [Fact]
-    public async Task A_playback_rendition_stored_after_the_video_was_deleted_is_removed()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_playback_rendition_stored_after_the_video_was_deleted_is_removed(bool interruptAfterStore)
     {
         await using var factory = await CreateAsync();
         var (coach, matchId) = await CoachAndMatchAsync(factory);
         var videoId = await MediaSeed.PendingVideoAsync(factory, matchId, coach.Id);
+        using var administrator = await ManagementSession.SignInAsync(factory, await Seed.MemberAsync(factory, "Ada Admin", true));
         var store = await MediaSeed.StoreAsync(factory);
-        var preparer = new DeletingPreparer(factory, videoId, store);
+        var database = factory.Services.GetRequiredService<PlatformDatabase>();
+        var deletions = factory.Services.GetRequiredService<ObjectDeletions>();
         var step = new FinishIntakeStep(
-            factory.Services.GetRequiredService<PlatformDatabase>(),
+            database,
             store,
-            preparer,
-            new ObjectDeletions(factory.Services.GetRequiredService<PlatformDatabase>(), store, TimeProvider.System, NullLogger<ObjectDeletions>.Instance))
+            new DeletingPreparer(factory, administrator, videoId, store, interruptAfterStore),
+            deletions)
         {
             Data = new MediaIntakeData { VideoId = videoId },
         };
+        var context = new StepExecutionContext { CancellationToken = TestContext.Current.CancellationToken };
+        var playbackKey = MediaIntakeWorkflow.PlaybackKey(videoId);
 
-        await step.RunAsync(new StepExecutionContext { CancellationToken = TestContext.Current.CancellationToken });
+        if (interruptAfterStore)
+        {
+            await Assert.ThrowsAsync<IOException>(() => step.RunAsync(context));
+            Assert.NotNull(await store.GetInfoAsync(playbackKey, context.CancellationToken));
+            Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.object_deletion"));
 
-        Assert.True(preparer.Prepared);
-        Assert.Null(await store.GetInfoAsync(MediaIntakeWorkflow.PlaybackKey(videoId), TestContext.Current.CancellationToken));
+            var resumed = factory.Services.GetRequiredService<FinishIntakeStep>();
+            resumed.Data = new MediaIntakeData { VideoId = videoId };
+            await resumed.RunAsync(context);
+        }
+        else
+        {
+            await step.RunAsync(context);
+        }
+
+        Assert.Null(await store.GetInfoAsync(playbackKey, context.CancellationToken));
         Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.object_deletion"));
     }
 
@@ -238,16 +256,22 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         TimeProvider.System);
 
     /// <summary>Plays an administrator deleting the video while its rendition is prepared, so the rendition lands after the deletion.</summary>
-    private sealed class DeletingPreparer(PlatformFactory factory, Guid videoId, ObjectStore preparerStore)
+    private sealed class DeletingPreparer(
+        PlatformFactory factory, ManagementSession administrator, Guid videoId, ObjectStore preparerStore, bool interruptAfterStore)
         : MediaPreparer(null!, preparerStore)
     {
-        public bool Prepared { get; private set; }
-
         public override async Task<bool> PrepareAsync(string sourceUrl, string playbackKey, CancellationToken cancellationToken)
         {
-            await Seed.ExecuteAsync(factory, "UPDATE app.video SET deleted_at = @now WHERE id = @videoId", new { videoId, now = PlatformFactory.Start });
-            await factory.Services.GetRequiredService<ObjectStore>().PutAsync(playbackKey, new MemoryStream([7, 8, 9]), MediaPreparer.PlaybackContentType, cancellationToken);
-            Prepared = true;
+            using var deleted = await administrator.SendAsync(HttpMethod.Delete, $"/videos/{videoId}", ifMatch: 1);
+            Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+            Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.object_deletion"));
+            await factory.Services.GetRequiredService<ObjectStore>().PutAsync(
+                playbackKey, new MemoryStream([7, 8, 9]), MediaPreparer.PlaybackContentType, cancellationToken);
+            if (interruptAfterStore)
+            {
+                throw new IOException("Simulated interruption after storing the rendition.");
+            }
+
             return true;
         }
     }

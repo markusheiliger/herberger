@@ -103,6 +103,8 @@ public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore obje
                 .ConfigureAwait(false);
             if (video is null)
             {
+                // A previous attempt may have stored the rendition after deletion and stopped before queuing cleanup.
+                await RemoveDeletedVideoRenditionAsync(cancellationToken).ConfigureAwait(false);
                 return ExecutionResult.Next();
             }
 
@@ -127,11 +129,16 @@ public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore obje
                 .ConfigureAwait(false);
             if (video is null)
             {
-                await objectDeletions.QueueAsync([playbackKey], cancellationToken).ConfigureAwait(false);
-                await objectDeletions.TryDrainAsync(cancellationToken).ConfigureAwait(false);
+                await RemoveDeletedVideoRenditionAsync(cancellationToken).ConfigureAwait(false);
             }
         }
 
         return ExecutionResult.Next();
+    }
+
+    private async Task RemoveDeletedVideoRenditionAsync(CancellationToken cancellationToken)
+    {
+        await objectDeletions.QueueAsync([MediaIntakeWorkflow.PlaybackKey(Data.VideoId)], cancellationToken).ConfigureAwait(false);
+        await objectDeletions.TryDrainAsync(cancellationToken).ConfigureAwait(false);
     }
 }
