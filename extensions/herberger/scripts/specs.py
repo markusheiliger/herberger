@@ -1,14 +1,14 @@
 """Parse and validate the Spec Kit specs under specs/ and report facts as JSON.
 
 Standard library only. Shared by the Herberger hooks (dependencies, readiness, complete) and the
-Spec Kit check and sync workflows, so every consumer reads specs the same way.
+Spec Kit sync workflow, so every consumer reads specs the same way.
 
 Commands (run from the repository root):
 
   parse [FEATURE_DIR]          One spec: facts, its errors and warnings, undeclared references.
   graph                        All specs: facts and dependency graph; exit 1 on any error.
   check                        All specs: human-readable errors and warnings; exit 1 on any error.
-  ready [FEATURE_DIR]          Readiness facts: spec blockers, publishing blockers, warnings.
+  ready [FEATURE_DIR]          Readiness facts: spec, publishing and GitHub blockers, warnings.
   status FEATURE_DIR VALUE     Set the spec's **Status** field to Draft, Ready or Implemented.
 
 FEATURE_DIR defaults to SPECIFY_FEATURE_DIRECTORY, then .specify/feature.json.
@@ -33,6 +33,8 @@ TITLE_PREFIX = "Feature Specification:"
 TASK = re.compile(r"^\s*- \[(?P<mark>[ xX])\]")
 CLARIFICATION = "[NEEDS CLARIFICATION:"
 SUPERSEDED_NOTE = re.compile(r"superseded by", re.I)
+TASK_ID = re.compile(r"^\s*- \[ \] (T\d+)\b")
+WORKFLOWS_PATH = ".github/workflows/"
 
 
 def _read(path):
@@ -127,6 +129,14 @@ def _count_tasks(path):
             else:
                 done += 1
     return {"done": done, "open": open_}
+
+
+def _workflow_tasks(path):
+    """Open tasks that change files under .github/workflows/, which GitHub implementation cannot push."""
+    if not path.is_file():
+        return []
+    return [match.group(1) for line, fenced in _lines(_read(path))
+            if not fenced and WORKFLOWS_PATH in line and (match := TASK_ID.match(line))]
 
 
 def _checklists(folder, root):
@@ -227,6 +237,7 @@ def parse_spec(folder, root, known_ids=()):
 
     facts["artifacts"] = {name: (folder / name).is_file() for name in ("spec.md", "plan.md", "tasks.md")}
     facts["tasks"] = _count_tasks(folder / "tasks.md")
+    facts["workflow_tasks"] = _workflow_tasks(folder / "tasks.md")
     facts["checklists"] = _checklists(folder, root)
     facts["clarifications"] = _clarifications(folder, root)
     facts["references"] = _references(folder, root, spec_id, known_ids, excluded)
@@ -412,8 +423,12 @@ def readiness(root, folder):
         blockers.append("`tasks.md` contains no tasks.")
     publish, warnings = publishing_blockers(spec, root)
     warnings.extend(f"{w['file']}:{w['line']}: {w['message']}" for w in spec["warnings"])
+    github = []
+    if spec["workflow_tasks"]:
+        github.append(f"{', '.join(spec['workflow_tasks'])} change `{WORKFLOWS_PATH}`, which GitHub implementation "
+                      "cannot push; implement this spec locally.")
     return {"spec": spec["id"], "title": spec["title"], "path": spec["path"], "status": spec["status"],
-            "ready": not blockers and not publish, "spec_blockers": blockers,
+            "ready": not blockers and not publish, "spec_blockers": blockers, "github_blockers": github,
             "publishing_blockers": publish, "warnings": warnings,
             "dependencies": spec["dependencies"], "undeclared": spec["undeclared"]}
 

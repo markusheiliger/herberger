@@ -1,0 +1,10 @@
+name: Prepare Staff
+description: Install the Staff toolchains and dependencies.
+
+# Placeholder until the Staff has code: the spec that adds it replaces these steps.
+runs:
+  using: composite
+  steps:
+    - name: Nothing to prepare yet
+      shell: bash
+      run: echo "::notice::The staff block has no code to prepare yet."

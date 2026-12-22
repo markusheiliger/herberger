@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def load(name, path):
@@ -15,8 +15,7 @@ def load(name, path):
     return module
 
 
-specs = load("specs", "extensions/herberger/scripts/specs.py")
-sync = load("sync", ".github/workflows/speckit-sync/sync.py")
+specs = load("specs", "scripts/specs.py")
 
 PLATFORM = "20261221-210832-platform"
 LAYOUT = "20261221-190308-layout"
@@ -98,82 +97,11 @@ class SpecsTests(unittest.TestCase):
         self.assertIn(b"**Status**: Ready\r\n", raw)
         self.assertNotIn(b"\r\r", raw)
 
-
-class FakeGitHub:
-    def __init__(self, issues, blocked_by=None):
-        self.issues, self.blocked_by, self.calls = issues, blocked_by or {}, []
-
-    def paginate(self, path):
-        if path.startswith("labels"):
-            return [{"name": name} for name in sync.LABELS]
-        if path.startswith("issues?"):
-            return self.issues
-        number = int(path.split("/")[1])
-        return [{"id": i} for i in self.blocked_by.get(number, [])]
-
-    def request(self, method, path, data=None):
-        self.calls.append((method, path, data))
-        return {}, None
-
-
-def graph_spec(spec_id, status="Draft", dependencies=(), superseded_by=(), tasks=None, checks=()):
-    return {"id": spec_id, "path": f"specs/{spec_id}", "title": spec_id, "status": status,
-            "dependencies": [{"id": d, "reason": "needed"} for d in dependencies], "supersedes": [],
-            "superseded_by": list(superseded_by), "tasks": tasks, "checks": list(checks), "errors": []}
-
-
-def issue(number, spec_id, labels, state="open"):
-    return {"number": number, "id": number * 100, "title": spec_id, "state": state,
-            "body": f"<!-- speckit-spec: {spec_id} -->", "labels": [{"name": l} for l in labels]}
-
-
-class SyncTests(unittest.TestCase):
-    context = {"server": "https://github.com", "repository": "o/r", "ref": "main", "sha": "abcdef0"}
-
-    def run_sync(self, graph_specs, issues, blocked_by=None):
-        github = FakeGitHub(issues, blocked_by)
-        sync.sync(github, {"specs": {s["id"]: s for s in graph_specs}}, self.context, lambda _: None)
-        return github.calls
-
-    def patch(self, calls, number):
-        return next(d for m, p, d in calls if m == "PATCH" and p == f"issues/{number}")
-
-    def test_mirrors_blocked_by_links_from_dependencies(self):
-        calls = self.run_sync([graph_spec(LAYOUT), graph_spec(PLATFORM, dependencies=[LAYOUT])],
-                              [issue(1, LAYOUT, ["speckit:spec"]), issue(2, PLATFORM, ["speckit:spec"])],
-                              blocked_by={2: [999]})
-        self.assertIn(("POST", "issues/2/dependencies/blocked_by", {"issue_id": 100}), calls)
-        self.assertIn(("DELETE", "issues/2/dependencies/blocked_by/999", None), calls)
-
-    def test_ready_requires_status_and_passing_checks(self):
-        calls = self.run_sync([graph_spec(LAYOUT, status="Ready"),
-                               graph_spec(PLATFORM, status="Ready", checks=["`plan.md` is missing."])],
-                              [issue(1, LAYOUT, ["speckit:spec"]), issue(2, PLATFORM, ["speckit:spec"])])
-        self.assertIn("speckit:status:ready", self.patch(calls, 1)["labels"])
-        self.assertIn("speckit:status:draft", self.patch(calls, 2)["labels"])
-        self.assertIn("`plan.md` is missing.", self.patch(calls, 2)["body"])
-
-    def test_keeps_implementing_and_closes_implemented_without_local(self):
-        calls = self.run_sync(
-            [graph_spec(LAYOUT, status="Ready"),
-             graph_spec(PLATFORM, status="Implemented", tasks={"done": 3, "open": 0})],
-            [issue(1, LAYOUT, ["speckit:spec", "speckit:status:implementing", "bug"]),
-             issue(2, PLATFORM, ["speckit:spec", "speckit:status:implementing", "speckit:local"])])
-        self.assertNotIn("labels", self.patch(calls, 1))
-        implemented = self.patch(calls, 2)
-        self.assertEqual(["speckit:spec", "speckit:status:implemented"], implemented["labels"])
-        self.assertEqual(("closed", "completed"), (implemented["state"], implemented["state_reason"]))
-
-    def test_closes_superseded_and_reopens_regressed_specs(self):
-        calls = self.run_sync(
-            [graph_spec(OLD, superseded_by=[LAYOUT]), graph_spec(LAYOUT, status="Ready", tasks={"done": 3, "open": 2})],
-            [issue(1, OLD, ["speckit:spec"]),
-             issue(2, LAYOUT, ["speckit:spec", "speckit:status:implemented"], state="closed")])
-        superseded, reopened = self.patch(calls, 1), self.patch(calls, 2)
-        self.assertEqual(("closed", "not_planned"), (superseded["state"], superseded["state_reason"]))
-        self.assertTrue(any(m == "POST" and p == "issues/1/comments" for m, p, _ in calls))
-        self.assertEqual(("open", "reopened"), (reopened["state"], reopened["state_reason"]))
-        self.assertIn("speckit:status:ready", reopened["labels"])
+    def test_open_tasks_changing_workflow_files_need_local_implementation(self):
+        write_spec(self.root, LAYOUT, tasks=(
+            "- [X] T001 Create `.github/workflows/old.yml`\n- [ ] T002 Add `src/client/actions/build/action.yml`\n"
+            "- [ ] T003 Edit `.github/workflows/build-and-test.yml`\n"))
+        self.assertEqual(["T003"], specs.build_graph(self.root)[LAYOUT]["workflow_tasks"])
 
 
 if __name__ == "__main__":

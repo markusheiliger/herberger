@@ -37,7 +37,7 @@ same link format (the reason is optional). Free-form subsections such as
 `Draft`, `Ready` or `Implemented`.
 
 `scripts/specs.py` is the single parser for these rules, shared by the hooks
-below and the Spec Kit check and sync workflows. Run
+below and the Spec Kit sync workflow. Run
 `python extensions/herberger/scripts/specs.py check` to validate every spec.
 It rejects malformed or missing sections, unknown or self references, loops,
 dependencies on superseded specs, superseding an implemented spec, and any
@@ -46,19 +46,41 @@ reference to another spec in a spec's folder that is not declared.
 | Hook | Command | Behavior |
 |---|---|---|
 | After Specify, Clarify, Plan | `speckit.herberger.dependencies` | Adds or updates `## Dependencies`. |
-| Before Implement (first) | `speckit.herberger.readiness` | Read-only check of artifacts, consistency, dependencies, status and git state. Blocks implementation unless the spec is Ready and pushed. Run on its own, it offers to set `Ready`, commit and push when only publishing remains. |
-| Before Implement (second) | `speckit.herberger.dispatch` | Local by default: adds `speckit:local` to the spec's issue and warns if GitHub already started. `/speckit-implement github` is reserved for the orchestrate workflow. |
+| Before Implement (first) | `speckit.herberger.readiness` | Read-only check of artifacts, consistency, dependencies, status and git state. Blocks implementation unless the spec is Ready and pushed, and blocks `github` mode for specs whose tasks change `.github/workflows/`. Run on its own, it offers to set `Ready`, commit and push when only publishing remains. |
+| Before Implement (second) | `speckit.herberger.dispatch` | Local by default: sets `speckit:implement:local` on the spec's issue and warns if GitHub is already implementing it. `/speckit-implement github` sets `speckit:implement:github` instead and stops; orchestrate takes over. Does nothing inside GitHub Actions. |
 | After Implement, after Converge | `speckit.herberger.complete` | Runs Converge once every task is done; sets `Implemented` when it converges, or back to `Ready` when it appends tasks. |
 
-On GitHub, the Spec Kit sync workflow mirrors each spec to an issue labeled
-`speckit:spec` with one `speckit:status:*` label (`draft`, `ready`,
-`superseded`, `implementing`, `implemented`) and mirrors `## Dependencies` as
-Blocked by links.
+## GitHub workflows
+
+Scripts live in a folder named after their workflow; `.github/workflows/_shared/` holds the GitHub
+client and the `tasks.md` helpers they share. Every script is standard-library Python with tests
+next to it (`python -m unittest discover -s .github/workflows/<folder>`).
+
+| Workflow | Trigger | What it does |
+|---|---|---|
+| Spec Kit sync | Push to `main` | Mirrors each spec to an issue labeled `speckit:spec` and one `speckit:status:*` label, mirrors `## Dependencies` as Blocked by links, and assigns everyone who committed to the spec folder (never removes assignees). Keeps `implementing` and `failed`, which belong to the workflows below. |
+| Spec Kit labels | Issue labeled | Keeps one value per `speckit:<group>:` group, for example `speckit:implement:local` or `github`. |
+| Spec Kit orchestrate | Every 5 minutes | Starts up to `SPECKIT_MAX_IN_FLIGHT` (5) specs that are `speckit:implement:github`, `ready` and unblocked: sets `implementing`, creates branch `specs/<spec-id>`, opens a draft pull request that closes the issue, and dispatches implement. When an implementation pull request is closed without merging, it sets the issue back to `ready` and removes `speckit:implement:github`. |
+| Spec Kit implement | Dispatch | One step per run, then dispatches itself: the next open task, then converge (up to 3 rounds), then Build and test for every block (one retry). Failures become `Phase N: Test fixes` tasks (up to 3 rounds). When it passes, it sets `Implemented`, marks the pull request ready and requests reviews from the issue's assignees and Copilot. Otherwise it sets `speckit:status:failed`. |
+| Spec Kit implement agent | Called by implement | gh-aw workflow that implements one task or runs converge and pushes to the pull request branch. Compile it with `gh aw compile speckit-implement-agent` after editing the `.md`. |
+| Spec Kit commands | Pull request comments | `/task <text>` in an inline review comment appends a review task and resumes implementation; `/retry` in the conversation resumes a `failed` spec. Write access required. |
+| Build and test | Pull requests, push to `main`, called by implement | One job per building block (folder under `src/`) that runs the block's composite actions `src/<block>/actions/prepare`, `build` and `test`; input `blocks` is `?` (changed), `*` (all) or a list. The agent runs every block's `prepare` action for its own setup. |
+
+Setup: enable *Settings → Actions → General → Allow GitHub Actions to create and approve pull
+requests*, and add the `COPILOT_GITHUB_TOKEN` secret for the agent.
+
+`GITHUB_TOKEN` cannot push files under `.github/workflows/`, so a block's build lives in its
+composite actions instead. A spec with open tasks that name `.github/workflows/` is local-only:
+`specs.py` reports them as `workflow_tasks`, readiness blocks `/speckit-implement github`, and
+sync removes `speckit:implement:github` from its issue.
 
 Once installed, edits under `extensions/herberger` are reinstalled
 automatically: the Copilot `sessionStart` hook in `.github/hooks/` compares
 the source with `.specify/extensions/herberger` and runs
 `specify extension add --dev --force` when they differ.
+
+Run the tests with `python -m unittest discover -s extensions/herberger/tests`.
+`.extensionignore` keeps them out of installed copies.
 
 The [MIT-licensed upstream command and helper](https://github.com/markusheiliger/speckit-factory/tree/4483c0b3558c90640348c0c55f100d09f136d78e/src/factory)
 are bundled so installation does not require the Factory checkout.

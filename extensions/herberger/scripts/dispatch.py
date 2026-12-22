@@ -1,11 +1,15 @@
-"""Mark a spec's issue for local implementation and report its GitHub state as JSON.
+"""Choose where a spec is implemented by setting its issue's `speckit:implement:*` label, and report
+its GitHub state as JSON.
 
 Standard library only; talks to GitHub through the `gh` CLI. Optimistic: when GitHub cannot be
-reached or the spec has no issue yet, it reports `skipped` and exits 0 so implementation continues.
+reached, the spec has no issue yet, or it runs inside GitHub Actions, it reports `skipped` and exits
+0 so implementation continues.
 
 Usage (from the repository root):
 
-  dispatch.py local [FEATURE_DIR]    Add `speckit:local` to the spec's issue and comment who started.
+  dispatch.py local [FEATURE_DIR]    Set `speckit:implement:local` and comment who started.
+  dispatch.py github [FEATURE_DIR]   Set `speckit:implement:github`; the orchestrate workflow starts
+                                     implementation once the spec is ready and unblocked.
   dispatch.py status [FEATURE_DIR]   Only report the issue and its labels.
 """
 
@@ -17,7 +21,7 @@ import sys
 from pathlib import Path
 
 SPEC_LABEL = "speckit:spec"
-LOCAL_LABEL = "speckit:local"
+IMPLEMENT_LABELS = {"local": "speckit:implement:local", "github": "speckit:implement:github"}
 IMPLEMENTING_LABEL = "speckit:status:implementing"
 
 
@@ -54,9 +58,12 @@ def find_issue(spec_id, gh=_gh):
     return None
 
 
-def run(command, spec_id, gh=_gh):
+def run(command, spec_id, gh=_gh, environ=os.environ):
     result = {"status": "ok", "spec": spec_id, "issue": None, "url": None, "labels": [],
               "implementing": False, "message": None}
+    if environ.get("GITHUB_ACTIONS") == "true":
+        result.update(status="skipped", message="Running on GitHub Actions; the workflows own the labels.")
+        return result
     if shutil.which("gh") is None and gh is _gh:
         result.update(status="skipped", message="The `gh` CLI is not on PATH; GitHub was not updated.")
         return result
@@ -66,15 +73,23 @@ def run(command, spec_id, gh=_gh):
             result.update(status="skipped", message="The spec has no issue yet; Spec Kit sync creates it when "
                                                     "the spec reaches the default branch.")
             return result
-        result.update(issue=issue["number"], url=issue["html_url"], labels=issue["labels"],
-                      implementing=IMPLEMENTING_LABEL in issue["labels"])
-        if command == "local" and LOCAL_LABEL not in issue["labels"]:
-            login = gh("api", "user", "--jq", ".login").strip()
+        labels = list(issue["labels"])
+        result.update(issue=issue["number"], url=issue["html_url"], labels=labels,
+                      implementing=IMPLEMENTING_LABEL in labels)
+        wanted = IMPLEMENT_LABELS.get(command)
+        if wanted and wanted not in labels:
             gh("api", "-X", "POST", f"repos/{{owner}}/{{repo}}/issues/{issue['number']}/labels",
-               "-f", f"labels[]={LOCAL_LABEL}")
-            gh("api", "-X", "POST", f"repos/{{owner}}/{{repo}}/issues/{issue['number']}/comments",
-               "-f", f"body=Implementation started locally by @{login}.")
-            result["labels"] = issue["labels"] + [LOCAL_LABEL]
+               "-f", f"labels[]={wanted}")
+            for other in IMPLEMENT_LABELS.values():
+                if other != wanted and other in labels:
+                    gh("api", "-X", "DELETE", f"repos/{{owner}}/{{repo}}/issues/{issue['number']}/labels/{other}")
+                    labels.remove(other)
+            labels.append(wanted)
+            if command == "local":
+                login = gh("api", "user", "--jq", ".login").strip()
+                gh("api", "-X", "POST", f"repos/{{owner}}/{{repo}}/issues/{issue['number']}/comments",
+                   "-f", f"body=Implementation started locally by @{login}.")
+            result["labels"] = labels
     except (RuntimeError, ValueError, KeyError) as error:
         result.update(status="skipped", message=f"GitHub could not be updated: {error}")
     return result
@@ -82,7 +97,7 @@ def run(command, spec_id, gh=_gh):
 
 def main(argv):
     command = argv[0] if argv else ""
-    if command not in ("local", "status"):
+    if command not in ("local", "github", "status"):
         print(__doc__)
         return 2
     folder = resolve_feature_dir(Path.cwd(), argv[1] if len(argv) > 1 else None)

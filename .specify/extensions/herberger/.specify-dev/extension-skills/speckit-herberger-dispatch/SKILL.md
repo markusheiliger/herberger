@@ -5,7 +5,7 @@ compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: Markus Heiliger
   source: extension:herberger
-  version: 0.4.0
+  version: 0.5.0
 ---
 
 # Herberger Dispatch Skill
@@ -27,20 +27,26 @@ The input is the implement command's input. Recognize the word `github` or `loca
 
 ## Rules
 
-- Never change a `speckit:status:*` label. `speckit:status:implementing` means implementation has
-  started on GitHub and is set only by the GitHub workflows.
+- Never change a `speckit:status:*` label. `speckit:status:implementing` means implementation is
+  running on GitHub and is set only by the GitHub workflows.
 - Never stop a local run because of GitHub state; warn instead.
 
 ## Steps
 
 - **`local`**: run `python .specify/extensions/herberger/scripts/dispatch.py local <feature directory>` from the project root and parse the JSON it
-  prints. It adds `speckit:local` to the spec's issue and comments who started.
-  - If `implementing` is true, warn that implementation already started on GitHub and link `url`.
+  prints. It sets `speckit:implement:local` on the spec's issue (removing
+  `speckit:implement:github`) and comments who started.
+  - If `implementing` is true, warn that implementation is already running on GitHub and link `url`.
   - If `status` is `skipped`, report `message` as a warning.
   - Report outcome `local`.
-- **`github`**: implementation on GitHub is started by the orchestrate workflow, which does not
-  exist yet. Say so, recommend running `/speckit-implement` again without `github` to implement
-  locally, and report outcome `stop`.
+- **`github`**: run `python .specify/extensions/herberger/scripts/dispatch.py github <feature directory>` and parse the JSON. It sets
+  `speckit:implement:github` (removing `speckit:implement:local`). The Spec Kit orchestrate
+  workflow then starts implementation on GitHub within minutes, once the issue is
+  `speckit:status:ready` and every Blocked by issue is closed as completed.
+  - Link `url` and say where to follow progress: the issue and, once created, its draft pull
+    request.
+  - If `status` is `skipped`, report `message` and say implementation on GitHub was not requested.
+  - Report outcome `stop`: nothing is implemented locally.
 
 ## Output
 

@@ -1,5 +1,5 @@
-"""Mirror the specs under specs/ to GitHub issues: one issue per spec, its status label, and its
-Blocked by links.
+"""Mirror the specs under specs/ to GitHub issues: one issue per spec, its status label, its
+Blocked by links, and everyone who committed to the spec folder as an assignee.
 
 Standard library only. Run from the repository root by the Spec Kit sync workflow. Reads the spec
 graph from the Herberger specs.py script and fails closed: when any spec has an error, nothing on
@@ -13,61 +13,16 @@ Usage: sync.py [--dry-run]   With --dry-run, report the planned changes and writ
 
 import json
 import os
-import re
 import subprocess
 import sys
-import urllib.error
-import urllib.parse
-import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+from github import (IMPLEMENT_GITHUB, IMPLEMENT_PREFIX, SPEC_LABEL, STATUS_PREFIX, GitHub, is_bot,  # noqa: E402
+                    label_names, summary)
+
 SPECS_SCRIPT = Path("extensions/herberger/scripts/specs.py")
-MARKER = re.compile(r"<!-- speckit-spec: (\S+) -->")
-SPEC_LABEL = "speckit:spec"
-LOCAL_LABEL = "speckit:local"
-STATUS_PREFIX = "speckit:status:"
-LABELS = {
-    SPEC_LABEL: ("5319e7", "Issue mirroring a Spec Kit spec"),
-    LOCAL_LABEL: ("c5def5", "Someone chose to implement this spec locally"),
-    "speckit:status:draft": ("d4c5f9", "Spec authoring is not finished"),
-    "speckit:status:ready": ("0e8a16", "Spec is marked Ready and passes the deterministic checks"),
-    "speckit:status:superseded": ("cfd3d7", "Spec was replaced by another spec"),
-    "speckit:status:implementing": ("fbca04", "Implementation has started on GitHub"),
-    "speckit:status:implemented": ("1d76db", "Spec is implemented and converged"),
-}
-
-
-class GitHub:
-    def __init__(self, token, repository, api_url, dry_run):
-        self.token, self.repository, self.api_url, self.dry_run = token, repository, api_url, dry_run
-
-    def request(self, method, path, data=None):
-        url = path if path.startswith("http") else f"{self.api_url}/repos/{self.repository}/{path}"
-        if self.dry_run and method != "GET":
-            print(f"dry-run: {method} {url} {json.dumps(data) if data is not None else ''}")
-            return {}, None
-        body = json.dumps(data).encode("utf-8") if data is not None else None
-        headers = {"Authorization": f"Bearer {self.token}", "Accept": "application/vnd.github+json",
-                   "User-Agent": "speckit-sync"}
-        if body:
-            headers["Content-Type"] = "application/json"
-        request = urllib.request.Request(url, data=body, method=method, headers=headers)
-        try:
-            with urllib.request.urlopen(request) as response:
-                text = response.read().decode("utf-8")
-                return (json.loads(text) if text else {}), response.headers.get("Link")
-        except urllib.error.HTTPError as error:
-            detail = error.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"{method} {url} failed with {error.code}: {detail}") from error
-
-    def paginate(self, path):
-        items, url = [], path
-        while url:
-            page, link = self.request("GET", url)
-            items.extend(page)
-            match = re.search(r'<([^>]+)>;\s*rel="next"', link or "")
-            url = match.group(1) if match else None
-        return items
+KEPT_STATUSES = ("implementing", "failed")
 
 
 def load_graph():
@@ -95,8 +50,8 @@ def target_state(spec, labels):
         tasks = spec["tasks"] or {"open": 0}
         checks.append(f"Status is `Implemented` but {tasks['open']} task(s) are open.")
     current = next((l[len(STATUS_PREFIX):] for l in labels if l.startswith(STATUS_PREFIX)), None)
-    if current == "implementing":
-        return "implementing", "open", None, checks
+    if current in KEPT_STATUSES:
+        return current, "open", None, checks
     if spec["status"] == "Implemented":
         return (current if current in ("draft", "ready") else "draft"), "open", None, checks
     if spec["status"] == "Ready" and not checks:
@@ -115,6 +70,9 @@ def render_body(spec, status, checks, numbers, specs, context):
              f"**Synced from:** `{context['sha'][:7]}`"]
     if spec["superseded_by"]:
         lines.append(f"**Superseded by:** {ref(spec['superseded_by'][0])}")
+    if spec.get("workflow_tasks"):
+        lines.append(f"**Implement:** locally only; {', '.join(spec['workflow_tasks'])} change "
+                     "`.github/workflows/`, which GitHub implementation cannot push.")
     if checks:
         lines += ["", "### Open checks", ""] + [f"- {c}" for c in checks]
     lines += ["", "### Dependencies", ""]
@@ -128,18 +86,8 @@ def render_body(spec, status, checks, numbers, specs, context):
 
 def sync(github, graph, context, log):
     specs = graph["specs"]
-    existing = {label["name"] for label in github.paginate("labels?per_page=100")}
-    for name, (color, description) in LABELS.items():
-        if name not in existing:
-            github.request("POST", "labels", {"name": name, "color": color, "description": description})
-            log(f"Created label `{name}`.")
-
-    issues = {}
-    query = urllib.parse.urlencode({"labels": SPEC_LABEL, "state": "all", "per_page": 100})
-    for issue in sorted(github.paginate(f"issues?{query}"), key=lambda i: i["number"]):
-        match = MARKER.search(issue.get("body") or "")
-        if match and "pull_request" not in issue:
-            issues.setdefault(match.group(1), issue)
+    github.ensure_labels(log)
+    issues = github.spec_issues()
 
     for spec_id in sorted(specs):
         if spec_id not in issues:
@@ -153,11 +101,14 @@ def sync(github, graph, context, log):
     for spec_id in sorted(specs):
         spec, issue = specs[spec_id], issues[spec_id]
         number = issue.get("number")
-        labels = [l["name"] if isinstance(l, dict) else l for l in issue.get("labels", [])]
+        labels = label_names(issue)
         status, state, reason, checks = target_state(spec, labels)
         keep = [l for l in labels if not l.startswith(STATUS_PREFIX) and l != SPEC_LABEL]
         if status == "implemented":
-            keep = [l for l in keep if l != LOCAL_LABEL]
+            keep = [l for l in keep if not l.startswith(IMPLEMENT_PREFIX)]
+        local_only = bool(spec.get("workflow_tasks")) and IMPLEMENT_GITHUB in keep
+        if local_only:
+            keep.remove(IMPLEMENT_GITHUB)
         new_labels = sorted([SPEC_LABEL, STATUS_PREFIX + status] + keep)
         body = render_body(spec, status, checks, numbers, specs, context)
         update = {}
@@ -180,8 +131,14 @@ def sync(github, graph, context, log):
                     "body": f"Closed as not planned: superseded by {render_ref(spec, numbers)}."})
         else:
             log(f"{spec_id}: new issue would be {status}.")
+        if local_only and number:
+            github.comment(number, f"Removed `{IMPLEMENT_GITHUB}`: {', '.join(spec['workflow_tasks'])} change "
+                                   "`.github/workflows/`, which GitHub implementation cannot push. Implement "
+                                   "this spec locally with `/speckit-implement`.")
         if not number:
             continue
+
+        add_committers(github, spec, issue, context["ref"], log)
 
         wanted = {issues[d["id"]].get("id") for d in spec["dependencies"] if d["id"] in issues} - {None}
         current = {i["id"] for i in github.paginate(f"issues/{number}/dependencies/blocked_by?per_page=100")}
@@ -200,6 +157,17 @@ def sync(github, graph, context, log):
             log(f"{spec_id}: #{issue['number']} closed, spec removed.")
 
 
+def add_committers(github, spec, issue, ref, log):
+    """Assign everyone who committed to the spec folder; never remove an assignee."""
+    commits = github.paginate(f"commits?path={spec['path']}&sha={ref}&per_page=100")
+    logins = {c["author"]["login"] for c in commits if c.get("author") and not is_bot(c["author"])}
+    current = {a["login"] for a in issue.get("assignees") or []}
+    missing = sorted(logins - current)
+    if missing:
+        github.request("POST", f"issues/{issue['number']}/assignees", {"assignees": missing})
+        log(f"{spec['id']}: #{issue['number']} assigned {', '.join('@' + m for m in missing)}.")
+
+
 def render_ref(spec, numbers):
     replacement = spec["superseded_by"][0]
     return f"#{numbers[replacement]}" if numbers.get(replacement) else f"`{replacement}`"
@@ -207,17 +175,14 @@ def render_ref(spec, numbers):
 
 def main(argv):
     dry_run = "--dry-run" in argv
-    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     lines = []
 
     def log(message):
         print(message)
-        lines.append(f"- {message}")
+        lines.append(message)
 
     def write_summary(title):
-        if summary_path:
-            with open(summary_path, "a", encoding="utf-8") as summary:
-                summary.write(f"## {title}\n\n" + "\n".join(lines) + "\n")
+        summary(title, lines)
 
     graph = load_graph()
     if graph.get("status") != "ok":
@@ -236,7 +201,8 @@ def main(argv):
         return 1
     context = {"server": os.environ.get("GITHUB_SERVER_URL", "https://github.com"), "repository": repository,
                "ref": os.environ.get("GITHUB_REF_NAME", "main"), "sha": os.environ.get("GITHUB_SHA", "0000000")}
-    github = GitHub(token, repository, os.environ.get("GITHUB_API_URL", "https://api.github.com"), dry_run)
+    github = GitHub(token, repository, os.environ.get("GITHUB_API_URL", "https://api.github.com"), dry_run,
+                    "speckit-sync")
     try:
         sync(github, graph, context, log)
     except RuntimeError as error:

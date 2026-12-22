@@ -1,22 +1,19 @@
 <!--
 Sync Impact Report
 ==================
-Version change: 1.0.0 → 1.1.0
-Bump rationale: MINOR. Four principles added and governance materially expanded; no existing
-principle removed or redefined.
+Version change: 1.2.0 → 1.3.0
+Bump rationale: MINOR. The building-block build rule moves from workflow jobs to composite actions
+in each block, and a rule is added for specs that change GitHub workflow files; no principle
+removed or redefined.
 
-Modified principles: none renamed.
+Modified principles: none.
 
-Added principles:
-- VI. Code Quality
-- VII. Testing Standards
-- VIII. User Experience Consistency
-- IX. Performance Requirements
+Added sections: none.
 
 Modified sections:
-- Development Workflow and Quality Gates: Constitution Check now covers Principles I–IX; added
-  test, UX, and performance gates.
-- Governance: added decision-making guidance for technical and implementation choices.
+- Development Workflow and Quality Gates: each building block keeps its prepare, build, and test
+  steps as composite actions in src/<block>/actions/; specs that change .github/workflows/ must be
+  implemented locally.
 
 Removed sections: none
 
@@ -199,6 +196,12 @@ product usable without requiring operators to scale infrastructure.
 - Changes to initialization or migrations MUST verify that Platform readiness stays gated on
   successful initialization.
 - Changes MUST pass formatting, analyzers, and the full automated test suite in CI.
+- Every folder under `src/` except `src/shared` is a building block. Its toolchain setup, build
+  and checks, and tests MUST live in the composite actions `src/<block>/actions/prepare`,
+  `build`, and `test`, which `.github/workflows/build-and-test.yml` runs in a job with the
+  folder's name. Changing how a block is built or tested MUST NOT require editing that workflow.
+- Specs SHOULD NOT require changes under `.github/workflows/`. Automated implementation on GitHub
+  cannot push workflow files, so a spec with such tasks MUST be implemented locally.
 - User-facing changes MUST be checked against the shared UX conventions and accessibility
   requirements of Principle VIII.
 - Changes to flows with stated performance targets MUST include a measurement showing the
@@ -226,4 +229,4 @@ product usable without requiring operators to scale infrastructure.
   - A principle MUST NOT be waived silently. A temporary exception requires maintainer approval,
     a tracked follow-up issue, and a stated removal condition.
 
-**Version**: 1.1.0 | **Ratified**: 2026-12-15 | **Last Amended**: 2026-12-21
+**Version**: 1.3.0 | **Ratified**: 2026-12-15 | **Last Amended**: 2026-12-22

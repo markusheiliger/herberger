@@ -2,9 +2,9 @@
   "schema_version": "1.0",
   "extensions": {
     "herberger": {
-      "version": "0.4.0",
+      "version": "0.5.0",
       "source": "local",
-      "manifest_hash": "sha256:d1e01113d4570a1aed1bd6bc0813b8b9377c0766c09ec34eca497ec45caa8551",
+      "manifest_hash": "sha256:d05a8e0e802a5ed693552b392ac24289a602f6810ebe65c64a2fbb11f23e2b43",
       "enabled": true,
       "priority": 10,
       "registered_commands": {},
@@ -16,7 +16,7 @@
         "speckit-herberger-dispatch",
         "speckit-herberger-complete"
       ],
-      "installed_at": "2026-12-22T10:37:29.656269+00:00"
+      "installed_at": "2026-12-22T15:52:51.563909+00:00"
     }
   }
 }

@@ -1,0 +1,10 @@
+name: Build Client
+description: Build and check the Client. Run Prepare Client first.
+
+# Placeholder until the Client has code: the spec that adds it replaces these steps.
+runs:
+  using: composite
+  steps:
+    - name: Nothing to build yet
+      shell: bash
+      run: echo "::notice::The client block has no code to build yet."

@@ -1,0 +1,25 @@
+name: Build Platform
+description: Check formatting and lint, then build the Platform and the Management Web UI. Run Prepare Platform first.
+
+runs:
+  using: composite
+  steps:
+    - name: Check formatting
+      shell: bash
+      working-directory: src/platform
+      run: dotnet format Herberger.Platform.slnx --verify-no-changes --no-restore
+
+    - name: Build
+      shell: bash
+      working-directory: src/platform
+      run: dotnet build Herberger.Platform.slnx --no-restore -warnaserror
+
+    - name: Lint and typecheck the Management Web UI
+      shell: bash
+      working-directory: src/platform/src/Herberger.Platform.ManagementUi
+      run: npm run lint && npm run typecheck
+
+    - name: Build the Management Web UI
+      shell: bash
+      working-directory: src/platform/src/Herberger.Platform.ManagementUi
+      run: npm run build

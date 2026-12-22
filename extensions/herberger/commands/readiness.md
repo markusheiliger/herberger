@@ -16,7 +16,8 @@ user-approved publishing step at the end.
 $ARGUMENTS
 ```
 
-The input is optional. It may name a feature directory; otherwise use the active feature.
+The input is optional. It may name a feature directory; otherwise use the active feature. In hook
+mode it is the implement command's input: recognize the word `github` and ignore everything else.
 
 ## Modes
 
@@ -38,8 +39,10 @@ The input is optional. It may name a feature directory; otherwise use the active
    its file and the spec it relies on. There is no waiver: it is resolved only by linking the spec
    and declaring it in `## Dependencies`, or by rewording the sentence.
 4. Combine the blockers. Spec blockers are the script's `spec_blockers` plus the findings from steps
-   2 and 3. Publishing blockers are the script's `publishing_blockers`. The spec is ready only when
-   both lists are empty.
+   2 and 3. When the input contains `github`, the script's `github_blockers` are spec blockers too:
+   GitHub implementation cannot push tasks that change `.github/workflows/`. Otherwise report them
+   as warnings. Publishing blockers are the script's `publishing_blockers`. The spec is ready only
+   when both lists are empty.
 5. In manual mode only, when there are no spec blockers and the publishing blockers are only the
    `Draft` status and unpublished git state, ask:
    "Mark **<title>** as Ready, then commit and push `<path>`?"

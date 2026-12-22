@@ -1,0 +1,10 @@
+name: Test Staff
+description: Run the Staff tests. Run Build Staff first.
+
+# Placeholder until the Staff has code: the spec that adds it replaces these steps.
+runs:
+  using: composite
+  steps:
+    - name: Nothing to test yet
+      shell: bash
+      run: echo "::notice::The staff block has no code to test yet."

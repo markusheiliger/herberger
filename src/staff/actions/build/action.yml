@@ -1,0 +1,10 @@
+name: Build Staff
+description: Build and check the Staff. Run Prepare Staff first.
+
+# Placeholder until the Staff has code: the spec that adds it replaces these steps.
+runs:
+  using: composite
+  steps:
+    - name: Nothing to build yet
+      shell: bash
+      run: echo "::notice::The staff block has no code to build yet."

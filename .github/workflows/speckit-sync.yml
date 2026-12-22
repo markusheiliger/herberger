@@ -9,6 +9,7 @@ on:
       - 'extensions/herberger/scripts/specs.py'
       - '.github/workflows/speckit-sync.yml'
       - '.github/workflows/speckit-sync/**'
+      - '.github/workflows/_shared/**'
   workflow_dispatch:
 
 permissions:

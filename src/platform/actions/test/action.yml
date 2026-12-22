@@ -1,0 +1,30 @@
+name: Test Platform
+description: Run the Platform unit, integration and contract tests and the Management Web UI tests. Run Build Platform first.
+
+runs:
+  using: composite
+  steps:
+    - name: Unit tests
+      shell: bash
+      working-directory: src/platform
+      run: dotnet test --project tests/unit/Herberger.Platform.UnitTests --no-build
+
+    - name: Integration tests
+      shell: bash
+      working-directory: src/platform
+      run: dotnet test --project tests/integration/Herberger.Platform.IntegrationTests --no-build
+
+    - name: Contract tests
+      shell: bash
+      working-directory: src/platform
+      run: dotnet test --project tests/contract/Herberger.Platform.ContractTests --no-build
+
+    - name: Management Web UI tests
+      shell: bash
+      working-directory: src/platform/src/Herberger.Platform.ManagementUi
+      run: npm test
+
+    - name: Management Web UI end-to-end tests
+      shell: bash
+      working-directory: src/platform/src/Herberger.Platform.ManagementUi
+      run: npx playwright install --with-deps chromium && npm run e2e

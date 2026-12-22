@@ -1,0 +1,29 @@
+name: Prepare Platform
+description: Install the Platform toolchains and dependencies (.NET, Node, FFmpeg, NuGet and npm packages).
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-dotnet@v4
+      with:
+        global-json-file: global.json
+
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 'lts/*'
+        cache: npm
+        cache-dependency-path: src/platform/src/Herberger.Platform.ManagementUi/package-lock.json
+
+    - name: Install FFmpeg (media integration tests)
+      shell: bash
+      run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+    - name: Restore .NET packages
+      shell: bash
+      working-directory: src/platform
+      run: dotnet restore Herberger.Platform.slnx
+
+    - name: Install Management Web UI packages
+      shell: bash
+      working-directory: src/platform/src/Herberger.Platform.ManagementUi
+      run: npm ci
