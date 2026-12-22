@@ -12,6 +12,9 @@ Back to the [Platform README](../README.md).
 | [Herberger.Platform.ManagementUi](Herberger.Platform.ManagementUi/README.md) | Management Web UI |
 | [Herberger.Platform.Persistence](Herberger.Platform.Persistence/README.md) | Persistence and schema migrations |
 | [Herberger.Platform.Storage](Herberger.Platform.Storage/README.md) | Object storage integration |
+| [Herberger.Platform.Domain](Herberger.Platform.Domain/README.md) | Domain rules |
+| [Herberger.Platform.Processing](Herberger.Platform.Processing/README.md) | Processing coordination and media preparation |
+| [Herberger.Platform.Email](Herberger.Platform.Email/README.md) | Email delivery |
 
 Tests do not belong here; they go in [`../tests`](../tests/README.md). Contracts for other
 blocks go in [`src/shared/platform-api`](../../shared/platform-api/README.md).

@@ -1,0 +1,56 @@
+using System.Globalization;
+
+namespace Herberger.Platform.Domain.Media;
+
+/// <summary>
+/// Decides whether inspected media is accepted (research R10). A rejection reason says what is wrong and what to
+/// do next, and never contains file paths or object-store locations (FR-025).
+/// </summary>
+public static class MediaAcceptance
+{
+    public const string UnreadableReason =
+        "The file could not be read as a video. Check that the upload is a complete video file and upload it again.";
+
+    /// <summary>Returns null when accepted, otherwise the rejection reason.</summary>
+    public static string? Evaluate(MediaProperties properties, MediaLimits limits)
+    {
+        ArgumentNullException.ThrowIfNull(properties);
+        ArgumentNullException.ThrowIfNull(limits);
+        var containers = properties.Container.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        if (!containers.Any(c => limits.AcceptedContainers.Contains(c, StringComparer.OrdinalIgnoreCase)))
+        {
+            return "Unsupported file format: use MP4, MOV or MKV. Import the video through the Client so it can be converted.";
+        }
+
+        if (properties.VideoCodec is null)
+        {
+            return "The file has no video track. Upload a file that contains the match footage.";
+        }
+
+        if (!limits.AcceptedVideoCodecs.Contains(properties.VideoCodec, StringComparer.OrdinalIgnoreCase))
+        {
+            return "Unsupported codec: import the video through the Client so it can be converted.";
+        }
+
+        if (properties.AudioCodec is not null && !limits.AcceptedAudioCodecs.Contains(properties.AudioCodec, StringComparer.OrdinalIgnoreCase))
+        {
+            return "Unsupported audio codec: import the video through the Client so it can be converted.";
+        }
+
+        if (properties.Width > limits.MaxWidth || properties.Height > limits.MaxHeight)
+        {
+            return string.Create(
+                CultureInfo.InvariantCulture,
+                $"The resolution is above {limits.MaxWidth}×{limits.MaxHeight}. Import the video through the Client so it can be scaled down.");
+        }
+
+        if (properties.DurationMs > limits.MaxDurationSeconds * 1000L)
+        {
+            return string.Create(
+                CultureInfo.InvariantCulture,
+                $"The video is longer than {limits.MaxDurationSeconds / 3600.0:0.#} hours. Split it into shorter parts and upload them separately.");
+        }
+
+        return null;
+    }
+}

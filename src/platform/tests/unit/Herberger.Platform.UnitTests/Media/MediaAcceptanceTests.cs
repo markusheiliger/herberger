@@ -1,0 +1,58 @@
+using Herberger.Platform.Domain.Media;
+using Herberger.Platform.Processing.Media;
+
+namespace Herberger.Platform.UnitTests.Media;
+
+/// <summary>Which inspected media is accepted, and how ffprobe output becomes recorded properties (research R10; FR-024, FR-025).</summary>
+public sealed class MediaAcceptanceTests
+{
+    private static readonly MediaLimits _limits = new();
+
+    [Theory]
+    [InlineData("mov,mp4,m4a,3gp,3g2,mj2", "h264", "aac")]
+    [InlineData("matroska,webm", "h264", null)]
+    public void H264_with_aac_or_no_audio_in_mp4_mov_or_mkv_is_accepted(string container, string videoCodec, string? audioCodec) =>
+        Assert.Null(MediaAcceptance.Evaluate(new MediaProperties(container, videoCodec, audioCodec, 60_000, 1920, 1080, 25), _limits));
+
+    [Theory]
+    [InlineData("avi", "h264", null, 1920, 1080, 60, "Unsupported file format")]
+    [InlineData("matroska,webm", null, "aac", null, null, 60, "no video track")]
+    [InlineData("matroska,webm", "vp9", null, 1920, 1080, 60, "Unsupported codec")]
+    [InlineData("matroska,webm", "h264", "opus", 1920, 1080, 60, "Unsupported audio codec")]
+    [InlineData("matroska,webm", "h264", null, 7680, 4320, 60, "3840×2160")]
+    [InlineData("matroska,webm", "h264", null, 1920, 1080, 4 * 3600 + 1, "longer than 4 hours")]
+    public void Unsupported_media_is_rejected_with_a_reason_and_next_step(
+        string container, string? videoCodec, string? audioCodec, int? width, int? height, int seconds, string expected)
+    {
+        var reason = MediaAcceptance.Evaluate(new MediaProperties(container, videoCodec, audioCodec, seconds * 1000L, width, height, 25), _limits);
+
+        Assert.NotNull(reason);
+        Assert.Contains(expected, reason, StringComparison.Ordinal);
+        Assert.EndsWith(".", reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Ffprobe_output_becomes_recorded_properties()
+    {
+        const string json = """
+            {
+              "streams": [
+                { "codec_type": "video", "codec_name": "mjpeg", "disposition": { "attached_pic": 1 } },
+                { "codec_type": "video", "codec_name": "h264", "width": 1920, "height": 1080, "avg_frame_rate": "30000/1001" },
+                { "codec_type": "audio", "codec_name": "aac" }
+              ],
+              "format": { "format_name": "mov,mp4,m4a,3gp,3g2,mj2", "duration": "5400.250000" }
+            }
+            """;
+
+        var properties = MediaInspector.Parse(json);
+
+        Assert.Equal(new MediaProperties("mov,mp4,m4a,3gp,3g2,mj2", "h264", "aac", 5_400_250, 1920, 1080, 29.97), properties);
+    }
+
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("{}")]
+    [InlineData("""{ "streams": [] }""")]
+    public void Unreadable_ffprobe_output_means_not_media(string json) => Assert.Null(MediaInspector.Parse(json));
+}

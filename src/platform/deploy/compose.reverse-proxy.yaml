@@ -1,0 +1,16 @@
+# Trusted reverse-proxy mode: the operator's proxy terminates TLS and forwards to the Platform
+# over the stamp's host port. Use with:
+#   docker compose -f compose.yaml -f compose.reverse-proxy.yaml --env-file operator.env up -d
+# The TLS secrets are not needed in this mode.
+
+services:
+  platform:
+    environment:
+      Herberger__ReverseProxy__Trusted: "true"
+    ports: !override
+      - "${HERBERGER_PROXY_BIND:-127.0.0.1}:${HERBERGER_HTTP_PORT:-8080}:8080"
+    secrets: !override [postgres_password, s3_access_key, s3_secret_key, smtp_password]
+
+secrets:
+  tls_certificate: !reset null
+  tls_certificate_password: !reset null

@@ -39,7 +39,7 @@ Management Web UI.
 - **Development**: Aspire (AppHost and ServiceDefaults with OpenTelemetry).
 - **Web UI**: React, React Router and Vite (R14).
 
-**Storage**: PostgreSQL (`app` and `workflow` schemas) and RustFS as the default
+**Storage**: PostgreSQL (`app` and `wfc` schemas) and RustFS as the default
 S3-compatible store, with a private bucket ([data model](data-model.md)).
 
 **Testing**: xUnit v3 with Testcontainers (PostgreSQL and RustFS) and `WebApplicationFactory`;

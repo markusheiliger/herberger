@@ -1,0 +1,65 @@
+import { vi } from 'vitest';
+
+export interface FakeRoute {
+  method?: string;
+  path: string | RegExp;
+  status?: number;
+  body?: unknown;
+  /** Waits for this promise before answering, to observe the pending state. */
+  delay?: Promise<void>;
+}
+
+export interface Call {
+  method: string;
+  path: string;
+  headers: Record<string, string>;
+  body: unknown;
+}
+
+/** Replaces fetch with answers for the given routes; later routes win. Returns the recorded calls. */
+export function fakeApi(routes: FakeRoute[]): Call[] {
+  const calls: Call[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: string, init: RequestInit = {}) => {
+      const method = init.method ?? 'GET';
+      const path = input.replace('/api/management/v1', '');
+      const body = typeof init.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined;
+      calls.push({ method, path, headers: (init.headers ?? {}) as Record<string, string>, body });
+      const route = [...routes]
+        .reverse()
+        .find(
+          (r) =>
+            (r.method ?? 'GET') === method &&
+            (typeof r.path === 'string' ? path.split('?')[0] === r.path : r.path.test(path)),
+        );
+      if (route === undefined) {
+        return new Response(
+          JSON.stringify({ title: 'Not found', status: 404, detail: `No fake for ${method} ${path}` }),
+          { status: 404 },
+        );
+      }
+      if (route.delay !== undefined) {
+        await route.delay;
+      }
+      const status = route.status ?? 200;
+      return new Response(route.body === undefined ? null : JSON.stringify(route.body), {
+        status,
+        headers: { 'Content-Type': status >= 400 ? 'application/problem+json' : 'application/json' },
+      });
+    }),
+  );
+  return calls;
+}
+
+export const administrator = {
+  id: '00000000-0000-0000-0000-000000000001',
+  email: 'ada@example.org',
+  displayName: 'Ada Admin',
+  isAdministrator: true,
+  notificationEmailsEnabled: true,
+};
+
+export function page<T>(items: T[], nextCursor: string | null = null) {
+  return { items, nextCursor };
+}

@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <UserSecretsId>herberger-platform-api</UserSecretsId>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Herberger.Platform.IntegrationTests" />
+    <InternalsVisibleTo Include="Herberger.Platform.ContractTests" />
+    <InternalsVisibleTo Include="Herberger.Platform.UnitTests" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <PackageReference Include="Yarp.ReverseProxy" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Herberger.Platform.Domain\Herberger.Platform.Domain.csproj" />
+    <ProjectReference Include="..\Herberger.Platform.Persistence\Herberger.Platform.Persistence.csproj" />
+    <ProjectReference Include="..\Herberger.Platform.Storage\Herberger.Platform.Storage.csproj" />
+    <ProjectReference Include="..\Herberger.Platform.Email\Herberger.Platform.Email.csproj" />
+    <ProjectReference Include="..\Herberger.Platform.Processing\Herberger.Platform.Processing.csproj" />
+    <ProjectReference Include="..\Herberger.Platform.ServiceDefaults\Herberger.Platform.ServiceDefaults.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="openapi/*.yaml" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -24,3 +24,13 @@ Thumbs.db
 *.swp
 .vscode/
 .idea/
+
+# Build output of the Management Web UI, served by the Platform
+src/platform/src/Herberger.Platform.Api/wwwroot/
+playwright-report/
+test-results/
+coverage/
+
+# Platform stamp operator files
+src/platform/deploy/secrets/
+src/platform/deploy/operator.env

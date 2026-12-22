@@ -1,8 +1,15 @@
 # Platform
 
 The Platform is the single authority for club data, access, media and durable workflow state.
-It is a .NET Aspire solution that will hold the REST API, the Management Web UI, persistence
-and object storage integration. No application code exists yet.
+It is a .NET 10 solution with three authenticated HTTPS APIs (Client, Management and Staff), the
+Management Web UI, PostgreSQL persistence, private object storage, embedded Workflow Core
+processing coordination and email delivery. It runs as one Docker Compose stamp per club; Aspire
+orchestrates it for local development only.
+
+What is built is covered by the unit, contract, integration and Management Web UI suites under
+[tests](tests/README.md). Building and testing it doesn't qualify any host, CPU architecture or
+container engine: each release lists the combinations it tested
+([release checklist](../../docs/platform-release-checklist.md)).
 
 Back to the [source overview](../README.md).
 
@@ -16,6 +23,9 @@ Back to the [source overview](../README.md).
 | Management Web UI | [src/Herberger.Platform.ManagementUi](src/Herberger.Platform.ManagementUi/README.md) |
 | Persistence and schema migrations | [src/Herberger.Platform.Persistence](src/Herberger.Platform.Persistence/README.md) |
 | Object storage integration | [src/Herberger.Platform.Storage](src/Herberger.Platform.Storage/README.md) |
+| Domain rules | [src/Herberger.Platform.Domain](src/Herberger.Platform.Domain/README.md) |
+| Processing coordination and media preparation | [src/Herberger.Platform.Processing](src/Herberger.Platform.Processing/README.md) |
+| Email delivery | [src/Herberger.Platform.Email](src/Herberger.Platform.Email/README.md) |
 | Deployment definitions | [deploy](deploy/README.md) |
 | Tests | [tests](tests/README.md) |
 

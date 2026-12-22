@@ -1,0 +1,1068 @@
+openapi: 3.1.0
+info:
+  title: Herberger Platform Client API
+  version: 1.0.0
+  description: >-
+    The desktop Client's interface to a club's Platform: teams, matches, video, analyses and artifacts. Owned by the Platform (FR-006).
+    All rules in contracts/http-conventions.md apply. Within v1, changes only add things;
+    consumers must tolerate unknown fields and enum values.
+servers:
+  - url: /api/client/v1
+    description: The club stamp's Client API (HTTPS only).
+security:
+  - memberBearer: []
+paths:
+  /auth/token:
+    post:
+      operationId: issueToken
+      summary: Sign in with email and password and receive an access and refresh token (research R2).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TokenRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TokenResponse"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+  /auth/refresh:
+    post:
+      operationId: refreshToken
+      summary: Rotate a refresh token; reusing a rotated token revokes every token of the member.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TokenResponse"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+  /auth/logout:
+    post:
+      operationId: logout
+      summary: Revoke a refresh token.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshRequest"
+      responses:
+        "204":
+          description: Signed out
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+  /me:
+    get:
+      operationId: getMe
+      summary: The signed-in coach.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Me"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /me/notification-settings:
+    patch:
+      operationId: updateNotificationSettings
+      summary: Turn notification emails on or off (FR-038b).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NotificationSettingsRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Me"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /teams:
+    get:
+      operationId: listTeams
+      summary: The teams the caller coaches.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeamPage"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /teams/{teamId}/matches:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+    get:
+      operationId: listMatches
+      summary: The team's matches that aren't archived.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MatchPage"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: createMatch
+      summary: Create a match for the team.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MatchRequest"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Match"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /matches/{matchId}:
+    parameters:
+      - $ref: "#/components/parameters/MatchId"
+    get:
+      operationId: getMatch
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Match"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      operationId: updateMatch
+      parameters:
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MatchRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Match"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+  /matches/{matchId}/archive:
+    parameters:
+      - $ref: "#/components/parameters/MatchId"
+    post:
+      operationId: archiveMatch
+      summary: Archive a match; archiving an archived match also returns 204.
+      responses:
+        "204":
+          description: Archived
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /matches/{matchId}/videos:
+    parameters:
+      - $ref: "#/components/parameters/MatchId"
+    get:
+      operationId: listMatchVideos
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VideoPage"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /matches/{matchId}/videos/uploads:
+    parameters:
+      - $ref: "#/components/parameters/MatchId"
+    post:
+      operationId: createVideoUpload
+      summary: Start a resumable upload (research R5).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UploadSessionCreate"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UploadSessionCreated"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/TooLarge"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
+  /matches/{matchId}/videos/uploads/{uploadId}:
+    parameters:
+      - $ref: "#/components/parameters/MatchId"
+      - $ref: "#/components/parameters/UploadId"
+    get:
+      operationId: getVideoUpload
+      summary: The parts received so far, to resume an interrupted upload.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UploadSessionProgress"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: cancelVideoUpload
+      responses:
+        "204":
+          description: Cancelled
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
+  /matches/{matchId}/videos/uploads/{uploadId}/parts/{partNumber}:
+    parameters:
+      - $ref: "#/components/parameters/MatchId"
+      - $ref: "#/components/parameters/UploadId"
+      - name: partNumber
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 10000
+    put:
+      operationId: putVideoUploadPart
+      summary: Upload or replace one part.
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "204":
+          description: Stored
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/TooLarge"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
+  /matches/{matchId}/videos/uploads/{uploadId}/complete:
+    parameters:
+      - $ref: "#/components/parameters/MatchId"
+      - $ref: "#/components/parameters/UploadId"
+    post:
+      operationId: completeVideoUpload
+      summary: Finish the upload; the Platform then inspects the video. Repeating the call returns the same video.
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VideoUploadCompleted"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
+  /videos/{videoId}:
+    parameters:
+      - $ref: "#/components/parameters/VideoId"
+    get:
+      operationId: getVideo
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Video"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /videos/{videoId}/playback:
+    parameters:
+      - $ref: "#/components/parameters/VideoId"
+    get:
+      operationId: playVideo
+      summary: Stream the prepared video through the Platform; supports Range and If-Range (research R6).
+      parameters:
+        - $ref: "#/components/parameters/Range"
+      responses:
+        "200":
+          $ref: "#/components/responses/VideoStream"
+        "206":
+          $ref: "#/components/responses/VideoStream"
+        "304":
+          description: Not modified (If-None-Match or If-Modified-Since)
+        "412":
+          description: A conditional header didn't match; no body
+        "416":
+          description: The range is outside the video; Content-Range gives its size and there is no body
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
+    head:
+      operationId: probeVideo
+      parameters:
+        - $ref: "#/components/parameters/Range"
+      responses:
+        "200":
+          description: The headers of the full stream
+        "206":
+          description: The headers of the requested range
+        "304":
+          description: Not modified (If-None-Match or If-Modified-Since)
+        "412":
+          description: A conditional header didn't match; no body
+        "416":
+          description: The range is outside the video; Content-Range gives its size and there is no body
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
+  /videos/{videoId}/analyses:
+    parameters:
+      - $ref: "#/components/parameters/VideoId"
+    post:
+      operationId: requestAnalysis
+      summary: Request an analysis of an accepted video. Processing runs on Staff; follow the stage with getAnalysis (FR-028, FR-033).
+      responses:
+        "202":
+          description: Accepted; the analysis waits for a Staff Manager
+          headers:
+            Location:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnalysisRequested"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /matches/{matchId}/analyses:
+    parameters:
+      - $ref: "#/components/parameters/MatchId"
+    get:
+      operationId: listMatchAnalyses
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK, oldest first
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnalysisPage"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /analyses/{analysisId}:
+    parameters:
+      - $ref: "#/components/parameters/AnalysisId"
+    get:
+      operationId: getAnalysis
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Analysis"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /artifacts/{artifactId}:
+    parameters:
+      - $ref: "#/components/parameters/ArtifactId"
+    get:
+      operationId: streamArtifact
+      summary: Stream an artifact through the Platform; supports Range and If-Range (research R6).
+      parameters:
+        - $ref: "#/components/parameters/Range"
+      responses:
+        "200":
+          $ref: "#/components/responses/ArtifactStream"
+        "206":
+          $ref: "#/components/responses/ArtifactStream"
+        "304":
+          description: Not modified (If-None-Match or If-Modified-Since)
+        "412":
+          description: A conditional header didn't match; no body
+        "416":
+          description: The range is outside the artifact; Content-Range gives its size and there is no body
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
+    head:
+      operationId: probeArtifact
+      parameters:
+        - $ref: "#/components/parameters/Range"
+      responses:
+        "200":
+          description: The headers of the full stream
+        "206":
+          description: The headers of the requested range
+        "304":
+          description: Not modified (If-None-Match or If-Modified-Since)
+        "412":
+          description: A conditional header didn't match; no body
+        "416":
+          description: The range is outside the artifact; Content-Range gives its size and there is no body
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
+components:
+  securitySchemes:
+    memberBearer:
+      type: http
+      scheme: bearer
+      description: A one-hour access token from POST /auth/token or POST /auth/refresh.
+  schemas:
+    Problem:
+      description: An RFC 9457 problem document (contracts/http-conventions.md § Errors). It never contains stack traces, SQL, object-store keys or other members' data.
+      type: object
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          format: uri
+          description: "https://herberger.app/problems/<slug>"
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: [string, "null"]
+          description: What happened and what the caller can do next.
+        traceId:
+          type: string
+        errors:
+          type: object
+          description: For validation-failed, the messages for each field.
+          additionalProperties:
+            type: array
+            items:
+              type: string
+        supportedVersions:
+          type: array
+          description: For unsupported-version, the versions the Platform supports.
+          items:
+            type: string
+    PageInfo:
+      description: The cursor part of every collection response; each list adds its own `items`.
+      type: object
+      required: [nextCursor]
+      properties:
+        nextCursor:
+          type: [string, "null"]
+          description: Opaque cursor for the next page, or null on the last page.
+    UploadSessionCreate:
+      type: object
+      required: [fileName, sizeBytes, contentType]
+      properties:
+        fileName:
+          type: string
+          minLength: 1
+          maxLength: 255
+        sizeBytes:
+          type: integer
+          format: int64
+          minimum: 1
+        contentType:
+          type: string
+    UploadSessionCreated:
+      type: object
+      required: [uploadId, partSizeBytes, partCount]
+      properties:
+        uploadId:
+          type: string
+          format: uuid
+        partSizeBytes:
+          type: integer
+          format: int64
+          description: Between 8 and 64 MiB; the last part may be smaller.
+        partCount:
+          type: integer
+          minimum: 1
+          maximum: 10000
+    UploadSessionProgress:
+      type: object
+      required: [uploadId, status, partSizeBytes, partCount, receivedParts]
+      properties:
+        uploadId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [open, completed, aborted]
+        partSizeBytes:
+          type: integer
+          format: int64
+        partCount:
+          type: integer
+        receivedParts:
+          type: array
+          items:
+            type: integer
+    TokenRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+    RefreshRequest:
+      type: object
+      required: [refreshToken]
+      properties:
+        refreshToken:
+          type: string
+    TokenResponse:
+      type: object
+      required: [tokenType, accessToken, expiresIn, refreshToken]
+      properties:
+        tokenType:
+          type: string
+          const: Bearer
+        accessToken:
+          type: string
+        expiresIn:
+          type: integer
+          format: int64
+          description: Seconds until the access token expires.
+        refreshToken:
+          type: string
+    Me:
+      type: object
+      required: [id, email, displayName, isAdministrator, notificationEmailsEnabled]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        displayName:
+          type: string
+        isAdministrator:
+          type: boolean
+        notificationEmailsEnabled:
+          type: boolean
+    NotificationSettingsRequest:
+      type: object
+      required: [notificationEmailsEnabled]
+      properties:
+        notificationEmailsEnabled:
+          type: boolean
+    Team:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+    TeamPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Team"
+        nextCursor:
+          type: [string, "null"]
+    MatchRequest:
+      type: object
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        kickoffAt:
+          type: [string, "null"]
+          format: date-time
+        notes:
+          type: [string, "null"]
+          maxLength: 10000
+    Match:
+      type: object
+      required: [id, teamId, title, createdAt, version]
+      properties:
+        id:
+          type: string
+          format: uuid
+        teamId:
+          type: string
+          format: uuid
+        title:
+          type: string
+        kickoffAt:
+          type: [string, "null"]
+          format: date-time
+        notes:
+          type: [string, "null"]
+        createdAt:
+          type: string
+          format: date-time
+        version:
+          type: integer
+    MatchPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Match"
+        nextCursor:
+          type: [string, "null"]
+    Video:
+      type: object
+      description: A video without object-store keys (FR-022).
+      required: [id, matchId, originalFileName, inspectionState, sizeBytes, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        matchId:
+          type: string
+          format: uuid
+        originalFileName:
+          type: string
+        inspectionState:
+          type: string
+          description: pending, accepted or rejected; tolerate new values.
+        rejectionReason:
+          type: [string, "null"]
+        container:
+          type: [string, "null"]
+        videoCodec:
+          type: [string, "null"]
+        audioCodec:
+          type: [string, "null"]
+        durationMs:
+          type: [integer, "null"]
+          format: int64
+        width:
+          type: [integer, "null"]
+        height:
+          type: [integer, "null"]
+        frameRate:
+          type: [number, "null"]
+        sizeBytes:
+          type: integer
+          format: int64
+        createdAt:
+          type: string
+          format: date-time
+    VideoPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Video"
+        nextCursor:
+          type: [string, "null"]
+    VideoUploadCompleted:
+      type: object
+      required: [videoId, inspectionState]
+      properties:
+        videoId:
+          type: string
+          format: uuid
+        inspectionState:
+          type: string
+    AnalysisRequested:
+      type: object
+      required: [analysisId, stage]
+      properties:
+        analysisId:
+          type: string
+          format: uuid
+        stage:
+          type: string
+          enum: [waiting]
+    Artifact:
+      type: object
+      required: [id, kind, sizeBytes]
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum: [detection-results, overlay-video]
+        sizeBytes:
+          type: integer
+          format: int64
+    Analysis:
+      type: object
+      required: [id, videoId, stage, stageChangedAt, artifacts]
+      properties:
+        id:
+          type: string
+          format: uuid
+        videoId:
+          type: string
+          format: uuid
+        stage:
+          type: string
+          enum: [waiting, detecting, rendering, completed, failed, withdrawn]
+        stageChangedAt:
+          type: string
+          format: date-time
+        failureReason:
+          type: string
+          description: A user-safe reason, present only when the stage is failed.
+        artifacts:
+          type: array
+          items:
+            $ref: "#/components/schemas/Artifact"
+    AnalysisPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Analysis"
+        nextCursor:
+          type: [string, "null"]
+  parameters:
+    TeamId:
+      name: teamId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    MatchId:
+      name: matchId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    UploadId:
+      name: uploadId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    VideoId:
+      name: videoId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    AnalysisId:
+      name: analysisId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ArtifactId:
+      name: artifactId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    Range:
+      name: Range
+      in: header
+      required: false
+      description: A single byte range, for example `bytes=0-1048575`.
+      schema:
+        type: string
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Page size; 50 by default and at most 100.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 50
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: The opaque `nextCursor` from the previous page.
+      schema:
+        type: string
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: The record's current ETag. Missing returns 428; stale returns 409.
+      schema:
+        type: string
+  responses:
+    ValidationFailed:
+      description: "validation-failed or unsupported-version"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Unauthenticated:
+      description: "unauthenticated: credentials are missing, invalid, revoked or expired"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Forbidden:
+      description: "forbidden: the caller is known but may not perform the action"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    NotFound:
+      description: "not-found: the resource doesn't exist or the caller may not know it exists"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Conflict:
+      description: "conflict or last-administrator"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    TooLarge:
+      description: "too-large: above the configured media limits"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    PreconditionRequired:
+      description: "precondition-required: If-Match is missing"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    NotReady:
+      description: "not-ready: initialization hasn't succeeded"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    VideoStream:
+      description: The prepared MP4, streamed from private storage. No object-store headers are exposed.
+      headers:
+        Accept-Ranges:
+          schema:
+            type: string
+        Content-Range:
+          schema:
+            type: string
+        ETag:
+          schema:
+            type: string
+      content:
+        video/mp4:
+          schema:
+            type: string
+            format: binary
+    ArtifactStream:
+      description: An artifact streamed from private storage; detection results as JSON, the overlay as MP4. No object-store headers are exposed.
+      headers:
+        Accept-Ranges:
+          schema:
+            type: string
+        Content-Range:
+          schema:
+            type: string
+        ETag:
+          schema:
+            type: string
+      content:
+        application/json:
+          schema: {}
+        video/mp4:
+          schema:
+            type: string
+            format: binary
+    DependencyUnavailable:
+      description: "dependency-unavailable: the database or object store can't be reached; retry later"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"

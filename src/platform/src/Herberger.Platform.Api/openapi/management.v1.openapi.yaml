@@ -1,0 +1,1233 @@
+openapi: 3.1.0
+info:
+  title: Herberger Platform Management API
+  version: 1.0.0
+  description: >-
+    The Management Web UI's interface for club administration. It is Platform-internal and not shared with other components (research R4), but documented contract-first like the shared APIs.
+    All rules in contracts/http-conventions.md apply. Within v1, changes only add things;
+    consumers must tolerate unknown fields and enum values.
+servers:
+  - url: /api/management/v1
+    description: The Platform's own Management API, used only by the Management Web UI it serves.
+security:
+  - managementCookie: []
+paths:
+  /auth/sign-in:
+    post:
+      operationId: signIn
+      summary: Sign in with email and password; sets the session cookie. Any active member can sign in; Management operations still need administrator access.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SignInRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Me"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+  /auth/sign-out:
+    post:
+      operationId: signOut
+      summary: Sign out and remove the session cookie.
+      security: []
+      responses:
+        "204":
+          description: Signed out
+  /auth/invitations/{token}/activate:
+    post:
+      operationId: activateInvitation
+      summary: Set a password and activate an invited account.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Token"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasswordRequest"
+      responses:
+        "204":
+          description: Activated
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /auth/recovery:
+    post:
+      operationId: requestRecovery
+      summary: Request an account-recovery email. Always 202, whether or not the address belongs to a member.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RecoveryRequest"
+      responses:
+        "202":
+          description: Accepted
+  /auth/recovery/{token}:
+    post:
+      operationId: resetPassword
+      summary: Set a new password with a recovery token; signs the member out everywhere.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Token"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasswordRequest"
+      responses:
+        "204":
+          description: Password changed
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /members:
+    get:
+      operationId: listMembers
+      summary: List members.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemberPage"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /members/invitations:
+    post:
+      operationId: inviteMember
+      summary: Invite a member; the invitation email is queued (FR-008).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InviteMemberRequest"
+      responses:
+        "201":
+          description: Invited
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Member"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /members/{id}:
+    patch:
+      operationId: updateMember
+      summary: Grant or remove administrator access; rotates the member's security stamp.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMemberRequest"
+      responses:
+        "200":
+          description: OK
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Member"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+  /members/{id}/revoke:
+    post:
+      operationId: revokeMember
+      summary: Revoke access; the member's next request is rejected.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/IfMatch"
+      responses:
+        "200":
+          description: OK
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Member"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+  /members/{id}/reinvite:
+    post:
+      operationId: reinviteMember
+      summary: Invite a revoked member again; a new invitation email is queued.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/IfMatch"
+      responses:
+        "200":
+          description: OK
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Member"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+  /teams:
+    get:
+      operationId: listTeams
+      summary: List every team, archived ones included.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeamPage"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createTeam
+      summary: Create a team.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TeamNameRequest"
+      responses:
+        "201":
+          description: Created
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Team"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /teams/{id}:
+    patch:
+      operationId: renameTeam
+      summary: Rename an active team.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TeamNameRequest"
+      responses:
+        "200":
+          description: OK
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Team"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+  /teams/{id}/archive:
+    post:
+      operationId: archiveTeam
+      summary: Archive a team, which hides it from coaches.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/IfMatch"
+      responses:
+        "200":
+          description: OK
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Team"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+  /teams/{id}/coaches:
+    put:
+      operationId: setTeamCoaches
+      summary: Replace the members who coach a team. Any member who isn't revoked can be assigned, administrators included.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetCoachesRequest"
+      responses:
+        "200":
+          description: OK
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Team"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+  /email-deliveries:
+    get:
+      operationId: listEmailDeliveries
+      summary: List email deliveries, for example only failed ones (FR-038a).
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [queued, sent, failed]
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EmailDeliveryPage"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /email-deliveries/{id}/retry:
+    post:
+      operationId: retryEmailDelivery
+      summary: Queue a failed delivery again.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "202":
+          description: Queued
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /access-denials:
+    get:
+      operationId: listAccessDenials
+      summary: List Access Denial entries (FR-005).
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccessDenialPage"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /me:
+    get:
+      operationId: getMe
+      summary: The signed-in administrator.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Me"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /me/notification-settings:
+    patch:
+      operationId: updateNotificationSettings
+      summary: Turn notification emails on or off (FR-038b).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NotificationSettingsRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Me"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /videos:
+    get:
+      operationId: listVideos
+      summary: List the club's videos with their match and team (FR-026).
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ManagedVideoPage"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /videos/{id}:
+    delete:
+      operationId: deleteVideo
+      summary: Delete a video, its stored objects and its analyses' artifacts (FR-026).
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/IfMatch"
+      responses:
+        "204":
+          description: Deleted
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
+  /staff-managers:
+    get:
+      operationId: listStaffManagers
+      summary: List Staff Manager registrations (FR-010).
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffManagerPage"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: registerStaffManager
+      summary: Register a Staff Manager. The secret is returned only in this response.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StaffManagerRegistration"
+      responses:
+        "201":
+          description: Registered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffManagerRegistered"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /staff-managers/{id}/revoke:
+    post:
+      operationId: revokeStaffManager
+      summary: Revoke a registration; ends its open attempts and emails its contact address (FR-038a).
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffManager"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /staff-managers/{id}/attempts:
+    get:
+      operationId: listStaffManagerAttempts
+      summary: The job attempts a registration claimed.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ManagerAttemptPage"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /artifacts/{id}:
+    delete:
+      operationId: deleteArtifact
+      summary: Delete an artifact and its stored object; an analysis still running is withdrawn (FR-026).
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/IfMatch"
+      responses:
+        "204":
+          description: Deleted
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
+  /analyses:
+    get:
+      operationId: listAnalyses
+      summary: The club's analyses and where each stands, oldest first (FR-011, FR-033).
+      parameters:
+        - name: stage
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [waiting, detecting, rendering, completed, failed, withdrawn]
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ManagedAnalysisPage"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /analyses/{id}:
+    get:
+      operationId: getAnalysis
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ManagedAnalysis"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+components:
+  securitySchemes:
+    managementCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-herberger
+      description: The administrator's session cookie. Unsafe methods also need the X-XSRF-TOKEN header.
+  schemas:
+    ManagedArtifact:
+      type: object
+      required: [id, kind, sizeBytes, createdAt, version]
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum: [detection-results, overlay-video]
+        sizeBytes:
+          type: integer
+          format: int64
+        createdAt:
+          type: string
+          format: date-time
+        version:
+          type: integer
+    ManagedAnalysis:
+      type: object
+      required: [id, videoId, videoFileName, matchId, matchTitle, teamName, requestedByName, stage, stageChangedAt, createdAt, artifacts]
+      properties:
+        id:
+          type: string
+          format: uuid
+        videoId:
+          type: string
+          format: uuid
+        videoFileName:
+          type: string
+        matchId:
+          type: string
+          format: uuid
+        matchTitle:
+          type: string
+        teamName:
+          type: string
+        requestedByName:
+          type: string
+        stage:
+          type: string
+          enum: [waiting, detecting, rendering, completed, failed, withdrawn]
+        stageChangedAt:
+          type: string
+          format: date-time
+        failureReason:
+          type: string
+          description: A user-safe reason, present only when the stage is failed.
+        createdAt:
+          type: string
+          format: date-time
+        artifacts:
+          type: array
+          items:
+            $ref: "#/components/schemas/ManagedArtifact"
+    ManagedAnalysisPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ManagedAnalysis"
+        nextCursor:
+          type: [string, "null"]
+    StaffManagerRegistration:
+      type: object
+      required: [displayName, contactEmail]
+      properties:
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 120
+        contactEmail:
+          type: string
+          format: email
+    StaffManager:
+      type: object
+      required: [id, displayName, contactEmail, status, registeredAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+        contactEmail:
+          type: string
+        status:
+          type: string
+          enum: [active, revoked]
+        registeredAt:
+          type: string
+          format: date-time
+        revokedAt:
+          type: [string, "null"]
+          format: date-time
+        lastSeenAt:
+          type: [string, "null"]
+          format: date-time
+    StaffManagerRegistered:
+      type: object
+      required: [id, displayName, contactEmail, status, registeredAt, secret]
+      properties:
+        id:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+        contactEmail:
+          type: string
+        status:
+          type: string
+          enum: [active, revoked]
+        registeredAt:
+          type: string
+          format: date-time
+        secret:
+          type: string
+          pattern: "^hm_"
+          description: Shown only once; it is stored only as a hash (research R3).
+    StaffManagerPage:
+      allOf:
+        - $ref: "#/components/schemas/PageInfo"
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: "#/components/schemas/StaffManager"
+    ManagerAttempt:
+      type: object
+      required: [id, jobId, jobKind, attemptNumber, claimedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        jobId:
+          type: string
+          format: uuid
+        jobKind:
+          type: string
+          enum: [detection, render]
+        attemptNumber:
+          type: integer
+        claimedAt:
+          type: string
+          format: date-time
+        lastProgressAt:
+          type: [string, "null"]
+          format: date-time
+        progressPercent:
+          type: [integer, "null"]
+        endedAt:
+          type: [string, "null"]
+          format: date-time
+        result:
+          type: [string, "null"]
+          enum: [succeeded, failed, expired, withdrawn, null]
+        failureReason:
+          type: [string, "null"]
+    ManagerAttemptPage:
+      allOf:
+        - $ref: "#/components/schemas/PageInfo"
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: "#/components/schemas/ManagerAttempt"
+    Problem:
+      description: An RFC 9457 problem document (contracts/http-conventions.md § Errors). It never contains stack traces, SQL, object-store keys or other members' data.
+      type: object
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          format: uri
+          description: "https://herberger.app/problems/<slug>"
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: [string, "null"]
+          description: What happened and what the caller can do next.
+        traceId:
+          type: string
+        errors:
+          type: object
+          description: For validation-failed, the messages for each field.
+          additionalProperties:
+            type: array
+            items:
+              type: string
+        supportedVersions:
+          type: array
+          description: For unsupported-version, the versions the Platform supports.
+          items:
+            type: string
+    PageInfo:
+      description: The cursor part of every collection response; each list adds its own `items`.
+      type: object
+      required: [nextCursor]
+      properties:
+        nextCursor:
+          type: [string, "null"]
+          description: Opaque cursor for the next page, or null on the last page.
+    Me:
+      type: object
+      required: [id, email, displayName, isAdministrator, notificationEmailsEnabled]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        displayName:
+          type: string
+        isAdministrator:
+          type: boolean
+        notificationEmailsEnabled:
+          type: boolean
+    Member:
+      type: object
+      required: [id, email, displayName, isAdministrator, status, invitedAt, version]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        displayName:
+          type: string
+        isAdministrator:
+          type: boolean
+        status:
+          type: string
+          description: invited, active or revoked; tolerate new values.
+        invitedAt:
+          type: string
+          format: date-time
+        activatedAt:
+          type: [string, "null"]
+          format: date-time
+        revokedAt:
+          type: [string, "null"]
+          format: date-time
+        version:
+          type: integer
+          description: The value the ETag holds; send it as If-Match.
+    MemberPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Member"
+        nextCursor:
+          type: [string, "null"]
+    Team:
+      type: object
+      required: [id, name, archived, createdAt, coachIds, version]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        archived:
+          type: boolean
+        archivedAt:
+          type: [string, "null"]
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        coachIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        version:
+          type: integer
+    TeamPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Team"
+        nextCursor:
+          type: [string, "null"]
+    ManagedVideo:
+      type: object
+      required: [id, matchId, matchTitle, teamName, originalFileName, inspectionState, sizeBytes, createdAt, version]
+      properties:
+        id:
+          type: string
+          format: uuid
+        matchId:
+          type: string
+          format: uuid
+        matchTitle:
+          type: string
+        teamName:
+          type: string
+        originalFileName:
+          type: string
+        inspectionState:
+          type: string
+          description: pending, accepted or rejected; tolerate new values.
+        sizeBytes:
+          type: integer
+          format: int64
+        createdAt:
+          type: string
+          format: date-time
+        version:
+          type: integer
+    ManagedVideoPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ManagedVideo"
+        nextCursor:
+          type: [string, "null"]
+    EmailDelivery:
+      type: object
+      required: [id, template, recipient, status, attemptCount, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        template:
+          type: string
+        recipient:
+          type: string
+        status:
+          type: string
+          description: queued, sent or failed; tolerate new values.
+        attemptCount:
+          type: integer
+        lastError:
+          type: [string, "null"]
+        createdAt:
+          type: string
+          format: date-time
+        sentAt:
+          type: [string, "null"]
+          format: date-time
+    EmailDeliveryPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/EmailDelivery"
+        nextCursor:
+          type: [string, "null"]
+    AccessDenial:
+      type: object
+      required: [id, occurredAt, callerKind, operation, reason]
+      properties:
+        id:
+          type: string
+          format: uuid
+        occurredAt:
+          type: string
+          format: date-time
+        callerKind:
+          type: string
+        callerId:
+          type: [string, "null"]
+          format: uuid
+        operation:
+          type: string
+        reason:
+          type: string
+    AccessDenialPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AccessDenial"
+        nextCursor:
+          type: [string, "null"]
+    SignInRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+        password:
+          type: string
+    PasswordRequest:
+      type: object
+      required: [password]
+      properties:
+        password:
+          type: string
+          minLength: 12
+    RecoveryRequest:
+      type: object
+      required: [email]
+      properties:
+        email:
+          type: string
+    InviteMemberRequest:
+      type: object
+      required: [email, displayName]
+      properties:
+        email:
+          type: string
+        displayName:
+          type: string
+          maxLength: 120
+        isAdministrator:
+          type: boolean
+          default: false
+    UpdateMemberRequest:
+      type: object
+      required: [isAdministrator]
+      properties:
+        isAdministrator:
+          type: boolean
+    TeamNameRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 120
+    SetCoachesRequest:
+      type: object
+      required: [memberIds]
+      properties:
+        memberIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+    NotificationSettingsRequest:
+      type: object
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Page size; 50 by default and at most 100.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 50
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: The opaque `nextCursor` from the previous page.
+      schema:
+        type: string
+    Id:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    Token:
+      name: token
+      in: path
+      required: true
+      description: The single-use token from the email link.
+      schema:
+        type: string
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: The record's current ETag. Missing returns 428; stale returns 409.
+      schema:
+        type: string
+  responses:
+    ValidationFailed:
+      description: "validation-failed or unsupported-version"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Unauthenticated:
+      description: "unauthenticated: credentials are missing, invalid, revoked or expired"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Forbidden:
+      description: "forbidden: the caller is known but may not perform the action"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    NotFound:
+      description: "not-found: the resource doesn't exist or the caller may not know it exists"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Conflict:
+      description: "conflict or last-administrator"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    TooLarge:
+      description: "too-large: above the configured media limits"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    PreconditionRequired:
+      description: "precondition-required: If-Match is missing"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    NotReady:
+      description: "not-ready: initialization hasn't succeeded"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    DependencyUnavailable:
+      description: "dependency-unavailable: the database or object store can't be reached; retry later"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"

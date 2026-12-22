@@ -3,7 +3,7 @@
 **Feature**: [spec.md](spec.md) | **Plan**: [plan.md](plan.md) | **Research**: [research.md](research.md)
 
 All tables live in PostgreSQL, in the `app` schema, and are created by FluentMigrator
-migrations. Workflow Core keeps its own tables in the `workflow` schema (research R7). Media
+migrations. Workflow Core keeps its own tables in its `wfc` schema (research R7). Media
 bytes live in the object store, never in the database. A stamp serves exactly one club
 (FR-034), so tables carry no club key.
 

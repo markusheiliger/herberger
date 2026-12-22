@@ -1,10 +1,26 @@
 # Platform API contracts
 
-Definitions of the Platform's authenticated HTTPS interfaces used by other building blocks. No
-contract has been defined yet.
+Definitions of the Platform's authenticated HTTPS interfaces used by other building blocks.
+They are written contract-first as OpenAPI 3.1 documents; the Platform's contract tests fail
+when its endpoints drift from them.
 
 Back to [Shared contracts](../README.md).
 
 - **Owner**: [Platform](../../platform/README.md). Only the Platform changes these contracts.
 - **Consumers**: [Client](../../client/README.md), the
   [Staff Manager](../../staff/manager/README.md) and the [Staff SDK](../../staff/sdk/README.md).
+
+| Document | Prefix | Consumers |
+|---|---|---|
+| [client.v1.openapi.yaml](client.v1.openapi.yaml) | `/api/client/v1` | Desktop Client |
+| [staff.v1.openapi.yaml](staff.v1.openapi.yaml) | `/api/staff/v1` | Staff Manager (`/manager`), Staff SDK (`/job`) |
+
+The Management Web UI's API is not shared: the Platform keeps its document in
+`src/platform/src/Herberger.Platform.Api/openapi/management.v1.openapi.yaml`.
+
+The Platform implements every operation in both documents. Consumers are not built yet, so
+these contracts are verified from the Platform side only.
+
+**Versioning**: the major version is part of the path. Within a major version, changes only
+add things (optional fields, endpoints and enum values consumers must tolerate). A request for
+an unknown version gets `400 unsupported-version`.

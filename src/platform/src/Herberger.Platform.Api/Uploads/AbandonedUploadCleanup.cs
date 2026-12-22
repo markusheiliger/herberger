@@ -1,0 +1,70 @@
+using Herberger.Platform.Persistence.Hosting;
+using Herberger.Platform.Persistence.Sql;
+using Herberger.Platform.Persistence.Uploads;
+
+namespace Herberger.Platform.Api.Uploads;
+
+/// <summary>
+/// Once the Platform is ready, and then every 15 minutes, aborts upload sessions inactive for 24 hours and removes
+/// their parts (research R5). The first pass runs at once, so sessions abandoned while the Platform was stopped go
+/// then.
+/// </summary>
+public sealed partial class AbandonedUploadCleanup(
+    IServiceScopeFactory scopes, PlatformDatabase database, PlatformReadiness readiness, TimeProvider time, ILogger<AbandonedUploadCleanup> logger)
+    : BackgroundService
+{
+    public static readonly TimeSpan InactivityLimit = TimeSpan.FromHours(24);
+    public static readonly TimeSpan Interval = TimeSpan.FromMinutes(15);
+
+    /// <summary>Aborts every abandoned session now; returns how many were aborted.</summary>
+    public async Task<int> RunOnceAsync(CancellationToken cancellationToken)
+    {
+        using var scope = scopes.CreateScope();
+        var uploads = scope.ServiceProvider.GetRequiredService<UploadSessionService>();
+        var total = 0;
+        while (true)
+        {
+            var ids = await database.ReadAsync(
+                s => new ListAbandonedUploadSessionsQuery(time.GetUtcNow() - InactivityLimit).ExecuteAsync(s, cancellationToken),
+                cancellationToken).ConfigureAwait(false);
+            foreach (var id in ids)
+            {
+                await uploads.AbortAsync(id, cancellationToken).ConfigureAwait(false);
+            }
+
+            total += ids.Count;
+            if (ids.Count < 100)
+            {
+                return total;
+            }
+        }
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        await readiness.WhenReadyAsync(stoppingToken).ConfigureAwait(false);
+        using var timer = new PeriodicTimer(Interval, time);
+        do
+        {
+            try
+            {
+                var aborted = await RunOnceAsync(stoppingToken).ConfigureAwait(false);
+                if (aborted > 0)
+                {
+                    LogAborted(logger, aborted);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                LogFailed(logger, ex);
+            }
+        }
+        while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Aborted {Count} abandoned upload sessions")]
+    private static partial void LogAborted(ILogger logger, int count);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Cleaning up abandoned uploads failed; it runs again later")]
+    private static partial void LogFailed(ILogger logger, Exception exception);
+}

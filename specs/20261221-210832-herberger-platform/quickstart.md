@@ -100,8 +100,8 @@ machine.
 ## 6. Performance check (Principle IX)
 
 ```powershell
-k6 run src/platform/tests/integration/performance/management-ui.js
-k6 run src/platform/tests/integration/performance/media-range.js
+k6 run src/platform/tests/integration/Herberger.Platform.IntegrationTests/performance/management-ui.js
+k6 run src/platform/tests/integration/Herberger.Platform.IntegrationTests/performance/media-range.js
 ```
 
 **Expected**:

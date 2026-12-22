@@ -1,0 +1,171 @@
+using System.Diagnostics;
+using System.Net;
+using System.Text;
+using Herberger.Platform.ContractTests.Infrastructure;
+using Herberger.Platform.Domain.Media;
+using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.Processing.Media;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+
+namespace Herberger.Platform.IntegrationTests.Media;
+
+/// <summary>
+/// Platform-side inspection and preparation of uploaded video with real FFmpeg (research R10; FR-024, FR-025).
+/// The clips are generated at test time, so no media files live in the repository.
+/// </summary>
+[Collection(DependenciesCollection.Name)]
+public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture objectStore)
+{
+    private static readonly TimeSpan _intakeTimeout = TimeSpan.FromSeconds(90);
+
+    [Fact]
+    public async Task H264_in_mkv_is_accepted_with_a_fast_start_mp4_and_recorded_properties()
+    {
+        await using var factory = await CreateAsync();
+        var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
+        using var _ = client;
+        var clip = await GenerateClipAsync("mkv", "-c:v", "libx264", "-pix_fmt", "yuv420p");
+
+        var completed = await client.UploadVideoAsync(matchId, "game.mkv", clip);
+        Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
+        var videoId = (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid();
+        var video = await WaitForInspectionAsync(client, videoId);
+
+        Assert.Equal("accepted", video.GetProperty("inspectionState").GetString());
+        Assert.Equal("h264", video.GetProperty("videoCodec").GetString());
+        Assert.Contains("matroska", video.GetProperty("container").GetString(), StringComparison.Ordinal);
+        Assert.Equal(320, video.GetProperty("width").GetInt32());
+        Assert.Equal(240, video.GetProperty("height").GetInt32());
+        Assert.InRange(video.GetProperty("durationMs").GetInt64(), 1900, 2100);
+        Assert.Equal(25, video.GetProperty("frameRate").GetDouble(), 0.01);
+
+        var playbackKey = await Seed.QueryAsync<string>(factory, "SELECT playback_key FROM app.video WHERE id = @videoId", new { videoId });
+        Assert.Equal($"media/{videoId:N}/playback.mp4", playbackKey);
+        var rendition = await UploadSessionTests.ReadObjectAsync(factory, playbackKey);
+        var header = Encoding.ASCII.GetString(rendition);
+        Assert.True(header.IndexOf("moov", StringComparison.Ordinal) < header.IndexOf("mdat", StringComparison.Ordinal), "The moov atom must come first (fast start).");
+
+        var playback = await client.GetAsync($"/videos/{videoId}/playback");
+        Assert.Equal(HttpStatusCode.OK, playback.StatusCode);
+        Assert.Equal("video/mp4", playback.Content.Headers.ContentType?.MediaType);
+    }
+
+    [Fact]
+    public async Task An_unsupported_codec_is_rejected_with_a_reason_and_next_step()
+    {
+        await using var factory = await CreateAsync();
+        var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
+        using var _ = client;
+        var clip = await GenerateClipAsync("mkv", "-c:v", "mpeg4");
+
+        var completed = await client.UploadVideoAsync(matchId, "old-camera.mkv", clip);
+        var videoId = (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid();
+        var video = await WaitForInspectionAsync(client, videoId);
+
+        Assert.Equal("rejected", video.GetProperty("inspectionState").GetString());
+        var reason = video.GetProperty("rejectionReason").GetString();
+        Assert.Contains("Unsupported codec", reason, StringComparison.Ordinal);
+        Assert.Contains("import the video through the Client", reason, StringComparison.Ordinal);
+        Assert.DoesNotContain("media/", reason, StringComparison.Ordinal);
+        Assert.Equal("mpeg4", video.GetProperty("videoCodec").GetString());
+        Assert.Null(await Seed.QueryAsync<string?>(factory, "SELECT playback_key FROM app.video WHERE id = @videoId", new { videoId }));
+        Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync($"/videos/{videoId}/playback")).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_file_that_is_not_video_is_rejected()
+    {
+        await using var factory = await CreateAsync();
+        var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
+        using var _ = client;
+
+        var completed = await client.UploadVideoAsync(matchId, "notes.mkv", Encoding.UTF8.GetBytes("these are not the frames you are looking for"));
+        var video = await WaitForInspectionAsync(client, (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid());
+
+        Assert.Equal("rejected", video.GetProperty("inspectionState").GetString());
+        Assert.Equal(MediaAcceptance.UnreadableReason, video.GetProperty("rejectionReason").GetString());
+    }
+
+    [Fact]
+    public async Task No_more_than_two_ffmpeg_processes_run_at_once()
+    {
+        using var supervisor = new FfmpegSupervisor(Options.Create(new MediaLimits()), NullLogger<FfmpegSupervisor>.Instance);
+        string[] arguments = ["-hide_banner", "-f", "lavfi", "-i", "testsrc=size=640x480:rate=25", "-t", "3", "-f", "null", "-"];
+
+        var outcomes = await Task.WhenAll(Enumerable.Range(0, 6)
+            .Select(_ => supervisor.RunAsync(FfmpegSupervisor.Ffmpeg, arguments, TestContext.Current.CancellationToken)));
+
+        Assert.All(outcomes, o => Assert.True(o.Succeeded, o.StandardError));
+        Assert.Equal(2, supervisor.MaxObservedConcurrency);
+    }
+
+    [Fact]
+    public async Task Concurrent_intakes_share_the_two_process_limit()
+    {
+        await using var factory = await CreateAsync();
+        var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
+        using var _ = client;
+        var clip = await GenerateClipAsync("mkv", "-c:v", "libx264", "-pix_fmt", "yuv420p");
+
+        var videoIds = new List<Guid>();
+        for (var i = 0; i < 4; i++)
+        {
+            videoIds.Add((await ManagementSession.JsonAsync(await client.UploadVideoAsync(matchId, $"game-{i}.mkv", clip))).GetProperty("videoId").GetGuid());
+        }
+
+        foreach (var videoId in videoIds)
+        {
+            Assert.Equal("accepted", (await WaitForInspectionAsync(client, videoId)).GetProperty("inspectionState").GetString());
+        }
+
+        Assert.InRange(factory.Services.GetRequiredService<FfmpegSupervisor>().MaxObservedConcurrency, 1, 2);
+    }
+
+    private Task<PlatformFactory> CreateAsync() => PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
+
+    private static async Task<System.Text.Json.JsonElement> WaitForInspectionAsync(ClientSession client, Guid videoId)
+    {
+        var deadline = DateTime.UtcNow + _intakeTimeout;
+        while (true)
+        {
+            var video = await ManagementSession.JsonAsync(await client.GetAsync($"/videos/{videoId}"));
+            if (video.GetProperty("inspectionState").GetString() != "pending")
+            {
+                return video;
+            }
+
+            Assert.True(DateTime.UtcNow < deadline, $"Video {videoId} was still pending after {_intakeTimeout}.");
+            await Task.Delay(250, TestContext.Current.CancellationToken);
+        }
+    }
+
+    /// <summary>A two-second 320×240 test pattern at 25 fps, encoded with the given arguments.</summary>
+    private static async Task<byte[]> GenerateClipAsync(string extension, params string[] codec)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"herberger-{Guid.NewGuid():N}.{extension}");
+        try
+        {
+            var start = new ProcessStartInfo(FfmpegSupervisor.Ffmpeg)
+            {
+                RedirectStandardError = true,
+                UseShellExecute = false,
+            };
+            foreach (var argument in new[] { "-hide_banner", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=25", "-t", "2" }.Concat(codec).Append(path))
+            {
+                start.ArgumentList.Add(argument);
+            }
+
+            using var process = Process.Start(start)!;
+            var errors = await process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+            await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+            Assert.True(process.ExitCode == 0, errors);
+            return await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+}

@@ -1,0 +1,9 @@
+<!DOCTYPE html>
+<html lang="en">
+<body style="font-family: sans-serif; line-height: 1.5;">
+<p>A {{ jobKind }} job for analysis {{ analysisId }} failed after {{ attemptCount }} attempts.</p>
+<p>Last reason: {{ failureReason }}. Review it on the Analyses page of the Management Web UI.</p>
+<p><a href="{{ publicBaseUrl }}/analyses/{{ analysisId }}">Open the analysis</a></p>
+<p>— {{ clubName }}</p>
+</body>
+</html>

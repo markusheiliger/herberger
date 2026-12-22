@@ -5,6 +5,19 @@ The Platform's REST API application. In production it also serves the built
 
 Back to [Platform projects](../README.md).
 
+It hosts:
+
+- the Client API (`/api/client/v1`, bearer tokens), the Management API (`/api/management/v1`,
+  cookie session with antiforgery) and the Staff API (`/api/staff/v1`, Staff Manager and job
+  credentials), each checked against its OpenAPI document by the contract tests;
+- authenticated media reads, streamed from the private object store through YARP;
+- one-shot initialization (`initialize`: configuration, migrations, bucket, club) and the
+  readiness gate that answers `503 not-ready` until initialization succeeded;
+- transport security (TLS or a trusted reverse proxy), security headers, runtime secrets from
+  Compose secret files, and the production Management Web UI from `wwwroot`.
+
+The container image is defined by `Dockerfile` (task T046, not yet built and verified).
+
 **Belongs here**: HTTP endpoints, authentication and authorization, and hosting of the
 Management Web UI.
 

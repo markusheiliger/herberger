@@ -125,7 +125,7 @@ integration test before it is relied on (constitution Principle IV).
 ## R7. Workflow Core usage and recovery
 
 - **Decision**: Workflow Core runs embedded in the Platform with PostgreSQL persistence in its
-  own `workflow` schema. Its PostgreSQL provider uses EF Core internally; this is a library
+  own `wfc` schema. Its PostgreSQL provider uses EF Core internally; this is a library
   dependency, not direct EF use in Platform code. Two workflow definitions exist:
   - **Media intake**: inspect the upload, prepare derived media, then accept or reject the
     video.
@@ -151,6 +151,11 @@ integration test before it is relied on (constitution Principle IV).
 - **Risk**: Workflow Core's compatibility with .NET 10 and its PostgreSQL provider must be
   confirmed by an integration test early in implementation. If that test fails, the outcome
   is recorded as an architecture change under Principle V; no replacement is chosen silently.
+- **Verified (T010)**: Workflow Core 3.23 with its PostgreSQL provider persists a waiting
+  workflow and resumes it in a new host on .NET 10. Its EF Core migrations are generated for the
+  library's `wfc` schema; a custom schema name makes EF Core 9 refuse to start with "pending model
+  changes", so the Platform keeps `wfc`. This is a naming detail, not an architecture change: the
+  workflow state still lives in its own PostgreSQL schema.
 
 ## R8. One-shot initialization and readiness
 

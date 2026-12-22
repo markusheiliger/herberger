@@ -1,0 +1,17 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Herberger.Platform.Domain/Herberger.Platform.Domain.csproj" />
+    <Project Path="src/Herberger.Platform.Persistence/Herberger.Platform.Persistence.csproj" />
+    <Project Path="src/Herberger.Platform.Storage/Herberger.Platform.Storage.csproj" />
+    <Project Path="src/Herberger.Platform.Email/Herberger.Platform.Email.csproj" />
+    <Project Path="src/Herberger.Platform.Processing/Herberger.Platform.Processing.csproj" />
+    <Project Path="src/Herberger.Platform.ServiceDefaults/Herberger.Platform.ServiceDefaults.csproj" />
+    <Project Path="src/Herberger.Platform.Api/Herberger.Platform.Api.csproj" />
+    <Project Path="src/Herberger.Platform.AppHost/Herberger.Platform.AppHost.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/unit/Herberger.Platform.UnitTests/Herberger.Platform.UnitTests.csproj" />
+    <Project Path="tests/integration/Herberger.Platform.IntegrationTests/Herberger.Platform.IntegrationTests.csproj" />
+    <Project Path="tests/contract/Herberger.Platform.ContractTests/Herberger.Platform.ContractTests.csproj" />
+  </Folder>
+</Solution>
