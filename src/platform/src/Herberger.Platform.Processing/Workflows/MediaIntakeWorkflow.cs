@@ -38,6 +38,7 @@ public sealed class MediaIntakeWorkflow : IWorkflow<MediaIntakeData>
     public void Build(IWorkflowBuilder<MediaIntakeData> builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
+        // Source read failures leave the video pending and retry the current step with a fresh URL.
         builder
             .StartWith<InspectVideoStep>()
                 .Input(step => step.Data, data => data)

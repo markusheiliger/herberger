@@ -7,9 +7,12 @@ using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Processing.Media;
 using Herberger.Platform.Processing.Recovery;
 using Herberger.Platform.Processing.Workflows;
+using Herberger.Platform.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using WorkflowCore.Interface;
+using WorkflowCore.Models;
 
 namespace Herberger.Platform.IntegrationTests.Media;
 
@@ -88,6 +91,74 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
 
         Assert.Equal("rejected", video.GetProperty("inspectionState").GetString());
         Assert.Equal(MediaAcceptance.UnreadableReason, video.GetProperty("rejectionReason").GetString());
+    }
+
+    [Fact]
+    public async Task Intake_retries_an_interrupted_source_read_without_rejecting_the_video()
+    {
+        await using var relay = new TcpRelay(objectStore.Endpoint);
+        await using var factory = await CreateThroughRelayAsync(relay);
+        var (client, videoId) = await SeedPendingClipAsync(factory);
+        using var _ = client;
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var host = factory.Services.GetRequiredService<IWorkflowHost>();
+        var persistence = factory.Services.GetRequiredService<IPersistenceProvider>();
+        await host.StartAsync(cancellationToken);
+        try
+        {
+            relay.RejectNewConnections = true;
+            var instanceId = await host.StartWorkflow(MediaIntakeWorkflow.Name, 1, new MediaIntakeData { VideoId = videoId }, videoId.ToString("N"));
+            var deadline = DateTime.UtcNow + _intakeTimeout;
+            while (true)
+            {
+                var workflow = await persistence.GetWorkflowInstance(instanceId, cancellationToken);
+                var video = await ManagementSession.JsonAsync(await client.GetAsync($"/videos/{videoId}"));
+                Assert.Equal("pending", video.GetProperty("inspectionState").GetString());
+                if (workflow.ExecutionPointers.Any(pointer => pointer.StepId == 0 && pointer.RetryCount > 0))
+                {
+                    break;
+                }
+
+                Assert.True(DateTime.UtcNow < deadline, "Inspection did not schedule a retry after the source read failed.");
+                await Task.Delay(250, cancellationToken);
+            }
+
+            relay.RejectNewConnections = false;
+            Assert.Equal("accepted", (await WaitForInspectionAsync(client, videoId)).GetProperty("inspectionState").GetString());
+            Assert.Equal(1, await IntakeWorkflowsAsync(factory, videoId));
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/videos/{videoId}/playback")).StatusCode);
+        }
+        finally
+        {
+            host.Stop();
+        }
+    }
+
+    [Fact]
+    public async Task Preparation_leaves_the_video_pending_if_the_source_becomes_unreachable_after_inspection()
+    {
+        await using var relay = new TcpRelay(objectStore.Endpoint);
+        await using var factory = await CreateThroughRelayAsync(relay);
+        var (client, videoId) = await SeedPendingClipAsync(factory);
+        using var _ = client;
+        var context = new StepExecutionContext { CancellationToken = TestContext.Current.CancellationToken };
+        var inspect = factory.Services.GetRequiredService<InspectVideoStep>();
+        inspect.Data.VideoId = videoId;
+        await inspect.RunAsync(context);
+        Assert.NotNull(inspect.Data.Properties);
+        Assert.Null(inspect.Data.RejectionReason);
+        var finish = factory.Services.GetRequiredService<FinishIntakeStep>();
+        finish.Data = inspect.Data;
+
+        relay.RejectNewConnections = true;
+        await Assert.ThrowsAsync<IOException>(() => finish.RunAsync(context));
+        var video = await ManagementSession.JsonAsync(await client.GetAsync($"/videos/{videoId}"));
+        Assert.Equal("pending", video.GetProperty("inspectionState").GetString());
+
+        relay.RejectNewConnections = false;
+        await finish.RunAsync(context);
+        Assert.Equal("accepted", (await WaitForInspectionAsync(client, videoId)).GetProperty("inspectionState").GetString());
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/videos/{videoId}/playback")).StatusCode);
     }
 
     [Fact]
@@ -191,6 +262,27 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
             new { name = MediaIntakeWorkflow.Name, reference = videoId.ToString("N") });
 
     private Task<PlatformFactory> CreateAsync() => PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
+
+    private Task<PlatformFactory> CreateThroughRelayAsync(TcpRelay relay) => PlatformFactory.CreateAsync(
+        postgres,
+        objectStore,
+        SmtpCaptureServer.UnreachablePort(),
+        new Dictionary<string, string?>
+        {
+            ["Herberger:ObjectStore:Endpoint"] = relay.Endpoint.ToString(),
+            ["Herberger:Workflows:Enabled"] = "false",
+        });
+
+    private static async Task<(ClientSession Client, Guid VideoId)> SeedPendingClipAsync(PlatformFactory factory)
+    {
+        var (coach, matchId) = await UploadSessionTests.CoachAndMatchAsync(factory);
+        var clip = await GenerateClipAsync("mkv", "-c:v", "libx264", "-pix_fmt", "yuv420p");
+        var store = factory.Services.GetRequiredService<ObjectStore>();
+        var videoId = await MediaSeed.PendingVideoAsync(factory, matchId, coach.Id);
+        using var content = new MemoryStream(clip);
+        await store.PutAsync($"media/{videoId:N}/source", content, "video/x-matroska", TestContext.Current.CancellationToken);
+        return (await ClientSession.SignInAsync(factory, coach), videoId);
+    }
 
     private static async Task<System.Text.Json.JsonElement> WaitForInspectionAsync(ClientSession client, Guid videoId)
     {

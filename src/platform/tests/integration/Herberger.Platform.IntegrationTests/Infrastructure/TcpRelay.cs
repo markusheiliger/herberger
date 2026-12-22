@@ -15,6 +15,7 @@ public sealed class TcpRelay : IAsyncDisposable
     private readonly List<TcpClient> _connections = [];
     private readonly Task _accepting;
     private long _downstreamBytes;
+    private volatile bool _rejectNewConnections;
 
     public TcpRelay(Uri target)
     {
@@ -28,6 +29,13 @@ public sealed class TcpRelay : IAsyncDisposable
 
     /// <summary>Bytes sent from the dependency back to the Platform.</summary>
     public long DownstreamBytes => Interlocked.Read(ref _downstreamBytes);
+
+    /// <summary>Temporarily interrupts new connections without changing the address of the dependency.</summary>
+    public bool RejectNewConnections
+    {
+        get => _rejectNewConnections;
+        set => _rejectNewConnections = value;
+    }
 
     /// <summary>Closes every connection and refuses new ones, as if the dependency stopped.</summary>
     public async Task StopAsync()
@@ -66,6 +74,12 @@ public sealed class TcpRelay : IAsyncDisposable
         while (!_stopping.IsCancellationRequested)
         {
             var inbound = await _listener.AcceptTcpClientAsync(_stopping.Token);
+            if (RejectNewConnections)
+            {
+                inbound.Dispose();
+                continue;
+            }
+
             var outbound = new TcpClient();
             lock (_connections)
             {

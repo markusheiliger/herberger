@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using System.Text.RegularExpressions;
 using Herberger.Platform.Domain.Media;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -7,9 +8,27 @@ using Microsoft.Extensions.Options;
 namespace Herberger.Platform.Processing.Media;
 
 /// <summary>The result of one FFmpeg or ffprobe run.</summary>
-public sealed record ProcessOutcome(int ExitCode, string StandardOutput, string StandardError, bool TimedOut)
+public sealed partial record ProcessOutcome(int ExitCode, string StandardOutput, string StandardError, bool TimedOut)
 {
     public bool Succeeded => ExitCode == 0 && !TimedOut;
+
+    internal void EnsureSourceReadCompleted(string tool)
+    {
+        if (TimedOut)
+        {
+            throw new TimeoutException($"{tool} timed out before it could finish processing the source video.");
+        }
+
+        if (SourceProtocolFailure().IsMatch(StandardError))
+        {
+            throw new IOException($"{tool} could not read the source video from the object store.");
+        }
+    }
+
+    // FFmpeg can log a failed read even when the process exits successfully. Use the protocol
+    // context rather than the process exit code or diagnostics from the demuxer.
+    [GeneratedRegex(@"^\[(?:https?|httpproxy|tcp|tls) @ [^\]\r\n]+\] (?:\[error\]|\[warning\] HTTP error )", RegexOptions.Multiline)]
+    private static partial Regex SourceProtocolFailure();
 }
 
 /// <summary>
@@ -21,6 +40,7 @@ public sealed partial class FfmpegSupervisor : IDisposable
 {
     public const string Ffmpeg = "ffmpeg";
     public const string Ffprobe = "ffprobe";
+    internal const string SourceReadLogLevel = "level+warning";
     private const int MaxCapturedErrorLength = 4000;
 
     private readonly SemaphoreSlim _slots;
@@ -92,11 +112,11 @@ public sealed partial class FfmpegSupervisor : IDisposable
         }
 
         var stdout = await output.ConfigureAwait(false);
-        var stderr = Truncate(await error.ConfigureAwait(false));
+        var stderr = await error.ConfigureAwait(false);
         var outcome = new ProcessOutcome(process.ExitCode, stdout, stderr, timedOut);
         if (!outcome.Succeeded)
         {
-            LogFailed(_logger, tool, process.ExitCode, timedOut, stderr);
+            LogFailed(_logger, tool, process.ExitCode, timedOut, Truncate(stderr));
         }
 
         return outcome;
