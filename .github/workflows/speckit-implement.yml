@@ -85,21 +85,111 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  # Implements the next open task or runs converge with Copilot CLI and the prompt in
+  # speckit-implement/prompt.md. The agent has no write token; publish checks its commits again and
+  # pushes them.
   agent:
     needs: decide
     if: contains(fromJSON('["task","converge"]'), needs.decide.outputs.action)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
       actions: read
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      outcome: ${{ steps.agent.outputs.outcome }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: workflow-source
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 'lts/*'
+
+      - name: Install Copilot CLI
+        run: npm install --global @github/copilot
+
+      - uses: ./src/client/actions/prepare
+      - uses: ./src/platform/actions/prepare
+      - uses: ./src/staff/actions/prepare
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install the Spec Kit CLI
+        run: python workflow-source/.github/workflows/speckit-implement/specify.py prepare
+        env:
+          SPEC: ${{ needs.decide.outputs.spec }}
+
+      - name: Run the agent
+        id: agent
+        run: python workflow-source/.github/workflows/speckit-implement/agent.py run
+        env:
+          SPEC: ${{ needs.decide.outputs.spec }}
+          MODE: ${{ needs.decide.outputs.action }}
+          PULL_REQUEST: ${{ needs.decide.outputs.pull_request }}
+          MODEL: ${{ vars.SPECKIT_AGENT_MODEL || 'auto' }}
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: speckit-agent
+          path: ${{ runner.temp }}/speckit-agent/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  publish:
+    needs: [decide, agent]
+    if: needs.agent.outputs.outcome == 'committed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
       contents: write
-      id-token: write
-      issues: write
-      pull-requests: write
-    uses: ./.github/workflows/speckit-implement-agent.lock.yml
-    with:
-      spec: ${{ needs.decide.outputs.spec }}
-      mode: ${{ needs.decide.outputs.action }}
-      pull_request: ${{ needs.decide.outputs.pull_request }}
-    secrets: inherit
+    outputs:
+      push_commit_sha: ${{ steps.publish.outputs.push_commit_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+          fetch-depth: 0
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: workflow-source
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: speckit-agent
+          path: ${{ runner.temp }}/speckit-agent
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Push the agent's commits
+        id: publish
+        run: python workflow-source/.github/workflows/speckit-implement/agent.py publish
+        env:
+          SPEC: ${{ needs.decide.outputs.spec }}
+          AGENT_OUTPUT: ${{ runner.temp }}/speckit-agent
 
   # build-and-test's platform job publishes its image on main pushes only, but a caller must still
   # grant every permission a called job requests.
@@ -155,7 +245,7 @@ jobs:
       target_branch: ${{ inputs.branch }}
 
   finish:
-    needs: [decide, agent, test, proof]
+    needs: [decide, agent, publish, test, proof]
     if: always() && needs.decide.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -192,6 +282,7 @@ jobs:
           REASON: ${{ needs.decide.outputs.reason }}
           PULL_REQUEST: ${{ needs.decide.outputs.pull_request }}
           AGENT_RESULT: ${{ needs.agent.result }}
-          PUSHED: ${{ needs.agent.outputs.push_commit_sha }}
+          PUBLISH_RESULT: ${{ needs.publish.result }}
+          PUSHED: ${{ needs.publish.outputs.push_commit_sha }}
           TEST_RESULT: ${{ needs.test.result }}
           PROOF_RESULT: ${{ needs.proof.result }}

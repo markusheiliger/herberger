@@ -21,6 +21,12 @@ class DecideTests(unittest.TestCase):
         self.assertEqual("stop", implement.decide_action([], False, 3)[0])
         self.assertEqual("test", implement.decide_action([], True, 0)[0])
 
+    def test_failed_push_counts_as_agent_failure(self):
+        self.assertTrue(implement.agent_succeeded("success", "skipped"))
+        self.assertTrue(implement.agent_succeeded("success", "success"))
+        self.assertFalse(implement.agent_succeeded("success", "failure"))
+        self.assertFalse(implement.agent_succeeded("failure", "skipped"))
+
     def test_requires_default_workflow_ref_and_spec_branch_input(self):
         with patch.dict(os.environ, {"DEFAULT_BRANCH": "main", "GITHUB_REF_NAME": "main",
                                      "BRANCH": "specs/example"}, clear=True):
