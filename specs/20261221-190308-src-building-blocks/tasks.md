@@ -219,3 +219,7 @@ Task: "Create src/staff/containers/render/README.md" (T022)
 ## Phase 8: Convergence
 
 - [X] T033 Review the root `.gitignore` added during implementation: keep it and record the justification in `research.md` R11 and quickstart check 2, or remove it per FR-012 (unrequested)
+
+## Phase 9: Convergence
+
+- [ ] T035 Document each building block's `actions` area: add `actions/`, `actions/prepare/`, `actions/build/` and `actions/test/` for `platform`, `client` and `staff` to the tree in `contracts/layout.md` and `src/README.md`, describe the folder in `src/platform/README.md`, `src/client/README.md` and `src/staff/README.md` as the block's CI composite actions run by `.github/workflows/build-and-test.yml`, and add a short README to each of these folders per the README content contract (FR-002, FR-010, US1/AC1, Constitution Development Workflow) (partial)
