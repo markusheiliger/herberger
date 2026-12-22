@@ -5,6 +5,7 @@ using Herberger.Platform.Domain.Members;
 using Herberger.Platform.Email;
 using Herberger.Platform.Email.Outbox;
 using Herberger.Platform.Persistence.Club;
+using Herberger.Platform.Persistence.Initialization;
 using Herberger.Platform.Persistence.Members;
 using Herberger.Platform.Persistence.Migrations;
 using Herberger.Platform.Persistence.Sql;
@@ -21,7 +22,8 @@ public sealed record InitializeResult(int ExitCode, string? FailedStep, string? 
 
 /// <summary>
 /// The one-shot <c>initialize</c> command (contracts/operations.md): validate configuration and secrets, apply
-/// migrations, ensure the private bucket, ensure the club and the first administrator's invitation, then exit 0.
+/// migrations, ensure the private bucket, ensure the club and the first administrator's invitation, record completion
+/// (which readiness requires), then exit 0.
 /// Running it again on an up-to-date stamp changes nothing (FR-035, FR-036).
 /// </summary>
 public static partial class InitializeCommand
@@ -30,6 +32,7 @@ public static partial class InitializeCommand
     public const string MigrationsStep = "migrations";
     public const string ObjectStoreStep = "object-store";
     public const string ClubStep = "club";
+    public const string CompletionStep = "completion";
 
     /// <summary>Runs initialization as a process: builds the host, runs every step and returns the exit code.</summary>
     public static async Task<int> RunAsync(string[] args)
@@ -113,6 +116,21 @@ public static partial class InitializeCommand
         }
 
         LogStep(logger, ClubStep);
+
+        // Written last: readiness trusts this record as evidence that every step above succeeded.
+        try
+        {
+            var time = services.GetRequiredService<TimeProvider>();
+            await services.GetRequiredService<PlatformDatabase>().WriteAsync(
+                session => new RecordInitializationCommand(MigrationRunner.LatestVersion, time.GetUtcNow()).ExecuteAsync(session, cancellationToken),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return Fail(logger, CompletionStep, Describe(ex));
+        }
+
+        LogStep(logger, CompletionStep);
         return InitializeResult.Success;
     }
 

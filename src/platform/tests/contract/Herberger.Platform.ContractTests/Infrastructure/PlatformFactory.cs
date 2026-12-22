@@ -39,6 +39,11 @@ public sealed class PlatformFactory(PlatformDependencies dependencies, IReadOnly
         {
             new MigrationRunner(connectionString).MigrateUp();
             global::Herberger.Platform.Processing.WorkflowStore.EnsureCreated(connectionString);
+            await using var connection = new Npgsql.NpgsqlConnection(connectionString);
+            await connection.OpenAsync();
+            await using var record = new Npgsql.NpgsqlCommand("INSERT INTO app.initialization (completed_version, completed_at) VALUES ($1, now())", connection);
+            record.Parameters.AddWithValue(MigrationRunner.LatestVersion);
+            await record.ExecuteNonQueryAsync();
         }
 
         return new PlatformFactory(

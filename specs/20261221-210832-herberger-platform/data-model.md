@@ -24,6 +24,18 @@ The single organization a stamp serves.
 | `name` | text | Required, 1–120 characters |
 | `created_at` | timestamptz | |
 
+## Initialization
+
+At most one row, `app.initialization`, written by `initialize` after its last step succeeds.
+Readiness requires `completed_version` to equal the newest migration version, so a stamp whose
+later steps failed after the migrations never reports ready (FR-035).
+
+| Field | Type | Rules |
+|---|---|---|
+| `singleton` | boolean | Primary key, always true |
+| `completed_version` | bigint | The migration version for which every step succeeded |
+| `completed_at` | timestamptz | |
+
 ## Member
 
 A person with an account in the club.

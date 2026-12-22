@@ -68,6 +68,20 @@ public sealed class InitializationTests(PostgresFixture postgres, RustFsFixture 
         Assert.Equal(202612210001, (await ReadStateAsync(factory)).Version);
     }
 
+    [Fact]
+    public async Task Completion_is_recorded_for_the_latest_version_only_after_every_step_succeeded()
+    {
+        await using var factory = await PlatformFactory.CreateAsync(
+            postgres, objectStore, SmtpCaptureServer.UnreachablePort(), new Dictionary<string, string?> { ["Herberger:Club:Name"] = "" }, migrate: false);
+        Assert.Equal(InitializeCommand.ClubStep, (await factory.InitializeAsync()).FailedStep);
+        Assert.Equal(0L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.initialization"));
+
+        await using var succeeding = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(), migrate: false);
+        Assert.Equal(0, (await succeeding.InitializeAsync()).ExitCode);
+
+        Assert.Equal(MigrationRunner.LatestVersion, await Seed.QueryAsync<long>(succeeding, "SELECT completed_version FROM app.initialization"));
+    }
+
     /// <summary>Makes migration 2 fail by creating a table it is about to create.</summary>
     internal static async Task BreakTeamsMigrationAsync(PlatformFactory factory)
     {

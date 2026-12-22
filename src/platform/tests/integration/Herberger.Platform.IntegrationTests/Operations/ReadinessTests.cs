@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using Herberger.Platform.Api.Initialization;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Persistence.Migrations;
@@ -30,6 +31,17 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
         Assert.Equal(1, (await factory.InitializeAsync()).ExitCode);
 
         await AssertNotReadyAsync(factory, "initialization-failed", "migrations");
+    }
+
+    [Fact]
+    public async Task Failure_after_the_migrations_is_initialization_failed_and_serves_nothing()
+    {
+        await using var factory = await PlatformFactory.CreateAsync(
+            postgres, objectStore, SmtpCaptureServer.UnreachablePort(), new Dictionary<string, string?> { ["Herberger:Club:Name"] = "" }, migrate: false);
+        var result = await factory.InitializeAsync();
+        Assert.Equal(InitializeCommand.ClubStep, result.FailedStep);
+
+        await AssertNotReadyAsync(factory, "initialization-failed", "initialization");
     }
 
     [Fact]
