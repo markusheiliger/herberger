@@ -75,9 +75,9 @@ the spec, so Spec Kit scripts find it without changing `.specify/feature.json`.
   command: call `noop` with the hook's blockers. The workflow then stops and asks a human.
 - Never change the `**Status**` line of `spec.md` yourself, never edit `.github/workflows/**`, and
   never run `git push` yourself.
-- Finish by calling `push_to_pull_request_branch` once with `pull_request_number`
-  `${{ inputs.pull_request }}` and a commit message that starts with `${{ inputs.spec }}:`. If
-  there is nothing to commit, call `noop` and say why.
+- Finish by calling `push_to_pull_request_branch` once with `repo` `${{ github.repository }}`,
+  `pull_request_number` `${{ inputs.pull_request }}` and a commit message that starts with
+  `${{ inputs.spec }}:`. If there is nothing to commit, call `noop` and say why.
 
 ## Mode `task`
 
