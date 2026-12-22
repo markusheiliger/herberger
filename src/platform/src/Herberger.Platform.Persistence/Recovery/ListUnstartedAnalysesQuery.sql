@@ -1,6 +1,16 @@
 SELECT an.id, w."InstanceId"::text AS existing_instance_id
 FROM app.analysis an
-LEFT JOIN wfc."Workflow" w ON w."Reference" = replace(an.id::text, '-', '')
+LEFT JOIN LATERAL (
+    SELECT w."InstanceId"
+    FROM wfc."Workflow" w
+    WHERE w."WorkflowDefinitionId" = @DefinitionId
+      AND w."Reference" = replace(an.id::text, '-', '')
+    ORDER BY w."InstanceId"
+    LIMIT 1
+) w ON TRUE
 WHERE an.workflow_instance_id IS NULL
-  AND an.stage NOT IN ('completed', 'failed', 'withdrawn')
-ORDER BY an.created_at, an.id;
+  AND (an.stage NOT IN ('completed', 'failed', 'withdrawn') OR w."InstanceId" IS NOT NULL)
+  AND (@After::uuid IS NULL OR an.id > @After)
+  AND (@AnalysisId::uuid IS NULL OR an.id = @AnalysisId)
+ORDER BY an.id
+LIMIT @Limit;

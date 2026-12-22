@@ -6,6 +6,7 @@ using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Processing.Jobs;
 using Herberger.Platform.Processing.Recovery;
+using Herberger.Platform.Processing.Workflows;
 using Microsoft.Extensions.DependencyInjection;
 using WorkflowCore.Interface;
 using WorkflowCore.Models;
@@ -178,6 +179,55 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
             factory, "SELECT count(*) FROM app.artifact WHERE analysis_id = @analysisId", new { analysisId }));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Failed_analysis_start_recovers_without_restarting_or_creating_a_second_workflow(bool failRecording)
+    {
+        await using var factory = await AnalysisWorkflowTests.CreateAsync(postgres, objectStore);
+        using var club = await AnalysisDriver.ClubAsync(factory);
+        var target = failRecording ? "app.analysis" : "wfc.\"Workflow\"";
+        await Seed.ExecuteAsync(factory, """
+            CREATE FUNCTION app.reject_analysis_start() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                RAISE EXCEPTION 'Test analysis start failure';
+            END;
+            $$;
+            """);
+        var operation = failRecording ? "UPDATE OF workflow_instance_id" : "INSERT";
+        await Seed.ExecuteAsync(factory,
+            $"CREATE TRIGGER reject_analysis_start BEFORE {operation} ON {target} FOR EACH ROW EXECUTE FUNCTION app.reject_analysis_start();");
+
+        var analysisId = await club.RequestAsync();
+        Assert.Null(await RecordedInstanceAsync(factory, analysisId));
+        Assert.Equal(failRecording ? 1L : 0L, await AnalysisWorkflowCountAsync(factory, analysisId));
+
+        await Seed.ExecuteAsync(factory, $"DROP TRIGGER reject_analysis_start ON {target};");
+        await WaitForRecoveryAsync(factory, async () => await RecordedInstanceAsync(factory, analysisId) is not null);
+        await club.WaitForJobAsync(analysisId, "detection");
+
+        Assert.Equal(1L, await AnalysisWorkflowCountAsync(factory, analysisId));
+    }
+
+    [Fact]
+    public async Task Concurrent_reconciliation_passes_schedule_only_one_workflow_per_request()
+    {
+        await using var factory = await AnalysisWorkflowTests.CreateAsync(postgres, objectStore);
+        using var club = await AnalysisDriver.ClubAsync(factory);
+        var analysisId = Guid.NewGuid();
+        await Seed.ExecuteAsync(
+            factory,
+            "INSERT INTO app.analysis (id, video_id, requested_by, stage, stage_changed_at, created_at) VALUES (@analysisId, @VideoId, @Id, 'waiting', @now, @now)",
+            new { analysisId, club.VideoId, club.CoachMember.Id, now = PlatformFactory.Start });
+
+        var reconciler = factory.Services.GetRequiredService<StartupReconciler>();
+        await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => reconciler.ReconcileAsync(TestContext.Current.CancellationToken)));
+
+        Assert.NotNull(await RecordedInstanceAsync(factory, analysisId));
+        await club.WaitForJobAsync(analysisId, "detection");
+        Assert.Equal(1L, await AnalysisWorkflowCountAsync(factory, analysisId));
+    }
+
     [Fact]
     public async Task Failed_withdrawal_publication_is_retried_without_restarting()
     {
@@ -226,6 +276,15 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
 
     private static Task<string> StageAsync(PlatformFactory factory, Guid analysisId) =>
         Seed.QueryAsync<string>(factory, "SELECT stage FROM app.analysis WHERE id = @analysisId", new { analysisId });
+
+    private static Task<string?> RecordedInstanceAsync(PlatformFactory factory, Guid analysisId) =>
+        Seed.QueryAsync<string?>(factory, "SELECT workflow_instance_id FROM app.analysis WHERE id = @analysisId", new { analysisId });
+
+    private static Task<long> AnalysisWorkflowCountAsync(PlatformFactory factory, Guid analysisId) =>
+        Seed.QueryAsync<long>(
+            factory,
+            """SELECT count(*) FROM wfc."Workflow" WHERE "WorkflowDefinitionId" = @name AND "Reference" = @reference""",
+            new { name = AnalysisWorkflow.Name, reference = analysisId.ToString("N") });
 
     private static Task<long> RenderJobsAsync(PlatformFactory factory, Guid analysisId) =>
         Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.job WHERE analysis_id = @analysisId AND kind = 'render'", new { analysisId });

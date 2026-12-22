@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Herberger.Platform.Persistence.Hosting;
 using Herberger.Platform.Persistence.Recovery;
 using Herberger.Platform.Persistence.Sql;
@@ -11,8 +12,8 @@ using WorkflowCore.Interface;
 namespace Herberger.Platform.Processing.Recovery;
 
 /// <summary>
-/// Once the Platform is ready, starts embedded Workflow Core and starts missing analysis workflows. At startup
-/// and then every 30 seconds, announces jobs that ended without their workflow hearing about it (FR-027, FR-031)
+/// Once the Platform is ready, starts embedded Workflow Core. At startup and then every 30 seconds, starts missing
+/// analysis workflows and announces jobs that ended without their workflow hearing about it (FR-027, FR-031)
 /// and schedules missing intake workflows (FR-024). Repeating a job-end announcement is harmless because it is
 /// keyed to the job and the workflow re-reads the stored state. With
 /// <c>Herberger:Workflows:Enabled=false</c> (hosts without a database, such as contract tests) workflows are
@@ -57,7 +58,7 @@ public sealed partial class StartupReconciler(
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
         }
-#pragma warning disable CA1031 // Persisted workflows still resume; job-end and intake recovery also run periodically.
+#pragma warning disable CA1031 // Persisted workflows still resume; recovery also runs periodically.
         catch (Exception ex)
 #pragma warning restore CA1031
         {
@@ -74,6 +75,15 @@ public sealed partial class StartupReconciler(
         {
             while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))
             {
+                try
+                {
+                    await analyses.RecoverAsync(stoppingToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is DbException or TimeoutException)
+                {
+                    LogAnalysisRecoveryFailed(logger, ex);
+                }
+
                 try
                 {
                     await AnnounceJobEndsAsync(stoppingToken).ConfigureAwait(false);
@@ -109,16 +119,10 @@ public sealed partial class StartupReconciler(
     /// <summary>Starts missing workflows and media intakes and announces unconsumed job ends. Returns how many of each.</summary>
     public async Task<(int Started, int Announced, int Intakes)> ReconcileAsync(CancellationToken cancellationToken)
     {
-        var unstarted = await database.ReadAsync(s => ListUnstartedAnalysesQuery.ExecuteAsync(s, cancellationToken), cancellationToken)
-            .ConfigureAwait(false);
-        foreach (var analysis in unstarted)
-        {
-            await analyses.StartAsync(analysis.Id, analysis.ExistingInstanceId, cancellationToken).ConfigureAwait(false);
-        }
-
+        var started = await analyses.RecoverAsync(cancellationToken).ConfigureAwait(false);
         var announced = await AnnounceJobEndsAsync(cancellationToken).ConfigureAwait(false);
         var intakes = await intake.RecoverAsync(cancellationToken).ConfigureAwait(false);
-        return (unstarted.Count, announced, intakes);
+        return (started, announced, intakes);
     }
 
     // Retry from terminal job state, not from individual attempts. An intermediate retry leaves the workflow
@@ -188,6 +192,9 @@ public sealed partial class StartupReconciler(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Recovering media intakes failed; retrying on the next tick")]
     private static partial void LogIntakeRecoveryFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Checking for unrecorded analysis workflows failed; retrying on the next tick")]
+    private static partial void LogAnalysisRecoveryFailed(ILogger logger, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Checking for unconsumed job ends failed; retrying on the next tick")]
     private static partial void LogJobEndRecoveryFailed(ILogger logger, Exception exception);
