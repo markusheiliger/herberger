@@ -1,0 +1,1 @@
+../../../.specify/extensions/herberger/.specify-dev/extension-skills/speckit-herberger-dispatch/SKILL.md

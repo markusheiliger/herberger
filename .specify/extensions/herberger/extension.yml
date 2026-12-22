@@ -3,8 +3,8 @@ schema_version: "1.0"
 extension:
   id: "herberger"
   name: "Herberger"
-  version: "0.3.0"
-  description: "Use UTC for timestamp-based spec directory prefixes and remediate HIGH and MEDIUM analysis findings."
+  version: "0.4.0"
+  description: "UTC spec timestamps, analysis remediation, spec dependencies, readiness, dispatch and completion for Spec Kit."
   author: "Markus Heiliger"
   license: "MIT"
 
@@ -12,7 +12,11 @@ requires:
   speckit_version: ">=1.4.8"
   commands:
     - "speckit.specify"
+    - "speckit.clarify"
+    - "speckit.plan"
     - "speckit.analyze"
+    - "speckit.implement"
+    - "speckit.converge"
 
 provides:
   commands:
@@ -22,13 +26,54 @@ provides:
     - name: "speckit.herberger.remediate"
       file: "commands/remediate.md"
       description: "Fix the HIGH and MEDIUM findings from the latest analysis report."
+    - name: "speckit.herberger.dependencies"
+      file: "commands/dependencies.md"
+      description: "Add or update the spec's Dependencies section."
+    - name: "speckit.herberger.readiness"
+      file: "commands/readiness.md"
+      description: "Check that a spec is consistent, its dependencies are declared, and it is published as Ready."
+    - name: "speckit.herberger.dispatch"
+      file: "commands/dispatch.md"
+      description: "Choose where Implement runs: locally (default) or on GitHub."
+    - name: "speckit.herberger.complete"
+      file: "commands/complete.md"
+      description: "Mark a spec Implemented once every task is done and Converge finds no gaps."
 
 hooks:
   before_specify:
     command: "speckit.herberger.timestamp"
     optional: false
     description: "Use a UTC timestamp prefix for the new spec directory"
+  after_specify:
+    command: "speckit.herberger.dependencies"
+    optional: false
+    description: "Add the spec's Dependencies section"
+  after_clarify:
+    command: "speckit.herberger.dependencies"
+    optional: false
+    description: "Update the spec's Dependencies section"
+  after_plan:
+    command: "speckit.herberger.dependencies"
+    optional: false
+    description: "Update the spec's Dependencies section"
   after_analyze:
     command: "speckit.herberger.remediate"
     optional: false
     description: "Fix HIGH and MEDIUM analysis findings, all at once or one by one"
+  before_implement:
+    - command: "speckit.herberger.readiness"
+      optional: false
+      priority: 10
+      description: "Block implementation unless the spec is ready and published"
+    - command: "speckit.herberger.dispatch"
+      optional: false
+      priority: 20
+      description: "Choose where the implementation runs"
+  after_implement:
+    command: "speckit.herberger.complete"
+    optional: false
+    description: "Run Converge once every task is done"
+  after_converge:
+    command: "speckit.herberger.complete"
+    optional: false
+    description: "Mark the spec Implemented, or Ready again when work was added"

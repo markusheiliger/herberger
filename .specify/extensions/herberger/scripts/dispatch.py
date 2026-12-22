@@ -1,0 +1,97 @@
+"""Mark a spec's issue for local implementation and report its GitHub state as JSON.
+
+Standard library only; talks to GitHub through the `gh` CLI. Optimistic: when GitHub cannot be
+reached or the spec has no issue yet, it reports `skipped` and exits 0 so implementation continues.
+
+Usage (from the repository root):
+
+  dispatch.py local [FEATURE_DIR]    Add `speckit:local` to the spec's issue and comment who started.
+  dispatch.py status [FEATURE_DIR]   Only report the issue and its labels.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+SPEC_LABEL = "speckit:spec"
+LOCAL_LABEL = "speckit:local"
+IMPLEMENTING_LABEL = "speckit:status:implementing"
+
+
+def marker(spec_id):
+    return f"<!-- speckit-spec: {spec_id} -->"
+
+
+def resolve_feature_dir(root, argument=None):
+    value = argument or os.environ.get("SPECIFY_FEATURE_DIRECTORY")
+    if not value:
+        try:
+            value = json.loads((root / ".specify" / "feature.json").read_text(encoding="utf-8")).get(
+                "feature_directory")
+        except (OSError, ValueError, AttributeError):
+            value = None
+    return Path(value) if value else None
+
+
+def _gh(*args):
+    result = subprocess.run(["gh", *args], capture_output=True, text=True, encoding="utf-8",
+                            errors="replace", check=False)
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.strip() or f"gh {' '.join(args)} failed")
+    return result.stdout
+
+
+def find_issue(spec_id, gh=_gh):
+    output = gh("api", "--paginate", f"repos/{{owner}}/{{repo}}/issues?labels={SPEC_LABEL}&state=all&per_page=100",
+                "--jq", ".[] | {number, html_url, state, body, labels: [.labels[].name]} | @json")
+    for line in output.splitlines():
+        issue = json.loads(json.loads(line)) if line.startswith('"') else json.loads(line)
+        if marker(spec_id) in (issue.get("body") or ""):
+            return issue
+    return None
+
+
+def run(command, spec_id, gh=_gh):
+    result = {"status": "ok", "spec": spec_id, "issue": None, "url": None, "labels": [],
+              "implementing": False, "message": None}
+    if shutil.which("gh") is None and gh is _gh:
+        result.update(status="skipped", message="The `gh` CLI is not on PATH; GitHub was not updated.")
+        return result
+    try:
+        issue = find_issue(spec_id, gh)
+        if issue is None:
+            result.update(status="skipped", message="The spec has no issue yet; Spec Kit sync creates it when "
+                                                    "the spec reaches the default branch.")
+            return result
+        result.update(issue=issue["number"], url=issue["html_url"], labels=issue["labels"],
+                      implementing=IMPLEMENTING_LABEL in issue["labels"])
+        if command == "local" and LOCAL_LABEL not in issue["labels"]:
+            login = gh("api", "user", "--jq", ".login").strip()
+            gh("api", "-X", "POST", f"repos/{{owner}}/{{repo}}/issues/{issue['number']}/labels",
+               "-f", f"labels[]={LOCAL_LABEL}")
+            gh("api", "-X", "POST", f"repos/{{owner}}/{{repo}}/issues/{issue['number']}/comments",
+               "-f", f"body=Implementation started locally by @{login}.")
+            result["labels"] = issue["labels"] + [LOCAL_LABEL]
+    except (RuntimeError, ValueError, KeyError) as error:
+        result.update(status="skipped", message=f"GitHub could not be updated: {error}")
+    return result
+
+
+def main(argv):
+    command = argv[0] if argv else ""
+    if command not in ("local", "status"):
+        print(__doc__)
+        return 2
+    folder = resolve_feature_dir(Path.cwd(), argv[1] if len(argv) > 1 else None)
+    if folder is None:
+        print(json.dumps({"status": "error", "message": "No feature directory was found."}))
+        return 1
+    print(json.dumps(run(command, folder.name), indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

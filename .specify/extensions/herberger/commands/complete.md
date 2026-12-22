@@ -1,0 +1,42 @@
+---
+description: "Mark a spec Implemented once every task is done and /speckit-converge finds no gaps."
+scripts:
+  py: scripts/specs.py
+---
+
+# Complete
+
+Runs after the native implement command and after the native converge command. Sets the spec's
+`**Status**` to `Implemented` only when converge confirms nothing is missing, and back to `Ready`
+when converge adds work to a spec.
+
+## User Input
+
+```text
+$ARGUMENTS
+```
+
+The input is optional. It may name a feature directory; otherwise use the active feature.
+
+## Rules
+
+- Change only the `**Status**` field of the feature's `spec.md`, and only through the script.
+- Never commit or push; the change is part of the implementation's own commit or pull request.
+- Never start `/speckit-implement` yourself.
+
+## Steps
+
+1. Run `{SCRIPT} parse <feature directory>` from the project root and read `status` and `tasks`
+   (`done` and `open`) from the JSON it prints.
+2. Find which command you ran after:
+   - **After implement**: if any task is open, report the open count and stop. If every task is
+     done, run `/speckit-converge` for the feature. Its own hook runs this command again.
+   - **After converge**: read its outcome from the convergence report in this conversation.
+     - `converged` with no open tasks: run `{SCRIPT} status <feature directory> Implemented`.
+     - `tasks_appended`: if the status is `Implemented`, run
+       `{SCRIPT} status <feature directory> Ready`. Recommend `/speckit-implement` for the new tasks.
+
+## Output
+
+State the status before and after, and the open task count. When work remains, give
+`/speckit-implement` in its own fenced `text` block as the next command.

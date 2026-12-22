@@ -12,6 +12,33 @@ hooks:
     prompt: Execute speckit.herberger.timestamp?
     description: Use a UTC timestamp prefix for the new spec directory
     condition: null
+  after_specify:
+  - extension: herberger
+    command: speckit.herberger.dependencies
+    enabled: true
+    optional: false
+    priority: 10
+    prompt: Execute speckit.herberger.dependencies?
+    description: Add the spec's Dependencies section
+    condition: null
+  after_clarify:
+  - extension: herberger
+    command: speckit.herberger.dependencies
+    enabled: true
+    optional: false
+    priority: 10
+    prompt: Execute speckit.herberger.dependencies?
+    description: Update the spec's Dependencies section
+    condition: null
+  after_plan:
+  - extension: herberger
+    command: speckit.herberger.dependencies
+    enabled: true
+    optional: false
+    priority: 10
+    prompt: Execute speckit.herberger.dependencies?
+    description: Update the spec's Dependencies section
+    condition: null
   after_analyze:
   - extension: herberger
     command: speckit.herberger.remediate
@@ -20,4 +47,39 @@ hooks:
     priority: 10
     prompt: Execute speckit.herberger.remediate?
     description: Fix HIGH and MEDIUM analysis findings, all at once or one by one
+    condition: null
+  before_implement:
+  - extension: herberger
+    command: speckit.herberger.readiness
+    enabled: true
+    optional: false
+    priority: 10
+    prompt: Execute speckit.herberger.readiness?
+    description: Block implementation unless the spec is ready and published
+    condition: null
+  - extension: herberger
+    command: speckit.herberger.dispatch
+    enabled: true
+    optional: false
+    priority: 20
+    prompt: Execute speckit.herberger.dispatch?
+    description: Choose where the implementation runs
+    condition: null
+  after_implement:
+  - extension: herberger
+    command: speckit.herberger.complete
+    enabled: true
+    optional: false
+    priority: 10
+    prompt: Execute speckit.herberger.complete?
+    description: Run Converge once every task is done
+    condition: null
+  after_converge:
+  - extension: herberger
+    command: speckit.herberger.complete
+    enabled: true
+    optional: false
+    priority: 10
+    prompt: Execute speckit.herberger.complete?
+    description: Mark the spec Implemented, or Ready again when work was added
     condition: null

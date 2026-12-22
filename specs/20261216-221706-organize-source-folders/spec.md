@@ -10,6 +10,10 @@
 
 **Input**: User description: "create a folder structure underneath the src/ folder with a folder per building block of the solution"
 
+## Dependencies
+
+None
+
 ## Clarifications
 
 ### Session 2026-12-16

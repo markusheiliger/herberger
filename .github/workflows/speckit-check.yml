@@ -1,0 +1,29 @@
+name: Spec Kit check
+run-name: Spec Kit check ${{ github.event.pull_request.title || github.event.head_commit.message }}
+
+# Runs on every pull request, without a paths filter, so it can be a required check:
+# a path-filtered required check never reports on unrelated pull requests and blocks them.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Test Spec Kit scripts
+        run: python -m unittest discover -s tests/speckit
+
+      - name: Check specs
+        run: python extensions/herberger/scripts/specs.py check
