@@ -9,9 +9,10 @@ value selects them:
   platform,client    exactly these blocks
 
 Changes under src/shared/ or to shared build files run every block. Fails when a block has no job
-or is missing an action, or when BLOCKS names an unknown block. Writes `blocks=<JSON list>` to GITHUB_OUTPUT.
+or is missing an action, or when BLOCKS names an unknown block. Writes `blocks=<JSON list>` to
+GITHUB_OUTPUT and shows the resolved blocks in GITHUB_STEP_SUMMARY.
 
-Environment: BLOCKS, GITHUB_EVENT_NAME, GITHUB_EVENT_PATH, GITHUB_OUTPUT, DEFAULT_BRANCH.
+Environment: BLOCKS, GITHUB_EVENT_NAME, GITHUB_EVENT_PATH, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY, DEFAULT_BRANCH.
 Standard library only.
 """
 
@@ -107,6 +108,10 @@ def main():
     if output:
         with open(output, "a", encoding="utf-8") as handle:
             handle.write(f"blocks={json.dumps(selected)}\n")
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as handle:
+            handle.write(f"## Build and Test - {' | '.join(selected) or 'No blocks'}\n\n")
     return 0
 
 

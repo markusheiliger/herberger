@@ -64,7 +64,11 @@ next to it (`python -m unittest discover -s .github/workflows/<folder>`).
 | Spec Kit implement | Dispatch | One step per run, then dispatches itself: the next open task, then converge (up to 3 rounds), then Build and test for every block (one retry). Failures become `Phase N: Test fixes` tasks (up to 3 rounds). When it passes, it sets `Implemented`, marks the pull request ready and requests reviews from the issue's assignees and Copilot. Otherwise it sets `speckit:status:failed`. |
 | Spec Kit implement agent | Called by implement | gh-aw workflow that implements one task or runs converge and pushes to the pull request branch. Compile it with `gh aw compile speckit-implement-agent` after editing the `.md`. |
 | Spec Kit commands | Pull request comments | `/task <text>` in an inline review comment appends a review task and resumes implementation; `/retry` in the conversation resumes a `failed` spec. Write access required. |
-| Build and test | Pull requests, push to `main`, called by implement | One job per building block (folder under `src/`) that runs the block's composite actions `src/<block>/actions/prepare`, `build` and `test`; input `blocks` is `?` (changed), `*` (all) or a list. The agent runs every block's `prepare` action for its own setup. |
+| Build and test | Pull requests, push to `main`, manual dispatch, called by implement | One job per building block (folder under `src/`) that runs the block's composite actions `src/<block>/actions/prepare`, `build` and `test`; input `blocks` is `?` (changed), `*` (all) or a list. The agent runs every block's `prepare` action for its own setup. |
+
+GitHub sets the Actions list title before the workflow selects blocks, so it shows the selection
+mode. Open the run's **Summary** for the resolved list in alphabetical order, for example
+`Build and Test - client | platform | staff`.
 
 Setup: enable *Settings → Actions → General → Allow GitHub Actions to create and approve pull
 requests*, and add the `COPILOT_GITHUB_TOKEN` secret for the agent.

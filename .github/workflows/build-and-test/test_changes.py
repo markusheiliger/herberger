@@ -1,6 +1,11 @@
 import importlib.util
+import json
+import os
 import unittest
+from contextlib import chdir
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("changes", ROOT / "changes.py")
@@ -22,6 +27,27 @@ class ChangesTests(unittest.TestCase):
         self.assertEqual(KNOWN, changes.affected(["src/shared/platform-api/openapi.yaml"], KNOWN))
         self.assertEqual(KNOWN, changes.affected(["global.json"], KNOWN))
         self.assertEqual([], changes.affected(["specs/x/spec.md", ".github/workflows/speckit-sync.yml"], KNOWN))
+
+    def test_summary_lists_the_same_resolved_blocks_as_the_build_jobs(self):
+        repo = ROOT.parent.parent.parent
+        cases = [
+            ("*", [], changes.blocks(repo)),
+            ("?", ["src/staff/sdk/a.cs", "src/client/sdk/b.cs"], ["client", "staff"]),
+            ("staff, client, staff", [], ["client", "staff"]),
+            ("?", ["README.md"], []),
+        ]
+        for value, changed, expected in cases:
+            with self.subTest(value=value, changed=changed), TemporaryDirectory() as directory:
+                output = Path(directory) / "output"
+                summary = Path(directory) / "summary.md"
+                env = {"BLOCKS": value, "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary)}
+                with chdir(repo), patch.dict(os.environ, env, clear=True), patch.object(
+                    changes, "git_changed", return_value=changed
+                ):
+                    self.assertEqual(0, changes.main())
+                self.assertEqual(expected, json.loads(output.read_text(encoding="utf-8").removeprefix("blocks=")))
+                title = " | ".join(expected) or "No blocks"
+                self.assertEqual(f"## Build and Test - {title}\n\n", summary.read_text(encoding="utf-8"))
 
     def test_every_block_has_a_job_and_its_actions(self):
         repo = ROOT.parent.parent.parent
