@@ -81,3 +81,48 @@ test('archiving needs confirmation', async () => {
   expect(await screen.findByRole('status')).toHaveTextContent('U17 is archived.');
   expect(screen.getByRole('cell', { name: 'Archived' })).toBeInTheDocument();
 });
+
+test('a failed member load is reported and can be retried', async () => {
+  const calls = fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([{ ...team, coachIds: [coach.id] }]) },
+    { path: '/members', status: 500, body: { title: 'Error', status: 500, detail: 'The members are unavailable.' } },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  expect(await screen.findByText(/The members are unavailable\./)).toBeInTheDocument();
+  expect(screen.getByRole('cell', { name: 'Member not loaded' })).toBeInTheDocument();
+
+  fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([{ ...team, coachIds: [coach.id] }]) },
+    { path: '/members', body: page([coach]) },
+  ]);
+  await user.click(screen.getByRole('button', { name: 'Try loading members again' }));
+  expect(await screen.findByRole('cell', { name: 'Cole Coach' })).toBeInTheDocument();
+  expect(calls.filter((c) => c.path.startsWith('/members'))).toHaveLength(1);
+});
+
+test('members beyond the first page can be loaded and chosen as coaches', async () => {
+  const later = { ...coach, id: '00000000-0000-0000-0000-000000000003', displayName: 'Lena Later' };
+  const calls = fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team]) },
+    { path: '/members', body: page([coach], 'next') },
+    { path: /\/members\?.*cursor=next/, body: page([later]) },
+    { method: 'PUT', path: `/teams/${team.id}/coaches`, body: { ...team, coachIds: [later.id], version: 3 } },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await user.click(await screen.findByRole('button', { name: 'Edit coaches of U17' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Coaches of U17', hidden: true });
+  expect(await within(dialog).findByLabelText('Cole Coach')).toBeInTheDocument();
+  expect(within(dialog).queryByLabelText('Lena Later')).not.toBeInTheDocument();
+
+  await user.click(within(dialog).getByRole('button', { name: 'Load more members', hidden: true }));
+  await user.click(await within(dialog).findByLabelText('Lena Later'));
+  await user.click(within(dialog).getByRole('button', { name: 'Save coaches', hidden: true }));
+
+  expect(await screen.findByRole('cell', { name: 'Lena Later' })).toBeInTheDocument();
+  expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({ memberIds: [later.id] });
+});

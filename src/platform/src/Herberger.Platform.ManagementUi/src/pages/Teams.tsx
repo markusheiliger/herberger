@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { api, pagePath, type Page } from '../api/client';
+import { useState, type FormEvent } from 'react';
+import { api } from '../api/client';
 import type { Member, Team } from '../api/types';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog, Dialog } from '../components/Dialog';
@@ -7,39 +7,13 @@ import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
 import { TextField } from '../components/TextField';
 import { useAction } from '../components/useAction';
-import { usePagedList } from '../components/usePagedList';
-
-/** Loads every member for choosing coaches; clubs are small, and the loop stops after 20 pages. */
-function useAllMembers(): Member[] {
-  const [members, setMembers] = useState<Member[]>([]);
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      const all: Member[] = [];
-      let cursor: string | null = null;
-      for (let page = 0; page < 20; page++) {
-        const { data }: { data: Page<Member> } = await api<Page<Member>>(pagePath('/members', cursor, 100));
-        all.push(...data.items);
-        cursor = data.nextCursor;
-        if (cursor === null) {
-          break;
-        }
-      }
-      if (!cancelled) {
-        setMembers(all);
-      }
-    })().catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-  return members;
-}
+import { usePagedList, type PagedList } from '../components/usePagedList';
 
 export function Teams() {
   const list = usePagedList<Team>('/teams');
-  const members = useAllMembers();
-  const names = new Map(members.map((m) => [m.id, m.displayName]));
+  const members = usePagedList<Member>('/members');
+  const names = new Map(members.items.map((m) => [m.id, m.displayName]));
+  const membersComplete = !members.loading && members.error === null && !members.hasMore;
   const [renaming, setRenaming] = useState<Team | null>(null);
   const [coaching, setCoaching] = useState<Team | null>(null);
   const [archiving, setArchiving] = useState<Team | null>(null);
@@ -61,6 +35,14 @@ export function Teams() {
   return (
     <>
       <PageTitle title="Teams" />
+      {members.error !== null && members.items.length === 0 ? (
+        <div className="list-error" role="alert">
+          <p>The members could not be loaded, so coach names are missing. {members.error.message}</p>
+          <button type="button" onClick={members.reload}>
+            Try loading members again
+          </button>
+        </div>
+      ) : null}
       <CreateTeamForm onCreated={list.prepend} />
       <h2>All teams</h2>
       <DataTable
@@ -76,7 +58,9 @@ export function Teams() {
             cell: (t) =>
               t.coachIds.length === 0
                 ? 'No coaches yet'
-                : t.coachIds.map((id) => names.get(id) ?? 'Unknown member').join(', '),
+                : t.coachIds
+                    .map((id) => names.get(id) ?? (membersComplete ? 'Unknown member' : 'Member not loaded'))
+                    .join(', '),
           },
           {
             header: 'Actions',
@@ -118,7 +102,7 @@ export function Teams() {
       {coaching === null ? null : (
         <CoachesDialog
           team={coaching}
-          members={members.filter((m) => m.status !== 'revoked')}
+          members={members}
           onDone={(team) => {
             if (team !== undefined) {
               list.replace(team, (t) => t.id);
@@ -217,9 +201,18 @@ function RenameDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => v
   );
 }
 
-function CoachesDialog({ team, members, onDone }: { team: Team; members: Member[]; onDone: (team?: Team) => void }) {
+function CoachesDialog({
+  team,
+  members,
+  onDone,
+}: {
+  team: Team;
+  members: PagedList<Member>;
+  onDone: (team?: Team) => void;
+}) {
   const action = useAction();
   const [selected, setSelected] = useState(new Set(team.coachIds));
+  const eligible = members.items.filter((m) => m.status !== 'revoked');
 
   const toggle = (id: string, checked: boolean) =>
     setSelected((current) => {
@@ -255,10 +248,10 @@ function CoachesDialog({ team, members, onDone }: { team: Team; members: Member[
       <form onSubmit={(event) => void submit(event)} noValidate>
         <fieldset>
           <legend>Choose the members who coach this team. Administrators can coach too.</legend>
-          {members.length === 0 ? (
+          {eligible.length === 0 && !members.loading && members.error === null ? (
             <p>There are no members to choose from. Invite members on the Members page first.</p>
           ) : null}
-          {members.map((m) => (
+          {eligible.map((m) => (
             <div className="checkbox" key={m.id}>
               <input
                 id={`coach-${m.id}`}
@@ -274,6 +267,22 @@ function CoachesDialog({ team, members, onDone }: { team: Team; members: Member[
             </div>
           ))}
         </fieldset>
+        <p aria-live="polite" className="list-status">
+          {members.loading ? 'Loading members…' : ''}
+        </p>
+        {members.error === null ? null : (
+          <div className="list-error" role="alert">
+            <p>{members.error.message}</p>
+            <button type="button" onClick={members.items.length === 0 ? members.reload : members.loadMore}>
+              Try loading members again
+            </button>
+          </div>
+        )}
+        {members.hasMore && members.error === null ? (
+          <button type="button" onClick={members.loadMore} aria-busy={members.loading} disabled={members.loading}>
+            Load more members
+          </button>
+        ) : null}
         {action.error?.fieldError('memberIds') === undefined ? null : (
           <p className="field-error">{action.error.fieldError('memberIds')}</p>
         )}
