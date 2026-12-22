@@ -174,7 +174,7 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         while (await Seed.QueryAsync<string>(factory, "SELECT inspection_state FROM app.video WHERE id = @videoId", new { videoId }) == "pending")
         {
             Assert.True(DateTime.UtcNow < deadline, "The unscheduled intake was never started.");
-            factory.Time.Advance(StartupReconciler.IntakeRecoveryInterval);
+            factory.Time.Advance(StartupReconciler.RecoveryInterval);
             await Task.Delay(250, cancellationToken);
         }
 

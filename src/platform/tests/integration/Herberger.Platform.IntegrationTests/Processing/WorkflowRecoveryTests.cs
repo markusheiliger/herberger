@@ -3,6 +3,11 @@ using System.Net;
 using System.Text;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.Processing.Jobs;
+using Herberger.Platform.Processing.Recovery;
+using Microsoft.Extensions.DependencyInjection;
+using WorkflowCore.Interface;
+using WorkflowCore.Models;
 
 namespace Herberger.Platform.IntegrationTests.Processing;
 
@@ -127,6 +132,81 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
         Assert.Equal("rendering", await StageAsync(after, analysisId));
         Assert.NotNull(await Seed.QueryAsync<string?>(after, "SELECT workflow_instance_id FROM app.analysis WHERE id = @unstarted", new { unstarted }));
     }
+
+    [Fact]
+    public async Task Failed_outcome_publication_is_retried_without_advancing_twice_or_restarting()
+    {
+        await using var factory = await AnalysisWorkflowTests.CreateAsync(postgres, objectStore);
+        using var club = await AnalysisDriver.ClubAsync(factory);
+        var analysisId = await club.RequestAsync();
+        var detectionJob = await club.WaitForJobAsync(analysisId, "detection");
+        var (_, credential) = await club.Manager.ClaimAsync(detectionJob);
+
+        await BlockEventPublicationAsync(factory);
+        await AnalysisDriver.SucceedAsync(factory, credential, "detection-results", _detections);
+        Assert.Equal("succeeded", await JobStateAsync(factory, detectionJob));
+        Assert.Equal("detecting", await club.StageAsync(analysisId));
+        Assert.Equal(0L, await RenderJobsAsync(factory, analysisId));
+        await RestoreEventPublicationAsync(factory);
+
+        await WaitForRecoveryAsync(factory, async () => await RenderJobsAsync(factory, analysisId) == 1);
+        var renderJob = await club.WaitForJobAsync(analysisId, "render");
+
+        // A re-delivered detection wake must not settle the render job.
+        await factory.Services.GetRequiredService<IWorkflowHost>().PublishEvent(
+            JobCoordinator.AttemptEndedEvent, detectionJob.ToString("N"), new AttemptEndedData(Guid.Empty, "reconciled"));
+        var (_, renderCredential) = await club.Manager.ClaimAsync(renderJob);
+        await AnalysisDriver.SucceedAsync(factory, renderCredential, "overlay-video", [0, 0, 0, 24, 102, 116, 121, 112]);
+        await WaitForRecoveryAsync(factory, async () => await AnalysisDriver.WorkflowStatusAsync(factory, analysisId) == WorkflowStatus.Complete);
+
+        Assert.Equal(1L, await RenderJobsAsync(factory, analysisId));
+        Assert.Equal("completed", await club.StageAsync(analysisId));
+        Assert.Equal(2L, await Seed.QueryAsync<long>(
+            factory, "SELECT count(*) FROM app.artifact WHERE analysis_id = @analysisId", new { analysisId }));
+    }
+
+    [Fact]
+    public async Task Failed_withdrawal_publication_is_retried_without_restarting()
+    {
+        await using var factory = await AnalysisWorkflowTests.CreateAsync(postgres, objectStore);
+        using var club = await AnalysisDriver.ClubAsync(factory);
+        var analysisId = await club.RequestAsync();
+        var detectionJob = await club.WaitForJobAsync(analysisId, "detection");
+        await club.Manager.ClaimAsync(detectionJob);
+
+        await BlockEventPublicationAsync(factory);
+        using var response = await club.Coach.SendAsync(HttpMethod.Post, $"/matches/{club.MatchId}/archive");
+        Assert.True(response.IsSuccessStatusCode);
+        Assert.Equal("withdrawn", await JobStateAsync(factory, detectionJob));
+        Assert.Equal(WorkflowStatus.Runnable, await AnalysisDriver.WorkflowStatusAsync(factory, analysisId));
+        await RestoreEventPublicationAsync(factory);
+
+        await WaitForRecoveryAsync(factory, async () => await AnalysisDriver.WorkflowStatusAsync(factory, analysisId) == WorkflowStatus.Complete);
+        Assert.Equal("withdrawn", await club.StageAsync(analysisId));
+        Assert.Equal(0L, await RenderJobsAsync(factory, analysisId));
+    }
+
+    private static Task BlockEventPublicationAsync(PlatformFactory factory) => Seed.ExecuteAsync(factory, """
+        CREATE FUNCTION wfc.reject_event() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            RAISE EXCEPTION 'Test event publication failure';
+        END;
+        $$;
+        CREATE TRIGGER reject_event BEFORE INSERT ON wfc."Event" FOR EACH ROW EXECUTE FUNCTION wfc.reject_event();
+        """);
+
+    private static Task RestoreEventPublicationAsync(PlatformFactory factory) =>
+        Seed.ExecuteAsync(factory, """DROP TRIGGER reject_event ON wfc."Event";""");
+
+    private static Task WaitForRecoveryAsync(PlatformFactory factory, Func<Task<bool>> condition) =>
+        AnalysisDriver.WaitForAsync(async () =>
+        {
+            factory.Time.Advance(StartupReconciler.RecoveryInterval);
+            return await condition();
+        });
+
+    private static Task<string> JobStateAsync(PlatformFactory factory, Guid jobId) =>
+        Seed.QueryAsync<string>(factory, "SELECT state FROM app.job WHERE id = @jobId", new { jobId });
 
     private static PlatformFactory Restart(PlatformDependencies dependencies) =>
         new(dependencies, new Dictionary<string, string?> { ["Herberger:Jobs:ExpirySweepEnabled"] = "true" });

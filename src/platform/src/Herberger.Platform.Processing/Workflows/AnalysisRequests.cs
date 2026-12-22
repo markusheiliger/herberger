@@ -61,7 +61,7 @@ public sealed partial class AnalysisRequests(PlatformDatabase database, IWorkflo
                 await host.PublishEvent(JobCoordinator.AttemptEndedEvent, jobId.ToString("N"), new AttemptEndedData(Guid.Empty, "withdrawn"))
                     .ConfigureAwait(false);
             }
-#pragma warning disable CA1031 // The withdrawal is stored; a workflow that isn't woken only stays idle.
+#pragma warning disable CA1031 // The withdrawal is stored; reconciliation retries the wake while the Platform runs.
             catch (Exception ex)
 #pragma warning restore CA1031
             {
