@@ -170,29 +170,17 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
                 $"Parts {listed} haven't arrived. Send them, then complete the upload again."));
         }
 
-        try
-        {
-            await objectStore.CompleteMultipartUploadAsync(
-                session.TargetKey, session.S3UploadId, parts.Select(p => new UploadedPart(p.PartNumber, p.Etag)), cancellationToken).ConfigureAwait(false);
-        }
-        catch (AmazonS3Exception ex) when (ex.ErrorCode == "NoSuchUpload")
-        {
-            // An earlier attempt may have completed the multipart upload without recording it; then the object is in place.
-            if (await objectStore.GetInfoAsync(session.TargetKey, cancellationToken).ConfigureAwait(false) is null)
-            {
-                throw;
-            }
-        }
-
         var resultId = Ids.New(time);
         var claimed = await database.WriteAsync(
             async s =>
             {
+                // Claim the row before touching S3. An abort cannot win while completion is in flight.
                 if (!await new CompleteUploadSessionCommand(session.Id, resultId, time.GetUtcNow()).ExecuteAsync(s, cancellationToken).ConfigureAwait(false))
                 {
                     return false;
                 }
 
+                await CompleteObjectAsync(session, parts, cancellationToken).ConfigureAwait(false);
                 await createResult(s, session, resultId).ConfigureAwait(false);
                 return true;
             },
@@ -217,18 +205,51 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
             return Closed(session);
         }
 
-        await AbortAsync(session.Id, cancellationToken).ConfigureAwait(false);
-        return null;
+        if (await AbortAndCleanAsync(session.Id, null, cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        var current = await GetAsync(session.Id, cancellationToken).ConfigureAwait(false);
+        return current?.Session is { Status: "completed" } completed ? Closed(completed) : null;
     }
 
-    public async Task AbortAsync(Guid sessionId, CancellationToken cancellationToken)
+    public Task<bool> AbortAbandonedAsync(Guid sessionId, DateTimeOffset inactiveSince, CancellationToken cancellationToken) =>
+        AbortAndCleanAsync(sessionId, inactiveSince, cancellationToken);
+
+    private async Task<bool> AbortAndCleanAsync(Guid sessionId, DateTimeOffset? inactiveSince, CancellationToken cancellationToken)
     {
         var aborted = await database.WriteAsync(
-            s => new AbortUploadSessionCommand(sessionId, time.GetUtcNow()).ExecuteAsync(s, cancellationToken),
+            s => new AbortUploadSessionCommand(sessionId, time.GetUtcNow(), inactiveSince).ExecuteAsync(s, cancellationToken),
             cancellationToken).ConfigureAwait(false);
-        if (aborted is not null)
+        if (aborted is null)
         {
-            await objectStore.AbortMultipartUploadAsync(aborted.TargetKey, aborted.S3UploadId, cancellationToken).ConfigureAwait(false);
+            return false;
+        }
+
+        await objectStore.AbortMultipartUploadAsync(aborted.TargetKey, aborted.S3UploadId, cancellationToken).ConfigureAwait(false);
+        // A previous completion may have reached S3 before its database transaction rolled back.
+        await objectStore.DeleteAsync(aborted.TargetKey, cancellationToken).ConfigureAwait(false);
+        await database.WriteAsync(
+            s => new FinishUploadCleanupCommand(sessionId).ExecuteAsync(s, cancellationToken),
+            cancellationToken).ConfigureAwait(false);
+        return true;
+    }
+
+    private async Task CompleteObjectAsync(UploadSessionRow session, IReadOnlyList<UploadPartRow> parts, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await objectStore.CompleteMultipartUploadAsync(
+                session.TargetKey, session.S3UploadId, parts.Select(p => new UploadedPart(p.PartNumber, p.Etag)), cancellationToken).ConfigureAwait(false);
+        }
+        catch (AmazonS3Exception ex) when (ex.ErrorCode == "NoSuchUpload")
+        {
+            // An earlier attempt may have completed the multipart upload without recording it; then the object is in place.
+            if (await objectStore.GetInfoAsync(session.TargetKey, cancellationToken).ConfigureAwait(false) is null)
+            {
+                throw;
+            }
         }
     }
 

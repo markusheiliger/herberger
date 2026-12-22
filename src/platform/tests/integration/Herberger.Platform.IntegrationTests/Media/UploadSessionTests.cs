@@ -1,7 +1,10 @@
 using System.Net;
+using Amazon.S3;
 using Herberger.Platform.Api.Uploads;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.Persistence.Sql;
+using Herberger.Platform.Persistence.Uploads;
 using Herberger.Platform.Storage;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -126,6 +129,111 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal("https://herberger.app/problems/dependency-unavailable", await ManagementSession.ProblemTypeAsync(completed));
         Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.video"));
         Assert.Equal("open", await Seed.QueryAsync<string>(factory, "SELECT status FROM app.upload_session WHERE id = @uploadId", new { uploadId }));
+    }
+
+    [Fact]
+    public async Task Failed_abort_is_retried_after_restart_and_cleanup_is_idempotent()
+    {
+        await using var relay = new TcpRelay(objectStore.Endpoint);
+        await using var factory = await CreateAsync(("Herberger:ObjectStore:Endpoint", relay.Endpoint.ToString()));
+        var (client, matchId) = await CoachWithMatchAsync(factory);
+        using var _ = client;
+        using var scope = factory.Services.CreateScope();
+        var uploads = scope.ServiceProvider.GetRequiredService<UploadSessionService>();
+        var uploadId = await UploadSinglePartAsync(client, matchId);
+        var upload = (await uploads.GetAsync(uploadId, TestContext.Current.CancellationToken))!.Value;
+
+        await relay.StopAsync();
+        using var failed = await client.SendAsync(HttpMethod.Delete, $"/matches/{matchId}/videos/uploads/{uploadId}");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, failed.StatusCode);
+        Assert.Equal("aborted", await Seed.QueryAsync<string>(factory, "SELECT status FROM app.upload_session WHERE id = @uploadId", new { uploadId }));
+
+        await using var restarted = new PlatformFactory(factory.Dependencies, new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false" });
+        var cancellation = TestContext.Current.CancellationToken;
+        var cleanup = restarted.Services.GetRequiredService<AbandonedUploadCleanup>();
+        await cleanup.RunOnceAsync(cancellation);
+        Assert.Equal(0, await cleanup.RunOnceAsync(cancellation));
+
+        var store = restarted.Services.GetRequiredService<ObjectStore>();
+        var missing = await Assert.ThrowsAnyAsync<AmazonS3Exception>(() => store.CompleteMultipartUploadAsync(
+            upload.Session.TargetKey, upload.Session.S3UploadId, [new UploadedPart(1, Assert.Single(upload.Parts).Etag)], cancellation));
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.Null(await store.GetInfoAsync(upload.Session.TargetKey, cancellation));
+    }
+
+    [Fact]
+    public async Task Cancellation_winning_the_row_prevents_in_flight_completion_from_materializing_an_object()
+    {
+        await using var factory = await CreateAsync();
+        var (client, matchId) = await CoachWithMatchAsync(factory);
+        using var _ = client;
+        var uploadId = await UploadSinglePartAsync(client, matchId);
+        var database = factory.Services.GetRequiredService<PlatformDatabase>();
+        var store = factory.Services.GetRequiredService<ObjectStore>();
+        var cancellation = TestContext.Current.CancellationToken;
+        Task<HttpResponseMessage>? completing = null;
+        var (key, materialized) = await database.WriteAsync(async session =>
+        {
+            var aborted = await new AbortUploadSessionCommand(uploadId, factory.Time.GetUtcNow(), null).ExecuteAsync(session, cancellation);
+            Assert.NotNull(aborted);
+            completing = client.SendAsync(HttpMethod.Post, $"/matches/{matchId}/videos/uploads/{uploadId}/complete");
+
+            // Hold the abort uncommitted until completion has read "open" and is waiting to update the same row.
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            timeout.CancelAfter(TimeSpan.FromSeconds(15));
+            while (!await Seed.QueryAsync<bool>(factory, """
+                SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                    WHERE datname = current_database() AND wait_event_type = 'Lock'
+                      AND query LIKE '%SET status = ''completed'', result_id%')
+                """))
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(20), timeout.Token);
+            }
+
+            return (aborted.TargetKey, await store.GetInfoAsync(aborted.TargetKey, cancellation));
+        }, cancellation);
+
+        using var response = await completing!;
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Null(materialized);
+        await factory.Services.GetRequiredService<AbandonedUploadCleanup>().RunOnceAsync(cancellation);
+        Assert.Null(await store.GetInfoAsync(key, cancellation));
+        Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.video"));
+    }
+
+    [Fact]
+    public async Task Cancelling_removes_an_object_left_by_a_rolled_back_completion()
+    {
+        await using var factory = await CreateAsync();
+        var (client, matchId) = await CoachWithMatchAsync(factory);
+        using var _ = client;
+        using var scope = factory.Services.CreateScope();
+        var uploads = scope.ServiceProvider.GetRequiredService<UploadSessionService>();
+        var store = factory.Services.GetRequiredService<ObjectStore>();
+        var cancellation = TestContext.Current.CancellationToken;
+        var uploadId = await UploadSinglePartAsync(client, matchId);
+        var key = (await uploads.GetAsync(uploadId, cancellation))!.Value.Session.TargetKey;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => uploads.CompleteAsync(
+            uploadId, (_, _, _) => throw new InvalidOperationException("Simulated failure recording the completed video."), cancellation));
+        Assert.NotNull(await store.GetInfoAsync(key, cancellation));
+
+        using var cancelled = await client.SendAsync(HttpMethod.Delete, $"/matches/{matchId}/videos/uploads/{uploadId}");
+        using var again = await client.SendAsync(HttpMethod.Delete, $"/matches/{matchId}/videos/uploads/{uploadId}");
+        Assert.Equal(HttpStatusCode.NoContent, cancelled.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, again.StatusCode);
+        Assert.Null(await store.GetInfoAsync(key, cancellation));
+        Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.video"));
+    }
+
+    private static async Task<Guid> UploadSinglePartAsync(ClientSession client, Guid matchId)
+    {
+        var uploadId = (await ManagementSession.JsonAsync(await client.SendAsync(
+            HttpMethod.Post, $"/matches/{matchId}/videos/uploads", new { fileName = "game.mkv", sizeBytes = 10L, contentType = "video/x-matroska" })))
+            .GetProperty("uploadId").GetGuid();
+        using var part = await client.PutPartAsync(matchId, uploadId, 1, Bytes(10, 1));
+        Assert.Equal(HttpStatusCode.NoContent, part.StatusCode);
+        return uploadId;
     }
 
     // Intake would inspect the uploaded bytes in the background; these tests are about the upload alone.

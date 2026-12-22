@@ -3,7 +3,7 @@ using Herberger.Platform.Persistence.Sql;
 
 namespace Herberger.Platform.Persistence.Uploads;
 
-/// <summary>Up to 100 open sessions with no activity since <see cref="InactiveSince"/> (research R5).</summary>
+/// <summary>Up to 100 stale open sessions or aborted sessions still awaiting cleanup (research R5).</summary>
 public sealed record ListAbandonedUploadSessionsQuery(DateTimeOffset InactiveSince)
 {
     public async Task<IReadOnlyList<Guid>> ExecuteAsync(DbSession session, CancellationToken cancellationToken)

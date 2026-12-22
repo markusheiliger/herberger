@@ -1,7 +1,9 @@
 WITH aborted AS (
     UPDATE app.upload_session
-    SET status = 'aborted', last_activity_at = @Now
-    WHERE id = @Id AND status = 'open'
+    SET status = 'aborted', cleanup_pending = true,
+        last_activity_at = CASE WHEN status = 'open' THEN @Now ELSE last_activity_at END
+    WHERE id = @Id
+      AND (cleanup_pending OR (status = 'open' AND (@InactiveSince IS NULL OR last_activity_at <= @InactiveSince)))
     RETURNING *
 ),
 removed AS (
