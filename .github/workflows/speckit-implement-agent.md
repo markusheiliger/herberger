@@ -41,7 +41,7 @@ steps:
   - uses: actions/setup-python@v5
     with:
       python-version: '3.13'
-  - name: Install the Spec Kit CLI of the spec branch
+  - name: Install the Spec Kit CLI and check out the spec branch
     run: python .github/workflows/speckit-implement-agent/specify.py prepare
     env:
       SPEC: ${{ inputs.spec }}

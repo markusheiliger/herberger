@@ -7,7 +7,9 @@ Runs in the agent job from the default branch, before the pull request branch is
                        extension in `.specify/extensions/` differs from its source under
                        `extensions/` on that branch. Exports SPECIFY_FEATURE_DIRECTORY and
                        SPECIFY_FEATURE_NO_PERSIST to GITHUB_ENV, so Spec Kit commands and extension
-                       scripts use the spec without rewriting `.specify/feature.json`.
+                       scripts use the spec without rewriting `.specify/feature.json`. Finally checks
+                       out `specs/<SPEC>`: gh-aw checks out the default branch for a dispatched run,
+                       and the agent must work on the spec branch it pushes to.
 
 The CLI lands next to the Python interpreter in the runner tool cache, which gh-aw puts on the
 agent's PATH. Environment: SPEC, GITHUB_ENV. Standard library only.
@@ -94,7 +96,8 @@ def prepare():
     specify = install(version)
     with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as handle:
         handle.write(f"SPECIFY_FEATURE_DIRECTORY=specs/{spec}\nSPECIFY_FEATURE_NO_PERSIST=1\n")
-    print(f"Installed specify {version} at {specify} for `specs/{spec}`.")
+    _run("git", "checkout", "-B", f"specs/{spec}", "--track", f"origin/specs/{spec}")
+    print(f"Installed specify {version} at {specify} and checked out `specs/{spec}`.")
     return 0
 
 
