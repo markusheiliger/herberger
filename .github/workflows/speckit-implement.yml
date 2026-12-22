@@ -84,9 +84,14 @@ jobs:
       pull_request: ${{ needs.decide.outputs.pull_request }}
     secrets: inherit
 
+  # build-and-test's platform job publishes its image on main pushes only, but a caller must still
+  # grant every permission a called job requests.
   test:
     needs: decide
     if: needs.decide.outputs.action == 'test'
+    permissions:
+      contents: read
+      packages: write
     uses: ./.github/workflows/build-and-test.yml
     with:
       blocks: '*'
@@ -95,6 +100,9 @@ jobs:
   retest:
     needs: [decide, test]
     if: always() && needs.decide.outputs.action == 'test' && needs.test.result == 'failure'
+    permissions:
+      contents: read
+      packages: write
     uses: ./.github/workflows/build-and-test.yml
     with:
       blocks: '*'
