@@ -62,7 +62,7 @@ class OrchestrateTests(unittest.TestCase):
         self.assertEqual((True, "specs/20261222-x"), (pull["draft"], pull["head"]))
         self.assertIn(("POST", "issues/42/assignees", {"assignees": ["alice"]}), fake.calls)
         self.assertIn(("POST", "actions/workflows/speckit-implement.yml/dispatches",
-                       {"ref": "specs/20261222-x", "inputs": {"issue": "3"}}), fake.calls)
+                       {"ref": "main", "inputs": {"issue": "3", "branch": "specs/20261222-x"}}), fake.calls)
 
     def test_start_restores_ready_when_a_step_fails(self):
         fake = FakeGitHub(fail_on="dispatches")

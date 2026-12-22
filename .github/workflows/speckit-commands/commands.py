@@ -9,7 +9,7 @@ Comments are handled only on open pull requests from a `specs/<spec-id>` branch 
 and only from authors with write access. Other words starting with `/` are ignored. A handled
 command gets an 👀 reaction and a reply. Standard library only.
 
-Environment: GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_EVENT_NAME, GITHUB_EVENT_PATH.
+Environment: GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_EVENT_NAME, GITHUB_EVENT_PATH, DEFAULT_BRANCH.
 """
 
 import json
@@ -48,6 +48,7 @@ class Context:
         self.author = self.comment["user"]["login"]
         self.branch = pull["head"]["ref"]
         self.spec = self.branch[len("specs/"):]
+        self.default_branch = os.environ.get("DEFAULT_BRANCH", "main")
         self.lines = []
 
     def log(self, message):

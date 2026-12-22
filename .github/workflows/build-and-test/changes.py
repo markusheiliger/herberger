@@ -12,7 +12,8 @@ Changes under src/shared/ or to shared build files run every block. Fails when a
 or is missing an action, or when BLOCKS names an unknown block. Writes `blocks=<JSON list>` to
 GITHUB_OUTPUT and shows the resolved blocks in GITHUB_STEP_SUMMARY.
 
-Environment: BLOCKS, GITHUB_EVENT_NAME, GITHUB_EVENT_PATH, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY, DEFAULT_BRANCH.
+Environment: BLOCKS, GITHUB_EVENT_NAME, GITHUB_EVENT_PATH, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY,
+DEFAULT_BRANCH, TARGET_BRANCH.
 Standard library only.
 """
 
@@ -69,8 +70,15 @@ def select(value, known, changed):
     return names
 
 
-def git_changed(event_name, event, default_branch):
-    if event_name == "pull_request":
+def git_changed(event_name, event, default_branch, target_branch=""):
+    if target_branch:
+        if not target_branch.startswith("specs/") or target_branch.count("/") != 1:
+            raise ValueError(f"Invalid target branch: {target_branch}")
+        subprocess.run(["git", "fetch", "--no-tags", "origin",
+                        f"+refs/heads/{target_branch}:refs/remotes/origin/{target_branch}"], check=True)
+        base = f"origin/{default_branch}"
+        head = f"origin/{target_branch}"
+    elif event_name == "pull_request":
         base = event["pull_request"]["base"]["sha"]
     elif event_name == "push" and event.get("before") and event["before"] != ZERO:
         base = event["before"]
@@ -78,7 +86,8 @@ def git_changed(event_name, event, default_branch):
         return list(SHARED_FILES)
     else:
         base = f"origin/{default_branch}"
-    result = subprocess.run(["git", "diff", "--name-only", f"{base}...HEAD"], capture_output=True, text=True,
+    comparison = f"{base}...{head}" if target_branch else f"{base}...HEAD"
+    result = subprocess.run(["git", "diff", "--name-only", comparison], capture_output=True, text=True,
                             encoding="utf-8", check=True)
     return [line for line in result.stdout.splitlines() if line]
 
@@ -99,7 +108,8 @@ def main():
     event = json.loads(Path(event_path).read_text(encoding="utf-8")) if event_path else {}
     try:
         selected = select(os.environ.get("BLOCKS"), known, lambda: git_changed(
-            os.environ.get("GITHUB_EVENT_NAME", ""), event, os.environ.get("DEFAULT_BRANCH", "main")))
+            os.environ.get("GITHUB_EVENT_NAME", ""), event, os.environ.get("DEFAULT_BRANCH", "main"),
+            os.environ.get("TARGET_BRANCH", "")))
     except ValueError as error:
         print(f"error: {error}")
         return 1

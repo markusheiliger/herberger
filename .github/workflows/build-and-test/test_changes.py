@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import subprocess
 import unittest
 from contextlib import chdir
 from pathlib import Path
@@ -48,6 +49,21 @@ class ChangesTests(unittest.TestCase):
                 self.assertEqual(expected, json.loads(output.read_text(encoding="utf-8").removeprefix("blocks=")))
                 title = " | ".join(expected) or "No blocks"
                 self.assertEqual(f"## Build and Test - {title}\n\n", summary.read_text(encoding="utf-8"))
+
+    def test_target_branch_compares_to_default_branch_and_fetches_it(self):
+        result = subprocess.CompletedProcess([], 0, "src/platform/app.cs\n")
+        with patch.object(changes.subprocess, "run", side_effect=[None, result]) as run:
+            paths = changes.git_changed("workflow_call", {}, "main", "specs/example")
+        self.assertEqual(["src/platform/app.cs"], paths)
+        self.assertEqual(["git", "fetch", "--no-tags", "origin",
+                          "+refs/heads/specs/example:refs/remotes/origin/specs/example"],
+                         run.call_args_list[0].args[0])
+        self.assertEqual(["git", "diff", "--name-only", "origin/main...origin/specs/example"],
+                         run.call_args_list[1].args[0])
+
+    def test_rejects_non_spec_target_branch(self):
+        with self.assertRaises(ValueError):
+            changes.git_changed("workflow_call", {}, "main", "main")
 
     def test_every_block_has_a_job_and_its_actions(self):
         repo = ROOT.parent.parent.parent

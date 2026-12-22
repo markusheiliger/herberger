@@ -18,7 +18,8 @@ def handle(context, _text):
         context.reply(f"Nothing to retry: implementation is {state}.")
         return
     github.set_labels(issue["number"], [l for l in labels if l != FAILED] + [IMPLEMENTING])
-    github.dispatch("speckit-implement.yml", context.branch,
-                    {"issue": issue["number"], "reason": f"/retry by @{context.author}", "converged": "false",
+    github.dispatch("speckit-implement.yml", context.default_branch,
+                    {"issue": issue["number"], "branch": context.branch,
+                     "reason": f"/retry by @{context.author}", "converged": "false",
                      "converge_round": 0, "fix_round": 0})
     context.reply(f"Retrying: implementation of #{issue['number']} continues.")
