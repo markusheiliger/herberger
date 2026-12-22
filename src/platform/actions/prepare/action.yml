@@ -15,8 +15,7 @@ runs:
         cache-dependency-path: src/platform/src/Herberger.Platform.ManagementUi/package-lock.json
 
     - name: Install FFmpeg (media integration tests)
-      shell: bash
-      run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      uses: AnimMouse/setup-ffmpeg@v1
 
     - name: Restore .NET packages
       shell: bash

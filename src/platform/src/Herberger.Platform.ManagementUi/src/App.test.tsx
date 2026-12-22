@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { administrator, fakeApi, page } from './test/fakeApi';
 import { renderApp } from './test/renderApp';
@@ -33,7 +33,7 @@ test('the skip link is the first focusable element and the menu offers administr
     'Settings',
   ]);
   expect(nav.textContent).not.toMatch(/match|video|analysis|presentation/i);
-  expect(document.title).toBe('Members – Herberger club administration');
+  await waitFor(() => expect(document.title).toBe('Members – Herberger club administration'));
 });
 
 test('a coach who signs in sees no permission and the administrator to ask', async () => {
