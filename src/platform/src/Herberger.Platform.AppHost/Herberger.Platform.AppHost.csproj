@@ -8,5 +8,7 @@
     <PackageReference Include="Aspire.Hosting.Dotnet" />
     <PackageReference Include="Aspire.Hosting.PostgreSQL" />
     <PackageReference Include="Aspire.Hosting.JavaScript" />
+    <!-- Lifts Aspire's transitive YamlDotNet 18.1.0 past GHSA-r5w3-c3gf-w53h. -->
+    <PackageReference Include="YamlDotNet" />
   </ItemGroup>
 </Project>
