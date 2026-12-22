@@ -1,5 +1,5 @@
 name: Spec Kit sync
-run-name: Spec Kit sync ${{ github.event.head_commit.message || 'manual run' }}
+run-name: "Spec Kit sync - ${{ github.event_name == 'push' && format('Push to {0}', github.ref_name) || 'Manual run' }}"
 
 on:
   push:
