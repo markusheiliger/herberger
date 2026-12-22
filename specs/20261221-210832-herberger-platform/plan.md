@@ -127,13 +127,14 @@ global.json                           # .NET 10 SDK
 docs/
 └── ux-conventions.md                 # Shared Client / Web UI conventions (R14)
 .github/workflows/
-└── platform.yml                      # Build, format, test, contract, e2e
+└── build-and-test.yml                # Runs src/platform/actions in the platform job
 src/
 ├── shared/platform-api/
 │   ├── client.v1.openapi.yaml
 │   └── staff.v1.openapi.yaml
 └── platform/
     ├── Herberger.Platform.slnx
+    ├── actions/{prepare,build,test}/            # CI composite actions (Constitution)
     ├── src/
     │   ├── Herberger.Platform.AppHost/          # Aspire: postgres, rustfs, initialize, api, vite
     │   ├── Herberger.Platform.ServiceDefaults/  # OpenTelemetry, health checks
@@ -154,7 +155,9 @@ src/
     │   └── README.md                            # Operator steps, secrets, configuration
     └── tests/
         ├── unit/Herberger.Platform.UnitTests/
+        ├── unit/Herberger.Platform.ManagementUi/              # Vitest component tests (T120)
         ├── integration/Herberger.Platform.IntegrationTests/   # + performance/ k6 scripts
+        ├── integration/Herberger.Platform.ManagementUi/e2e/   # Playwright end-to-end tests (T120)
         └── contract/Herberger.Platform.ContractTests/
 ```
 
