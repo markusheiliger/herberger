@@ -78,7 +78,7 @@ public sealed class InspectVideoStep(PlatformDatabase database, ObjectStore obje
 }
 
 /// <summary>Prepares the playback rendition of an acceptable video and records the outcome.</summary>
-public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore objectStore, MediaPreparer preparer) : StepBodyAsync
+public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore objectStore, MediaPreparer preparer, ObjectDeletions objectDeletions) : StepBodyAsync
 {
     public const string PreparationFailedReason =
         "The video could not be prepared for playback. Import it through the Client so it can be converted, then upload it again.";
@@ -115,9 +115,22 @@ public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore obje
         }
 
         var state = reason is null ? InspectionState.Accepted : InspectionState.Rejected;
-        await database.WriteAsync(
+        var recorded = await database.WriteAsync(
             s => new RecordInspectionCommand(Data.VideoId, state, reason, playbackKey, Data.Properties).ExecuteAsync(s, cancellationToken),
             cancellationToken).ConfigureAwait(false);
+        if (!recorded && playbackKey is not null)
+        {
+            // A video deleted while it was prepared must not keep the rendition just stored; the deletion queued this key
+            // too, but the object may have appeared after that queue was drained (FR-026).
+            var video = await database.ReadAsync(s => new GetVideoQuery(Data.VideoId, null).ExecuteAsync(s, cancellationToken), cancellationToken)
+                .ConfigureAwait(false);
+            if (video is null)
+            {
+                await objectDeletions.QueueAsync([playbackKey], cancellationToken).ConfigureAwait(false);
+                await objectDeletions.TryDrainAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+
         return ExecutionResult.Next();
     }
 }

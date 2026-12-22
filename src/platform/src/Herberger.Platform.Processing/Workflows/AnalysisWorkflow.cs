@@ -8,6 +8,7 @@ using Herberger.Platform.Persistence.Analyses;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Staff;
 using Herberger.Platform.Persistence.Uploads;
+using Herberger.Platform.Processing.Media;
 using Herberger.Platform.Processing.Jobs;
 using Microsoft.Extensions.Options;
 using WorkflowCore.Interface;
@@ -94,7 +95,8 @@ public sealed class CreateDetectionJobStep(PlatformDatabase database, IOptions<J
 }
 
 /// <summary>Acts on the job the workflow waited for, from its stored state.</summary>
-public sealed class SettleJobStep(PlatformDatabase database, EmailOutbox outbox, IOptions<JobResourceDefaults> resources, TimeProvider time)
+public sealed class SettleJobStep(
+    PlatformDatabase database, EmailOutbox outbox, ObjectDeletions objectDeletions, IOptions<JobResourceDefaults> resources, TimeProvider time)
     : StepBodyAsync
 {
     private static readonly JsonSerializerOptions _payloadJson = new(JsonSerializerDefaults.Web);
@@ -109,11 +111,14 @@ public sealed class SettleJobStep(PlatformDatabase database, EmailOutbox outbox,
         // Events published from now on belong to the next wait; earlier ones were handled by reading the state.
         Data.WaitFrom = DateTime.UtcNow;
         await database.WriteAsync(s => SettleAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        await objectDeletions.TryDrainAsync(cancellationToken).ConfigureAwait(false);
         return ExecutionResult.Next();
     }
 
     private async Task<int> SettleAsync(DbSession session, CancellationToken cancellationToken)
     {
+        // The video is locked before the job, the order a video deletion takes its locks in; a deletion committed first is seen here (FR-026).
+        var videoDeleted = await new GetAnalysisVideoDeletionQuery(Data.AnalysisId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
         var job = await new GetJobForUpdateQuery(Data.JobId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
         if (job is null)
         {
@@ -126,7 +131,7 @@ public sealed class SettleJobStep(PlatformDatabase database, EmailOutbox outbox,
         switch (EnumText.Parse<JobState>(job.State))
         {
             case JobState.Succeeded:
-                await CreateArtifactsAsync(session, job.AnalysisId, kind, cancellationToken).ConfigureAwait(false);
+                await CreateArtifactsAsync(session, job.AnalysisId, kind, videoDeleted, cancellationToken).ConfigureAwait(false);
                 if (kind == JobKind.Detection)
                 {
                     if (await AdvanceAsync(session, AnalysisStage.Rendering, null, now, cancellationToken).ConfigureAwait(false))
@@ -178,7 +183,7 @@ public sealed class SettleJobStep(PlatformDatabase database, EmailOutbox outbox,
             .ExecuteAsync(session, cancellationToken);
 
     /// <summary>Stores the succeeded attempt's reported uploads as the analysis's artifacts (FR-031).</summary>
-    private async Task CreateArtifactsAsync(DbSession session, Guid analysisId, JobKind kind, CancellationToken cancellationToken)
+    private async Task CreateArtifactsAsync(DbSession session, Guid analysisId, JobKind kind, bool videoDeleted, CancellationToken cancellationToken)
     {
         var attempt = await new GetSucceededAttemptQuery(Data.JobId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
         if (attempt?.OutcomePayload is null)
@@ -187,11 +192,19 @@ public sealed class SettleJobStep(PlatformDatabase database, EmailOutbox outbox,
         }
 
         var outcome = JsonSerializer.Deserialize<StoredOutcome>(attempt.OutcomePayload, _payloadJson);
+
+        // A video deleted meanwhile keeps no results: their uploaded objects are queued for deletion instead (FR-026).
         foreach (var uploadId in outcome?.ArtifactUploadIds ?? [])
         {
             var upload = await new GetUploadSessionQuery(uploadId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
             if (upload is not { Session: { Status: "completed", ResultId: { } artifactId } found } || found.OwnerJobAttemptId != attempt.Id)
             {
+                continue;
+            }
+
+            if (videoDeleted)
+            {
+                await objectDeletions.QueueAsync(session, [found.TargetKey], cancellationToken).ConfigureAwait(false);
                 continue;
             }
 

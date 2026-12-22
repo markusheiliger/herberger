@@ -5,7 +5,7 @@ FluentMigrator schema migrations.
 
 Each command and query is a class with a co-located `.sql` file embedded as a resource, grouped
 by area (`Members`, `Teams`, `Matches`, `Videos`, `Uploads`, `Analyses`, `Staff`, `Email`,
-`AccessDenials`, `Club`, `Recovery`). `Migrations` holds the versioned schema, applied only by
+`AccessDenials`, `Club`, `ObjectDeletions`, `Recovery`). `Migrations` holds the versioned schema, applied only by
 `initialize`; the Platform refuses to report ready on an older schema. Workflow Core keeps its
 own state in the `wfc` schema of the same database.
 

@@ -257,6 +257,18 @@ A stored processing result.
 **Uniqueness**: At most one artifact per `(analysis_id, kind)`. A duplicate outcome report
 reuses the existing artifact (FR-031).
 
+## Object Deletion
+
+The object-store keys of a deleted video or artifact whose objects are not yet removed (FR-026).
+Rows are written in the transaction that deletes the owner, so a failed or interrupted deletion
+is retried until the object is gone; the row is removed after the object is. A video's playback
+key is always queued, because an intake in flight may store it after the deletion.
+
+| Field | Type | Rules |
+|---|---|---|
+| `object_key` | text | Primary key |
+| `queued_at` | timestamptz | |
+
 ## Staff Manager Registration
 
 A trusted contributor's Manager.

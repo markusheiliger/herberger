@@ -1,8 +1,15 @@
 using System.Net;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.Persistence.Sql;
+using Herberger.Platform.Processing.Media;
+using Herberger.Platform.Processing.Recovery;
+using Herberger.Platform.Processing.Workflows;
 using Herberger.Platform.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using WorkflowCore.Models;
 
 namespace Herberger.Platform.IntegrationTests.Management;
 
@@ -77,6 +84,85 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
     }
 
     [Fact]
+    public async Task A_video_deletion_interrupted_by_the_object_store_finishes_on_retry_and_is_idempotent()
+    {
+        await using var relay = new TcpRelay(objectStore.Endpoint);
+        await using var factory = await CreateAsync(new Dictionary<string, string?> { ["Herberger:ObjectStore:Endpoint"] = relay.Endpoint.ToString() });
+        var (coach, matchId) = await CoachAndMatchAsync(factory);
+        var video = await MediaSeed.AcceptedVideoAsync(factory, matchId, coach.Id, [1, 2, 3]);
+        using var administrator = await ManagementSession.SignInAsync(factory, await Seed.MemberAsync(factory, "Ada Admin", true));
+        var version = Assert.Single((await ManagementSession.JsonAsync(await administrator.GetAsync("/videos"))).GetProperty("items").EnumerateArray())
+            .GetProperty("version").GetInt32();
+        using var direct = DirectStore(factory);
+
+        await relay.StopAsync();
+        var deleted = await administrator.SendAsync(HttpMethod.Delete, $"/videos/{video.Id}", ifMatch: version);
+
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        Assert.NotNull(await direct.GetInfoAsync(video.SourceKey, TestContext.Current.CancellationToken));
+        Assert.NotNull(await direct.GetInfoAsync(video.PlaybackKey, TestContext.Current.CancellationToken));
+        Assert.Equal(2, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.object_deletion"));
+
+        var deletions = new ObjectDeletions(factory.Services.GetRequiredService<PlatformDatabase>(), direct, TimeProvider.System, NullLogger<ObjectDeletions>.Instance);
+        Assert.Equal(0, await deletions.DrainAsync(TestContext.Current.CancellationToken));
+        Assert.Null(await direct.GetInfoAsync(video.SourceKey, TestContext.Current.CancellationToken));
+        Assert.Null(await direct.GetInfoAsync(video.PlaybackKey, TestContext.Current.CancellationToken));
+        Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.object_deletion"));
+        Assert.Equal(0, await deletions.DrainAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(HttpStatusCode.NotFound, (await administrator.SendAsync(HttpMethod.Delete, $"/videos/{video.Id}", ifMatch: version)).StatusCode);
+    }
+
+    [Fact]
+    public async Task An_artifact_deletion_interrupted_by_the_object_store_is_finished_by_the_background_sweep()
+    {
+        await using var factory = await CreateAsync();
+        var (coach, matchId) = await CoachAndMatchAsync(factory);
+        var video = await MediaSeed.AcceptedVideoAsync(factory, matchId, coach.Id, [1, 2, 3]);
+        var admin = await Seed.MemberAsync(factory, "Ada Admin", true);
+        using var administrator = await ManagementSession.SignInAsync(factory, admin);
+        var store = await MediaSeed.StoreAsync(factory);
+        var (_, artifactId, overlayKey) = await CompletedAnalysisAsync(factory, store, video.Id, coach.Id, admin.Id);
+        await Seed.ExecuteAsync(
+            factory,
+            "UPDATE app.artifact SET deleted_at = @now, version = version + 1 WHERE id = @artifactId; INSERT INTO app.object_deletion (object_key, queued_at) VALUES (@overlayKey, @now)",
+            new { artifactId, overlayKey, now = PlatformFactory.Start });
+        Assert.NotNull(await store.GetInfoAsync(overlayKey, TestContext.Current.CancellationToken));
+
+        for (var i = 0; i < 20 && await store.GetInfoAsync(overlayKey, TestContext.Current.CancellationToken) is not null; i++)
+        {
+            factory.Time.Advance(ObjectDeletionSweeper.Interval);
+            await Task.Delay(250, TestContext.Current.CancellationToken);
+        }
+
+        Assert.Null(await store.GetInfoAsync(overlayKey, TestContext.Current.CancellationToken));
+        Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.object_deletion"));
+    }
+
+    [Fact]
+    public async Task A_playback_rendition_stored_after_the_video_was_deleted_is_removed()
+    {
+        await using var factory = await CreateAsync();
+        var (coach, matchId) = await CoachAndMatchAsync(factory);
+        var videoId = await MediaSeed.PendingVideoAsync(factory, matchId, coach.Id);
+        var store = await MediaSeed.StoreAsync(factory);
+        var preparer = new DeletingPreparer(factory, videoId, store);
+        var step = new FinishIntakeStep(
+            factory.Services.GetRequiredService<PlatformDatabase>(),
+            store,
+            preparer,
+            new ObjectDeletions(factory.Services.GetRequiredService<PlatformDatabase>(), store, TimeProvider.System, NullLogger<ObjectDeletions>.Instance))
+        {
+            Data = new MediaIntakeData { VideoId = videoId },
+        };
+
+        await step.RunAsync(new StepExecutionContext { CancellationToken = TestContext.Current.CancellationToken });
+
+        Assert.True(preparer.Prepared);
+        Assert.Null(await store.GetInfoAsync(MediaIntakeWorkflow.PlaybackKey(videoId), TestContext.Current.CancellationToken));
+        Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.object_deletion"));
+    }
+
+    [Fact]
     public async Task Coaches_cannot_use_media_administration()
     {
         await using var factory = await CreateAsync();
@@ -133,8 +219,38 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         return (analysisId, artifactId, objectKey);
     }
 
-    private Task<PlatformFactory> CreateAsync() => PlatformFactory.CreateAsync(
-        postgres, objectStore, SmtpCaptureServer.UnreachablePort(), new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false" });
+    private Task<PlatformFactory> CreateAsync(IReadOnlyDictionary<string, string?>? settings = null) => PlatformFactory.CreateAsync(
+        postgres,
+        objectStore,
+        SmtpCaptureServer.UnreachablePort(),
+        new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false" }.Concat(settings ?? new Dictionary<string, string?>())
+            .ToDictionary(p => p.Key, p => p.Value));
+
+    /// <summary>A store client that reaches the real object store even when the factory's route to it is cut.</summary>
+    private ObjectStore DirectStore(PlatformFactory factory) => new(
+        Options.Create(new ObjectStoreOptions
+        {
+            Endpoint = objectStore.Endpoint,
+            Bucket = factory.Dependencies.Bucket,
+            AccessKey = RustFsFixture.AccessKey,
+            SecretKey = RustFsFixture.SecretKey,
+        }),
+        TimeProvider.System);
+
+    /// <summary>Plays an administrator deleting the video while its rendition is prepared, so the rendition lands after the deletion.</summary>
+    private sealed class DeletingPreparer(PlatformFactory factory, Guid videoId, ObjectStore preparerStore)
+        : MediaPreparer(null!, preparerStore)
+    {
+        public bool Prepared { get; private set; }
+
+        public override async Task<bool> PrepareAsync(string sourceUrl, string playbackKey, CancellationToken cancellationToken)
+        {
+            await Seed.ExecuteAsync(factory, "UPDATE app.video SET deleted_at = @now WHERE id = @videoId", new { videoId, now = PlatformFactory.Start });
+            await factory.Services.GetRequiredService<ObjectStore>().PutAsync(playbackKey, new MemoryStream([7, 8, 9]), MediaPreparer.PlaybackContentType, cancellationToken);
+            Prepared = true;
+            return true;
+        }
+    }
 
     private static Task<(SeededMember Coach, Guid MatchId)> CoachAndMatchAsync(PlatformFactory factory) =>
         Media.UploadSessionTests.CoachAndMatchAsync(factory);
