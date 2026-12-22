@@ -5,6 +5,8 @@ using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.Domain.Media;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Processing.Media;
+using Herberger.Platform.Processing.Recovery;
+using Herberger.Platform.Processing.Workflows;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -122,6 +124,71 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
 
         Assert.InRange(factory.Services.GetRequiredService<FfmpegSupervisor>().MaxObservedConcurrency, 1, 2);
     }
+
+    [Fact]
+    public async Task Repeated_and_concurrent_starts_schedule_one_intake_per_video()
+    {
+        await using var factory = await PlatformFactory.CreateAsync(
+            postgres, objectStore, SmtpCaptureServer.UnreachablePort(), new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false" });
+        var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
+        using var _ = client;
+        var intake = factory.Services.GetRequiredService<MediaIntake>();
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        var completed = await client.UploadVideoAsync(matchId, "game.mkv", UploadSessionTests.Bytes(100, 1));
+        var videoId = (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid();
+        var again = await client.SendAsync(HttpMethod.Post, completed.RequestMessage!.RequestUri!.AbsolutePath);
+        var starts = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => intake.EnsureStartedAsync(videoId, cancellationToken)));
+
+        Assert.Equal(HttpStatusCode.Accepted, again.StatusCode);
+        Assert.DoesNotContain(true, starts);
+        Assert.Equal(1, await IntakeWorkflowsAsync(factory, videoId));
+
+        var unscheduled = await MediaSeed.PendingVideoAsync(factory, matchId, (await Seed.QueryAsync<Guid>(factory, "SELECT uploaded_by FROM app.video WHERE id = @videoId", new { videoId })));
+        var racing = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => intake.EnsureStartedAsync(unscheduled, cancellationToken)));
+
+        Assert.Single(racing, started => started);
+        Assert.Equal(1, await IntakeWorkflowsAsync(factory, unscheduled));
+    }
+
+    [Fact]
+    public async Task A_pending_video_whose_intake_was_never_scheduled_is_inspected_without_a_restart()
+    {
+        await using var factory = await CreateAsync();
+        var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
+        using var _ = client;
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var clip = await GenerateClipAsync("mkv", "-c:v", "libx264", "-pix_fmt", "yuv420p");
+        var uploadedBy = await Seed.QueryAsync<Guid>(factory, "SELECT created_by FROM app.match WHERE id = @matchId", new { matchId });
+
+        // The completion committed the video, then the Platform stopped before scheduling its intake.
+        var videoId = await MediaSeed.PendingVideoAsync(factory, matchId, uploadedBy);
+        var store = await MediaSeed.StoreAsync(factory);
+        await store.PutAsync($"media/{videoId:N}/source", new MemoryStream(clip), "video/x-matroska", cancellationToken);
+        var doneInspected = await MediaSeed.PendingVideoAsync(factory, matchId, uploadedBy);
+        await Seed.ExecuteAsync(factory, "UPDATE app.video SET inspection_state = 'rejected', rejection_reason = 'x' WHERE id = @doneInspected", new { doneInspected });
+        var deleted = await MediaSeed.PendingVideoAsync(factory, matchId, uploadedBy);
+        await Seed.ExecuteAsync(factory, "UPDATE app.video SET deleted_at = @now WHERE id = @deleted", new { deleted, now = PlatformFactory.Start });
+
+        var deadline = DateTime.UtcNow + _intakeTimeout;
+        while (await Seed.QueryAsync<string>(factory, "SELECT inspection_state FROM app.video WHERE id = @videoId", new { videoId }) == "pending")
+        {
+            Assert.True(DateTime.UtcNow < deadline, "The unscheduled intake was never started.");
+            factory.Time.Advance(StartupReconciler.IntakeRecoveryInterval);
+            await Task.Delay(250, cancellationToken);
+        }
+
+        Assert.Equal("accepted", await Seed.QueryAsync<string>(factory, "SELECT inspection_state FROM app.video WHERE id = @videoId", new { videoId }));
+        Assert.Equal(1, await IntakeWorkflowsAsync(factory, videoId));
+        Assert.Equal(0, await IntakeWorkflowsAsync(factory, doneInspected));
+        Assert.Equal(0, await IntakeWorkflowsAsync(factory, deleted));
+    }
+
+    private static Task<long> IntakeWorkflowsAsync(PlatformFactory factory, Guid videoId) =>
+        Seed.QueryAsync<long>(
+            factory,
+            "SELECT count(*) FROM wfc.\"Workflow\" WHERE \"WorkflowDefinitionId\" = @name AND \"Reference\" = @reference",
+            new { name = MediaIntakeWorkflow.Name, reference = videoId.ToString("N") });
 
     private Task<PlatformFactory> CreateAsync() => PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
 

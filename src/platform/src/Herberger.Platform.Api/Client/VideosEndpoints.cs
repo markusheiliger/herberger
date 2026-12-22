@@ -21,7 +21,7 @@ namespace Herberger.Platform.Api.Client;
 /// sessions (research R5); playback streams through <see cref="MediaReadForwarder"/> and returns 409 until the
 /// video is accepted (FR-023, FR-025).
 /// </summary>
-public static class VideosEndpoints
+public static partial class VideosEndpoints
 {
     private const string Uploads = "/matches/{matchId:guid}/videos/uploads";
 
@@ -89,7 +89,7 @@ public static class VideosEndpoints
 
     private static async Task<IResult> CompleteUploadAsync(
         Guid matchId, Guid uploadId, HttpContext http, PlatformDatabase database, UploadSessionService uploads, MediaIntake intake, TimeProvider time,
-        CancellationToken cancellationToken)
+        ILoggerFactory loggers, CancellationToken cancellationToken)
     {
         if (await OwnedUploadAsync(matchId, uploadId, http, database, uploads, cancellationToken).ConfigureAwait(false) is null)
         {
@@ -97,12 +97,10 @@ public static class VideosEndpoints
         }
 
         var memberId = http.GetCurrentMember().Id;
-        var startIntake = false;
         var completion = await uploads.CompleteAsync(
             uploadId,
             async (session, upload, videoId) =>
             {
-                startIntake = true;
                 var video = new Video
                 {
                     Id = videoId,
@@ -122,16 +120,38 @@ public static class VideosEndpoints
         }
 
         var videoId = completion.ResultId!.Value;
-        if (startIntake)
-        {
-            await intake.StartAsync(videoId).ConfigureAwait(false);
-        }
+        await StartIntakeAsync(videoId, intake, loggers.CreateLogger(typeof(VideosEndpoints)), cancellationToken).ConfigureAwait(false);
 
         var row = await database.ReadAsync(s => new GetVideoQuery(videoId, null).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
         return TypedResults.Accepted(
             $"{Routing.ApiRoutes.Client}/videos/{videoId}",
             new VideoUploadCompletedResponse(videoId, row?.InspectionState ?? EnumText.ToText(InspectionState.Pending)));
     }
+
+    /// <summary>
+    /// The video is stored, so a failure to schedule its intake doesn't fail the completion: repeating the completion
+    /// or the Platform's periodic recovery starts it (FR-024).
+    /// </summary>
+    private static async Task StartIntakeAsync(Guid videoId, MediaIntake intake, ILogger logger, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await intake.EnsureStartedAsync(videoId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+#pragma warning disable CA1031 // The completed upload is recorded; recovery schedules the intake.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            LogIntakeNotStarted(logger, ex, videoId);
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Starting the media intake of video {VideoId} failed; it is retried when the upload is completed again and by recovery.")]
+    private static partial void LogIntakeNotStarted(ILogger logger, Exception exception, Guid videoId);
 
     private static async Task<IResult> CancelUploadAsync(
         Guid matchId, Guid uploadId, HttpContext http, PlatformDatabase database, UploadSessionService uploads, CancellationToken cancellationToken)
