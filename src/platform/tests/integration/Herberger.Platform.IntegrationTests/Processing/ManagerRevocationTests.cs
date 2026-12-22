@@ -32,7 +32,8 @@ public sealed class ManagerRevocationTests(PostgresFixture postgres, RustFsFixtu
         var (_, credentialDone) = await manager.ClaimAsync(finished);
         using (var done = StaffSession.For(factory, credentialDone))
         {
-            Assert.Equal(HttpStatusCode.OK, (await done.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded" })).StatusCode);
+            var uploadId = await done.UploadArtifactAsync("detection-results", [1]);
+            Assert.Equal(HttpStatusCode.OK, (await done.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded", artifactUploadIds = new[] { uploadId } })).StatusCode);
         }
 
         using var administrator = await ManagementSession.SignInAsync(factory, club.Administrator);

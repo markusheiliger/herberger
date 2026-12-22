@@ -200,25 +200,34 @@ public static class JobEndpoints
             return Management.FieldErrors.ForField("result", "Report succeeded or failed.");
         }
 
+        var unmet = request.ResourceNeedsUnmet ?? false;
+        var result = JobAttempt.ResultOf(request.Result == "succeeded", unmet);
+        var expectedKind = Job.ArtifactKindOf(EnumText.Parse<JobKind>(attempt.JobKind));
+        if (result == AttemptResult.Succeeded && request.ArtifactUploadIds is not { Count: 1 })
+        {
+            return Management.FieldErrors.ForField("artifactUploadIds", $"Report exactly one completed {expectedKind} upload for this job.");
+        }
+
         var uploadIds = request.ArtifactUploadIds?.Distinct().ToList() ?? [];
         foreach (var uploadId in uploadIds)
         {
             var found = await uploads.GetAsync(uploadId, cancellationToken).ConfigureAwait(false);
-            if (found is not { } upload
-                || upload.Session.Purpose != EnumText.ToText(UploadPurpose.Artifact)
-                || upload.Session.OwnerJobAttemptId != attempt.Id)
+            if (found is not { } upload || !upload.Session.IsArtifactForAttempt(attempt.Id))
             {
                 return ProblemMapping.Problem(ProblemTypes.Conflict, "An artifact upload doesn't belong to this job attempt. Report only uploads this attempt created.");
             }
 
-            if (upload.Session.Status != "completed")
+            if (upload.Session is not { Status: "completed", ResultId: not null })
             {
                 return ProblemMapping.Problem(ProblemTypes.Conflict, "An artifact upload isn't complete. Complete it before reporting the outcome.");
             }
+
+            if (!string.Equals(upload.Session.ContentType, Job.ArtifactContentTypeOf(expectedKind), StringComparison.OrdinalIgnoreCase))
+            {
+                return ProblemMapping.Problem(ProblemTypes.Conflict, $"The artifact upload doesn't match this job. Report a completed {expectedKind} upload.");
+            }
         }
 
-        var unmet = request.ResourceNeedsUnmet ?? false;
-        var result = JobAttempt.ResultOf(request.Result == "succeeded", unmet);
         var failureReason = result == AttemptResult.Succeeded ? null : JobAttempt.FailureReasonOf(unmet, request.FailureReason);
         var outcome = new OutcomeResponse(EnumText.ToText(result), uploadIds, failureReason, unmet, time.GetUtcNow());
         var stored = await coordinator.ReportOutcomeAsync(attempt.Id, result, failureReason, JsonSerializer.Serialize(outcome, _payloadJson), cancellationToken)
@@ -236,10 +245,6 @@ public static class JobEndpoints
         Guid uploadId, HttpContext http, UploadSessionService uploads, CancellationToken cancellationToken)
     {
         var found = await uploads.GetAsync(uploadId, cancellationToken).ConfigureAwait(false);
-        return found is { } upload
-            && upload.Session.Purpose == EnumText.ToText(UploadPurpose.Artifact)
-            && upload.Session.OwnerJobAttemptId == http.GetCurrentAttempt().Id
-                ? upload
-                : null;
+        return found is { } upload && upload.Session.IsArtifactForAttempt(http.GetCurrentAttempt().Id) ? upload : null;
     }
 }

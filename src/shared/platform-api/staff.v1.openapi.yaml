@@ -350,6 +350,7 @@ paths:
     post:
       operationId: reportOutcome
       summary: Report the final outcome. Idempotent; a repeated report returns the stored outcome (FR-031).
+      description: An invalid first report does not end the attempt. Later reports for an ended attempt return its stored outcome without revalidating the artifact IDs.
       security:
         - jobCredential: []
       requestBody:
@@ -536,6 +537,7 @@ components:
           enum: [succeeded, failed]
         artifactUploadIds:
           type: [array, "null"]
+          description: For a first successful report, send exactly one completed upload from this attempt for the job's artifact kind (detection-results or overlay-video). Missing or multiple IDs return 400; an ID that does not identify a matching completed upload returns 409. No artifact is required for a failure, including when resourceNeedsUnmet is true.
           items:
             type: string
             format: uuid

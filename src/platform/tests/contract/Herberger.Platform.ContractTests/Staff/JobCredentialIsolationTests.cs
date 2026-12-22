@@ -106,6 +106,49 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
         Assert.Equal("succeeded", await Seed.QueryAsync<string>(factory, "SELECT state FROM app.job WHERE id = @jobA", new { jobA }));
     }
 
+    [Theory]
+    [InlineData("detection", "detection-results", "application/json")]
+    [InlineData("render", "overlay-video", "video/mp4")]
+    public async Task Successful_outcome_requires_exactly_one_completed_artifact(string kind, string artifactKind, string contentType)
+    {
+        await using var factory = await CreateAsync();
+        var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
+        var (_, jobId) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id, kind);
+        var registration = await StaffSeed.ManagerAsync(factory, club.Administrator.Id);
+        using var manager = StaffSession.For(factory, registration.Secret);
+        var (attemptId, credential) = await manager.ClaimAsync(jobId);
+        using var job = StaffSession.For(factory, credential);
+
+        using var created = await job.SendAsync(
+            HttpMethod.Post, "/job/artifacts/uploads", new { fileName = "result.bin", sizeBytes = 1, contentType, kind = artifactKind });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var uploadId = (await ManagementSession.JsonAsync(created)).GetProperty("uploadId").GetGuid();
+        await AssertRejectedAsync(new { result = "succeeded" }, HttpStatusCode.BadRequest);
+        await AssertRejectedAsync(new { result = "succeeded", artifactUploadIds = Array.Empty<Guid>() }, HttpStatusCode.BadRequest);
+        await AssertRejectedAsync(new { result = "succeeded", artifactUploadIds = new[] { uploadId } }, HttpStatusCode.Conflict);
+
+        var validUpload = await job.UploadArtifactAsync(artifactKind, [1]);
+        var extraUpload = await job.UploadArtifactAsync(artifactKind, [2]);
+        await AssertRejectedAsync(new { result = "succeeded", artifactUploadIds = new[] { validUpload, validUpload } }, HttpStatusCode.BadRequest);
+        await AssertRejectedAsync(new { result = "succeeded", artifactUploadIds = new[] { validUpload, extraUpload } }, HttpStatusCode.BadRequest);
+
+        using var outcome = await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded", artifactUploadIds = new[] { validUpload } });
+        Assert.Equal(HttpStatusCode.OK, outcome.StatusCode);
+        await _contract.AssertMatchesAsync(outcome);
+        var stored = await ManagementSession.JsonAsync(outcome);
+        Assert.Equal(validUpload, Assert.Single(stored.GetProperty("artifactUploadIds").EnumerateArray()).GetGuid());
+        Assert.Equal("succeeded", await Seed.QueryAsync<string>(factory, "SELECT state FROM app.job WHERE id = @jobId", new { jobId }));
+
+        async Task AssertRejectedAsync(object body, HttpStatusCode status)
+        {
+            using var rejected = await job.SendAsync(HttpMethod.Post, "/job/outcome", body);
+            Assert.Equal(status, rejected.StatusCode);
+            await _contract.AssertMatchesAsync(rejected);
+            Assert.Equal("claimed", await Seed.QueryAsync<string>(factory, "SELECT state FROM app.job WHERE id = @jobId", new { jobId }));
+            Assert.Null(await Seed.QueryAsync<DateTimeOffset?>(factory, "SELECT ended_at FROM app.job_attempt WHERE id = @attemptId", new { attemptId }));
+        }
+    }
+
     [Fact]
     public async Task Credential_of_an_expired_or_failed_attempt_gets_401_everywhere()
     {

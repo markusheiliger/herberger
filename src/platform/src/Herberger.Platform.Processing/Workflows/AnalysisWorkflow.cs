@@ -8,8 +8,9 @@ using Herberger.Platform.Persistence.Analyses;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Staff;
 using Herberger.Platform.Persistence.Uploads;
-using Herberger.Platform.Processing.Media;
 using Herberger.Platform.Processing.Jobs;
+using Herberger.Platform.Processing.Media;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using WorkflowCore.Interface;
 using WorkflowCore.Models;
@@ -95,8 +96,9 @@ public sealed class CreateDetectionJobStep(PlatformDatabase database, IOptions<J
 }
 
 /// <summary>Acts on the job the workflow waited for, from its stored state.</summary>
-public sealed class SettleJobStep(
-    PlatformDatabase database, EmailOutbox outbox, ObjectDeletions objectDeletions, IOptions<JobResourceDefaults> resources, TimeProvider time)
+public sealed partial class SettleJobStep(
+    PlatformDatabase database, EmailOutbox outbox, ObjectDeletions objectDeletions, IOptions<JobResourceDefaults> resources, TimeProvider time,
+    ILogger<SettleJobStep> logger)
     : StepBodyAsync
 {
     private static readonly JsonSerializerOptions _payloadJson = new(JsonSerializerDefaults.Web);
@@ -131,7 +133,13 @@ public sealed class SettleJobStep(
         switch (EnumText.Parse<JobState>(job.State))
         {
             case JobState.Succeeded:
-                await CreateArtifactsAsync(session, job.AnalysisId, kind, videoDeleted, cancellationToken).ConfigureAwait(false);
+                if (!await CreateArtifactAsync(session, job.AnalysisId, kind, videoDeleted, cancellationToken).ConfigureAwait(false))
+                {
+                    LogMissingArtifact(logger, Data.JobId);
+                    await FailAsync(session, "The job's result is missing or invalid. Request a new analysis.", now, cancellationToken).ConfigureAwait(false);
+                    break;
+                }
+
                 if (kind == JobKind.Detection)
                 {
                     if (await AdvanceAsync(session, AnalysisStage.Rendering, null, now, cancellationToken).ConfigureAwait(false))
@@ -157,13 +165,7 @@ public sealed class SettleJobStep(
                 break;
 
             case JobState.Failed:
-                var reason = Analysis.FailureReasonFor(kind);
-                if (await AdvanceAsync(session, AnalysisStage.Failed, reason, now, cancellationToken).ConfigureAwait(false))
-                {
-                    await NotifyAsync(session, EmailTemplate.AnalysisFailed, reason, cancellationToken).ConfigureAwait(false);
-                }
-
-                Data.Finished = true;
+                await FailAsync(session, Analysis.FailureReasonFor(kind), now, cancellationToken).ConfigureAwait(false);
                 break;
 
             case JobState.Withdrawn:
@@ -182,36 +184,52 @@ public sealed class SettleJobStep(
         new AdvanceAnalysisStageCommand(Data.AnalysisId, [.. Analysis.SourcesOf(stage).Select(EnumText.ToText)], EnumText.ToText(stage), reason, now)
             .ExecuteAsync(session, cancellationToken);
 
-    /// <summary>Stores the succeeded attempt's reported uploads as the analysis's artifacts (FR-031).</summary>
-    private async Task CreateArtifactsAsync(DbSession session, Guid analysisId, JobKind kind, bool videoDeleted, CancellationToken cancellationToken)
+    private async Task FailAsync(DbSession session, string reason, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (await AdvanceAsync(session, AnalysisStage.Failed, reason, now, cancellationToken).ConfigureAwait(false))
+        {
+            await NotifyAsync(session, EmailTemplate.AnalysisFailed, reason, cancellationToken).ConfigureAwait(false);
+        }
+
+        Data.Finished = true;
+    }
+
+    /// <summary>Stores the succeeded attempt's required artifact before the analysis advances (FR-020, FR-031).</summary>
+    private async Task<bool> CreateArtifactAsync(DbSession session, Guid analysisId, JobKind kind, bool videoDeleted, CancellationToken cancellationToken)
     {
         var attempt = await new GetSucceededAttemptQuery(Data.JobId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
         if (attempt?.OutcomePayload is null)
         {
-            return;
+            return false;
         }
 
-        var outcome = JsonSerializer.Deserialize<StoredOutcome>(attempt.OutcomePayload, _payloadJson);
+        if (JsonSerializer.Deserialize<StoredOutcome>(attempt.OutcomePayload, _payloadJson)?.ArtifactUploadIds is not [var uploadId])
+        {
+            return false;
+        }
+
+        var artifactKind = Job.ArtifactKindOf(kind);
+        var upload = await new GetUploadSessionQuery(uploadId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+        if (upload is not { Session: { Status: "completed", ResultId: { } artifactId } found }
+            || !found.IsArtifactForAttempt(attempt.Id)
+            || !string.Equals(found.ContentType, Job.ArtifactContentTypeOf(artifactKind), StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
 
         // A video deleted meanwhile keeps no results: their uploaded objects are queued for deletion instead (FR-026).
-        foreach (var uploadId in outcome?.ArtifactUploadIds ?? [])
+        if (videoDeleted)
         {
-            var upload = await new GetUploadSessionQuery(uploadId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-            if (upload is not { Session: { Status: "completed", ResultId: { } artifactId } found } || found.OwnerJobAttemptId != attempt.Id)
-            {
-                continue;
-            }
-
-            if (videoDeleted)
-            {
-                await objectDeletions.QueueAsync(session, [found.TargetKey], cancellationToken).ConfigureAwait(false);
-                continue;
-            }
-
+            await objectDeletions.QueueAsync(session, [found.TargetKey], cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
             await new CreateArtifactCommand(
-                artifactId, analysisId, attempt.Id, Job.ArtifactKindOf(kind), found.TargetKey, found.ContentType, found.DeclaredSize, time.GetUtcNow())
+                artifactId, analysisId, attempt.Id, artifactKind, found.TargetKey, found.ContentType, found.DeclaredSize, time.GetUtcNow())
                 .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
         }
+
+        return true;
     }
 
     private async Task NotifyAsync(DbSession session, EmailTemplate template, string? reason, CancellationToken cancellationToken)
@@ -236,6 +254,9 @@ public sealed class SettleJobStep(
             },
             cancellationToken).ConfigureAwait(false);
     }
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Succeeded job {JobId} has no valid completed artifact.")]
+    private static partial void LogMissingArtifact(ILogger logger, Guid jobId);
 
     private sealed record StoredOutcome(IReadOnlyList<Guid>? ArtifactUploadIds);
 }

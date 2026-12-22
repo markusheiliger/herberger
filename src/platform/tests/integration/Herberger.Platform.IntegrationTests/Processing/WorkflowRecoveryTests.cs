@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Processing.Jobs;
@@ -86,6 +87,7 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
     public async Task An_outcome_reported_around_a_restart_advances_its_workflow_once()
     {
         Guid analysisId, jobId, attemptId, unstarted;
+        Guid uploadId;
         string credential;
         PlatformDependencies dependencies;
 
@@ -96,17 +98,26 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
             analysisId = await club.RequestAsync();
             jobId = await club.WaitForJobAsync(analysisId, "detection");
             (attemptId, credential) = await club.Manager.ClaimAsync(jobId);
+            using var detection = StaffSession.For(before, credential);
+            uploadId = await detection.UploadArtifactAsync("detection-results", _detections);
+            var outcome = JsonSerializer.Serialize(new
+            {
+                result = "succeeded",
+                artifactUploadIds = new[] { uploadId },
+                resourceNeedsUnmet = false,
+                reportedAt = PlatformFactory.Start,
+            });
 
             // The Platform stops after storing the outcome but before announcing it to the workflow.
             await Seed.ExecuteAsync(
                 before,
                 """
                 UPDATE app.job_attempt SET ended_at = @now, result = 'succeeded',
-                    outcome_payload = '{"result":"succeeded","artifactUploadIds":[],"resourceNeedsUnmet":false,"reportedAt":"2026-12-21T09:00:00Z"}'
+                    outcome_payload = CAST(@outcome AS jsonb)
                 WHERE id = @attemptId;
                 UPDATE app.job SET state = 'succeeded', version = version + 1 WHERE id = @jobId;
                 """,
-                new { attemptId, jobId, now = PlatformFactory.Start });
+                new { attemptId, jobId, outcome, now = PlatformFactory.Start });
 
             // And it stops after storing a request but before starting its workflow.
             unstarted = Guid.NewGuid();
@@ -124,11 +135,13 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
 
         // Reporting the same outcome again after the restart changes nothing.
         using var job = StaffSession.For(after, credential);
-        var repeated = await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded", artifactUploadIds = Array.Empty<Guid>() });
+        var repeated = await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded", artifactUploadIds = new[] { uploadId } });
         Assert.Equal(HttpStatusCode.OK, repeated.StatusCode);
         Assert.Equal(PlatformFactory.Start, (await ManagementSession.JsonAsync(repeated)).GetProperty("reportedAt").GetDateTimeOffset());
         await Task.Delay(TimeSpan.FromSeconds(6), TestContext.Current.CancellationToken);
         Assert.Equal(1L, await RenderJobsAsync(after, analysisId));
+        Assert.Equal(1L, await Seed.QueryAsync<long>(
+            after, "SELECT count(*) FROM app.artifact WHERE analysis_id = @analysisId AND kind = 'detection-results'", new { analysisId }));
         Assert.Equal("rendering", await StageAsync(after, analysisId));
         Assert.NotNull(await Seed.QueryAsync<string?>(after, "SELECT workflow_instance_id FROM app.analysis WHERE id = @unstarted", new { unstarted }));
     }

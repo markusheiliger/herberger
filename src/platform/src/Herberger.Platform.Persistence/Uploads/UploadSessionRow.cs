@@ -35,6 +35,9 @@ public sealed record UploadSessionRow
 
     public DateTimeOffset LastActivityAt { get; init; }
 
+    public bool IsArtifactForAttempt(Guid attemptId) =>
+        Purpose == "artifact" && OwnerJobAttemptId == attemptId;
+
     /// <summary>The expected size of a part: every part is full except the last.</summary>
     public long ExpectedPartSize(int partNumber) =>
         partNumber < PartCount ? PartSize : DeclaredSize - (PartSize * (PartCount - 1));

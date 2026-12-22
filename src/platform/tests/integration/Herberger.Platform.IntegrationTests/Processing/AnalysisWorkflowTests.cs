@@ -3,6 +3,7 @@ using System.Text;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.Domain.Processing;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.Processing.Jobs;
 using Microsoft.Extensions.DependencyInjection;
 using WorkflowCore.Interface;
 using WorkflowCore.Models;
@@ -44,6 +45,23 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
         var kinds = analysis.GetProperty("artifacts").EnumerateArray().Select(a => a.GetProperty("kind").GetString()).Order(StringComparer.Ordinal);
         Assert.Equal(["detection-results", "overlay-video"], kinds);
         Assert.Equal(WorkflowStatus.Complete, await AnalysisDriver.WorkflowStatusAsync(factory, analysisId));
+    }
+
+    [Fact]
+    public async Task A_stored_success_without_an_artifact_cannot_advance_the_analysis()
+    {
+        await using var factory = await CreateAsync(postgres, objectStore);
+        using var club = await AnalysisDriver.ClubAsync(factory);
+        var analysisId = await club.RequestAsync();
+        var jobId = await club.WaitForJobAsync(analysisId, "detection");
+        var (attemptId, _) = await club.Manager.ClaimAsync(jobId);
+
+        // Simulate an outcome already stored by a Platform version that accepted missing artifacts.
+        await factory.Services.GetRequiredService<JobCoordinator>().ReportOutcomeAsync(
+            attemptId, AttemptResult.Succeeded, null, """{"result":"succeeded","artifactUploadIds":[]}""", TestContext.Current.CancellationToken);
+
+        await club.WaitForStageAsync(analysisId, "failed");
+        Assert.Equal(0L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.job WHERE kind = 'render'"));
     }
 
     [Fact]
