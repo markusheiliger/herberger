@@ -27,6 +27,10 @@ The input is the implement command's input. Recognize the word `github` or `loca
 
 ## Steps
 
+Run the script for the requested mode below. If its JSON reports `"runner": "github"`, this run
+already is the GitHub implementation: the script changed nothing, so report outcome `local`, which
+lets `/speckit-implement` continue in this session, and skip the rest of that mode.
+
 - **`local`**: run `{SCRIPT} local <feature directory>` from the project root and parse the JSON it
   prints. It sets `speckit:implement:local` on the spec's issue (removing
   `speckit:implement:github`) and comments who started.

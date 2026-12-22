@@ -5,8 +5,9 @@ and `speckit:status:ready`, and every issue it is blocked by is closed as comple
 start lowest issue number first while fewer than SPECKIT_MAX_IN_FLIGHT issues are
 `speckit:status:implementing`. Starting one means: swap the status label to implementing, create
 the branch `specs/<spec-id>` with an empty commit, open a draft pull request that closes the issue
-and is assigned to the issue's assignees, and dispatch the Spec Kit implement workflow on that
-branch. When a step fails, the label goes back to ready and the issue gets a comment. An implementing issue
+and is assigned to the issue's assignees, and dispatch the Spec Kit implement workflow on the
+default branch with the spec branch as an input. When a step fails, the label goes back to ready
+and the issue gets a comment. An implementing issue
 whose pull request was closed without merging goes back to ready and loses
 `speckit:implement:github`, which frees its slot.
 
@@ -106,7 +107,7 @@ def start(github, issue, base, log):
         assignees = [a["login"] for a in issue.get("assignees") or []]
         if assignees and pull.get("number"):
             github.request("POST", f"issues/{pull['number']}/assignees", {"assignees": assignees})
-        github.dispatch(IMPLEMENT_WORKFLOW, branch, {"issue": number})
+        github.dispatch(IMPLEMENT_WORKFLOW, base, {"issue": number, "branch": branch})
         github.comment(number, f"Implementation started on GitHub in #{pull.get('number')} "
                                f"(branch `{branch}`).")
         log(f"#{number} {spec_id}: started, {'created' if created else 'reused'} `{branch}`, "

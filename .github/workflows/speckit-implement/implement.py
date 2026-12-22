@@ -3,16 +3,19 @@
   implement.py decide   Choose the step: `task` (next open task), `converge`, `test`, `stop`, or
                         `skip` when the issue is no longer implementing.
                         Writes `action`, `spec`, `pull_request`, `open` and `reason` to GITHUB_OUTPUT.
+  implement.py failures Write the blocks whose `test` job failed in this run to GITHUB_OUTPUT as
+                        `blocks=platform,client`, so the proof run repeats only those.
   implement.py finish   Act on the step's result: dispatch the next run, add test-fix tasks, mark the
                         spec Implemented and the pull request ready for review, or stop with
                         `speckit:status:failed`.
 
-Each run does one step and dispatches the next run of the Spec Kit implement workflow, so every
-step starts from the branch's latest commit. Standard library only.
+Each workflow and script runs from the default branch; spec files are checked out from `BRANCH`.
+Each run does one step and dispatches the next run on the default branch. Standard library only.
 
-Environment: GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_REF_NAME, GITHUB_RUN_ID, GITHUB_SERVER_URL,
-GITHUB_OUTPUT, and the workflow inputs ISSUE, CONVERGED, CONVERGE_ROUND, FIX_ROUND. `finish` also
-reads ACTION, OPEN, AGENT_RESULT, PUSHED, TEST_RESULT and RETEST_RESULT.
+Environment: GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_REF_NAME, DEFAULT_BRANCH, BRANCH,
+GITHUB_RUN_ID, GITHUB_SERVER_URL, GITHUB_OUTPUT, and the workflow inputs ISSUE, CONVERGED,
+CONVERGE_ROUND, FIX_ROUND. `finish` also reads ACTION, OPEN, AGENT_RESULT, PUSHED, TEST_RESULT and
+PROOF_RESULT.
 """
 
 import json
@@ -27,7 +30,8 @@ from gitops import commit_and_push  # noqa: E402
 from github import MARKER, STATUS_PREFIX, from_env, is_bot, label_names, summary  # noqa: E402
 
 WORKFLOW = "speckit-implement.yml"
-SPECS_SCRIPT = "extensions/herberger/scripts/specs.py"
+WORKFLOW_SOURCE = Path(__file__).resolve().parents[3]
+SPECS_SCRIPT = WORKFLOW_SOURCE / "extensions" / "herberger" / "scripts" / "specs.py"
 MAX_CONVERGE_ROUNDS = 3
 MAX_FIX_ROUNDS = 3
 COPILOT_REVIEWER = "copilot-pull-request-reviewer[bot]"
@@ -52,6 +56,16 @@ def tasks_text(spec):
     return path.read_text(encoding="utf-8") if path.exists() else ""
 
 
+def validate_target():
+    default_branch = env("DEFAULT_BRANCH", "main")
+    workflow_branch = env("GITHUB_REF_NAME")
+    branch = env("BRANCH")
+    if workflow_branch != default_branch:
+        raise ValueError(f"Workflow must run from `{default_branch}`, not `{workflow_branch}`.")
+    if not branch.startswith("specs/") or branch.count("/") != 1 or not branch[len("specs/"):]:
+        raise ValueError(f"`{branch}` is not a valid spec branch.")
+
+
 def decide_action(open_ids, converged, converge_round):
     """Return (action, reason) for a branch state."""
     if open_ids:
@@ -63,6 +77,22 @@ def decide_action(open_ids, converged, converge_round):
     return "test", "build and test"
 
 
+def failed_block_jobs(github, stage):
+    """Return {block: job} for the failed block jobs of a Build and test stage (`test` or `proof`)."""
+    jobs = github.paginate(f"actions/runs/{env('GITHUB_RUN_ID')}/jobs?per_page=100", key="jobs")
+    prefix = f"{stage} / "
+    return {job["name"][len(prefix):]: job for job in jobs
+            if job.get("conclusion") == "failure" and job["name"].startswith(prefix)
+            and job["name"] != f"{prefix}changes"}
+
+
+def failures():
+    blocks = sorted(failed_block_jobs(from_env(agent="speckit-implement"), "test"))
+    output(blocks=",".join(blocks))
+    summary("Spec Kit implement: failed blocks", [", ".join(blocks) or "No block job failed."])
+    return 0
+
+
 def find_pull(github, branch):
     owner = github.repository.split("/")[0]
     pulls = github.get(f"pulls?head={owner}:{branch}&state=open")
@@ -70,9 +100,10 @@ def find_pull(github, branch):
 
 
 def decide():
+    validate_target()
     github = from_env(agent="speckit-implement")
-    branch, issue_number = env("GITHUB_REF_NAME"), env("ISSUE")
-    spec = branch[len("specs/"):] if branch.startswith("specs/") else ""
+    branch, issue_number = env("BRANCH"), env("ISSUE")
+    spec = branch[len("specs/"):]
     issue = github.get(f"issues/{issue_number}")
     marker = MARKER.search(issue.get("body") or "")
     pull = find_pull(github, branch) if spec else None
@@ -95,11 +126,12 @@ def decide():
 class Run:
     def __init__(self, github):
         self.github = github
-        self.issue, self.branch = int(env("ISSUE")), env("GITHUB_REF_NAME")
+        self.issue, self.branch = int(env("ISSUE")), env("BRANCH")
+        self.default_branch = env("DEFAULT_BRANCH", "main")
         self.spec = self.branch[len("specs/"):]
         self.pull = int(env("PULL_REQUEST") or 0)
         self.url = f"{env('GITHUB_SERVER_URL', 'https://github.com')}/{github.repository}/actions/runs/{env('GITHUB_RUN_ID')}"
-        self.inputs = {"issue": self.issue, "converged": env("CONVERGED", "false"),
+        self.inputs = {"issue": self.issue, "branch": self.branch, "converged": env("CONVERGED", "false"),
                        "converge_round": int(env("CONVERGE_ROUND", "0")), "fix_round": int(env("FIX_ROUND", "0"))}
         self.lines = []
 
@@ -112,7 +144,7 @@ class Run:
         open_ids = tasks.open_tasks(tasks_text(self.spec))
         action, reason = decide_action(open_ids, inputs["converged"] == "true", inputs["converge_round"])
         inputs["reason"] = reason if action != "stop" else "stop"
-        self.github.dispatch(WORKFLOW, self.branch, inputs)
+        self.github.dispatch(WORKFLOW, self.default_branch, inputs)
         self.log(f"Dispatched the next run: {inputs['reason']}.")
 
     def fail(self, reason):
@@ -126,18 +158,10 @@ class Run:
             self.github.comment(self.pull, message)
         self.log(f"Stopped with `{FAILED}`: {reason}")
 
-    def failed_test_jobs(self):
-        jobs = self.github.paginate(f"actions/runs/{env('GITHUB_RUN_ID')}/jobs?per_page=100", key="jobs")
-        return [job for job in jobs if job.get("conclusion") == "failure"
-                and job["name"].startswith(("test / ", "retest / ")) and not job["name"].endswith("/ changes")]
-
-    def add_fix_tasks(self):
-        failed = self.failed_test_jobs()
-        latest = {}
-        for job in failed:
-            latest[job["name"].split(" / ", 1)[1]] = job
+    def add_fix_tasks(self, stage):
+        failed = failed_block_jobs(self.github, stage)
         descriptions = [f"Fix the failing `{name}` job of Build and test: {job['html_url']}"
-                        for name, job in sorted(latest.items())] or [
+                        for name, job in sorted(failed.items())] or [
             f"Fix the failing Build and test run: {self.url}"]
         path = Path("specs") / self.spec / "tasks.md"
         text, ids = tasks.append(path.read_text(encoding="utf-8"), "Test fixes", descriptions)
@@ -156,7 +180,8 @@ class Run:
                 self.log(f"Could not request a review from `{reviewer}`: {error}")
 
     def complete(self):
-        subprocess.run([sys.executable, SPECS_SCRIPT, "status", f"specs/{self.spec}", "Implemented"], check=True)
+        subprocess.run([sys.executable, str(SPECS_SCRIPT), "status", f"specs/{self.spec}", "Implemented"],
+                       check=True)
         commit_and_push(self.branch, f"{self.spec}: mark Implemented")
         pull = self.github.get(f"pulls/{self.pull}")
         if pull.get("draft"):
@@ -170,6 +195,7 @@ class Run:
 
 
 def finish():
+    validate_target()
     run = Run(from_env(agent="speckit-implement"))
     action, before = env("ACTION"), int(env("OPEN", "0"))
     try:
@@ -191,7 +217,8 @@ def finish():
             else:
                 run.next(converged="true", converge_round=0)
         elif action == "test":
-            result = env("RETEST_RESULT") if env("RETEST_RESULT") not in ("", "skipped") else env("TEST_RESULT")
+            proved = env("PROOF_RESULT") not in ("", "skipped")
+            result = env("PROOF_RESULT") if proved else env("TEST_RESULT")
             if result == "success":
                 if tasks.open_tasks(tasks_text(run.spec)):
                     run.next(converged="false")
@@ -200,7 +227,7 @@ def finish():
             elif run.inputs["fix_round"] + 1 > MAX_FIX_ROUNDS:
                 run.fail(f"Build and test still fails after {MAX_FIX_ROUNDS} rounds of fix tasks.")
             else:
-                run.add_fix_tasks()
+                run.add_fix_tasks("proof" if proved else "test")
                 run.next(fix_round=run.inputs["fix_round"] + 1)
         else:
             run.fail(f"Unknown step `{action}`.")
@@ -212,7 +239,16 @@ def finish():
 
 if __name__ == "__main__":
     command = sys.argv[1] if len(sys.argv) > 1 else ""
-    if command not in ("decide", "finish"):
+    if command not in ("validate", "decide", "failures", "finish"):
         print(__doc__)
         sys.exit(2)
+    if command == "failures":
+        sys.exit(failures())
+    if command == "validate":
+        try:
+            validate_target()
+        except ValueError as error:
+            print(f"error: {error}", file=sys.stderr)
+            sys.exit(1)
+        sys.exit(0)
     sys.exit(decide() if command == "decide" else finish())

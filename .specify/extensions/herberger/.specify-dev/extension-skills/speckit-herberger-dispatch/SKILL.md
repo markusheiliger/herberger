@@ -5,7 +5,7 @@ compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: Markus Heiliger
   source: extension:herberger
-  version: 0.5.0
+  version: 0.6.0
 ---
 
 # Herberger Dispatch Skill
@@ -33,13 +33,17 @@ The input is the implement command's input. Recognize the word `github` or `loca
 
 ## Steps
 
-- **`local`**: run `python .specify/extensions/herberger/scripts/dispatch.py local <feature directory>` from the project root and parse the JSON it
+Run the script for the requested mode below. If its JSON reports `"runner": "github"`, this run
+already is the GitHub implementation: the script changed nothing, so report outcome `local`, which
+lets `/speckit-implement` continue in this session, and skip the rest of that mode.
+
+- **`local`**: run `python3 .specify/extensions/herberger/scripts/dispatch.py local <feature directory>` from the project root and parse the JSON it
   prints. It sets `speckit:implement:local` on the spec's issue (removing
   `speckit:implement:github`) and comments who started.
   - If `implementing` is true, warn that implementation is already running on GitHub and link `url`.
   - If `status` is `skipped`, report `message` as a warning.
   - Report outcome `local`.
-- **`github`**: run `python .specify/extensions/herberger/scripts/dispatch.py github <feature directory>` and parse the JSON. It sets
+- **`github`**: run `python3 .specify/extensions/herberger/scripts/dispatch.py github <feature directory>` and parse the JSON. It sets
   `speckit:implement:github` (removing `speckit:implement:local`). The Spec Kit orchestrate
   workflow then starts implementation on GitHub within minutes, once the issue is
   `speckit:status:ready` and every Blocked by issue is closed as completed.

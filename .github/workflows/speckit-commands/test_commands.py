@@ -28,6 +28,7 @@ class FakeGitHub(github.GitHub):
 class FakeContext:
     def __init__(self, labels):
         self.github, self.spec, self.branch, self.author = FakeGitHub(labels), "x", "specs/x", "alice"
+        self.default_branch = "main"
         self.replies = []
 
     def reply(self, body):
@@ -58,7 +59,8 @@ class CommandsTests(unittest.TestCase):
         self.assertIn(("PUT", "issues/7/labels", {"labels": ["speckit:spec", "speckit:status:implementing"]}),
                       context.github.calls)
         dispatch = next(d for m, p, d in context.github.calls if p.endswith("/dispatches"))
-        self.assertEqual(("specs/x", "0"), (dispatch["ref"], dispatch["inputs"]["fix_round"]))
+        self.assertEqual(("main", "specs/x", "0"),
+                         (dispatch["ref"], dispatch["inputs"]["branch"], dispatch["inputs"]["fix_round"]))
 
 
 if __name__ == "__main__":

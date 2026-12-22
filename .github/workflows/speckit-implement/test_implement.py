@@ -1,7 +1,9 @@
 import importlib.util
+import os
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("implement", ROOT / "implement.py")
@@ -18,6 +20,51 @@ class DecideTests(unittest.TestCase):
         self.assertEqual(("converge", "converge"), implement.decide_action([], False, 2))
         self.assertEqual("stop", implement.decide_action([], False, 3)[0])
         self.assertEqual("test", implement.decide_action([], True, 0)[0])
+
+    def test_requires_default_workflow_ref_and_spec_branch_input(self):
+        with patch.dict(os.environ, {"DEFAULT_BRANCH": "main", "GITHUB_REF_NAME": "main",
+                                     "BRANCH": "specs/example"}, clear=True):
+            implement.validate_target()
+        with patch.dict(os.environ, {"DEFAULT_BRANCH": "main", "GITHUB_REF_NAME": "specs/example",
+                                     "BRANCH": "specs/example"}, clear=True):
+            with self.assertRaisesRegex(ValueError, "must run from `main`"):
+                implement.validate_target()
+        with patch.dict(os.environ, {"DEFAULT_BRANCH": "main", "GITHUB_REF_NAME": "main",
+                                     "BRANCH": "main"}, clear=True):
+            with self.assertRaisesRegex(ValueError, "not a valid spec branch"):
+                implement.validate_target()
+
+    def test_next_run_dispatches_on_default_branch_with_spec_branch_input(self):
+        class FakeGitHub:
+            repository = "o/r"
+
+            def __init__(self):
+                self.dispatch_args = None
+
+            def dispatch(self, *args):
+                self.dispatch_args = args
+
+        fake = FakeGitHub()
+        values = {"ISSUE": "7", "BRANCH": "specs/example", "DEFAULT_BRANCH": "main",
+                  "CONVERGED": "false", "CONVERGE_ROUND": "0", "FIX_ROUND": "0"}
+        with patch.dict(os.environ, values, clear=True), patch.object(implement, "tasks_text", return_value=""):
+            run = implement.Run(fake)
+            run.next()
+        workflow, ref, inputs = fake.dispatch_args
+        self.assertEqual(("speckit-implement.yml", "main"), (workflow, ref))
+        self.assertEqual("specs/example", inputs["branch"])
+
+    def test_failed_block_jobs_reads_one_stage_without_the_changes_job(self):
+        class FakeGitHub:
+            def paginate(self, path, key):
+                return [{"name": name, "conclusion": conclusion} for name, conclusion in [
+                    ("test / changes", "failure"), ("test / client", "failure"),
+                    ("test / platform", "failure"), ("test / staff", "success"),
+                    ("proof / client", "success"), ("proof / platform", "failure")]]
+
+        with patch.dict(os.environ, {"GITHUB_RUN_ID": "1"}, clear=True):
+            self.assertEqual(["client", "platform"], sorted(implement.failed_block_jobs(FakeGitHub(), "test")))
+            self.assertEqual(["platform"], sorted(implement.failed_block_jobs(FakeGitHub(), "proof")))
 
 
 class TasksTests(unittest.TestCase):

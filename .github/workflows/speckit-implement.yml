@@ -1,13 +1,17 @@
 name: Spec Kit implement
 run-name: "Spec Kit implement #${{ inputs.issue }} ${{ inputs.reason }}"
 
-# Started by Spec Kit orchestrate and Spec Kit commands, and by itself: each run does one step on
-# the spec's branch (one task, converge, or build and test) and dispatches the next run.
+# Workflows and scripts run from the default branch. `branch` names the spec branch being
+# implemented; each run does one step there and dispatches the next run on the default branch.
 on:
   workflow_dispatch:
     inputs:
       issue:
         description: Number of the spec's issue
+        type: string
+        required: true
+      branch:
+        description: Spec branch to implement
         type: string
         required: true
       reason:
@@ -31,18 +35,19 @@ permissions:
   contents: read
 
 concurrency:
-  group: speckit-implement-${{ github.ref_name }}
+  group: speckit-implement-${{ inputs.branch }}
   cancel-in-progress: false
 
 env:
   ISSUE: ${{ inputs.issue }}
+  BRANCH: ${{ inputs.branch }}
+  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
   CONVERGED: ${{ inputs.converged }}
   CONVERGE_ROUND: ${{ inputs.converge_round }}
   FIX_ROUND: ${{ inputs.fix_round }}
 
 jobs:
   decide:
-    if: startsWith(github.ref_name, 'specs/')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -57,14 +62,26 @@ jobs:
       reason: ${{ steps.decide.outputs.reason }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+          fetch-depth: 0
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: workflow-source
+          fetch-depth: 1
 
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
 
+      - name: Validate workflow ref and spec branch
+        run: python workflow-source/.github/workflows/speckit-implement/implement.py validate
+
       - name: Decide the step
         id: decide
-        run: python .github/workflows/speckit-implement/implement.py decide
+        run: python workflow-source/.github/workflows/speckit-implement/implement.py decide
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -84,23 +101,61 @@ jobs:
       pull_request: ${{ needs.decide.outputs.pull_request }}
     secrets: inherit
 
+  # build-and-test's platform job publishes its image on main pushes only, but a caller must still
+  # grant every permission a called job requests.
   test:
     needs: decide
     if: needs.decide.outputs.action == 'test'
+    permissions:
+      contents: read
+      packages: write
     uses: ./.github/workflows/build-and-test.yml
     with:
       blocks: '*'
+      target_branch: ${{ inputs.branch }}
 
-  # One retry absorbs infrastructure failures (runner, network, package feeds).
-  retest:
+  failures:
     needs: [decide, test]
     if: always() && needs.decide.outputs.action == 'test' && needs.test.result == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      blocks: ${{ steps.failures.outputs.blocks }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: workflow-source
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: List failed blocks
+        id: failures
+        run: python workflow-source/.github/workflows/speckit-implement/implement.py failures
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # One proof run of the failed blocks absorbs infrastructure failures (runner, network, package feeds)
+  # before test fix tasks are added.
+  proof:
+    needs: [decide, failures]
+    if: always() && needs.failures.outputs.blocks != ''
+    permissions:
+      contents: read
+      packages: write
     uses: ./.github/workflows/build-and-test.yml
     with:
-      blocks: '*'
+      blocks: ${{ needs.failures.outputs.blocks }}
+      target_branch: ${{ inputs.branch }}
 
   finish:
-    needs: [decide, agent, test, retest]
+    needs: [decide, agent, test, proof]
     if: always() && needs.decide.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -112,15 +167,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref_name }}
+          ref: ${{ inputs.branch }}
           fetch-depth: 0
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: workflow-source
+          fetch-depth: 1
 
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
 
+      - name: Validate workflow ref and spec branch
+        run: python workflow-source/.github/workflows/speckit-implement/implement.py validate
+
       - name: Finish the step
-        run: python .github/workflows/speckit-implement/implement.py finish
+        run: python workflow-source/.github/workflows/speckit-implement/implement.py finish
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ACTION: ${{ needs.decide.outputs.action }}
@@ -130,4 +194,4 @@ jobs:
           AGENT_RESULT: ${{ needs.agent.result }}
           PUSHED: ${{ needs.agent.outputs.push_commit_sha }}
           TEST_RESULT: ${{ needs.test.result }}
-          RETEST_RESULT: ${{ needs.retest.result }}
+          PROOF_RESULT: ${{ needs.proof.result }}

@@ -14,7 +14,8 @@ import tasks
 from github import IMPLEMENT_GITHUB, STATUS_PREFIX, label_names
 from gitops import git
 
-SPECS_SCRIPT = "extensions/herberger/scripts/specs.py"
+WORKFLOW_SOURCE = Path(__file__).resolve().parents[3]
+SPECS_SCRIPT = WORKFLOW_SOURCE / "extensions" / "herberger" / "scripts" / "specs.py"
 USAGE = "Write the task after the command, for example `/task Validate the email address here`."
 
 
@@ -36,7 +37,7 @@ def commit_task(context, spec_dir, description, attempts=3):
         path.write_text(content, encoding="utf-8", newline="")
         reopened = "**Status**: Implemented" in (spec_dir / "spec.md").read_text(encoding="utf-8")
         if reopened:
-            subprocess.run([sys.executable, SPECS_SCRIPT, "status", spec_dir.as_posix(), "Ready"], check=True)
+            subprocess.run([sys.executable, str(SPECS_SCRIPT), "status", spec_dir.as_posix(), "Ready"], check=True)
         git("commit", "-am", f"{context.spec}: add review task {ids[0]} from @{context.author}")
         if subprocess.run(["git", "push", "origin", f"HEAD:{context.branch}"]).returncode == 0:
             return ids, reopened
@@ -61,8 +62,9 @@ def handle(context, text):
     labels = label_names(issue) if issue else []
     note = f"Added {ids[0]} to `{path.as_posix()}`" + (" and set the spec back to Ready" if reopened else "")
     if issue and STATUS_PREFIX + "implementing" in labels:
-        github.dispatch("speckit-implement.yml", context.branch,
-                        {"issue": issue["number"], "reason": f"{ids[0]} from review", "converged": "false"})
+        github.dispatch("speckit-implement.yml", context.default_branch,
+                        {"issue": issue["number"], "branch": context.branch,
+                         "reason": f"{ids[0]} from review", "converged": "false"})
         context.reply(f"{note}. Implementation continues; this pull request returns to review when it is done.")
     elif issue and STATUS_PREFIX + "failed" in labels:
         context.reply(f"{note}. Implementation is stopped; comment `/retry` on this pull request to continue.")

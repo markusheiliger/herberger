@@ -41,6 +41,10 @@ steps:
   - uses: actions/setup-python@v5
     with:
       python-version: '3.13'
+  - name: Install the Spec Kit CLI of the spec branch
+    run: python .github/workflows/speckit-implement-agent/specify.py prepare
+    env:
+      SPEC: ${{ inputs.spec }}
 safe-outputs:
   push-to-pull-request-branch:
     target: "*"
@@ -53,27 +57,40 @@ safe-outputs:
 You work on the Spec Kit spec `${{ inputs.spec }}` in `specs/${{ inputs.spec }}/` on the branch of
 pull request #${{ inputs.pull_request }}. Your mode is **${{ inputs.mode }}**.
 
+This repository uses Spec Kit with the Copilot skills integration. The `specify` CLI of the version
+the repository was initialized with is on your PATH, and `SPECIFY_FEATURE_DIRECTORY` already selects
+the spec, so Spec Kit scripts find it without changing `.specify/feature.json`.
+
 ## Rules for both modes
 
-- Read `.specify/memory/constitution.md`, and the spec's `spec.md`, `plan.md` and `tasks.md`, plus
-  any other documents in the spec folder that the task refers to.
-- Skip every extension hook (`.specify/extensions.yml`): the readiness, dispatch and complete hooks
-  are handled by the Spec Kit implement workflow, not by you.
-- Never change the `**Status**` line of `spec.md`, never edit `.github/workflows/**`, and never run
-  `git push` yourself.
+- Run the Spec Kit command of your mode as a command: invoke its skill from `.github/skills/`
+  (`speckit-implement` or `speckit-converge`) with the input given below, and follow it.
+- Run every mandatory extension hook that the command lists from `.specify/extensions.yml`, exactly
+  as the command says, by invoking the hook's skill (for example `speckit.herberger.readiness` is
+  the skill `speckit-herberger-readiness`). This is an unattended run inside GitHub Actions, so the
+  hook scripts report `"runner": "github"` and the hooks act accordingly. Skip optional hooks.
+- Never ask questions: there is nobody to answer. Where a command or hook would ask, take the
+  unattended or hook-mode path it describes.
+- If a hook ends with `READINESS_OUTCOME=blocked` or `DISPATCH_OUTCOME=stop`, do not continue the
+  command: call `noop` with the hook's blockers. The workflow then stops and asks a human.
+- Never change the `**Status**` line of `spec.md` yourself, never edit `.github/workflows/**`, and
+  never run `git push` yourself.
 - Finish by calling `push_to_pull_request_branch` once with `pull_request_number`
   `${{ inputs.pull_request }}` and a commit message that starts with `${{ inputs.spec }}:`. If
   there is nothing to commit, call `noop` and say why.
 
 ## Mode `task`
 
-Follow `.github/skills/speckit-implement/SKILL.md` for **one task only**: the first task in
-`tasks.md` that is still `- [ ]`, in file order.
+Run `/speckit-implement` with this input:
+
+```text
+Implement only the first task in tasks.md that is still `- [ ]`, in file order, then stop. Do not
+start any other task, even when it looks small.
+```
 
 1. Implement that task completely, following the plan, the constitution and the existing code
    conventions. Add or update the tests the task or the constitution requires.
-2. Build the affected code and run the tests closest to your change. Fix what you broke. Do not
-   start other tasks, even when they look small.
+2. Build the affected code and run the tests closest to your change. Fix what you broke.
 3. Mark only that task `- [X]` in `tasks.md`.
 4. Commit message: `${{ inputs.spec }}: T### <task summary>`.
 
@@ -85,9 +102,9 @@ to find what to fix.
 
 ## Mode `converge`
 
-Follow `.github/skills/speckit-converge/SKILL.md` for this spec. Compare the code with the spec,
-plan and tasks, and append a task for every gap you find. Do not implement anything.
+Run `/speckit-converge` for this spec. It compares the code with the spec, plan and tasks and
+appends a task for every gap it finds. Do not implement anything.
 
-- If you appended tasks, commit `tasks.md` with the message `${{ inputs.spec }}: converge appended
+- If it appended tasks, commit `tasks.md` with the message `${{ inputs.spec }}: converge appended
   tasks`.
 - If there are no gaps, call `noop` with the message `converged`.

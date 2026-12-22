@@ -6,7 +6,7 @@ compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: Markus Heiliger
   source: extension:herberger
-  version: 0.5.0
+  version: 0.6.0
 ---
 
 # Herberger Readiness Skill
@@ -32,9 +32,13 @@ mode it is the implement command's input: recognize the word `github` and ignore
   is unattended (for example on GitHub). Never ask questions and never write anything.
 - **Manual mode**: the user ran `/speckit-herberger-readiness` directly.
 
+When the script reports `"runner": "github"`, this is an unattended step of the Spec Kit implement
+workflow, which checked the spec before it started and owns the branch and status. Use hook mode,
+skip steps 2, 3 and 5, and take the script's `ready` and `spec_blockers` as final.
+
 ## Steps
 
-1. Run `python .specify/extensions/herberger/scripts/specs.py ready <feature directory>` from the project root and parse the JSON it prints. A
+1. Run `python3 .specify/extensions/herberger/scripts/specs.py ready <feature directory>` from the project root and parse the JSON it prints. A
    non-zero exit code means the spec is not ready; the JSON is still printed.
 2. Check consistency. Apply the detection passes of the `speckit-analyze` skill (duplication,
    ambiguity, underspecification, constitution alignment, coverage gaps, inconsistency) to
@@ -53,7 +57,7 @@ mode it is the implement command's input: recognize the word `github` and ignore
 5. In manual mode only, when there are no spec blockers and the publishing blockers are only the
    `Draft` status and unpublished git state, ask:
    "Mark **<title>** as Ready, then commit and push `<path>`?"
-   - If the user confirms, run `python .specify/extensions/herberger/scripts/specs.py status <feature directory> Ready`, commit only the spec
+   - If the user confirms, run `python3 .specify/extensions/herberger/scripts/specs.py status <feature directory> Ready`, commit only the spec
      folder with a message like `Mark <title> ready`, push the current branch, then run step 1
      again and report its publishing blockers.
    - If the user declines, change nothing.
