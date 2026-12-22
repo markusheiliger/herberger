@@ -6,7 +6,7 @@ compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: Markus Heiliger
   source: extension:herberger
-  version: 0.5.0
+  version: 0.6.0
 ---
 
 # Herberger Timestamp Skill
@@ -38,7 +38,7 @@ The input is the feature description passed to the specify command. Also conside
 
 ## Steps
 
-1. Run `python .specify/extensions/herberger/scripts/timestamp.py` from the project root and parse the single JSON object it prints. A non-zero exit
+1. Run `python3 .specify/extensions/herberger/scripts/timestamp.py` from the project root and parse the single JSON object it prints. A non-zero exit
    code means `status` is `error`; the JSON is still printed.
 2. If the user provided `SPECIFY_FEATURE_DIRECTORY` explicitly, or `explicit_feature_directory` is
    not null, report outcome `skip`.

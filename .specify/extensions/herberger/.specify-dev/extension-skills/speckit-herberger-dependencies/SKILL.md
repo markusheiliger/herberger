@@ -6,7 +6,7 @@ compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: Markus Heiliger
   source: extension:herberger
-  version: 0.5.0
+  version: 0.6.0
 ---
 
 # Herberger Dependencies Skill
@@ -55,7 +55,7 @@ one line per spec this spec depends on:
 
 ## Steps
 
-1. Run `python .specify/extensions/herberger/scripts/specs.py parse <feature directory>` from the project root and parse the JSON it prints.
+1. Run `python3 .specify/extensions/herberger/scripts/specs.py parse <feature directory>` from the project root and parse the JSON it prints.
    A non-zero exit code means the spec has errors; the JSON is still printed.
 2. Add every spec listed in `undeclared` (each has references in this spec's folder) with a reason
    taken from how the folder uses it.
@@ -63,7 +63,7 @@ one line per spec this spec depends on:
    relies on another spec's contracts or capabilities without linking it, link that spec in the
    prose and add it to the section.
 4. If nothing depends on another spec, the section is `None`. Create the section if it is missing.
-5. Run `python .specify/extensions/herberger/scripts/specs.py parse <feature directory>` again and fix any remaining error it reports for the
+5. Run `python3 .specify/extensions/herberger/scripts/specs.py parse <feature directory>` again and fix any remaining error it reports for the
    section.
 
 ## Output

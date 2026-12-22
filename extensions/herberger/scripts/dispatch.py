@@ -59,10 +59,11 @@ def find_issue(spec_id, gh=_gh):
 
 
 def run(command, spec_id, gh=_gh, environ=os.environ):
-    result = {"status": "ok", "spec": spec_id, "issue": None, "url": None, "labels": [],
+    result = {"status": "ok", "spec": spec_id, "runner": "local", "issue": None, "url": None, "labels": [],
               "implementing": False, "message": None}
     if environ.get("GITHUB_ACTIONS") == "true":
-        result.update(status="skipped", message="Running on GitHub Actions; the workflows own the labels.")
+        result.update(status="skipped", runner="github",
+                      message="Running on GitHub Actions; the workflows own the labels.")
         return result
     if shutil.which("gh") is None and gh is _gh:
         result.update(status="skipped", message="The `gh` CLI is not on PATH; GitHub was not updated.")

@@ -12,6 +12,10 @@ Commands (run from the repository root):
   status FEATURE_DIR VALUE     Set the spec's **Status** field to Draft, Ready or Implemented.
 
 FEATURE_DIR defaults to SPECIFY_FEATURE_DIRECTORY, then .specify/feature.json.
+
+`parse` and `ready` report `runner`: `github` inside GitHub Actions, where the implement workflow
+owns the spec branch, status and labels, otherwise `local`. On `github`, `ready` has no publishing
+blockers and counts the GitHub blockers as spec blockers.
 """
 
 import json
@@ -406,7 +410,12 @@ def publishing_blockers(spec, root):
     return blockers, warnings
 
 
-def readiness(root, folder):
+def runner(environ=os.environ):
+    """`github` inside GitHub Actions, where the workflows own the branch, status and labels."""
+    return "github" if environ.get("GITHUB_ACTIONS") == "true" else "local"
+
+
+def readiness(root, folder, environ=os.environ):
     specs = build_graph(root)
     spec = specs.get(folder.name)
     if spec is None:
@@ -421,15 +430,21 @@ def readiness(root, folder):
     tasks = spec["tasks"]
     if tasks is not None and tasks["done"] + tasks["open"] == 0:
         blockers.append("`tasks.md` contains no tasks.")
-    publish, warnings = publishing_blockers(spec, root)
-    warnings.extend(f"{w['file']}:{w['line']}: {w['message']}" for w in spec["warnings"])
     github = []
     if spec["workflow_tasks"]:
         github.append(f"{', '.join(spec['workflow_tasks'])} change `{WORKFLOWS_PATH}`, which GitHub implementation "
                       "cannot push; implement this spec locally.")
+    where = runner(environ)
+    if where == "github":
+        # The implement workflow owns the spec branch and status; only what it cannot do blocks it.
+        blockers.extend(github)
+        publish, warnings = [], []
+    else:
+        publish, warnings = publishing_blockers(spec, root)
+    warnings.extend(f"{w['file']}:{w['line']}: {w['message']}" for w in spec["warnings"])
     return {"spec": spec["id"], "title": spec["title"], "path": spec["path"], "status": spec["status"],
-            "ready": not blockers and not publish, "spec_blockers": blockers, "github_blockers": github,
-            "publishing_blockers": publish, "warnings": warnings,
+            "runner": where, "ready": not blockers and not publish, "spec_blockers": blockers,
+            "github_blockers": github, "publishing_blockers": publish, "warnings": warnings,
             "dependencies": spec["dependencies"], "undeclared": spec["undeclared"]}
 
 
@@ -478,7 +493,7 @@ def main(argv):
             result = readiness(root, folder)
             _print(result)
             return 0 if result["ready"] else 1
-        spec = build_graph(root)[folder.name]
+        spec = dict(build_graph(root)[folder.name], runner=runner())
         _print(spec)
         return 1 if spec["errors"] else 0
     if command in ("graph", "check"):

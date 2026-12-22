@@ -103,6 +103,20 @@ class SpecsTests(unittest.TestCase):
             "- [ ] T003 Edit `.github/workflows/build-and-test.yml`\n"))
         self.assertEqual(["T003"], specs.build_graph(self.root)[LAYOUT]["workflow_tasks"])
 
+    def test_readiness_on_github_skips_publishing_and_blocks_on_workflow_tasks(self):
+        write_spec(self.root, LAYOUT, status="Draft", tasks="- [ ] T001 Add `src/client/x.cs`\n",
+                   files={"plan.md": ""})
+        folder = self.root / "specs" / LAYOUT
+        github = specs.readiness(self.root, folder, environ={"GITHUB_ACTIONS": "true"})
+        self.assertEqual(("github", True, []), (github["runner"], github["ready"], github["publishing_blockers"]))
+        local = specs.readiness(self.root, folder, environ={})
+        self.assertEqual("local", local["runner"])
+        self.assertFalse(local["ready"])
+        (folder / "tasks.md").write_text("- [ ] T001 Edit `.github/workflows/x.yml`\n", encoding="utf-8")
+        github = specs.readiness(self.root, folder, environ={"GITHUB_ACTIONS": "true"})
+        self.assertFalse(github["ready"])
+        self.assertTrue(any("T001" in b for b in github["spec_blockers"]))
+
 
 if __name__ == "__main__":
     unittest.main()

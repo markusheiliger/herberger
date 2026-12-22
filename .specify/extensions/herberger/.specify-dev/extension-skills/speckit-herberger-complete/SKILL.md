@@ -6,7 +6,7 @@ compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: Markus Heiliger
   source: extension:herberger
-  version: 0.5.0
+  version: 0.6.0
 ---
 
 # Herberger Complete Skill
@@ -33,15 +33,18 @@ The input is optional. It may name a feature directory; otherwise use the active
 
 ## Steps
 
-1. Run `python .specify/extensions/herberger/scripts/specs.py parse <feature directory>` from the project root and read `status` and `tasks`
-   (`done` and `open`) from the JSON it prints.
-2. Find which command you ran after:
+1. Run `python3 .specify/extensions/herberger/scripts/specs.py parse <feature directory>` from the project root and read `status`, `runner` and
+   `tasks` (`done` and `open`) from the JSON it prints.
+2. If `runner` is `github`, the Spec Kit implement workflow runs Converge as its own step and sets
+   the status after Build and test passes. Only report the status and the open task count, then
+   stop: do not run `/speckit-converge` and do not change the status.
+3. Otherwise, find which command you ran after:
    - **After implement**: if any task is open, report the open count and stop. If every task is
      done, run `/speckit-converge` for the feature. Its own hook runs this command again.
    - **After converge**: read its outcome from the convergence report in this conversation.
-     - `converged` with no open tasks: run `python .specify/extensions/herberger/scripts/specs.py status <feature directory> Implemented`.
+     - `converged` with no open tasks: run `python3 .specify/extensions/herberger/scripts/specs.py status <feature directory> Implemented`.
      - `tasks_appended`: if the status is `Implemented`, run
-       `python .specify/extensions/herberger/scripts/specs.py status <feature directory> Ready`. Recommend `/speckit-implement` for the new tasks.
+       `python3 .specify/extensions/herberger/scripts/specs.py status <feature directory> Ready`. Recommend `/speckit-implement` for the new tasks.
 
 ## Output
 

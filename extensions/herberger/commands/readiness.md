@@ -25,6 +25,10 @@ mode it is the implement command's input: recognize the word `github` and ignore
   is unattended (for example on GitHub). Never ask questions and never write anything.
 - **Manual mode**: the user ran `/speckit-herberger-readiness` directly.
 
+When the script reports `"runner": "github"`, this is an unattended step of the Spec Kit implement
+workflow, which checked the spec before it started and owns the branch and status. Use hook mode,
+skip steps 2, 3 and 5, and take the script's `ready` and `spec_blockers` as final.
+
 ## Steps
 
 1. Run `{SCRIPT} ready <feature directory>` from the project root and parse the JSON it prints. A
