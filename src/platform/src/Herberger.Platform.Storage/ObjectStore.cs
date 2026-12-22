@@ -119,23 +119,71 @@ public sealed class ObjectStore : IDisposable
         }
     }
 
-    private async Task<UploadedPart> UploadSeekablePartAsync(
-        string key, string uploadId, int partNumber, Stream content, long length, CancellationToken cancellationToken)
+    private Task<UploadedPart> UploadSeekablePartAsync(
+        string key, string uploadId, int partNumber, Stream content, long length, CancellationToken cancellationToken) =>
+        UploadPartAsync(partNumber, new UploadPartRequest
+        {
+            Key = key,
+            UploadId = uploadId,
+            InputStream = content,
+            PartSize = length,
+        }, cancellationToken);
+
+    private async Task<UploadedPart> UploadPartAsync(int partNumber, UploadPartRequest request, CancellationToken cancellationToken)
     {
-        var response = await _client.UploadPartAsync(
-            new UploadPartRequest
-            {
-                BucketName = Bucket,
-                Key = key,
-                UploadId = uploadId,
-                PartNumber = partNumber,
-                InputStream = content,
-                PartSize = length,
-                DisablePayloadSigning = _unsignedPayloads,
-                UseChunkEncoding = false,
-            },
-            cancellationToken).ConfigureAwait(false);
+        request.BucketName = Bucket;
+        request.PartNumber = partNumber;
+        request.DisablePayloadSigning = _unsignedPayloads;
+        request.UseChunkEncoding = false;
+        var response = await _client.UploadPartAsync(request, cancellationToken).ConfigureAwait(false);
         return new UploadedPart(partNumber, response.ETag);
+    }
+
+    /// <summary>Uploads a completed local file in sequential slices without buffering it in memory.</summary>
+    public async Task PutMultipartFileAsync(string key, string path, string contentType, CancellationToken cancellationToken)
+    {
+        const long preferredPartSize = 8 * 1024 * 1024;
+        const int maxParts = 10_000;
+        var length = new FileInfo(path).Length;
+        if (length == 0)
+        {
+            throw new InvalidDataException("A multipart file upload requires a nonempty file.");
+        }
+
+        var partSize = Math.Max(preferredPartSize, (length - 1) / maxParts + 1);
+        var parts = new List<UploadedPart>((int)((length - 1) / partSize + 1));
+        var uploadId = await CreateMultipartUploadAsync(key, contentType, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            for (long offset = 0; offset < length; offset += partSize)
+            {
+                parts.Add(await UploadPartAsync(parts.Count + 1, new UploadPartRequest
+                {
+                    Key = key,
+                    UploadId = uploadId,
+                    FilePath = path,
+                    FilePosition = offset,
+                    PartSize = Math.Min(partSize, length - offset),
+                }, cancellationToken).ConfigureAwait(false));
+            }
+
+            await CompleteMultipartUploadAsync(key, uploadId, parts, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception uploadError)
+        {
+            // Cleanup still needs to run when the caller cancelled the upload.
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(30), _time);
+            try
+            {
+                await AbortMultipartUploadAsync(key, uploadId, cleanup.Token).ConfigureAwait(false);
+            }
+            catch (Exception cleanupError)
+            {
+                throw new AggregateException("The multipart upload failed and could not be aborted.", uploadError, cleanupError);
+            }
+
+            throw;
+        }
     }
 
     public Task CompleteMultipartUploadAsync(

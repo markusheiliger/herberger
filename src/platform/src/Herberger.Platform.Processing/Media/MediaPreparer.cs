@@ -10,7 +10,7 @@ public class MediaPreparer(FfmpegSupervisor supervisor, ObjectStore objectStore)
 {
     public const string PlaybackContentType = "video/mp4";
 
-    /// <summary>Returns false for media that can't be rewrapped; source read failures and timeouts throw.</summary>
+    /// <summary>Returns false for media that can't be rewrapped; storage failures and timeouts throw.</summary>
     public virtual async Task<bool> PrepareAsync(string sourceUrl, string playbackKey, CancellationToken cancellationToken)
     {
         var directory = Path.Combine(Path.GetTempPath(), "herberger-media");
@@ -29,12 +29,7 @@ public class MediaPreparer(FfmpegSupervisor supervisor, ObjectStore objectStore)
                 return false;
             }
 
-            var file = File.OpenRead(output);
-            await using (file.ConfigureAwait(false))
-            {
-                await objectStore.PutAsync(playbackKey, file, PlaybackContentType, cancellationToken).ConfigureAwait(false);
-            }
-
+            await objectStore.PutMultipartFileAsync(playbackKey, output, PlaybackContentType, cancellationToken).ConfigureAwait(false);
             return true;
         }
         finally

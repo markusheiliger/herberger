@@ -1,6 +1,10 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
+using Amazon.Runtime;
+using Amazon.S3;
+using Amazon.S3.Model;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.Domain.Media;
 using Herberger.Platform.IntegrationTests.Infrastructure;
@@ -8,11 +12,15 @@ using Herberger.Platform.Processing.Media;
 using Herberger.Platform.Processing.Recovery;
 using Herberger.Platform.Processing.Workflows;
 using Herberger.Platform.Storage;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using WorkflowCore.Interface;
 using WorkflowCore.Models;
+using Yarp.ReverseProxy.Forwarder;
 
 namespace Herberger.Platform.IntegrationTests.Media;
 
@@ -31,9 +39,24 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         await using var factory = await CreateAsync();
         var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
         using var _ = client;
-        var clip = await GenerateClipAsync("mkv", "-c:v", "libx264", "-pix_fmt", "yuv420p");
+        var clip = await GenerateClipAsync(
+            "mkv", "-vf", "scale=640:480,noise=alls=100:allf=t+u", "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv420p");
 
-        var completed = await client.UploadVideoAsync(matchId, "game.mkv", clip);
+        var uploadsPath = $"/matches/{matchId}/videos/uploads";
+        using var created = await client.SendAsync(HttpMethod.Post, uploadsPath,
+            new { fileName = "game.mkv", sizeBytes = clip.LongLength, contentType = "video/x-matroska" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var upload = await ManagementSession.JsonAsync(created);
+        var uploadId = upload.GetProperty("uploadId").GetGuid();
+        var partSize = upload.GetProperty("partSizeBytes").GetInt32();
+        var partNumber = 1;
+        foreach (var part in clip.Chunk(partSize))
+        {
+            using var stored = await client.PutPartAsync(matchId, uploadId, partNumber++, part);
+            Assert.Equal(HttpStatusCode.NoContent, stored.StatusCode);
+        }
+
+        using var completed = await client.SendAsync(HttpMethod.Post, $"{uploadsPath}/{uploadId}/complete");
         Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
         var videoId = (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid();
         var video = await WaitForInspectionAsync(client, videoId);
@@ -41,20 +64,76 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         Assert.Equal("accepted", video.GetProperty("inspectionState").GetString());
         Assert.Equal("h264", video.GetProperty("videoCodec").GetString());
         Assert.Contains("matroska", video.GetProperty("container").GetString(), StringComparison.Ordinal);
-        Assert.Equal(320, video.GetProperty("width").GetInt32());
-        Assert.Equal(240, video.GetProperty("height").GetInt32());
+        Assert.Equal(640, video.GetProperty("width").GetInt32());
+        Assert.Equal(480, video.GetProperty("height").GetInt32());
         Assert.InRange(video.GetProperty("durationMs").GetInt64(), 1900, 2100);
         Assert.Equal(25, video.GetProperty("frameRate").GetDouble(), 0.01);
 
         var playbackKey = await Seed.QueryAsync<string>(factory, "SELECT playback_key FROM app.video WHERE id = @videoId", new { videoId });
         Assert.Equal($"media/{videoId:N}/playback.mp4", playbackKey);
-        var rendition = await UploadSessionTests.ReadObjectAsync(factory, playbackKey);
-        var header = Encoding.ASCII.GetString(rendition);
-        Assert.True(header.IndexOf("moov", StringComparison.Ordinal) < header.IndexOf("mdat", StringComparison.Ordinal), "The moov atom must come first (fast start).");
+        var store = await MediaSeed.StoreAsync(factory);
+        var info = await store.GetInfoAsync(playbackKey, TestContext.Current.CancellationToken);
+        Assert.NotNull(info);
+        Assert.Matches("-([2-9]|[1-9][0-9]+)\"?$", info.ETag);
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{ClientSession.Prefix}/videos/{videoId}/playback");
+        request.Headers.Range = new RangeHeaderValue(0, 65535);
+        using var start = await client.Client.SendAsync(request, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.PartialContent, start.StatusCode);
+        var header = Encoding.ASCII.GetString(await start.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+        var moov = header.IndexOf("moov", StringComparison.Ordinal);
+        Assert.True(moov >= 0 && moov < header.IndexOf("mdat", StringComparison.Ordinal), "The moov atom must come first (fast start).");
 
-        var playback = await client.GetAsync($"/videos/{videoId}/playback");
-        Assert.Equal(HttpStatusCode.OK, playback.StatusCode);
-        Assert.Equal("video/mp4", playback.Content.Headers.ContentType?.MediaType);
+        Assert.Equal("video/mp4", start.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(info.SizeBytes, start.Content.Headers.ContentRange?.Length);
+    }
+
+    [Fact]
+    public async Task A_failed_rendition_completion_aborts_the_multipart_upload_and_leaves_the_video_pending()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddHttpForwarder();
+        using var transport = new HttpMessageInvoker(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
+        await using var proxy = builder.Build();
+        var forwarder = proxy.Services.GetRequiredService<IHttpForwarder>();
+        proxy.Run(async context =>
+        {
+            if (HttpMethods.IsPost(context.Request.Method) && context.Request.Query.ContainsKey("uploadId"))
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                return;
+            }
+
+            await forwarder.SendAsync(context, objectStore.Endpoint.ToString(), transport, ForwarderRequestConfig.Empty, HttpTransformer.Empty);
+        });
+        await proxy.StartAsync(cancellationToken);
+
+        await using var factory = await CreateThroughProxyAsync(proxy.Urls.Single());
+        var (client, videoId) = await SeedPendingClipAsync(factory);
+        using var _ = client;
+        var context = new StepExecutionContext { CancellationToken = cancellationToken };
+        var inspect = factory.Services.GetRequiredService<InspectVideoStep>();
+        inspect.Data.VideoId = videoId;
+        await inspect.RunAsync(context);
+        Assert.Null(inspect.Data.RejectionReason);
+        var finish = factory.Services.GetRequiredService<FinishIntakeStep>();
+        finish.Data = inspect.Data;
+
+        var error = await Assert.ThrowsAsync<AmazonS3Exception>(() => finish.RunAsync(context));
+        Assert.Equal(HttpStatusCode.Forbidden, error.StatusCode);
+        var video = await ManagementSession.JsonAsync(await client.GetAsync($"/videos/{videoId}"));
+        Assert.Equal("pending", video.GetProperty("inspectionState").GetString());
+        var store = factory.Services.GetRequiredService<ObjectStore>();
+        var playbackKey = MediaIntakeWorkflow.PlaybackKey(videoId);
+        Assert.Null(await store.GetInfoAsync(playbackKey, cancellationToken));
+
+        using var s3 = new AmazonS3Client(
+            new BasicAWSCredentials(RustFsFixture.AccessKey, RustFsFixture.SecretKey),
+            new AmazonS3Config { ServiceURL = objectStore.Endpoint.ToString(), ForcePathStyle = true, AuthenticationRegion = "us-east-1" });
+        var uploads = await s3.ListMultipartUploadsAsync(
+            new ListMultipartUploadsRequest { BucketName = store.Bucket, Prefix = playbackKey }, cancellationToken);
+        Assert.Empty(uploads.MultipartUploads ?? []);
     }
 
     [Fact]
@@ -263,13 +342,15 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
 
     private Task<PlatformFactory> CreateAsync() => PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
 
-    private Task<PlatformFactory> CreateThroughRelayAsync(TcpRelay relay) => PlatformFactory.CreateAsync(
+    private Task<PlatformFactory> CreateThroughRelayAsync(TcpRelay relay) => CreateThroughProxyAsync(relay.Endpoint.ToString());
+
+    private Task<PlatformFactory> CreateThroughProxyAsync(string endpoint) => PlatformFactory.CreateAsync(
         postgres,
         objectStore,
         SmtpCaptureServer.UnreachablePort(),
         new Dictionary<string, string?>
         {
-            ["Herberger:ObjectStore:Endpoint"] = relay.Endpoint.ToString(),
+            ["Herberger:ObjectStore:Endpoint"] = endpoint,
             ["Herberger:Workflows:Enabled"] = "false",
         });
 
