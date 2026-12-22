@@ -14,8 +14,8 @@ Each run does one step and dispatches the next run on the default branch. Standa
 
 Environment: GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_REF_NAME, DEFAULT_BRANCH, BRANCH,
 GITHUB_RUN_ID, GITHUB_SERVER_URL, GITHUB_OUTPUT, and the workflow inputs ISSUE, CONVERGED,
-CONVERGE_ROUND, FIX_ROUND. `finish` also reads ACTION, OPEN, AGENT_RESULT, PUSHED, TEST_RESULT and
-PROOF_RESULT.
+CONVERGE_ROUND, FIX_ROUND. `finish` also reads ACTION, OPEN, AGENT_RESULT, PUBLISH_RESULT, PUSHED,
+TEST_RESULT and PROOF_RESULT. The agent and publish jobs use agent.py, specify.py and prompt.md.
 """
 
 import json
@@ -194,6 +194,11 @@ class Run:
         self.log("Marked the spec Implemented and the pull request ready for review.")
 
 
+def agent_succeeded(agent_result, publish_result):
+    """The agent finished and its commits, if any, were pushed; publish is skipped without commits."""
+    return agent_result == "success" and publish_result in ("", "success", "skipped")
+
+
 def finish():
     validate_target()
     run = Run(from_env(agent="speckit-implement"))
@@ -205,12 +210,13 @@ def finish():
             run.fail(json.loads(env("REASON", '"Implementation cannot continue."')))
         elif action == "task":
             remaining = len(tasks.open_tasks(tasks_text(run.spec)))
-            if env("AGENT_RESULT") != "success" or not env("PUSHED") or remaining >= before:
+            if not agent_succeeded(env("AGENT_RESULT"), env("PUBLISH_RESULT")) or not env("PUSHED") \
+                    or remaining >= before:
                 run.fail("The agent did not complete the next task. Its run explains what is missing.")
             else:
                 run.next()
         elif action == "converge":
-            if env("AGENT_RESULT") != "success":
+            if not agent_succeeded(env("AGENT_RESULT"), env("PUBLISH_RESULT")):
                 run.fail("Converge did not finish.")
             elif env("PUSHED"):
                 run.next(converged="false", converge_round=run.inputs["converge_round"] + 1)
