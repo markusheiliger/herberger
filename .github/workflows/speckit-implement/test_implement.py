@@ -54,6 +54,18 @@ class DecideTests(unittest.TestCase):
         self.assertEqual(("speckit-implement.yml", "main"), (workflow, ref))
         self.assertEqual("specs/example", inputs["branch"])
 
+    def test_failed_block_jobs_reads_one_stage_without_the_changes_job(self):
+        class FakeGitHub:
+            def paginate(self, path, key):
+                return [{"name": name, "conclusion": conclusion} for name, conclusion in [
+                    ("test / changes", "failure"), ("test / client", "failure"),
+                    ("test / platform", "failure"), ("test / staff", "success"),
+                    ("proof / client", "success"), ("proof / platform", "failure")]]
+
+        with patch.dict(os.environ, {"GITHUB_RUN_ID": "1"}, clear=True):
+            self.assertEqual(["client", "platform"], sorted(implement.failed_block_jobs(FakeGitHub(), "test")))
+            self.assertEqual(["platform"], sorted(implement.failed_block_jobs(FakeGitHub(), "proof")))
+
 
 class TasksTests(unittest.TestCase):
     def test_appends_a_new_phase_once_and_keeps_line_endings(self):

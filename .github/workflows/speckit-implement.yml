@@ -114,20 +114,48 @@ jobs:
       blocks: '*'
       target_branch: ${{ inputs.branch }}
 
-  # One retry absorbs infrastructure failures (runner, network, package feeds).
-  retest:
+  failures:
     needs: [decide, test]
     if: always() && needs.decide.outputs.action == 'test' && needs.test.result == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      blocks: ${{ steps.failures.outputs.blocks }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: workflow-source
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: List failed blocks
+        id: failures
+        run: python workflow-source/.github/workflows/speckit-implement/implement.py failures
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # One proof run of the failed blocks absorbs infrastructure failures (runner, network, package feeds)
+  # before test fix tasks are added.
+  proof:
+    needs: [decide, failures]
+    if: always() && needs.failures.outputs.blocks != ''
     permissions:
       contents: read
       packages: write
     uses: ./.github/workflows/build-and-test.yml
     with:
-      blocks: '*'
+      blocks: ${{ needs.failures.outputs.blocks }}
       target_branch: ${{ inputs.branch }}
 
   finish:
-    needs: [decide, agent, test, retest]
+    needs: [decide, agent, test, proof]
     if: always() && needs.decide.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -166,4 +194,4 @@ jobs:
           AGENT_RESULT: ${{ needs.agent.result }}
           PUSHED: ${{ needs.agent.outputs.push_commit_sha }}
           TEST_RESULT: ${{ needs.test.result }}
-          RETEST_RESULT: ${{ needs.retest.result }}
+          PROOF_RESULT: ${{ needs.proof.result }}
