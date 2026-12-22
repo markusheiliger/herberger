@@ -155,9 +155,7 @@ src/
     │   └── README.md                            # Operator steps, secrets, configuration
     └── tests/
         ├── unit/Herberger.Platform.UnitTests/
-        ├── unit/Herberger.Platform.ManagementUi/              # Vitest component tests (T120)
         ├── integration/Herberger.Platform.IntegrationTests/   # + performance/ k6 scripts
-        ├── integration/Herberger.Platform.ManagementUi/e2e/   # Playwright end-to-end tests (T120)
         └── contract/Herberger.Platform.ContractTests/
 ```
 

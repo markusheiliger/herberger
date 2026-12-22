@@ -37,6 +37,10 @@ This specification carries forward the superseded spec's settled decisions:
 - Q: Should `src/shared` hold only contracts, or also reusable code such as UI components and domain types used by both the Client and the Management Web UI? → A: Contracts only; UI components and domain logic stay inside each block.
 - Q: Should the Platform's local development orchestration also start the Staff Manager and analytics containers, or should Staff run independently during local development? → A: Staff runs independently; Platform orchestration covers only the Management Web UI, REST API, database and object storage.
 
+### Session 2026-12-22
+
+- Q: Must JavaScript/TypeScript projects whose test toolchain expects tests next to the code (Vitest component tests, Playwright suites) also move their tests into the block's `tests` folder? → A: No. Those tests stay in the project folder, following the toolchain's convention, and the block's `tests` README points to them.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Know Where New Work Belongs (Priority: P1)
@@ -189,7 +193,10 @@ one link and, from it, every building block's README.
   block's internal folders.
 - **FR-009**: Each building block MUST have exactly one `tests` folder, separate from its apps
   and libraries, containing distinct `unit`, `integration`, and `contract` areas as required by
-  the Testing Standards principle. Tests MUST NOT be placed inside app or library folders.
+  the Testing Standards principle. Tests MUST NOT be placed inside app or library folders,
+  except in JavaScript/TypeScript projects whose test toolchain expects co-located tests
+  (for example Vitest component tests and Playwright suites); those tests stay in the project
+  folder, and the block's `tests` README MUST point to them.
 - **FR-010**: Every folder defined by this layout MUST contain a short README describing its
   purpose and what belongs in it.
 - **FR-011**: The root README MUST link to the `src` overview, and the overview MUST link to

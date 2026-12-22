@@ -15,12 +15,13 @@ the [layout contract](contracts/layout.md) and [quickstart](quickstart.md) valid
 - **Fields**: path, kind (`app`, `library`, `orchestration`, `infrastructure`, `container`,
   `sdk`), owning block, README.
 - **Rules**: one responsibility per area; each Platform area in FR-003 maps to exactly one
-  Area; contains no tests (FR-009).
+  Area; contains no tests, except co-located JavaScript/TypeScript tests allowed by FR-009.
 
 ## Tests Folder
 
 - **Fields**: path (`src/<block>/tests`), sub-areas `unit`, `integration`, `contract`.
-- **Rules**: exactly one per block, outside all Areas (FR-009).
+- **Rules**: exactly one per block, outside all Areas; its README points to any co-located
+  JavaScript/TypeScript tests (FR-009).
 
 ## Shared Area
 

@@ -1,5 +1,5 @@
 name: Build Platform
-description: Check formatting and lint, then build the Platform and the Management Web UI. Run Prepare Platform first.
+description: Check formatting and lint, build the Platform and the Management Web UI, then build and check the Platform image. Run Prepare Platform first.
 
 runs:
   using: composite
@@ -23,3 +23,25 @@ runs:
       shell: bash
       working-directory: src/platform/src/Herberger.Platform.ManagementUi
       run: npm run build
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+
+    - name: Build the Platform image
+      uses: docker/build-push-action@v6
+      with:
+        context: .
+        file: src/platform/src/Herberger.Platform.Api/Dockerfile
+        tags: herberger-platform:ci
+        load: true
+        push: false
+        cache-from: type=gha,scope=platform-image
+        cache-to: type=gha,mode=max,scope=platform-image
+
+    # The image runs as the non-root `app` user and ships FFmpeg and ffprobe for media work.
+    - name: Check the Platform image
+      shell: bash
+      run: |
+        test "$(docker image inspect --format '{{.Config.User}}' herberger-platform:ci)" = app
+        docker run --rm --entrypoint ffmpeg herberger-platform:ci -version > /dev/null
+        docker run --rm --entrypoint ffprobe herberger-platform:ci -version > /dev/null
