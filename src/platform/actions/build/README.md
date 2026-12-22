@@ -1,7 +1,9 @@
 # Build Platform
 
 `action.yml` checks formatting and lint, builds the Platform, then builds the Platform image from
-its Dockerfile and checks it runs as a non-root user with FFmpeg and ffprobe. It runs after [prepare](../prepare/README.md).
+its Dockerfile and checks it runs as a non-root user with FFmpeg and ffprobe. On pushes to `main`,
+it also publishes `ghcr.io/markusheiliger/herberger-platform` with `main` and commit-SHA tags.
+It runs after [prepare](../prepare/README.md).
 
 Back to the [Platform CI actions](../README.md).
 

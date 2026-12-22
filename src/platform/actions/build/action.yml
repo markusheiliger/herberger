@@ -1,6 +1,11 @@
 name: Build Platform
 description: Check formatting and lint, build the Platform and the Management Web UI, then build and check the Platform image. Run Prepare Platform first.
 
+inputs:
+  ghcr-token:
+    description: GitHub token used to publish the main-branch Platform image to GHCR.
+    required: false
+
 runs:
   using: composite
   steps:
@@ -45,3 +50,24 @@ runs:
         test "$(docker image inspect --format '{{.Config.User}}' herberger-platform:ci)" = app
         docker run --rm --entrypoint ffmpeg herberger-platform:ci -version > /dev/null
         docker run --rm --entrypoint ffprobe herberger-platform:ci -version > /dev/null
+
+    - name: Log in to GitHub Container Registry
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      uses: docker/login-action@v3
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ inputs.ghcr-token }}
+
+    - name: Publish the Platform image
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      uses: docker/build-push-action@v6
+      with:
+        context: .
+        file: src/platform/src/Herberger.Platform.Api/Dockerfile
+        push: true
+        tags: |
+          ghcr.io/markusheiliger/herberger-platform:main
+          ghcr.io/markusheiliger/herberger-platform:sha-${{ github.sha }}
+        cache-from: type=gha,scope=platform-image
+        cache-to: type=gha,mode=max,scope=platform-image

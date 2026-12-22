@@ -81,10 +81,15 @@ jobs:
     if: contains(fromJSON(needs.changes.outputs.blocks), 'platform')
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
       - uses: ./src/platform/actions/prepare
       - uses: ./src/platform/actions/build
+        with:
+          ghcr-token: ${{ secrets.GITHUB_TOKEN }}
       - uses: ./src/platform/actions/test
 
   staff:
