@@ -38,7 +38,8 @@ public sealed class ClientAnalysesContractTests(PostgresFixture postgres, RustFs
         await _contract.AssertMatchesAsync(waiting);
         Assert.Equal("waiting", (await ManagementSession.JsonAsync(waiting)).GetProperty("stage").GetString());
 
-        var (completedId, detectionsId, overlayId) = await CompletedAnalysisAsync(factory, club.VideoId, club.Coach.Id, club.Administrator.Id);
+        var (completedId, detectionsId, overlayId) = await StaffSeed.CompletedAnalysisAsync(
+            factory, club.VideoId, club.Coach.Id, club.Administrator.Id, _detections, _overlay);
         var list = await coach.GetAsync($"/matches/{club.MatchId}/analyses");
         await _contract.AssertMatchesAsync(list);
         Assert.Equal(2, (await ManagementSession.JsonAsync(list)).GetProperty("items").GetArrayLength());
@@ -68,7 +69,8 @@ public sealed class ClientAnalysesContractTests(PostgresFixture postgres, RustFs
     {
         await using var factory = await CreateAsync();
         var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
-        var (analysisId, detectionsId, _) = await CompletedAnalysisAsync(factory, club.VideoId, club.Coach.Id, club.Administrator.Id);
+        var (analysisId, detectionsId, _) = await StaffSeed.CompletedAnalysisAsync(
+            factory, club.VideoId, club.Coach.Id, club.Administrator.Id, _detections, _overlay);
         var otherCoach = await Seed.MemberAsync(factory, "Olga Other", false);
         await MediaSeed.TeamAsync(factory, "Under 14", otherCoach.Id);
         var revoked = await Seed.MemberAsync(factory, "Rex Revoked", false);
@@ -110,47 +112,6 @@ public sealed class ClientAnalysesContractTests(PostgresFixture postgres, RustFs
         }
 
         Assert.Equal(1L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.analysis"));
-    }
-
-    /// <summary>A completed analysis of the video with stored detection results and overlay.</summary>
-    private static async Task<(Guid AnalysisId, Guid DetectionsId, Guid OverlayId)> CompletedAnalysisAsync(
-        PlatformFactory factory, Guid videoId, Guid requestedBy, Guid administratorId)
-    {
-        var (analysisId, jobId) = await StaffSeed.JobAsync(factory, videoId, requestedBy);
-        var manager = await StaffSeed.ManagerAsync(factory, administratorId);
-        var attemptId = Guid.NewGuid();
-        var detectionsId = Guid.NewGuid();
-        var overlayId = Guid.NewGuid();
-        var store = await MediaSeed.StoreAsync(factory);
-        await store.PutAsync($"artifacts/{detectionsId:N}", new MemoryStream(_detections), "application/json", TestContext.Current.CancellationToken);
-        await store.PutAsync($"artifacts/{overlayId:N}", new MemoryStream(_overlay), "video/mp4", TestContext.Current.CancellationToken);
-        await Seed.ExecuteAsync(
-            factory,
-            """
-            UPDATE app.analysis SET stage = 'completed' WHERE id = @analysisId;
-            UPDATE app.job SET state = 'succeeded', attempt_count = 1 WHERE id = @jobId;
-            INSERT INTO app.job_attempt (id, job_id, attempt_number, manager_id, credential_hash, claimed_at, ended_at, result)
-            VALUES (@attemptId, @jobId, 1, @managerId, @hash, @now, @now, 'succeeded');
-            INSERT INTO app.artifact (id, analysis_id, job_attempt_id, kind, object_key, content_type, size_bytes, created_at)
-            VALUES (@detectionsId, @analysisId, @attemptId, 'detection-results', @detectionsKey, 'application/json', @detectionsSize, @now),
-                   (@overlayId, @analysisId, @attemptId, 'overlay-video', @overlayKey, 'video/mp4', @overlaySize, @now);
-            """,
-            new
-            {
-                analysisId,
-                jobId,
-                attemptId,
-                managerId = manager.Id,
-                hash = Guid.NewGuid().ToByteArray(),
-                detectionsId,
-                overlayId,
-                detectionsKey = $"artifacts/{detectionsId:N}",
-                overlayKey = $"artifacts/{overlayId:N}",
-                detectionsSize = _detections.LongLength,
-                overlaySize = _overlay.LongLength,
-                now = PlatformFactory.Start,
-            });
-        return (analysisId, detectionsId, overlayId);
     }
 
     private Task<PlatformFactory> CreateAsync() => PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());

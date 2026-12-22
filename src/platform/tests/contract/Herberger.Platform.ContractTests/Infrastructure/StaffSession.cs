@@ -109,6 +109,51 @@ public static class StaffSeed
         return (analysisId, jobId);
     }
 
+    /// <summary>A completed analysis of the video with stored detection results and overlay.</summary>
+    public static async Task<(Guid AnalysisId, Guid DetectionsId, Guid OverlayId)> CompletedAnalysisAsync(
+        PlatformFactory factory, Guid videoId, Guid requestedBy, Guid administratorId, byte[] detections, byte[] overlay)
+    {
+        ArgumentNullException.ThrowIfNull(detections);
+        ArgumentNullException.ThrowIfNull(overlay);
+        var (analysisId, jobId) = await JobAsync(factory, videoId, requestedBy);
+        var manager = await ManagerAsync(factory, administratorId);
+        var attemptId = Guid.NewGuid();
+        var detectionsId = Guid.NewGuid();
+        var overlayId = Guid.NewGuid();
+        var detectionsKey = $"artifacts/{detectionsId:N}";
+        var overlayKey = $"artifacts/{overlayId:N}";
+        var store = await MediaSeed.StoreAsync(factory);
+        await store.PutAsync(detectionsKey, new MemoryStream(detections), "application/json", TestContext.Current.CancellationToken);
+        await store.PutAsync(overlayKey, new MemoryStream(overlay), "video/mp4", TestContext.Current.CancellationToken);
+        await Seed.ExecuteAsync(
+            factory,
+            """
+            UPDATE app.analysis SET stage = 'completed' WHERE id = @analysisId;
+            UPDATE app.job SET state = 'succeeded', attempt_count = 1 WHERE id = @jobId;
+            INSERT INTO app.job_attempt (id, job_id, attempt_number, manager_id, credential_hash, claimed_at, ended_at, result)
+            VALUES (@attemptId, @jobId, 1, @managerId, @hash, @now, @now, 'succeeded');
+            INSERT INTO app.artifact (id, analysis_id, job_attempt_id, kind, object_key, content_type, size_bytes, created_at)
+            VALUES (@detectionsId, @analysisId, @attemptId, 'detection-results', @detectionsKey, 'application/json', @detectionsSize, @now),
+                   (@overlayId, @analysisId, @attemptId, 'overlay-video', @overlayKey, 'video/mp4', @overlaySize, @now);
+            """,
+            new
+            {
+                analysisId,
+                jobId,
+                attemptId,
+                managerId = manager.Id,
+                hash = Guid.NewGuid().ToByteArray(),
+                detectionsId,
+                overlayId,
+                detectionsKey,
+                overlayKey,
+                detectionsSize = detections.LongLength,
+                overlaySize = overlay.LongLength,
+                now = PlatformFactory.Start,
+            });
+        return (analysisId, detectionsId, overlayId);
+    }
+
     /// <summary>An administrator, a coached team and match, and an accepted video with <paramref name="playback"/> as content.</summary>
     public static async Task<(SeededMember Administrator, SeededMember Coach, Guid MatchId, Guid VideoId)> ClubAsync(PlatformFactory factory, byte[] playback)
     {
