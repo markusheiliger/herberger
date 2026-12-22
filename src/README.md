@@ -1,7 +1,8 @@
 # Source
 
-All Herberger source code lives here, grouped by building block. This folder and its
-subfolders currently hold only these READMEs; no application code exists yet.
+All Herberger source code lives here, grouped by building block. The tree below shows the
+folders this layout defines. Blocks add their own projects inside them, such as the Platform's
+Domain, Processing and Email projects, and each block's README lists its full contents.
 
 Back to the [repository README](../README.md).
 

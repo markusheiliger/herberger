@@ -226,4 +226,4 @@ Task: "Create src/staff/containers/render/README.md" (T022)
 
 ## Phase 10: Convergence
 
-- [ ] T036 Correct the opening of `src/README.md`, which still says the subfolders hold only READMEs and no application code exists: say instead that the tree shows the folders this layout defines, that blocks add their own projects inside them (for example the Platform's Domain, Processing and Email projects), and that each block's README lists its full contents, per FR-010 and US4/AC1 (partial)
+- [X] T036 Correct the opening of `src/README.md`, which still says the subfolders hold only READMEs and no application code exists: say instead that the tree shows the folders this layout defines, that blocks add their own projects inside them (for example the Platform's Domain, Processing and Email projects), and that each block's README lists its full contents, per FR-010 and US4/AC1 (partial)
