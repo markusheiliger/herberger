@@ -83,6 +83,9 @@ The integration suite automates the same check
 
 ## 5. Compose stamp smoke test (User Story 1)
 
+*Deferred* until an environment exists that can create, deploy and remove a temporary stamp
+(SC-002).
+
 ```powershell
 docker compose -f src/platform/deploy/compose.yaml --env-file <operator.env> up -d
 docker compose -f src/platform/deploy/compose.yaml ps
@@ -93,9 +96,6 @@ docker compose -f src/platform/deploy/compose.yaml ps
 - `postgres` and `rustfs` publish no host ports.
 - Removing `smtp_password` from the secrets makes the next start fail with a message naming
   the secret ([operations contract](contracts/operations.md)).
-
-To check that the operator steps take under 30 minutes (SC-002), time this test from a clean
-machine.
 
 ## 6. Performance check (Principle IX)
 

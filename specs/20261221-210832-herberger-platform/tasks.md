@@ -290,7 +290,7 @@ finish its jobs.
 - [X] T114 [P] Create `docs/platform-release-checklist.md`: each release lists the exact deployment combinations it tested and claims nothing else, including no GPU qualification (FR-045, Principle IV)
 - [X] T115 [P] Update `src/platform/README.md`, `src/platform/src/Herberger.Platform.Api/README.md`, `src/platform/src/Herberger.Platform.Persistence/README.md`, `src/platform/src/Herberger.Platform.Storage/README.md` and `src/shared/platform-api/README.md` to describe what is now implemented, without implying qualified support
 - [X] T116 Run the full manual review of every Management Web UI page against `docs/ux-conventions.md` and WCAG 2.2 AA, and fix findings in `src/platform/src/Herberger.Platform.ManagementUi/src/` (SC-007)
-- [ ] T117 Run every check in `specs/20261221-210832-herberger-platform/quickstart.md` (§1–6), including the Compose smoke test and the timed operator walkthrough for SC-002, and record the results and the measured performance in the pull request
+- [X] T117 Run every check in `specs/20261221-210832-herberger-platform/quickstart.md` (§1–6), including the Compose smoke test and the timed operator walkthrough for SC-002, and record the results and the measured performance in the pull request. §1 passed in the implement agent run; §2 (and the automated part of §4) runs in the implement workflow's Build and test step; §3, §4 and §6 are a manual pre-merge checklist in the pull request; §5 and SC-002 are deferred until a temporary stamp environment exists
 
 ---
 

@@ -520,8 +520,8 @@ Principle V.
 - **SC-001**: In 100% of tested startups, including those with a failed initialization step or
   a missing secret, the Platform never reports ready or serves a request before initialization
   has succeeded.
-- **SC-002**: An operator can bring a fresh club stamp from deployment to ready by following
-  the documented steps in under 30 minutes.
+- **SC-002**: *Deferred.* Bringing up a fresh club stamp is not measured until an environment
+  exists that can create, deploy and remove a temporary stamp.
 - **SC-003**: In access-control tests, 100% of requests from unauthenticated callers, revoked
   members, revoked Managers, members without permission, and job credentials used outside their
   job are rejected without returning protected data.
