@@ -222,4 +222,8 @@ Task: "Create src/staff/containers/render/README.md" (T022)
 
 ## Phase 9: Convergence
 
-- [ ] T035 Document each building block's `actions` area: add `actions/`, `actions/prepare/`, `actions/build/` and `actions/test/` for `platform`, `client` and `staff` to the tree in `contracts/layout.md` and `src/README.md`, describe the folder in `src/platform/README.md`, `src/client/README.md` and `src/staff/README.md` as the block's CI composite actions run by `.github/workflows/build-and-test.yml`, and add a short README to each of these folders per the README content contract (FR-002, FR-010, US1/AC1, Constitution Development Workflow) (partial)
+- [X] T035 Document each building block's `actions` area: add `actions/`, `actions/prepare/`, `actions/build/` and `actions/test/` for `platform`, `client` and `staff` to the tree in `contracts/layout.md` and `src/README.md`, describe the folder in `src/platform/README.md`, `src/client/README.md` and `src/staff/README.md` as the block's CI composite actions run by `.github/workflows/build-and-test.yml`, and add a short README to each of these folders per the README content contract (FR-002, FR-010, US1/AC1, Constitution Development Workflow) (partial)
+
+## Phase 10: Convergence
+
+- [ ] T036 Correct the opening of `src/README.md`, which still says the subfolders hold only READMEs and no application code exists: say instead that the tree shows the folders this layout defines, that blocks add their own projects inside them (for example the Platform's Domain, Processing and Email projects), and that each block's README lists its full contents, per FR-010 and US4/AC1 (partial)

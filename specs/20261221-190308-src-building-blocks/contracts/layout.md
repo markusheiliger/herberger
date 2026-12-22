@@ -10,6 +10,10 @@ src/
 ├── shared/                                 # Cross-block contracts only (FR-008)
 │   └── platform-api/                       # Owner: Platform. Consumers: Client, Staff
 ├── platform/                               # .NET Aspire solution
+│   ├── actions/                            # CI composite actions run by build-and-test.yml
+│   │   ├── prepare/
+│   │   ├── build/
+│   │   └── test/
 │   ├── src/
 │   │   ├── Herberger.Platform.AppHost/         # Local dev orchestration (Platform resources only)
 │   │   ├── Herberger.Platform.ServiceDefaults/ # Shared Aspire service defaults
@@ -23,6 +27,10 @@ src/
 │       ├── integration/
 │       └── contract/
 ├── client/                                 # Electron coach workspace
+│   ├── actions/                            # CI composite actions run by build-and-test.yml
+│   │   ├── prepare/
+│   │   ├── build/
+│   │   └── test/
 │   ├── apps/
 │   │   └── desktop/                        # The Electron app
 │   ├── packages/
@@ -33,6 +41,10 @@ src/
 │       ├── integration/
 │       └── contract/
 └── staff/                                  # Distributed analytics
+    ├── actions/                            # CI composite actions run by build-and-test.yml
+    │   ├── prepare/
+    │   ├── build/
+    │   └── test/
     ├── manager/
     │   ├── Herberger.Staff.Manager/        # Manager app (tray and headless modes)
     │   └── Herberger.Staff.Manager.Core/   # Manager shared core library

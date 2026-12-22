@@ -12,6 +12,7 @@ Back to the [source overview](../README.md).
 | [sdk](sdk/README.md) | The Python Staff SDK used by containers |
 | [containers](containers/README.md) | One folder per analytics container |
 | [tests](tests/README.md) | All Staff tests |
+| [actions](actions/README.md) | CI setup, build and test steps for Staff |
 
 Staff runs independently during local development; the Platform's orchestration does not start
 it. Staff reaches the Platform only through its published interfaces in

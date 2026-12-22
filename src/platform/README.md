@@ -28,6 +28,7 @@ Back to the [source overview](../README.md).
 | Email delivery | [src/Herberger.Platform.Email](src/Herberger.Platform.Email/README.md) |
 | Deployment definitions | [deploy](deploy/README.md) |
 | Tests | [tests](tests/README.md) |
+| CI setup, build and test steps | [actions](actions/README.md) |
 
 The Management Web UI is served by the Platform in production. It is not deployed as a
 separate service or container.
