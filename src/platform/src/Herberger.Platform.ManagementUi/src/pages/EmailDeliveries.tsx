@@ -17,6 +17,9 @@ export function EmailDeliveries() {
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const retryDelivery = async (delivery: EmailDelivery) => {
+    if (busyId !== null) {
+      return;
+    }
     setBusyId(delivery.id);
     await retry.run(async () => {
       await api(`/email-deliveries/${delivery.id}/retry`, { method: 'POST' });
@@ -31,7 +34,7 @@ export function EmailDeliveries() {
       <PageTitle title="Email deliveries" />
       <div className="field">
         <label htmlFor={filterId}>Show</label>
-        <select id={filterId} value={status} onChange={(e) => setStatus(e.target.value)}>
+        <select id={filterId} value={status} disabled={busyId !== null} onChange={(e) => setStatus(e.target.value)}>
           <option value="failed">Failed deliveries</option>
           <option value="queued">Queued deliveries</option>
           <option value="sent">Sent deliveries</option>
@@ -61,6 +64,7 @@ export function EmailDeliveries() {
                 <PendingButton
                   type="button"
                   pending={retry.pending && busyId === d.id}
+                  disabled={busyId !== null && busyId !== d.id}
                   pendingLabel="Retrying…"
                   aria-label={`Retry email to ${d.recipient}`}
                   onClick={() => void retryDelivery(d)}

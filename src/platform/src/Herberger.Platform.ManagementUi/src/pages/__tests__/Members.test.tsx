@@ -172,6 +172,38 @@ test('refreshing a stale member change removes actions that no longer apply', as
   expect(calls.filter((call) => call.method === 'PATCH')).toHaveLength(1);
 });
 
+test('a pending member change blocks other rows without losing its feedback', async () => {
+  const second = { ...coach, id: 'second-member', displayName: 'Second Coach', status: 'revoked' };
+  const response = Promise.withResolvers<void>();
+  const calls = fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/members', body: page([coach, second]) },
+    {
+      method: 'PATCH',
+      path: `/members/${coach.id}`,
+      body: { ...coach, isAdministrator: true },
+      delay: response.promise,
+    },
+    { method: 'POST', path: `/members/${second.id}/reinvite`, body: { ...second, status: 'invited' } },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/members');
+  const grant = await screen.findByRole('button', { name: 'Grant administrator access for Cole Coach' });
+  const reinvite = screen.getByRole('button', { name: 'Invite again Second Coach' });
+  await user.click(grant);
+  expect(grant).toHaveTextContent('Saving…');
+  expect(reinvite).toBeDisabled();
+  await user.click(reinvite);
+  await user.click(grant);
+  expect(grant).toHaveAttribute('aria-busy', 'true');
+  expect(calls.filter((call) => call.method !== 'GET')).toHaveLength(1);
+  response.resolve();
+  expect(await screen.findByRole('status')).toHaveTextContent('Cole Coach now has administrator access.');
+  expect(reinvite).toBeEnabled();
+  await user.click(reinvite);
+  expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1);
+});
+
 test('more members load on request', async () => {
   const second = { ...coach, id: '00000000-0000-0000-0000-000000000009', displayName: 'Second Page' };
   fakeApi([

@@ -61,6 +61,9 @@ export function Members() {
   };
 
   const change = async (member: Member, intent: Change) => {
+    if (busyId !== null || reviewing !== null) {
+      return;
+    }
     setBusyId(member.id);
     await rowAction.run(async () => {
       try {
@@ -101,6 +104,7 @@ export function Members() {
                   <PendingButton
                     type="button"
                     pending={busy}
+                    disabled={busyId !== null && !busy}
                     pendingLabel="Queueing…"
                     aria-label={`Invite again ${m.displayName}`}
                     onClick={() => void change(m, 'reinvite')}
@@ -116,6 +120,7 @@ export function Members() {
                   <PendingButton
                     type="button"
                     pending={busy}
+                    disabled={busyId !== null && !busy}
                     pendingLabel="Saving…"
                     aria-label={`${accessLabel} for ${m.displayName}`}
                     onClick={() => void change(m, intent)}
@@ -125,6 +130,7 @@ export function Members() {
                   <button
                     type="button"
                     className="danger"
+                    disabled={busyId !== null}
                     aria-label={`Revoke access for ${m.displayName}`}
                     onClick={() => setReviewing({ member: m, change: 'revoke' })}
                   >
