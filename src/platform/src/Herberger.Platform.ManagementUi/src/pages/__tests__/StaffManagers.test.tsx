@@ -16,7 +16,7 @@ const rig = {
   lastSeenAt: null,
 };
 
-test('registering shows the secret once with a copy button', async () => {
+test('copying a one-time registration secret shows progress and allows retry after failure', async () => {
   const calls = fakeApi([
     { path: '/me', body: administrator },
     { path: '/staff-managers', body: page([]) },
@@ -29,7 +29,11 @@ test('registering shows the secret once with a copy button', async () => {
   ]);
   // userEvent installs its own clipboard; replace it afterwards.
   const user = userEvent.setup();
-  const writeText = vi.fn().mockResolvedValue(undefined);
+  let rejectWrite: (reason: Error) => void = () => undefined;
+  const firstWrite = new Promise<void>((_, reject) => {
+    rejectWrite = reject;
+  });
+  const writeText = vi.fn().mockReturnValueOnce(firstWrite).mockResolvedValue(undefined);
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
   renderApp('/staff-managers');
 
@@ -46,8 +50,20 @@ test('registering shows the secret once with a copy button', async () => {
   });
 
   await user.click(within(dialog).getByRole('button', { name: 'Copy secret', hidden: true }));
+  const status = within(dialog).getByRole('status', { hidden: true });
+  const pending = within(dialog).getByRole('button', { name: 'Copying…', hidden: true });
+  expect(status).toHaveTextContent('Copying secret…');
+  expect(pending).toHaveAttribute('aria-busy', 'true');
+  expect(pending).toHaveAttribute('aria-disabled', 'true');
+  await user.click(pending);
+  expect(writeText).toHaveBeenCalledTimes(1);
   expect(writeText).toHaveBeenCalledWith('hm_secret-value');
-  expect(within(dialog).getByText('Copied.')).toBeInTheDocument();
+
+  rejectWrite(new Error('Clipboard permission denied'));
+  expect(await within(dialog).findByText(/Try again or select the secret/)).toBeInTheDocument();
+  await user.click(within(dialog).getByRole('button', { name: 'Copy secret', hidden: true }));
+  expect(writeText).toHaveBeenCalledTimes(2);
+  expect(status).toHaveTextContent('Copied.');
 
   await user.click(within(dialog).getByRole('button', { name: 'I have stored the secret', hidden: true }));
   expect(screen.queryByDisplayValue('hm_secret-value')).not.toBeInTheDocument();

@@ -154,13 +154,14 @@ function RegisterForm({ onRegistered }: { onRegistered: (registered: StaffManage
 
 /** The secret exists only in this response; the Platform keeps a hash (research R3). */
 function SecretDialog({ registered, onClose }: { registered: StaffManagerRegistered; onClose: () => void }) {
-  const [copied, setCopied] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const [copyState, setCopyState] = useState<'idle' | 'pending' | 'copied' | 'failed'>('idle');
   const copy = async () => {
+    setCopyState('pending');
     try {
       await navigator.clipboard.writeText(registered.secret);
-      setCopied('copied');
+      setCopyState('copied');
     } catch {
-      setCopied('failed');
+      setCopyState('failed');
     }
   };
 
@@ -171,17 +172,25 @@ function SecretDialog({ registered, onClose }: { registered: StaffManagerRegiste
         the registration and register the Manager again.
       </p>
       <TextField label="Secret" value={registered.secret} readOnly onFocus={(e) => e.target.select()} />
-      <p aria-live="polite" className="hint">
-        {copied === 'copied'
-          ? 'Copied.'
-          : copied === 'failed'
-            ? "Copying didn't work. Select the secret and copy it."
-            : ''}
+      <p role="status" className="hint">
+        {copyState === 'pending'
+          ? 'Copying secret…'
+          : copyState === 'copied'
+            ? 'Copied.'
+            : copyState === 'failed'
+              ? "Copying didn't work. Try again or select the secret and copy it manually."
+              : ''}
       </p>
       <div className="dialog-actions">
-        <button type="button" data-initial-focus onClick={() => void copy()}>
+        <PendingButton
+          type="button"
+          data-initial-focus
+          pending={copyState === 'pending'}
+          pendingLabel="Copying…"
+          onClick={() => void copy()}
+        >
           Copy secret
-        </button>
+        </PendingButton>
         <button type="button" onClick={onClose}>
           I have stored the secret
         </button>
