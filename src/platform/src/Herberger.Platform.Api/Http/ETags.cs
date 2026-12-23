@@ -45,5 +45,6 @@ public static class ETags
 
     public static IResult Stale() => ProblemMapping.Problem(
         ProblemTypes.Conflict,
-        "Someone else changed this record. Reload it and try again.");
+        "Someone else changed this record. Reload it and try again.",
+        new Dictionary<string, object?> { ["staleVersion"] = true });
 }

@@ -64,7 +64,12 @@ public sealed class ManagementAdministrationContractTests(PostgresFixture postgr
         var roster = new { memberIds = new[] { coach.Id } };
         using var stale = await admin.SendAsync(HttpMethod.Put, $"{path}/coaches", roster, Version(team));
         await AssertProblemAsync(stale, HttpStatusCode.Conflict, "conflict");
-        using var assigned = await admin.SendAsync(HttpMethod.Put, $"{path}/coaches", roster, Version(renamedTeam));
+        Assert.True((await AssertJsonAsync(stale, HttpStatusCode.Conflict)).GetProperty("staleVersion").GetBoolean());
+        using var refreshed = await admin.GetAsync(path);
+        var current = await AssertVersionedAsync(refreshed);
+        Assert.Equal("Under 13", current.GetProperty("name").GetString());
+        Assert.Equal(Version(renamedTeam), Version(current));
+        using var assigned = await admin.SendAsync(HttpMethod.Put, $"{path}/coaches", roster, Version(current));
         var assignedTeam = await AssertVersionedAsync(assigned);
         Assert.False(assignedTeam.TryGetProperty("coachIds", out _));
         using var assignedCoaches = await admin.GetAsync($"{path}/coaches");

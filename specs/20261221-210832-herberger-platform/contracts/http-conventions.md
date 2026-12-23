@@ -69,7 +69,8 @@ Problem documents never contain stack traces, SQL, object-store keys or other me
 
 - Records that can be edited return an `ETag` holding their version. Updates require
   `If-Match`.
-- A missing `If-Match` returns `428`; a stale one returns `409 conflict`.
+- A missing `If-Match` returns `428`; a stale one returns `409 conflict` with the
+  `staleVersion: true` problem extension.
 
 ## Upload sessions
 

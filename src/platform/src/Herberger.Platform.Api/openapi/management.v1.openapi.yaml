@@ -281,6 +281,27 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
   /teams/{id}:
+    get:
+      operationId: getTeam
+      summary: Read the current team summary and version.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Team"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
     patch:
       operationId: renameTeam
       summary: Rename an active team.

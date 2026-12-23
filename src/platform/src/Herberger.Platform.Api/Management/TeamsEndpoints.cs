@@ -21,6 +21,7 @@ public static class TeamsEndpoints
         ArgumentNullException.ThrowIfNull(group);
         group.MapGet("/teams", ListAsync).Produces<PageResponse<TeamResponse>>();
         group.MapPost("/teams", CreateAsync).Produces<TeamResponse>(StatusCodes.Status201Created);
+        group.MapGet("/teams/{id:guid}", GetAsync).Produces<TeamResponse>();
         group.MapPatch("/teams/{id:guid}", RenameAsync).Produces<TeamResponse>();
         group.MapPost("/teams/{id:guid}/archive", ArchiveAsync).Produces<TeamResponse>();
         group.MapGet("/teams/{id:guid}/coaches", ListCoachesAsync).Produces<PageResponse<TeamCoachResponse>>();
@@ -55,6 +56,18 @@ public static class TeamsEndpoints
 
         var result = await database.ReadAsync(s => new ListTeamsQuery(null, page).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
         return TypedResults.Ok(result.ToResponse(TeamResponse.From));
+    }
+
+    private static async Task<IResult> GetAsync(Guid id, HttpContext http, PlatformDatabase database, CancellationToken cancellationToken)
+    {
+        var row = await database.ReadAsync(s => new GetTeamQuery(id).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        if (row is null)
+        {
+            return ProblemMapping.Problem(ProblemTypes.NotFound, MissingTeam);
+        }
+
+        ETags.Set(http.Response, row.Version);
+        return TypedResults.Ok(TeamResponse.From(row));
     }
 
     private static async Task<IResult> CreateAsync(TeamNameRequest request, HttpContext http, PlatformDatabase database, TimeProvider time, CancellationToken cancellationToken)

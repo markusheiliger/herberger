@@ -5,6 +5,7 @@ import { useNotify } from './Notices';
 export interface ActionState {
   pending: boolean;
   error: ApiError | null;
+  clearError: () => void;
   /** Runs the work; shows the pending state at once and a final notice when it ends. Returns whether it succeeded. */
   run: (work: () => Promise<string | undefined>) => Promise<boolean>;
 }
@@ -47,5 +48,5 @@ export function useAction({ notifyError = true } = {}): ActionState {
     [notify, notifyError],
   );
 
-  return { pending, error, run };
+  return { pending, error, run, clearError: () => setError(null) };
 }

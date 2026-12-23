@@ -24,6 +24,12 @@ const team = {
   version: 2,
 };
 
+const staleVersion = {
+  title: 'Conflict',
+  detail: 'Someone else changed this record. Reload it and try again.',
+  staleVersion: true,
+};
+
 test('creating a team with a taken name shows the conflict at the field', async () => {
   fakeApi([
     { path: '/me', body: administrator },
@@ -159,6 +165,95 @@ test('saving another coach change omits revoked members and retains eligible ass
 
   expect(await screen.findByRole('status')).toHaveTextContent('The coaches of U17 are saved.');
   expect(calls.find((call) => call.method === 'PUT')?.body).toEqual({ memberIds: [retained.id, coach.id] });
+});
+
+test('a stale rename lets the administrator refresh by keyboard and review the current name before saving', async () => {
+  const path = `/teams/${team.id}`;
+  const routes = [
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team]) },
+    { path, body: { ...team, name: 'Under 17', version: 3 } },
+    { method: 'PATCH', path, status: 409, body: staleVersion },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await user.click(await screen.findByRole('button', { name: 'Rename U17' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Rename U17', hidden: true }));
+  const name = dialog.getByLabelText('New team name');
+  await user.clear(name);
+  await user.type(name, 'U18');
+  await user.tab();
+  await user.tab();
+  await user.keyboard('{Enter}');
+  const refresh = dialog.getByRole('button', { name: 'Refresh team', hidden: true });
+  expect(refresh).toHaveFocus();
+  expect(dialog.getByRole('button', { name: 'Save name', hidden: true })).toBeDisabled();
+  expect(calls.find((call) => call.method === 'PATCH')?.headers['If-Match']).toBe('"2"');
+
+  await user.keyboard('{Enter}');
+  expect(await dialog.findByText(/Current team name: Under 17/)).toHaveFocus();
+  expect(name).toHaveValue('U18');
+  expect(calls.filter((call) => call.method === 'PATCH')).toHaveLength(1);
+  const retry = fakeApi([...routes, { method: 'PATCH', path, body: { ...team, name: 'U18', version: 4 } }]);
+  await user.tab();
+  await user.tab();
+  await user.tab();
+  expect(dialog.getByRole('button', { name: 'Save name', hidden: true })).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(await screen.findByRole('status')).toHaveTextContent('The team is now called U18.');
+  expect(retry.find((call) => call.method === 'PATCH')).toMatchObject({
+    body: { name: 'U18' },
+    headers: { 'If-Match': '"3"' },
+  });
+});
+
+test('a stale roster save preserves local edits and retains concurrent assignments after keyboard refresh', async () => {
+  const teamPath = `/teams/${team.id}`;
+  const path = `${teamPath}/coaches`;
+  const concurrent = { ...coach, id: 'concurrent', displayName: 'Newly assigned coach' };
+  const removed = { ...coach, id: 'removed', displayName: 'Previously assigned coach' };
+  const routes = [
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team]) },
+    { path: '/members', body: page([coach, concurrent, removed]) },
+    { path, body: page([removed]) },
+    { method: 'PUT', path, status: 409, body: staleVersion },
+  ];
+  fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await user.click(await screen.findByRole('button', { name: 'Edit coaches of U17' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Coaches of U17', hidden: true }));
+  const choice = await dialog.findByLabelText('Cole Coach');
+  await user.click(choice);
+  await user.click(dialog.getByRole('button', { name: 'Save coaches', hidden: true }));
+  expect(dialog.getByRole('button', { name: 'Refresh team and coaches', hidden: true })).toHaveFocus();
+
+  const retry = fakeApi([
+    ...routes,
+    { path: teamPath, body: { ...team, version: 3 } },
+    { path, body: page([concurrent]) },
+    { method: 'PUT', path, body: { ...team, version: 4 } },
+  ]);
+  await user.keyboard('{Enter}');
+  const review = await dialog.findByText(/Review the current assignments/);
+  expect(review).toHaveFocus();
+  expect(await dialog.findByRole('cell', { name: concurrent.displayName, hidden: true })).toBeInTheDocument();
+  expect(choice).toBeChecked();
+  expect(dialog.getByLabelText(concurrent.displayName)).toBeChecked();
+  expect(dialog.getByLabelText(removed.displayName)).not.toBeChecked();
+  expect(retry.some((call) => call.method === 'PUT')).toBe(false);
+  for (let i = 0; i < 5; i++) {
+    await user.tab();
+  }
+  expect(dialog.getByRole('button', { name: 'Save coaches', hidden: true })).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(await screen.findByRole('status')).toHaveTextContent('The coaches of U17 are saved.');
+  expect(retry.find((call) => call.method === 'PUT')).toMatchObject({
+    body: { memberIds: [concurrent.id, coach.id] },
+    headers: { 'If-Match': '"3"' },
+  });
 });
 
 test('archiving needs confirmation', async () => {

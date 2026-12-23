@@ -9,6 +9,7 @@ export interface Problem {
   detail?: string;
   errors?: Record<string, string[]>;
   contact?: string;
+  staleVersion?: boolean;
 }
 
 export class ApiError extends Error {

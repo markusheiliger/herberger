@@ -1,6 +1,6 @@
-import type { ButtonHTMLAttributes } from 'react';
+import type { ComponentPropsWithRef } from 'react';
 
-interface PendingButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+interface PendingButtonProps extends ComponentPropsWithRef<'button'> {
   pending: boolean;
   pendingLabel: string;
 }

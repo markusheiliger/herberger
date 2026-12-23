@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { api } from '../api/client';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { api, ApiError } from '../api/client';
 import type { Member, Team, TeamCoach } from '../api/types';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog, Dialog } from '../components/Dialog';
@@ -151,15 +151,20 @@ function CreateTeamForm({ onCreated }: { onCreated: (team: Team) => void }) {
 }
 
 function RenameDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => void }) {
-  const action = useAction({ notifyError: false });
+  const edit = useTeamEdit(team);
+  const { action, current, saveBlocked } = edit;
   const [name, setName] = useState(team.name);
   const fieldError = action.error?.fieldError('name');
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (saveBlocked || action.pending) {
+      return;
+    }
     let renamed: Team | undefined;
     const ok = await action.run(async () => {
-      renamed = (await api<Team>(`/teams/${team.id}`, { method: 'PATCH', body: { name }, ifMatch: team.version })).data;
+      renamed = (await api<Team>(`/teams/${team.id}`, { method: 'PATCH', body: { name }, ifMatch: current.version }))
+        .data;
       return `The team is now called ${renamed.name}.`;
     });
     if (ok) {
@@ -169,6 +174,7 @@ function RenameDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => v
 
   return (
     <Dialog title={`Rename ${team.name}`} open onClose={() => onDone()}>
+      <TeamRefresh edit={edit} review={`Current team name: ${current.name}. Review it before saving your new name.`} />
       <form onSubmit={(event) => void submit(event)} noValidate>
         <TextField
           label="New team name"
@@ -183,7 +189,7 @@ function RenameDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => v
           <button type="button" onClick={() => onDone()}>
             Cancel
           </button>
-          <PendingButton type="submit" pending={action.pending} pendingLabel="Saving…">
+          <PendingButton type="submit" pending={action.pending} pendingLabel="Saving…" disabled={saveBlocked}>
             Save name
           </PendingButton>
         </div>
@@ -221,7 +227,8 @@ function RosterTable({ roster }: { roster: PagedList<TeamCoach> }) {
 function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => void }) {
   const roster = usePagedList<TeamCoach>(`/teams/${team.id}/coaches`);
   const members = usePagedList<Member>('/members');
-  const action = useAction({ notifyError: false });
+  const edit = useTeamEdit(team, roster.reload);
+  const { action, current, saveBlocked } = edit;
   const [changes, setChanges] = useState(new Map<string, boolean>());
   const fieldError = action.error?.fieldError('memberIds');
   const rosterComplete = !roster.loading && roster.error === null && !roster.hasMore;
@@ -232,11 +239,20 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
   const eligible = members.items.filter((member) => !revoked.has(member.id));
   const hasRevokedAssignments = roster.items.some((coach) => revoked.has(coach.id));
 
-  const toggle = (id: string, checked: boolean) => setChanges((current) => new Map(current).set(id, checked));
+  const toggle = (id: string, checked: boolean) =>
+    setChanges((previous) => {
+      const next = new Map(previous);
+      if (checked === assigned.has(id)) {
+        next.delete(id);
+      } else {
+        next.set(id, checked);
+      }
+      return next;
+    });
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!rosterComplete) {
+    if (!rosterComplete || saveBlocked || action.pending) {
       return;
     }
 
@@ -254,7 +270,7 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
         await api<Team>(`/teams/${team.id}/coaches`, {
           method: 'PUT',
           body: { memberIds: [...selected] },
-          ifMatch: team.version,
+          ifMatch: current.version,
         })
       ).data;
       return `The coaches of ${team.name} are saved.`;
@@ -266,6 +282,7 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
 
   return (
     <Dialog title={`Coaches of ${team.name}`} open onClose={() => onDone()}>
+      <TeamRefresh edit={edit} review="Review the current assignments below before saving your coach changes." roster />
       {!rosterComplete ? <p>Load all assigned coaches before saving changes.</p> : null}
       <RosterTable roster={roster} />
       {hasRevokedAssignments ? (
@@ -273,7 +290,7 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
       ) : null}
       <form onSubmit={(event) => void submit(event)} noValidate>
         <fieldset
-          disabled={!rosterComplete}
+          disabled={!rosterComplete || saveBlocked}
           aria-describedby={fieldError === undefined ? undefined : 'coach-choice-error'}
         >
           <legend>Choose the members who coach this team. Administrators can coach too.</legend>
@@ -320,12 +337,95 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
           <button type="button" onClick={() => onDone()}>
             Cancel
           </button>
-          <PendingButton type="submit" pending={action.pending} pendingLabel="Saving…" disabled={!rosterComplete}>
+          <PendingButton
+            type="submit"
+            pending={action.pending}
+            pendingLabel="Saving…"
+            disabled={!rosterComplete || saveBlocked}
+          >
             Save coaches
           </PendingButton>
         </div>
       </form>
     </Dialog>
+  );
+}
+
+function useTeamEdit(team: Team, reloadRoster?: () => void) {
+  const action = useAction({ notifyError: false });
+  const refresh = useAction({ notifyError: false });
+  const [refreshed, setRefreshed] = useState<Team | null>(null);
+  const current = refreshed ?? team;
+  const stale = action.error?.problem.staleVersion === true;
+
+  const reload = () =>
+    refresh.run(async () => {
+      const { data } = await api<Team | null | undefined>(`/teams/${team.id}`);
+      if (
+        data?.id !== team.id ||
+        !Number.isInteger(data.version) ||
+        typeof data.name !== 'string' ||
+        typeof data.archived !== 'boolean'
+      ) {
+        throw new ApiError({
+          type: 'about:blank',
+          title: 'The current team could not be read.',
+          status: 0,
+          detail: 'The current team could not be read. Try refreshing again.',
+        });
+      }
+      // Read the version first: a concurrent roster change during paging will cause another conflict.
+      if (!data.archived) {
+        reloadRoster?.();
+      }
+      setRefreshed(data);
+      action.clearError();
+      return undefined;
+    });
+
+  return { action, refresh, reload, refreshed, current, stale, saveBlocked: stale || current.archived };
+}
+
+function TeamRefresh({
+  edit,
+  review,
+  roster = false,
+}: {
+  edit: ReturnType<typeof useTeamEdit>;
+  review: string;
+  roster?: boolean;
+}) {
+  const { stale, refreshed, refresh, reload } = edit;
+  const recovery = useRef<HTMLButtonElement>(null);
+  const summary = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (stale) {
+      recovery.current?.focus();
+    } else if (refreshed !== null) {
+      summary.current?.focus();
+    }
+  }, [stale, refreshed]);
+
+  if (stale) {
+    return (
+      <>
+        <PendingButton
+          ref={recovery}
+          type="button"
+          pending={refresh.pending}
+          pendingLabel="Refreshing…"
+          onClick={() => void reload()}
+        >
+          {roster ? 'Refresh team and coaches' : 'Refresh team'}
+        </PendingButton>
+        <SaveError message={refresh.error?.message} />
+      </>
+    );
+  }
+  return refreshed === null ? null : (
+    <p ref={summary} tabIndex={-1}>
+      {refreshed.archived ? 'This team was archived and can no longer be changed. Close this dialog.' : review}
+    </p>
   );
 }
 
