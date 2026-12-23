@@ -160,7 +160,15 @@ class SyncTests(unittest.TestCase):
         self.assertEqual("blocked", state)
         self.assertIn("`.github/workflows/x.yml`", detail)
         self.assertIn("git merge origin/main", detail)
+        self.assertIn("SPECKIT_APP_ID", detail)
         self.assertEqual(head, self.git(self.spec, "rev-parse", "HEAD"))
+        _, detail = implement.sync_default_branch("specs/example", "example", "main", app_token_failed=True)
+        self.assertIn("could not be created", detail)
+
+    def test_app_token_merges_workflow_changes(self):
+        self.commit(self.main, ".github/workflows/x.yml", "on: push\n", "workflow")
+        self.assertEqual(("merged", ""), implement.sync_default_branch("specs/example", "example", "main", True))
+        self.assertTrue((self.spec / ".github/workflows/x.yml").exists())
 
 
 class TasksTests(unittest.TestCase):

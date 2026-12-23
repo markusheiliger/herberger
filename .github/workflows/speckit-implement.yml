@@ -50,7 +50,9 @@ jobs:
   decide:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # contents: write pushes a clean merge of the default branch into the spec branch.
+    # contents: write pushes a clean merge of the default branch into the spec branch. When the
+    # SPECKIT_APP_ID variable is set, that push uses the Spec Kit app token, which can also push the
+    # default branch's workflow changes; GITHUB_TOKEN cannot.
     permissions:
       contents: write
       issues: read
@@ -62,10 +64,21 @@ jobs:
       open: ${{ steps.decide.outputs.open }}
       reason: ${{ steps.decide.outputs.reason }}
     steps:
+      - name: Create the Spec Kit app token
+        id: app
+        if: vars.SPECKIT_APP_ID != ''
+        # A token that cannot be created falls back to GITHUB_TOKEN; decide then explains why.
+        continue-on-error: true
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.SPECKIT_APP_ID }}
+          private-key: ${{ secrets.SPECKIT_APP_PRIVATE_KEY }}
+
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.branch }}
           fetch-depth: 0
+          token: ${{ steps.app.outputs.token || github.token }}
 
       - uses: actions/checkout@v4
         with:
@@ -85,6 +98,7 @@ jobs:
         run: python workflow-source/.github/workflows/speckit-implement/implement.py decide
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SYNC_TOKEN: ${{ steps.app.outputs.token && 'app' || vars.SPECKIT_APP_ID != '' && 'failed' || '' }}
 
   # Implements the first incomplete task phase, runs converge, or resolves the conflicts of merging
   # the default branch, with Copilot CLI and the speckit-implement/prompt-*.md prompts. The agent has
@@ -167,10 +181,22 @@ jobs:
     outputs:
       push_commit_sha: ${{ steps.publish.outputs.push_commit_sha }}
     steps:
+      # Only a merge of the default branch can bring workflow changes; other pushes keep GITHUB_TOKEN,
+      # so they do not trigger further workflow runs.
+      - name: Create the Spec Kit app token
+        id: app
+        if: vars.SPECKIT_APP_ID != '' && needs.decide.outputs.action == 'merge'
+        continue-on-error: true
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.SPECKIT_APP_ID }}
+          private-key: ${{ secrets.SPECKIT_APP_PRIVATE_KEY }}
+
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.branch }}
           fetch-depth: 0
+          token: ${{ steps.app.outputs.token || github.token }}
 
       - uses: actions/checkout@v4
         with:
