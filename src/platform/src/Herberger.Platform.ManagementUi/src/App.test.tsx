@@ -50,7 +50,9 @@ test('sign-out shows pending feedback, retains the session on failure and confir
   fakeApi(routes);
   renderApp('/members');
   await userEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
-  expect(screen.getByRole('button', { name: 'Signing out…' })).toBeDisabled();
+  const pending = screen.getByRole('button', { name: 'Signing out…' });
+  expect(pending).toHaveAttribute('aria-disabled', 'true');
+  expect(pending).toHaveAttribute('aria-busy', 'true');
   finishFailure();
   expect(await screen.findByText('Sign-out is unavailable. Try again.')).toHaveAttribute('role', 'alert');
   expect(screen.getByText(/Signed in as Ada Admin/)).toBeInTheDocument();
