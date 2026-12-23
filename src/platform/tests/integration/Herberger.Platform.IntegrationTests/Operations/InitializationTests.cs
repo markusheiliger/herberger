@@ -43,6 +43,44 @@ public sealed class InitializationTests(PostgresFixture postgres, RustFsFixture 
     }
 
     [Fact]
+    public async Task Reinitializing_without_the_first_administrator_email_preserves_the_pending_invitation()
+    {
+        PlatformDependencies dependencies;
+        StampState before;
+        await using (var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(), migrate: false))
+        {
+            Assert.Equal(InitializeResult.Success, await factory.InitializeAsync());
+            dependencies = factory.Dependencies;
+            before = await ReadStateAsync(factory);
+        }
+
+        await using var reinitialized = new PlatformFactory(dependencies,
+            new Dictionary<string, string?> { ["Herberger:Club:FirstAdministratorEmail"] = "" });
+        Assert.Equal(InitializeResult.Success, await reinitialized.InitializeAsync());
+        Assert.Equal(before, await ReadStateAsync(reinitialized));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Missing_first_administrator_email_fails_without_a_non_revoked_administrator(bool revokedAdministrator)
+    {
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
+            new Dictionary<string, string?> { ["Herberger:Club:FirstAdministratorEmail"] = "" }, migrate: revokedAdministrator);
+        if (revokedAdministrator)
+        {
+            var admin = await Seed.MemberAsync(factory, "Revoked Admin", true);
+            await Seed.ExecuteAsync(factory, "UPDATE app.member SET status = 'revoked', revoked_at = @now WHERE id = @Id",
+                new { admin.Id, now = PlatformFactory.Start });
+        }
+
+        var result = await factory.InitializeAsync();
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(InitializeCommand.ClubStep, result.FailedStep);
+        Assert.Contains("Herberger__Club__FirstAdministratorEmail", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Missing_club_name_on_first_initialization_fails_naming_the_step()
     {
         await using var factory = await PlatformFactory.CreateAsync(

@@ -149,7 +149,7 @@ public static partial class InitializeCommand
 
                 if (string.IsNullOrWhiteSpace(club.FirstAdministratorEmail))
                 {
-                    return await AdministratorExistsAsync(session, cancellationToken).ConfigureAwait(false)
+                    return await AdministratorExistsQuery.ExecuteAsync(session, cancellationToken).ConfigureAwait(false)
                         ? null
                         : "Herberger__Club__FirstAdministratorEmail is required on first initialization.";
                 }
@@ -177,14 +177,6 @@ public static partial class InitializeCommand
             },
             cancellationToken).ConfigureAwait(false);
     }
-
-    private static async Task<bool> AdministratorExistsAsync(DbSession session, CancellationToken cancellationToken) =>
-        await Dapper.SqlMapper.ExecuteScalarAsync<bool>(
-            session.Connection,
-            new Dapper.CommandDefinition(
-                "SELECT EXISTS (SELECT 1 FROM app.member WHERE is_administrator AND status <> 'revoked')",
-                transaction: session.Transaction,
-                cancellationToken: cancellationToken)).ConfigureAwait(false);
 
     private static InitializeResult Fail(ILogger logger, string step, string message)
     {
