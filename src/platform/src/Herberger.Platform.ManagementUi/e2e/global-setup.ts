@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
-import { administrator, baseURL, coach, e2ePort } from './environment';
+import { administrator, baseURL, coach, e2ePort, failedDeliveryRecipient, mediaFixture } from './environment';
 import { SmtpCapture } from './smtp-capture';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -111,6 +111,41 @@ export default async function globalSetup(): Promise<void> {
 
   await waitUntilReady(platform, () => output);
   await seed(smtp);
+  await seedAdministrativeActions(postgres);
+}
+
+async function seedAdministrativeActions(postgres: StartedTestContainer): Promise<void> {
+  const { exitCode, output } = await postgres.exec([
+    'psql',
+    '-U',
+    'herberger',
+    '-d',
+    'herberger',
+    '-v',
+    'ON_ERROR_STOP=1',
+    '-c',
+    `
+      INSERT INTO app.email_delivery (id, template, recipient, model, status, attempt_count, last_error, created_at)
+      VALUES (gen_random_uuid(), 'manager-revoked', '${failedDeliveryRecipient}', '{"managerName":"Seeded rig"}',
+              'failed', 3, 'The relay did not accept the message.', now());
+
+      WITH team AS (
+        INSERT INTO app.team (id, name, created_at)
+        VALUES (gen_random_uuid(), 'Keyboard Club', now()) RETURNING id
+      ), match AS (
+        INSERT INTO app.match (id, team_id, title, created_by, created_at)
+        SELECT gen_random_uuid(), team.id, '${mediaFixture.matchTitle}', member.id, now()
+        FROM team CROSS JOIN app.member WHERE member.email = '${coach.email}' RETURNING id, created_by
+      )
+      INSERT INTO app.video (id, match_id, uploaded_by, original_file_name, source_key, inspection_state,
+                            rejection_reason, size_bytes, created_at)
+      SELECT gen_random_uuid(), id, created_by, '${mediaFixture.fileName}', 'fixtures/keyboard-cup.mp4', 'rejected',
+             'The video could not be read. Upload it again.', 1024, now() FROM match;
+    `,
+  ]);
+  if (exitCode !== 0) {
+    throw new Error(`Seeding administrative actions failed:\n${output}`);
+  }
 }
 
 function findApiDll(): string {
