@@ -163,24 +163,24 @@ public sealed class TcpRelay : IAsyncDisposable
                     await Task.Delay(Timeout.InfiniteTimeSpan, token);
                 }
             }
-
-            public sealed class TransferGate
-            {
-                internal TransferGate(int bytes) => Bytes = bytes;
-
-                internal int Bytes { get; }
-
-                internal TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-                internal TaskCompletionSource Disconnected { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-                public Task Paused => Reached.Task;
-
-                public Task UpstreamDisconnected => Disconnected.Task;
-            }
         }
         catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException or ObjectDisposedException)
         {
         }
+    }
+
+    public sealed class TransferGate
+    {
+        internal TransferGate(int bytes) => Bytes = bytes;
+
+        internal int Bytes { get; }
+
+        internal TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        internal TaskCompletionSource Disconnected { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Paused => Reached.Task;
+
+        public Task UpstreamDisconnected => Disconnected.Task;
     }
 }

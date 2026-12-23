@@ -269,7 +269,7 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         var step = new FinishIntakeStep(
             database,
             store,
-            new DeletingPreparer(factory, administrator, videoId, store, interruptAfterStore),
+            new DeletingPreparer(factory, administrator, videoId, interruptAfterStore),
             deletions)
         {
             Data = new MediaIntakeData { VideoId = videoId },
@@ -412,18 +412,19 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
 
     /// <summary>Deletes the video during preparation and verifies the sweeper defers rendition cleanup.</summary>
     private sealed class DeletingPreparer(
-        PlatformFactory factory, ManagementSession administrator, Guid videoId, ObjectStore preparerStore, bool interruptAfterStore)
-        : MediaPreparer(null!, preparerStore)
+        PlatformFactory factory, ManagementSession administrator, Guid videoId, bool interruptAfterStore)
+        : MediaPreparer(null!, factory.Services.GetRequiredService<ObjectStore>())
     {
         public override async Task<bool> PrepareAsync(string sourceUrl, string playbackKey, CancellationToken cancellationToken)
         {
             using var deleted = await administrator.SendAsync(HttpMethod.Delete, $"/videos/{videoId}", ifMatch: 1);
             Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
-            var uploadId = await preparerStore.CreateMultipartUploadAsync(playbackKey, MediaPreparer.PlaybackContentType, cancellationToken);
+            var store = factory.Services.GetRequiredService<ObjectStore>();
+            var uploadId = await store.CreateMultipartUploadAsync(playbackKey, MediaPreparer.PlaybackContentType, cancellationToken);
             Assert.Equal(1, await factory.Services.GetRequiredService<ObjectDeletions>().DrainAsync(cancellationToken));
             using var part = new MemoryStream([7, 8, 9]);
-            var uploaded = await preparerStore.UploadPartAsync(playbackKey, uploadId, 1, part, part.Length, cancellationToken);
-            await preparerStore.CompleteMultipartUploadAsync(playbackKey, uploadId, [uploaded], cancellationToken);
+            var uploaded = await store.UploadPartAsync(playbackKey, uploadId, 1, part, part.Length, cancellationToken);
+            await store.CompleteMultipartUploadAsync(playbackKey, uploadId, [uploaded], cancellationToken);
             if (interruptAfterStore)
             {
                 throw new IOException("Simulated interruption after storing the rendition.");

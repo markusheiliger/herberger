@@ -4,8 +4,9 @@ using Dapper;
 using Herberger.Platform.Api.Initialization;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
-using Herberger.Platform.Persistence;
 using Herberger.Platform.Persistence.Migrations;
+using Herberger.Platform.Persistence.Sql;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
 namespace Herberger.Platform.IntegrationTests.Operations;

@@ -45,30 +45,6 @@ public sealed partial class ObjectDeletions(PlatformDatabase database, ObjectSto
                         remaining++;
                     }
                 }
-
-                private async Task<bool> TryDeleteAsync(string key, CancellationToken cancellationToken)
-                {
-                    if (key.StartsWith("media/", StringComparison.Ordinal) && key.EndsWith("/playback.mp4", StringComparison.Ordinal))
-                    {
-                        return await database.WriteAsync(async session =>
-                        {
-                            if (!await new TryLockPlaybackRenditionQuery(key).ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
-                            {
-                                return false;
-                            }
-
-                            await objectStore.AbortMultipartUploadsForKeyAsync(key, cancellationToken).ConfigureAwait(false);
-                            await objectStore.DeleteAsync(key, cancellationToken).ConfigureAwait(false);
-                            await new CompleteObjectDeletionCommand(key).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-                            return true;
-                        }, cancellationToken).ConfigureAwait(false);
-                    }
-
-                    await objectStore.DeleteAsync(key, cancellationToken).ConfigureAwait(false);
-                    await database.WriteAsync(s => new CompleteObjectDeletionCommand(key).ExecuteAsync(s, cancellationToken), cancellationToken)
-                        .ConfigureAwait(false);
-                    return true;
-                }
 #pragma warning disable CA1031 // A failed deletion is retried by the next drain.
                 catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
 #pragma warning restore CA1031
@@ -85,6 +61,30 @@ public sealed partial class ObjectDeletions(PlatformDatabase database, ObjectSto
 
             after = keys[^1];
         }
+    }
+
+    private async Task<bool> TryDeleteAsync(string key, CancellationToken cancellationToken)
+    {
+        if (key.StartsWith("media/", StringComparison.Ordinal) && key.EndsWith("/playback.mp4", StringComparison.Ordinal))
+        {
+            return await database.WriteAsync(async session =>
+            {
+                if (!await new TryLockPlaybackRenditionQuery(key).ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
+                {
+                    return false;
+                }
+
+                await objectStore.AbortMultipartUploadsForKeyAsync(key, cancellationToken).ConfigureAwait(false);
+                await objectStore.DeleteAsync(key, cancellationToken).ConfigureAwait(false);
+                await new CompleteObjectDeletionCommand(key).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+                return true;
+            }, cancellationToken).ConfigureAwait(false);
+        }
+
+        await objectStore.DeleteAsync(key, cancellationToken).ConfigureAwait(false);
+        await database.WriteAsync(s => new CompleteObjectDeletionCommand(key).ExecuteAsync(s, cancellationToken), cancellationToken)
+            .ConfigureAwait(false);
+        return true;
     }
 
     /// <summary>Attempts to drain the queue; the sweeper retries what fails here.</summary>
