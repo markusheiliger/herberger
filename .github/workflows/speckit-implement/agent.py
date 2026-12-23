@@ -5,18 +5,22 @@
                      commits. MODE `task` runs `implement` for the first incomplete phase; when it
                      reports `failing`, up to MAX_FIX_SESSIONS `fix` sessions follow, each with a
                      fresh context that gets only the failures and the commits. MODE `converge`
-                     runs `converge`. Saves `base`, `result.json`, a `result-<session>.json` and
+                     runs `converge`. MODE `merge` starts merging the default branch and runs
+                     `merge` to resolve its conflicts in one merge commit. Saves `base`, `upstream`
+                     for a merge, `result.json`, a `result-<session>.json` and
                      `session-<session>.md` per session and, for outcome `committed`,
                      `agent.bundle` in $RUNNER_TEMP/speckit-agent for upload. Outputs `outcome`.
                      A phase that still fails becomes `noop`; `noop` drops this run's commits and
                      succeeds with its reason in the summary, so the caller's finish step stops.
   agent.py publish   In the publish job, on a fresh checkout of the spec branch: check the bundle in
                      AGENT_OUTPUT again, replay its commits when the branch moved meanwhile (fails on
-                     conflicts) and push with the job token. Outputs `push_commit_sha`.
+                     conflicts, and always for a merge) and push with the job token. Outputs
+                     `push_commit_sha`.
 
 The agent has no write token: only `publish`, which runs from a clean checkout and repeats every
-check, can change the branch. Environment: SPEC, MODE, PULL_REQUEST, MODEL, GITHUB_REPOSITORY,
-RUNNER_TEMP, AGENT_OUTPUT, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY and optional MAX_AI_CREDITS.
+check, can change the branch. Environment: SPEC, MODE, PULL_REQUEST, MODEL, DEFAULT_BRANCH,
+GITHUB_REPOSITORY, RUNNER_TEMP, AGENT_OUTPUT, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY and optional
+MAX_AI_CREDITS.
 Standard library only.
 """
 
@@ -30,10 +34,12 @@ from pathlib import Path
 
 PROMPTS = Path(__file__).resolve().parent
 SPEC_ID = re.compile(r"^\d{8}-\d{6}-[a-z0-9]+(?:-[a-z0-9]+)*$")
-PURPOSES = {"task": "implement", "converge": "converge"}
+PURPOSES = {"task": "implement", "converge": "converge", "merge": "merge"}
 OUTCOMES = {"implement": {"committed", "failing", "noop"},
             "converge": {"committed", "converged", "noop"},
-            "fix": {"committed", "failing", "noop"}}
+            "fix": {"committed", "failing", "noop"},
+            "merge": {"committed", "noop"}}
+CONFLICT_MARKER = re.compile(r"^(?:<{7}|>{7})(?: |$)", re.MULTILINE)
 MAX_FIX_SESSIONS = 2
 TEST_PATHS = (re.compile(r"(?:^|[/._-])(?:tests?|__tests__)(?:[/._-]|$)", re.IGNORECASE),
               re.compile(r"Tests?(?:/|\.)"), re.compile(r"\.spec\.[^/.]+$"))
@@ -158,13 +164,53 @@ def commit_problems(spec, commits, files):
     """Reasons to refuse commits, given (sha, subject, message) triples and the changed file paths."""
     problems = [f"Commit {sha[:7]} `{subject}` has no `Spec: {spec}` trailer."
                 for sha, subject, message in commits if not has_spec_trailer(spec, message)]
-    problems += [f"`{path}` must not be changed by the agent." for path in files
-                 if path.startswith(PROTECTED) or path.startswith(WORKFLOW_SOURCE)]
+    problems += [f"`{path}` must not be changed by the agent." for path in files if is_protected(path)]
     return problems
 
 
-def commits_between(base, tip):
-    log = git("log", "--format=%H%x00%s%x00%B%x1e", f"{base}..{tip}")
+def is_protected(path):
+    return path.startswith(PROTECTED) or path.startswith(WORKFLOW_SOURCE)
+
+
+def changed_paths(a, b):
+    return {path for path in git("diff", "--name-only", a, b).splitlines() if path}
+
+
+def has_conflict_markers(tip, path):
+    shown = subprocess.run(["git", "show", f"{tip}:{path}"], check=False, capture_output=True,
+                           text=True, encoding="utf-8", errors="replace")
+    return shown.returncode == 0 and CONFLICT_MARKER.search(shown.stdout) is not None
+
+
+def merge_problems(spec, base, upstream, tip):
+    """Reasons to refuse a merge result: it must be one merge commit of `upstream` into `base`.
+
+    Files that differ from both parents are the agent's resolutions; they follow the commit rules
+    and must not keep conflict markers.
+    """
+    parents = git("rev-list", "--parents", "-n", "1", tip).split()[1:]
+    if parents != [base, upstream]:
+        return [f"The result is not one merge commit of {upstream[:7]} into {base[:7]}."]
+    message = git("log", "-1", "--format=%B", tip)
+    problems = [] if has_spec_trailer(spec, message) else [f"Merge commit {tip[:7]} has no `Spec: {spec}` trailer."]
+    resolved = sorted(changed_paths(base, tip) & changed_paths(upstream, tip))
+    problems += [f"`{path}` must not be changed by the agent." for path in resolved if is_protected(path)]
+    problems += [f"`{path}` still has conflict markers." for path in resolved if has_conflict_markers(tip, path)]
+    return problems
+
+
+def start_merge(upstream):
+    """Merge `upstream` without committing; returns the conflicted paths."""
+    subprocess.run(["git", "merge", "--no-ff", "--no-commit", upstream], check=False, capture_output=True)
+    return [path for path in git("diff", "--name-only", "--diff-filter=U").splitlines() if path]
+
+
+def abort_merge():
+    subprocess.run(["git", "merge", "--abort"], check=False, capture_output=True)
+
+
+def commits_between(base, tip, first_parent=False):
+    log = git("log", *(["--first-parent"] if first_parent else []), "--format=%H%x00%s%x00%B%x1e", f"{base}..{tip}")
     commits = [tuple(record.strip("\n").split("\0", 2)) for record in log.split("\x1e") if record.strip()]
     files = [path for path in git("diff", "--name-only", base, tip).splitlines() if path]
     return commits, files
@@ -247,14 +293,35 @@ def run():
             fix_base.append(git("rev-parse", "HEAD"))
         return session(out, purpose, name, {**values, **extra}, model, cap)
 
-    outcome, reason, fixes = run_sessions(PURPOSES[mode], start,
-                                          lambda: git("log", "--format=%h %s", f"{base}..HEAD"))
+    upstream = ""
+    (out / "upstream").unlink(missing_ok=True)
+    if mode == "merge":
+        default_branch = os.environ.get("DEFAULT_BRANCH") or "main"
+        upstream = git("rev-parse", f"origin/{default_branch}")
+        (out / "upstream").write_text(upstream, encoding="utf-8")
+        conflicts = start_merge(upstream)
+        message = ["-m", f"Merge {default_branch} into specs/{spec}", "-m", f"Spec: {spec}"]
+        if not conflicts:
+            git("commit", *message)
+            outcome, reason, fixes = "committed", f"`{default_branch}` merged without conflicts.", 0
+        else:
+            outcome, reason, _ = start("merge", "merge", {
+                "default_branch": default_branch, "conflicts": "\n".join(f"- `{path}`" for path in conflicts)})
+            fixes = 0
+        if outcome == "noop":
+            abort_merge()
+    else:
+        outcome, reason, fixes = run_sessions(PURPOSES[mode], start,
+                                              lambda: git("log", "--format=%h %s", f"{base}..HEAD"))
     if outcome == "noop":
         discard_local_work(base)
-    commits, files = commits_between(base, "HEAD")
+    commits, files = commits_between(base, "HEAD", first_parent=bool(upstream))
     if git("status", "--porcelain"):
         print("::warning::The agent left uncommitted changes; they are not published.")
-    problems = outcome_problems(outcome, commits) + commit_problems(spec, commits, files)
+    if upstream and outcome == "committed":
+        problems = merge_problems(spec, base, upstream, git("rev-parse", "HEAD"))
+    else:
+        problems = outcome_problems(outcome, commits) + commit_problems(spec, commits, files)
     if problems:
         for problem in problems:
             print(f"::error::{problem}")
@@ -289,13 +356,21 @@ def publish():
     tip = git("rev-parse", "FETCH_HEAD")
     if subprocess.run(["git", "merge-base", "--is-ancestor", base, tip], check=False).returncode != 0:
         raise RuntimeError("The agent's commits do not build on the spec branch.")
-    commits, files = commits_between(base, tip)
-    problems = outcome_problems("committed", commits) + commit_problems(spec, commits, files)
+    upstream_file = out / "upstream"
+    upstream = upstream_file.read_text(encoding="utf-8").strip() if upstream_file.exists() else ""
+    if upstream:
+        problems = merge_problems(spec, base, upstream, tip)
+    else:
+        commits, files = commits_between(base, tip)
+        problems = outcome_problems("committed", commits) + commit_problems(spec, commits, files)
     if problems:
         for problem in problems:
             print(f"::error::{problem}")
         return 1
     head = git("rev-parse", "HEAD")
+    if head != base and upstream:
+        raise RuntimeError(f"`specs/{spec}` moved from {base[:7]} to {head[:7]} while the agent merged; "
+                           "the next run merges again.")
     if head != base:
         print(f"::notice::`specs/{spec}` moved from {base[:7]} to {head[:7]} while the agent ran; "
               "replaying the agent's commits on top.")

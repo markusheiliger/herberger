@@ -18,9 +18,11 @@ class AgentTests(unittest.TestCase):
     def test_every_purpose_prompt_includes_the_rules_and_fills_every_placeholder(self):
         values = {"spec": SPEC, "pull_request": "6", "repository": "o/r", "result": "/tmp/r.json"}
         fix = {"failures": "- `dotnet test`", "commits": "abc1234 x", "attempt": 1, "attempts": 2}
-        for purpose in ("implement", "converge", "fix"):
+        for purpose in ("implement", "converge", "fix", "merge"):
             with self.subTest(purpose=purpose):
-                rendered = agent.prompt(purpose, **values, **(fix if purpose == "fix" else {}))
+                extra = fix if purpose == "fix" else {"default_branch": "main", "conflicts": "- `a`"} \
+                    if purpose == "merge" else {}
+                rendered = agent.prompt(purpose, **values, **extra)
                 self.assertIn(f"`{SPEC}`", rendered)
                 self.assertIn("/tmp/r.json", rendered)
                 self.assertIn("Never ask questions", rendered)
@@ -145,6 +147,44 @@ class AgentTests(unittest.TestCase):
         self.assertTrue(agent.outcome_problems("committed", []))
         self.assertTrue(agent.outcome_problems("noop", [("a" * 40, "x", "x")]))
         self.assertEqual([], agent.outcome_problems("converged", []))
+
+    def test_merge_result_must_be_one_clean_merge_commit_with_the_trailer(self):
+        with tempfile.TemporaryDirectory() as temp:
+            run = lambda *args: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", temp,
+                                                *args], check=True, capture_output=True, text=True).stdout.strip()
+            write = lambda name, text: (Path(temp) / name).write_text(text, encoding="utf-8")
+            run("init", "-q", "-b", "main")
+            write("a.md", "base\n")
+            run("add", "a.md")
+            run("commit", "-qm", "base")
+            run("switch", "-qc", "spec")
+            write("a.md", "spec\n")
+            run("commit", "-qam", "spec")
+            base = run("rev-parse", "HEAD")
+            run("switch", "-q", "main")
+            write("a.md", "main\n")
+            run("commit", "-qam", "main")
+            upstream = run("rev-parse", "HEAD")
+            run("switch", "-q", "spec")
+            original = os.getcwd()
+            try:
+                os.chdir(temp)
+                self.assertEqual(["a.md"], agent.start_merge(upstream))
+                write("a.md", "<<<<<<< HEAD\nspec\n=======\nmain\n>>>>>>> main\n")
+                run("commit", "-qam", "Merge main", "-m", f"Spec: {SPEC}")
+                markers = agent.merge_problems(SPEC, base, upstream, run("rev-parse", "HEAD"))
+                run("reset", "-q", "--hard", base)
+                agent.start_merge(upstream)
+                write("a.md", "spec and main\n")
+                run("commit", "-qam", "Merge main", "-m", f"Spec: {SPEC}")
+                clean = agent.merge_problems(SPEC, base, upstream, run("rev-parse", "HEAD"))
+                run("commit", "-q", "--allow-empty", "-m", "extra", "-m", f"Spec: {SPEC}")
+                extra = agent.merge_problems(SPEC, base, upstream, run("rev-parse", "HEAD"))
+            finally:
+                os.chdir(original)
+            self.assertEqual(["`a.md` still has conflict markers."], markers)
+            self.assertEqual([], clean)
+            self.assertIn("not one merge commit", extra[0])
 
 
 if __name__ == "__main__":

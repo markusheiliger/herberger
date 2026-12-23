@@ -50,8 +50,9 @@ jobs:
   decide:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # contents: write pushes a clean merge of the default branch into the spec branch.
     permissions:
-      contents: read
+      contents: write
       issues: read
       pull-requests: read
     outputs:
@@ -85,12 +86,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # Implements the first incomplete task phase or runs converge with Copilot CLI and the
-  # speckit-implement/prompt-*.md prompts. The agent has no write token; publish checks its commits
-  # again and pushes them.
+  # Implements the first incomplete task phase, runs converge, or resolves the conflicts of merging
+  # the default branch, with Copilot CLI and the speckit-implement/prompt-*.md prompts. The agent has
+  # no write token; publish checks its commits again and pushes them.
   agent:
     needs: decide
-    if: contains(fromJSON('["task","converge"]'), needs.decide.outputs.action)
+    if: contains(fromJSON('["task","converge","merge"]'), needs.decide.outputs.action)
     runs-on: ubuntu-latest
     timeout-minutes: 360
     permissions:

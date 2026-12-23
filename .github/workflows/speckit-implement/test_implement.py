@@ -1,6 +1,8 @@
 import importlib.util
 import os
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -93,6 +95,72 @@ class DecideTests(unittest.TestCase):
         with patch.dict(os.environ, {"GITHUB_RUN_ID": "1"}, clear=True):
             self.assertEqual(["client", "platform"], sorted(implement.failed_block_jobs(FakeGitHub(), "test")))
             self.assertEqual(["platform"], sorted(implement.failed_block_jobs(FakeGitHub(), "proof")))
+
+
+class SyncTests(unittest.TestCase):
+    """sync_default_branch against a real origin with `main` and `specs/example`."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        root = Path(self.temp.name)
+        self.origin, self.main, self.spec = root / "origin.git", root / "main", root / "spec"
+        self.git(root, "init", "-q", "--bare", "-b", "main", str(self.origin))
+        self.git(root, "clone", "-q", str(self.origin), str(self.main))
+        self.git(self.main, "symbolic-ref", "HEAD", "refs/heads/main")
+        self.commit(self.main, "a.md", "base\n", "base")
+        self.git(self.main, "push", "-q", "origin", "HEAD:main", "HEAD:specs/example")
+        self.git(root, "clone", "-q", "-b", "specs/example", str(self.origin), str(self.spec))
+        self.cwd = os.getcwd()
+        os.chdir(self.spec)
+
+    def tearDown(self):
+        os.chdir(self.cwd)
+        self.temp.cleanup()
+
+    @staticmethod
+    def git(cwd, *args):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def commit(self, repo, name, text, message):
+        path = Path(repo) / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        self.git(repo, "add", name)
+        self.git(repo, "commit", "-qm", message)
+        if repo == self.main and self.git(repo, "branch", "--show-current") == "main":
+            self.git(repo, "push", "-q", "origin", "main")
+
+    def sync(self):
+        return implement.sync_default_branch("specs/example", "example", "main")
+
+    def test_current_when_the_spec_branch_contains_main(self):
+        self.assertEqual(("current", ""), self.sync())
+
+    def test_pushes_a_clean_merge_with_the_spec_trailer(self):
+        self.commit(self.main, "b.md", "main\n", "main")
+        self.commit(self.spec, "c.md", "spec\n", "spec")
+        self.assertEqual(("merged", ""), self.sync())
+        pushed = self.git(self.main, "ls-remote", "origin", "specs/example").split()[0]
+        self.assertEqual(self.git(self.spec, "rev-parse", "HEAD"), pushed)
+        self.assertIn("Spec: example", self.git(self.spec, "log", "-1", "--format=%B"))
+
+    def test_conflicts_go_to_the_agent_and_leave_the_branch_untouched(self):
+        self.commit(self.main, "a.md", "main\n", "main")
+        self.commit(self.spec, "a.md", "spec\n", "spec")
+        head = self.git(self.spec, "rev-parse", "HEAD")
+        self.assertEqual(("conflict", ["a.md"]), self.sync())
+        self.assertEqual(head, self.git(self.spec, "rev-parse", "HEAD"))
+        self.assertEqual("", self.git(self.spec, "status", "--porcelain"))
+
+    def test_workflow_changes_on_main_need_a_manual_merge(self):
+        self.commit(self.main, ".github/workflows/x.yml", "on: push\n", "workflow")
+        head = self.git(self.spec, "rev-parse", "HEAD")
+        state, detail = self.sync()
+        self.assertEqual("blocked", state)
+        self.assertIn("`.github/workflows/x.yml`", detail)
+        self.assertIn("git merge origin/main", detail)
+        self.assertEqual(head, self.git(self.spec, "rev-parse", "HEAD"))
 
 
 class TasksTests(unittest.TestCase):

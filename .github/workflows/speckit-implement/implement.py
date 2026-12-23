@@ -1,7 +1,9 @@
 """Drive one step of GitHub implementation for a spec on its `specs/<spec-id>` branch.
 
-  implement.py decide   Choose the step: `task` (next open task), `converge`, `test`, `stop`, or
-                        `skip` when the issue is no longer implementing.
+  implement.py decide   First merge the default branch into the spec branch: push a clean merge, or
+                        choose `merge` so the agent resolves its conflicts. Then choose the step:
+                        `task` (next open task), `converge`, `test`, `stop`, or `skip` when the
+                        issue is no longer implementing.
                         Writes `action`, `spec`, `pull_request`, `open` and `reason` to GITHUB_OUTPUT.
   implement.py failures Write the blocks whose `test` job failed in this run to GITHUB_OUTPUT as
                         `blocks=platform,client`, so the proof run repeats only those.
@@ -36,6 +38,9 @@ SPECS_SCRIPT = WORKFLOW_SOURCE / "extensions" / "herberger" / "scripts" / "specs
 MAX_CONVERGE_ROUNDS = 3
 MAX_FIX_ROUNDS = 3
 IMPLEMENTING, FAILED = STATUS_PREFIX + "implementing", STATUS_PREFIX + "failed"
+WORKFLOWS = ".github/workflows/"
+BOT_NAME = "github-actions[bot]"
+BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
 
 
 def env(name, default=""):
@@ -93,6 +98,54 @@ def failures():
     return 0
 
 
+def git(*args, check=True):
+    return subprocess.run(["git", *args], check=check, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace")
+
+
+def manual_merge(branch, default_branch, why):
+    return (f"{why} Merge it yourself:\n\n```bash\ngit fetch origin\ngit switch {branch}\n"
+            f"git pull --ff-only\ngit merge origin/{default_branch}\ngit push\n```")
+
+
+def sync_default_branch(branch, spec, default_branch):
+    """Merge the default branch into the checked-out spec branch so the pull request stays mergeable.
+
+    Returns (state, detail): `current` when the branch already contains it, `merged` after pushing
+    a clean merge, `conflict` with the conflicted paths for the agent to resolve, or `blocked` with
+    the reason a human must merge. The job token cannot push workflow changes, so a default branch
+    that changed `.github/workflows/` since the branches diverged is `blocked`.
+    """
+    git("fetch", "--quiet", "origin", default_branch)
+    upstream = f"origin/{default_branch}"
+    if git("merge-base", "--is-ancestor", upstream, "HEAD", check=False).returncode == 0:
+        return "current", ""
+    workflows = [path for path in git("diff", "--name-only", f"HEAD...{upstream}", "--",
+                                      WORKFLOWS).stdout.splitlines() if path]
+    if workflows:
+        return "blocked", manual_merge(branch, default_branch, (
+            f"`{default_branch}` changed workflow files since `{branch}` branched off "
+            f"({', '.join(f'`{path}`' for path in workflows[:5])}"
+            f"{', ...' if len(workflows) > 5 else ''}), and the workflow token cannot push them."))
+    git("config", "user.name", BOT_NAME)
+    git("config", "user.email", BOT_EMAIL)
+    merge = git("merge", "--no-ff", "--no-edit", "-m", f"Merge {default_branch} into {branch}",
+                "-m", f"Spec: {spec}", upstream, check=False)
+    if merge.returncode != 0:
+        conflicts = [path for path in git("diff", "--name-only", "--diff-filter=U").stdout.splitlines() if path]
+        git("merge", "--abort", check=False)
+        if conflicts:
+            return "conflict", conflicts
+        return "blocked", manual_merge(branch, default_branch,
+                                       f"Merging `{default_branch}` failed: {merge.stderr.strip()}")
+    push = git("push", "origin", f"HEAD:{branch}", check=False)
+    if push.returncode != 0:
+        git("reset", "--hard", "HEAD^1")
+        return "blocked", manual_merge(branch, default_branch,
+                                       f"Pushing the merge of `{default_branch}` failed: {push.stderr.strip()}")
+    return "merged", ""
+
+
 def find_pull(github, branch):
     owner = github.repository.split("/")[0]
     pulls = github.get(f"pulls?head={owner}:{branch}&state=open")
@@ -114,6 +167,16 @@ def decide():
         reason, action = f"Issue #{issue_number} is not `{IMPLEMENTING}`; nothing to do.", "skip"
     elif pull is None:
         reason = f"No open pull request exists for `{branch}`."
+    if not reason:
+        default_branch = env("DEFAULT_BRANCH", "main")
+        state, detail = sync_default_branch(branch, spec, default_branch)
+        if state == "merged":
+            print(f"Merged `{default_branch}` into `{branch}`.")
+        elif state == "conflict":
+            action, reason = "merge", f"merge {default_branch}"
+            print(f"Merging `{default_branch}` conflicts in: {', '.join(detail)}")
+        elif state == "blocked":
+            reason = detail
     open_ids = tasks.open_tasks(tasks_text(spec)) if spec else []
     if not reason:
         action, reason = decide_action(open_ids, env("CONVERGED") == "true", int(env("CONVERGE_ROUND", "0")))
@@ -211,6 +274,13 @@ def finish():
             if not agent_succeeded(env("AGENT_RESULT"), env("PUBLISH_RESULT")) or not env("PUSHED") \
                     or remaining >= before:
                 run.fail("The agent did not complete the next task. Its run explains what is missing.")
+            else:
+                run.next()
+        elif action == "merge":
+            if not agent_succeeded(env("AGENT_RESULT"), env("PUBLISH_RESULT")) or not env("PUSHED"):
+                run.fail(manual_merge(run.branch, run.default_branch,
+                                      f"The agent could not resolve the conflicts of merging `{run.default_branch}`. "
+                                      "Its run explains why."))
             else:
                 run.next()
         elif action == "converge":
