@@ -80,10 +80,12 @@ Video uploads (Client) and artifact uploads (Staff) use the same flow (research 
    is `201` with `{ "uploadId", "partSizeBytes", "partCount" }`.
 2. **Send parts**: `PUT …/uploads/{uploadId}/parts/{partNumber}` with a raw body. The response
    is `204`. Re-sending a part replaces it.
-3. **Check progress**: `GET …/uploads/{uploadId}` lists the parts received, so an interrupted
-   upload can be resumed.
+3. **Check progress**: `GET …/uploads/{uploadId}` lists the confirmed parts, so an interrupted
+   upload can be resumed. A part whose replacement was stored but not recorded must be resent
+   and is omitted from `receivedParts`.
 4. **Complete**: `POST …/uploads/{uploadId}/complete` makes the upload visible. Completing a
-   session that is already complete returns the same result.
+   session that is already complete returns the same result. If parts are missing or must
+   be resent, completion returns a conflict identifying those parts.
 5. **Cancel**: `DELETE …/uploads/{uploadId}` aborts the session and removes its parts.
 
 ## Media reads

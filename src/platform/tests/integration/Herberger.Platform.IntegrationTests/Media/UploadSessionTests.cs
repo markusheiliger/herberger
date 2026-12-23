@@ -64,6 +64,55 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
     }
 
     [Fact]
+    public async Task Replacing_a_part_before_its_etag_commit_fails_requires_resending_only_that_part()
+    {
+        await using var factory = await CreateAsync();
+        var (client, matchId) = await CoachWithMatchAsync(factory);
+        using var _ = client;
+        var firstPart = Bytes(PartSize, 1);
+        var replacement = Bytes(10, 3);
+        var created = await ManagementSession.JsonAsync(await client.SendAsync(
+            HttpMethod.Post, $"/matches/{matchId}/videos/uploads",
+            new { fileName = "game.mkv", sizeBytes = PartSize + replacement.Length, contentType = "video/x-matroska" }));
+        var uploadId = created.GetProperty("uploadId").GetGuid();
+        var path = $"/matches/{matchId}/videos/uploads/{uploadId}";
+        using var first = await client.PutPartAsync(matchId, uploadId, 1, firstPart);
+        using var original = await client.PutPartAsync(matchId, uploadId, 2, Bytes(10, 2));
+        Assert.Equal(HttpStatusCode.NoContent, first.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, original.StatusCode);
+        var originalEtag = await Seed.QueryAsync<string>(factory,
+            "SELECT etag FROM app.upload_part WHERE upload_session_id = @uploadId AND part_number = 2", new { uploadId });
+
+        await Seed.ExecuteAsync(factory, """
+            CREATE FUNCTION app.fail_part_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                RAISE check_violation USING MESSAGE = 'Simulated failure committing the replacement ETag';
+            END;
+            $$;
+            CREATE CONSTRAINT TRIGGER fail_part_commit AFTER UPDATE ON app.upload_part
+                DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION app.fail_part_commit();
+            """);
+
+        using var interrupted = await client.PutPartAsync(matchId, uploadId, 2, replacement);
+        Assert.Equal(HttpStatusCode.InternalServerError, interrupted.StatusCode);
+        Assert.Equal(originalEtag, await Seed.QueryAsync<string>(factory,
+            "SELECT etag FROM app.upload_part WHERE upload_session_id = @uploadId AND part_number = 2", new { uploadId }));
+        using var progressResponse = await client.GetAsync(path);
+        var progress = await ManagementSession.JsonAsync(progressResponse);
+        Assert.Equal([1], progress.GetProperty("receivedParts").EnumerateArray().Select(p => p.GetInt32()));
+        using var incomplete = await client.SendAsync(HttpMethod.Post, $"{path}/complete");
+        Assert.Equal(HttpStatusCode.Conflict, incomplete.StatusCode);
+        Assert.Contains("Parts 2 need to be sent or resent", (await ManagementSession.JsonAsync(incomplete)).GetProperty("detail").GetString(), StringComparison.Ordinal);
+        Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.video"));
+
+        await Seed.ExecuteAsync(factory, "DROP TRIGGER fail_part_commit ON app.upload_part");
+        using var resent = await client.PutPartAsync(matchId, uploadId, 2, replacement);
+        Assert.Equal(HttpStatusCode.NoContent, resent.StatusCode);
+        using var completed = await client.SendAsync(HttpMethod.Post, $"{path}/complete");
+        await AssertCompletedContentAsync(factory, completed, [.. firstPart, .. replacement]);
+    }
+
+    [Fact]
     public async Task Overlapping_resends_record_the_etag_of_the_last_part_written_to_rustfs()
     {
         await using var relay = new TcpRelay(objectStore.Endpoint);

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using Amazon.Runtime;
 using Amazon.S3;
@@ -189,6 +190,40 @@ public sealed class ObjectStore : IDisposable
             }
 
             throw;
+        }
+    }
+
+    /// <summary>Lists the current ETags of the parts in a pending multipart upload.</summary>
+    public async Task<IReadOnlyList<UploadedPart>> ListMultipartPartsAsync(string key, string uploadId, CancellationToken cancellationToken)
+    {
+        var request = new ListPartsRequest { BucketName = Bucket, Key = key, UploadId = uploadId };
+        var parts = new List<UploadedPart>();
+        var marker = 0;
+        while (true)
+        {
+            var page = await _client.ListPartsAsync(request, cancellationToken).ConfigureAwait(false);
+            foreach (var part in page.Parts ?? [])
+            {
+                if (part.PartNumber is not > 0 || string.IsNullOrEmpty(part.ETag))
+                {
+                    throw new InvalidOperationException("The object store returned an incomplete multipart part.");
+                }
+
+                parts.Add(new UploadedPart(part.PartNumber.Value, part.ETag));
+            }
+
+            if (page.IsTruncated != true)
+            {
+                return parts;
+            }
+
+            if (page.NextPartNumberMarker is not { } next || next <= marker)
+            {
+                throw new InvalidOperationException("The object store returned a non-advancing multipart part marker.");
+            }
+
+            marker = next;
+            request.PartNumberMarker = next.ToString(CultureInfo.InvariantCulture);
         }
     }
 

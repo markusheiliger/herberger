@@ -156,7 +156,7 @@ public static class JobEndpoints
     {
         var owned = await OwnedUploadAsync(uploadId, http, uploads, cancellationToken).ConfigureAwait(false);
         return owned is { } found
-            ? TypedResults.Ok(UploadProgressResponse.From(found.Session, found.Parts))
+            ? TypedResults.Ok(await uploads.GetProgressAsync(found.Session, found.Parts, cancellationToken).ConfigureAwait(false))
             : await Denials.NotFoundAsync(http).ConfigureAwait(false);
     }
 

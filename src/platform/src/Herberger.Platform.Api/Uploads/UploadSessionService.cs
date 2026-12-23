@@ -122,6 +122,12 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
     public Task<(UploadSessionRow Session, IReadOnlyList<UploadPartRow> Parts)?> GetAsync(Guid id, CancellationToken cancellationToken) =>
         database.ReadAsync(s => new GetUploadSessionQuery(id).ExecuteAsync(s, cancellationToken), cancellationToken);
 
+    public async Task<UploadProgressResponse> GetProgressAsync(
+        UploadSessionRow session, IReadOnlyList<UploadPartRow> parts, CancellationToken cancellationToken) =>
+        UploadProgressResponse.From(session, session.Status == "open"
+            ? await ConfirmPartsAsync(session, parts, cancellationToken).ConfigureAwait(false)
+            : parts);
+
     /// <summary>Streams one part into the store. Every part has the full part size except the last.</summary>
     public async Task<IResult?> PutPartAsync(UploadSessionRow session, int partNumber, HttpRequest request, CancellationToken cancellationToken)
     {
@@ -206,14 +212,15 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
                     return CompletionForClosedSession(session);
                 }
 
-                var received = parts.Where(p => p.SizeBytes == session.ExpectedPartSize(p.PartNumber)).Select(p => p.PartNumber).ToHashSet();
+                var confirmed = await ConfirmPartsAsync(session, parts, cancellationToken).ConfigureAwait(false);
+                var received = confirmed.Select(p => p.PartNumber).ToHashSet();
                 var missing = Enumerable.Range(1, session.PartCount).Where(n => !received.Contains(n)).Take(11).ToArray();
                 if (missing.Length > 0)
                 {
                     var listed = string.Join(", ", missing.Take(10)) + (missing.Length > 10 ? ", …" : string.Empty);
                     return new UploadCompletion(null, ProblemMapping.Problem(
                         ProblemTypes.Conflict,
-                        $"Parts {listed} haven't arrived. Send them, then complete the upload again."));
+                        $"Parts {listed} need to be sent or resent. Send them, then complete the upload again."));
                 }
 
                 var resultId = Ids.New(time);
@@ -222,7 +229,7 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
                     throw new InvalidOperationException("An upload closed while it was being completed under lock.");
                 }
 
-                await CompleteObjectAsync(session, parts, cancellationToken).ConfigureAwait(false);
+                await CompleteObjectAsync(session, confirmed, cancellationToken).ConfigureAwait(false);
                 await createResult(s, session, resultId).ConfigureAwait(false);
                 return new UploadCompletion(resultId, null);
             },
@@ -267,6 +274,35 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
             s => new FinishUploadCleanupCommand(sessionId).ExecuteAsync(s, cancellationToken),
             cancellationToken).ConfigureAwait(false);
         return true;
+    }
+
+    private async Task<IReadOnlyList<UploadPartRow>> ConfirmPartsAsync(
+        UploadSessionRow session, IReadOnlyList<UploadPartRow> parts, CancellationToken cancellationToken)
+    {
+        var recorded = parts.Where(p => p.SizeBytes == session.ExpectedPartSize(p.PartNumber)).ToArray();
+        if (recorded.Length == 0)
+        {
+            return recorded;
+        }
+
+        try
+        {
+            // A replacement may reach S3 even when its database transaction rolls back.
+            var stored = await objectStore.ListMultipartPartsAsync(session.TargetKey, session.S3UploadId, cancellationToken).ConfigureAwait(false);
+            var etags = stored.ToDictionary(p => p.PartNumber, p => p.ETag.Trim('"'));
+            return [.. recorded.Where(p => etags.TryGetValue(p.PartNumber, out var etag)
+                && string.Equals(p.Etag.Trim('"'), etag, StringComparison.Ordinal))];
+        }
+        catch (AmazonS3Exception ex) when (ex.ErrorCode == "NoSuchUpload")
+        {
+            // Completion can also reach S3 before its database transaction commits.
+            if (await objectStore.GetInfoAsync(session.TargetKey, cancellationToken).ConfigureAwait(false) is null)
+            {
+                throw;
+            }
+
+            return recorded;
+        }
     }
 
     private async Task CompleteObjectAsync(UploadSessionRow session, IReadOnlyList<UploadPartRow> parts, CancellationToken cancellationToken)
