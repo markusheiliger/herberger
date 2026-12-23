@@ -1,5 +1,5 @@
 name: Prepare Platform
-description: Install the Platform toolchains and dependencies (.NET, Node, FFmpeg, NuGet and npm packages).
+description: Install the Platform toolchains, dependencies, and browser and performance test tools.
 
 runs:
   using: composite
@@ -17,12 +17,19 @@ runs:
     - name: Install FFmpeg (media integration tests)
       uses: AnimMouse/setup-ffmpeg@v1
 
+    - name: Install k6 (performance tests)
+      uses: grafana/setup-k6-action@v1
+
     - name: Restore .NET packages
       shell: bash
-      working-directory: src/platform
-      run: dotnet restore Herberger.Platform.slnx
+      run: dotnet restore src/platform/Herberger.Platform.slnx
 
     - name: Install Management Web UI packages
       shell: bash
       working-directory: src/platform/src/Herberger.Platform.ManagementUi
       run: npm ci
+
+    - name: Install Playwright Chromium and system dependencies
+      shell: bash
+      working-directory: src/platform/src/Herberger.Platform.ManagementUi
+      run: npx playwright install --with-deps chromium
