@@ -29,8 +29,6 @@ public sealed partial class StartupReconciler(
     IConfiguration configuration,
     ILogger<StartupReconciler> logger) : BackgroundService
 {
-    private bool _started;
-
     public static readonly TimeSpan RecoveryInterval = TimeSpan.FromSeconds(30);
 
     private const int JobEndBatchSize = 100;
@@ -47,9 +45,21 @@ public sealed partial class StartupReconciler(
     {
         await readiness.WhenReadyAsync(stoppingToken).ConfigureAwait(false);
         await host.StartAsync(stoppingToken).ConfigureAwait(false);
-        _started = true;
-        LogStarted(logger);
+        try
+        {
+            LogStarted(logger);
+            await ReconcileAtStartupAsync(stoppingToken).ConfigureAwait(false);
+            await RecoverPeriodicallyAsync(stoppingToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            // All shutdown callers await this execution; Workflow Core cannot be stopped twice.
+            await host.StopAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+    }
 
+    private async Task ReconcileAtStartupAsync(CancellationToken stoppingToken)
+    {
         try
         {
             var (started, announced, intakes) = await ReconcileAsync(stoppingToken).ConfigureAwait(false);
@@ -64,8 +74,6 @@ public sealed partial class StartupReconciler(
         {
             LogReconcileFailed(logger, ex);
         }
-
-        await RecoverPeriodicallyAsync(stoppingToken).ConfigureAwait(false);
     }
 
     private async Task RecoverPeriodicallyAsync(CancellationToken stoppingToken)
@@ -159,25 +167,6 @@ public sealed partial class StartupReconciler(
             }
 
             after = ended[^1];
-        }
-    }
-
-    public override async Task StopAsync(CancellationToken cancellationToken)
-    {
-        await base.StopAsync(cancellationToken).ConfigureAwait(false);
-        if (!_started)
-        {
-            return;
-        }
-
-        try
-        {
-            await host.StopAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (ObjectDisposedException)
-        {
-            // Workflow Core's lifecycle publisher is also a transient background task and may already be disposed
-            // at shutdown; the workers have stopped by then and persisted state is unaffected.
         }
     }
 

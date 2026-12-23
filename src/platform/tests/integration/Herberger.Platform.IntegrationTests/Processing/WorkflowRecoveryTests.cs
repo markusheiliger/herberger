@@ -23,6 +23,23 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
 {
     private static readonly byte[] _detections = Encoding.UTF8.GetBytes("""{"players":[]}""");
 
+    [Fact]
+    public async Task Repeated_shutdown_calls_stop_the_running_workflow_engine_cleanly()
+    {
+        await using var factory = await AnalysisWorkflowTests.CreateAsync(postgres, objectStore);
+        using var club = await AnalysisDriver.ClubAsync(factory);
+        var analysisId = await club.RequestAsync();
+        await club.WaitForJobAsync(analysisId, "detection");
+
+        var reconciler = factory.Services.GetRequiredService<StartupReconciler>();
+        var execution = reconciler.ExecuteTask;
+        Assert.NotNull(execution);
+        var cancellation = TestContext.Current.CancellationToken;
+        await reconciler.StopAsync(cancellation);
+        await reconciler.StopAsync(cancellation);
+        await execution;
+    }
+
     [Theory]
     [InlineData("rendering")]
     [InlineData("failed")]
