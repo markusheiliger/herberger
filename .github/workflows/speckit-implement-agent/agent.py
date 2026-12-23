@@ -232,12 +232,28 @@ def outcome_problems(outcome, commits):
     return []
 
 
-def mode_problems(mode, spec, files):
-    """Analysis may only append tasks: it must change nothing but the spec's tasks.md."""
+def mode_problems(mode, spec, files, base="", tip=""):
+    """Analysis may only append tasks: it changes nothing but the spec's tasks.md, and only at its end."""
     if mode != "analyze":
         return []
-    return [f"`{path}` must not be changed by the analysis; it only appends tasks to "
-            f"`specs/{spec}/tasks.md`." for path in files if path != f"specs/{spec}/tasks.md"]
+    tasks_md = f"specs/{spec}/tasks.md"
+    problems = [f"`{path}` must not be changed by the analysis; it only appends tasks to "
+                f"`{tasks_md}`." for path in files if path != tasks_md]
+    if base and tip and tasks_md in files and not appends_only(show(base, tasks_md), show(tip, tasks_md)):
+        problems.append(f"The analysis changed existing content of `{tasks_md}`; it may only append.")
+    return problems
+
+
+def show(commit, path):
+    shown = subprocess.run(["git", "show", f"{commit}:{path}"], check=False, capture_output=True,
+                           text=True, encoding="utf-8", errors="replace")
+    return shown.stdout if shown.returncode == 0 else ""
+
+
+def appends_only(before, after):
+    """True when `after` keeps `before` unchanged and only adds lines after its last line."""
+    kept = before.rstrip("\r\n")
+    return after.startswith(kept) and after[len(kept):len(kept) + 1] in ("", "\r", "\n")
 
 
 def failed_test_jobs(jobs):
@@ -376,7 +392,7 @@ def run():
         problems = merge_problems(spec, base, upstream, git("rev-parse", "HEAD"))
     else:
         problems = outcome_problems(outcome, commits) + commit_problems(spec, commits, files) \
-            + mode_problems(mode, spec, files)
+            + mode_problems(mode, spec, files, base, git("rev-parse", "HEAD"))
     if problems:
         for problem in problems:
             print(f"::error::{problem}")
@@ -418,7 +434,7 @@ def publish():
     else:
         commits, files = commits_between(base, tip)
         problems = outcome_problems("committed", commits) + commit_problems(spec, commits, files) \
-            + mode_problems(os.environ.get("MODE", ""), spec, files)
+            + mode_problems(os.environ.get("MODE", ""), spec, files, base, tip)
     if problems:
         for problem in problems:
             print(f"::error::{problem}")
