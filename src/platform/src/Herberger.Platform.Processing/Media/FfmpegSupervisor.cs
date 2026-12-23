@@ -7,6 +7,9 @@ using Microsoft.Extensions.Options;
 
 namespace Herberger.Platform.Processing.Media;
 
+/// <summary>The media tool exceeded its execution budget without reporting a source read failure.</summary>
+public sealed class MediaProcessTimeoutException(string message) : TimeoutException(message);
+
 /// <summary>The result of one FFmpeg or ffprobe run.</summary>
 public sealed record ProcessOutcome(
     int ExitCode, string StandardOutput, string StandardError, bool TimedOut, bool OutputTruncated, bool SourceReadFailed)
@@ -22,7 +25,7 @@ public sealed record ProcessOutcome(
 
         if (TimedOut)
         {
-            throw new TimeoutException($"{tool} timed out before it could finish processing the source video.");
+            throw new MediaProcessTimeoutException($"{tool} timed out before it could finish processing the source video.");
         }
     }
 }

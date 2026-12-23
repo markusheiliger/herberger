@@ -191,6 +191,68 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         Assert.Equal(MediaAcceptance.UnreadableReason, video.GetProperty("rejectionReason").GetString());
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Repeated_processing_timeouts_reject_the_video_with_a_next_step(bool duringInspection)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddHttpForwarder();
+        using var transport = new HttpMessageInvoker(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
+        await using var proxy = builder.Build();
+        var forwarder = proxy.Services.GetRequiredService<IHttpForwarder>();
+        var stalled = false;
+        proxy.Run(async context =>
+        {
+            if (Volatile.Read(ref stalled) && HttpMethods.IsGet(context.Request.Method))
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, context.RequestAborted);
+                return;
+            }
+
+            await forwarder.SendAsync(context, objectStore.Endpoint.ToString(), transport, ForwarderRequestConfig.Empty, HttpTransformer.Empty);
+        });
+        await proxy.StartAsync(cancellationToken);
+        await using var factory = await CreateThroughProxyAsync(proxy.Urls.Single(), timeoutSeconds: "2");
+        var (client, videoId) = await SeedPendingClipAsync(factory);
+        using var _ = client;
+        var inspect = factory.Services.GetRequiredService<InspectVideoStep>();
+        inspect.Data.VideoId = videoId;
+        var finish = factory.Services.GetRequiredService<FinishIntakeStep>();
+        finish.Data = inspect.Data;
+        var context = new StepExecutionContext { CancellationToken = cancellationToken };
+        if (!duringInspection)
+        {
+            await inspect.RunAsync(context);
+            Assert.Null(inspect.Data.RejectionReason);
+            Assert.NotNull(inspect.Data.Properties);
+        }
+
+        Volatile.Write(ref stalled, true);
+        StepBodyAsync step = duringInspection ? inspect : finish;
+        for (var i = 0; i < 2; i++)
+        {
+            var retry = await step.RunAsync(context);
+            Assert.False(retry.Proceed);
+            context = new StepExecutionContext { CancellationToken = cancellationToken, PersistenceData = retry.PersistenceData };
+            Assert.Equal("pending", (await ManagementSession.JsonAsync(await client.GetAsync($"/videos/{videoId}")))
+                .GetProperty("inspectionState").GetString());
+        }
+
+        Assert.True((await step.RunAsync(context)).Proceed);
+        if (duringInspection)
+        {
+            await finish.RunAsync(new StepExecutionContext { CancellationToken = cancellationToken });
+        }
+
+        var video = await ManagementSession.JsonAsync(await client.GetAsync($"/videos/{videoId}"));
+        Assert.Equal("rejected", video.GetProperty("inspectionState").GetString());
+        Assert.Equal(MediaIntakeWorkflow.ProcessingTimedOutReason, video.GetProperty("rejectionReason").GetString());
+        Assert.Contains("upload a shorter clip", video.GetProperty("rejectionReason").GetString(), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Intake_retries_an_interrupted_source_read_without_rejecting_the_video()
     {
@@ -249,7 +311,10 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         finish.Data = inspect.Data;
 
         relay.RejectNewConnections = true;
-        await Assert.ThrowsAsync<IOException>(() => finish.RunAsync(context));
+        for (var i = 0; i < 3; i++)
+        {
+            await Assert.ThrowsAsync<IOException>(() => finish.RunAsync(context));
+        }
         var video = await ManagementSession.JsonAsync(await client.GetAsync($"/videos/{videoId}"));
         Assert.Equal("pending", video.GetProperty("inspectionState").GetString());
 
@@ -415,15 +480,20 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
 
     private Task<PlatformFactory> CreateThroughRelayAsync(TcpRelay relay) => CreateThroughProxyAsync(relay.Endpoint.ToString());
 
-    private Task<PlatformFactory> CreateThroughProxyAsync(string endpoint) => PlatformFactory.CreateAsync(
-        postgres,
-        objectStore,
-        SmtpCaptureServer.UnreachablePort(),
-        new Dictionary<string, string?>
+    private Task<PlatformFactory> CreateThroughProxyAsync(string endpoint, string? timeoutSeconds = null)
+    {
+        var settings = new Dictionary<string, string?>
         {
             ["Herberger:ObjectStore:Endpoint"] = endpoint,
             ["Herberger:Workflows:Enabled"] = "false",
-        });
+        };
+        if (timeoutSeconds is not null)
+        {
+            settings["Herberger:Media:ProcessTimeoutSeconds"] = timeoutSeconds;
+        }
+
+        return PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(), settings);
+    }
 
     private static async Task<(ClientSession Client, Guid VideoId)> SeedPendingClipAsync(PlatformFactory factory)
     {

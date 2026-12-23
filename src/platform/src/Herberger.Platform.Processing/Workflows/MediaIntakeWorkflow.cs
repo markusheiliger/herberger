@@ -1,3 +1,4 @@
+using System.Globalization;
 using Herberger.Platform.Domain.Common;
 using Herberger.Platform.Domain.Media;
 using Herberger.Platform.Persistence.Sql;
@@ -30,6 +31,10 @@ public sealed class MediaIntakeData
 public sealed class MediaIntakeWorkflow : IWorkflow<MediaIntakeData>
 {
     public const string Name = "media-intake";
+    public const string ProcessingTimedOutReason =
+        "The video took too long to process. Import it through the Client to convert it, or upload a shorter clip.";
+    private const int MaxTimeoutsPerStep = 3;
+    private static readonly TimeSpan _retryDelay = TimeSpan.FromSeconds(30);
 
     public string Id => Name;
 
@@ -42,13 +47,21 @@ public sealed class MediaIntakeWorkflow : IWorkflow<MediaIntakeData>
         builder
             .StartWith<InspectVideoStep>()
                 .Input(step => step.Data, data => data)
-                .OnError(WorkflowErrorHandling.Retry, TimeSpan.FromSeconds(30))
+                .OnError(WorkflowErrorHandling.Retry, _retryDelay)
             .Then<FinishIntakeStep>()
                 .Input(step => step.Data, data => data)
-                .OnError(WorkflowErrorHandling.Retry, TimeSpan.FromSeconds(30));
+                .OnError(WorkflowErrorHandling.Retry, _retryDelay);
     }
 
     public static string PlaybackKey(Guid videoId) => $"media/{videoId:N}/playback.mp4";
+
+    // Workflow Core persists this count on the step's execution pointer. Its error retry
+    // count also includes object-store failures, which must not spend the media timeout budget.
+    internal static ExecutionResult? RetryAfterTimeout(IStepExecutionContext context)
+    {
+        var timeouts = Convert.ToInt32(context.PersistenceData, CultureInfo.InvariantCulture) + 1;
+        return timeouts < MaxTimeoutsPerStep ? ExecutionResult.Sleep(_retryDelay, timeouts) : null;
+    }
 }
 
 /// <summary>Reads the video's properties with ffprobe and decides whether it is acceptable.</summary>
@@ -70,7 +83,21 @@ public sealed class InspectVideoStep(PlatformDatabase database, ObjectStore obje
         }
 
         var url = await objectStore.GetPresignedReadUrlAsync(video.SourceKey, ObjectStore.ProcessingReadLifetime).ConfigureAwait(false);
-        Data.Properties = await inspector.InspectAsync(url, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            Data.Properties = await inspector.InspectAsync(url, cancellationToken).ConfigureAwait(false);
+        }
+        catch (MediaProcessTimeoutException)
+        {
+            if (MediaIntakeWorkflow.RetryAfterTimeout(context) is { } retry)
+            {
+                return retry;
+            }
+
+            Data.RejectionReason = MediaIntakeWorkflow.ProcessingTimedOutReason;
+            return ExecutionResult.Next();
+        }
+
         Data.RejectionReason = Data.Properties is null
             ? MediaAcceptance.UnreadableReason
             : MediaAcceptance.Evaluate(Data.Properties, limits.Value);
@@ -110,10 +137,23 @@ public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore obje
 
             var url = await objectStore.GetPresignedReadUrlAsync(video.SourceKey, ObjectStore.ProcessingReadLifetime).ConfigureAwait(false);
             playbackKey = MediaIntakeWorkflow.PlaybackKey(Data.VideoId);
-            if (!await preparer.PrepareAsync(url, playbackKey, cancellationToken).ConfigureAwait(false))
+            try
             {
+                if (!await preparer.PrepareAsync(url, playbackKey, cancellationToken).ConfigureAwait(false))
+                {
+                    playbackKey = null;
+                    reason = PreparationFailedReason;
+                }
+            }
+            catch (MediaProcessTimeoutException)
+            {
+                if (MediaIntakeWorkflow.RetryAfterTimeout(context) is { } retry)
+                {
+                    return retry;
+                }
+
                 playbackKey = null;
-                reason = PreparationFailedReason;
+                reason = MediaIntakeWorkflow.ProcessingTimedOutReason;
             }
         }
 
