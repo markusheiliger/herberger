@@ -32,9 +32,9 @@ public sealed partial record ProcessOutcome(int ExitCode, string StandardOutput,
 }
 
 /// <summary>
-/// Runs <c>ffmpeg</c> and <c>ffprobe</c> from .NET (research R10): at most <see cref="MediaLimits.MaxConcurrentProcesses"/>
-/// processes at once, each with a timeout, its exit code and its error output captured. A cancelled or timed-out
-/// process is killed with its children.
+/// Runs <c>ffmpeg</c> and <c>ffprobe</c> from .NET (research R10) under a shared concurrency limit of at most
+/// <see cref="MediaLimits.ProcessConcurrencyCeiling"/>. Each process runs with a timeout and has its exit code and
+/// error output captured. A cancelled or timed-out process is killed with its children.
 /// </summary>
 public sealed partial class FfmpegSupervisor : IDisposable
 {
@@ -52,7 +52,14 @@ public sealed partial class FfmpegSupervisor : IDisposable
     public FfmpegSupervisor(IOptions<MediaLimits> limits, ILogger<FfmpegSupervisor> logger)
     {
         ArgumentNullException.ThrowIfNull(limits);
-        _slots = new SemaphoreSlim(Math.Max(1, limits.Value.MaxConcurrentProcesses));
+        var configuredLimit = limits.Value.MaxConcurrentProcesses;
+        var processLimit = Math.Clamp(configuredLimit, 1, MediaLimits.ProcessConcurrencyCeiling);
+        if (configuredLimit != processLimit)
+        {
+            LogAdjustedConcurrency(logger, configuredLimit, processLimit);
+        }
+
+        _slots = new SemaphoreSlim(processLimit, processLimit);
         _timeout = TimeSpan.FromSeconds(limits.Value.ProcessTimeoutSeconds);
         _logger = logger;
     }
@@ -140,6 +147,9 @@ public sealed partial class FfmpegSupervisor : IDisposable
         text.Length <= MaxCapturedErrorLength ? text : new StringBuilder(text, 0, MaxCapturedErrorLength, MaxCapturedErrorLength + 1).Append('…').ToString();
 
     public void Dispose() => _slots.Dispose();
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Herberger:Media:MaxConcurrentProcesses is {ConfiguredLimit}, outside the supported range; using {ProcessLimit}")]
+    private static partial void LogAdjustedConcurrency(ILogger logger, int configuredLimit, int processLimit);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Tool} exited with {ExitCode} (timed out: {TimedOut}): {Error}")]
     private static partial void LogFailed(ILogger logger, string tool, int exitCode, bool timedOut, string error);

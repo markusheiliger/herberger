@@ -43,6 +43,7 @@ names the secret but never shows its value (User Story 1, scenario 3).
 | `Herberger__ObjectStore__Endpoint`, `__Bucket`, `__Region` | Endpoint: yes (for example `http://rustfs:9000`) | Where the private object store is; the keys come from the `s3_access_key` and `s3_secret_key` secrets |
 | `Herberger__Smtp__Host`, `__Port`, `__UserName`, `__From`, `__UseStartTls` | Yes | The external relay, configured by the operator |
 | `Herberger__Media__MaxSizeBytes`, `__MaxDurationSeconds`, `__MaxWidth`, `__MaxHeight` | No | Media limits (research R10) |
+| `Herberger__Media__MaxConcurrentProcesses` | No (default `2`) | Shared limit for FFmpeg and ffprobe processes. Values outside `1`–`2` are clamped and logged. |
 | `Herberger__Jobs__Detection__CpuCores`, `__MemoryMib`, `__RequiresGpu`; the same under `Herberger__Jobs__Render__` | No (detection `4`, `8192`, `false`; render `2`, `4096`, `false`) | The resource needs declared on new jobs, which Staff Managers match against their machine (FR-028a). No GPU setup is qualified as supported, so no job requires one by default. |
 | `Herberger__ReverseProxy__Trusted` | No | Accept forwarded headers from the operator's proxy |
 

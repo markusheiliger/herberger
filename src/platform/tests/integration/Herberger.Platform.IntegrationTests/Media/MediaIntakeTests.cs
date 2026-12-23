@@ -242,23 +242,29 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/videos/{videoId}/playback")).StatusCode);
     }
 
-    [Fact]
-    public async Task No_more_than_two_ffmpeg_processes_run_at_once()
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(2, 2)]
+    [InlineData(6, 2)]
+    public async Task Media_process_concurrency_respects_configuration_without_exceeding_two(int configuredLimit, int expectedConcurrency)
     {
-        using var supervisor = new FfmpegSupervisor(Options.Create(new MediaLimits()), NullLogger<FfmpegSupervisor>.Instance);
+        using var supervisor = new FfmpegSupervisor(
+            Options.Create(new MediaLimits { MaxConcurrentProcesses = configuredLimit }), NullLogger<FfmpegSupervisor>.Instance);
         string[] arguments = ["-hide_banner", "-f", "lavfi", "-i", "testsrc=size=640x480:rate=25", "-t", "3", "-f", "null", "-"];
 
         var outcomes = await Task.WhenAll(Enumerable.Range(0, 6)
             .Select(_ => supervisor.RunAsync(FfmpegSupervisor.Ffmpeg, arguments, TestContext.Current.CancellationToken)));
 
         Assert.All(outcomes, o => Assert.True(o.Succeeded, o.StandardError));
-        Assert.Equal(2, supervisor.MaxObservedConcurrency);
+        Assert.Equal(expectedConcurrency, supervisor.MaxObservedConcurrency);
     }
 
     [Fact]
     public async Task Concurrent_intakes_share_the_two_process_limit()
     {
-        await using var factory = await CreateAsync();
+        await using var factory = await PlatformFactory.CreateAsync(
+            postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
+            new Dictionary<string, string?> { ["Herberger:Media:MaxConcurrentProcesses"] = "6" });
         var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
         using var _ = client;
         var clip = await GenerateClipAsync("mkv", "-c:v", "libx264", "-pix_fmt", "yuv420p");

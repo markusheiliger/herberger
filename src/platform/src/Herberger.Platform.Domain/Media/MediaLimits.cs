@@ -6,6 +6,9 @@ namespace Herberger.Platform.Domain.Media;
 /// </summary>
 public sealed class MediaLimits
 {
+    /// <summary>The hard limit for simultaneous FFmpeg and ffprobe processes combined.</summary>
+    public const int ProcessConcurrencyCeiling = 2;
+
     public long MaxSizeBytes { get; set; } = 20L * 1024 * 1024 * 1024;
 
     public int MaxDurationSeconds { get; set; } = 4 * 60 * 60;
@@ -22,8 +25,8 @@ public sealed class MediaLimits
     /// <summary>Audio codecs accepted when a video has sound; videos without sound are always accepted.</summary>
     public IList<string> AcceptedAudioCodecs { get; } = ["aac"];
 
-    /// <summary>At most this many FFmpeg or ffprobe processes run at once.</summary>
-    public int MaxConcurrentProcesses { get; set; } = 2;
+    /// <summary>The requested process limit, bounded to 1 through <see cref="ProcessConcurrencyCeiling"/>.</summary>
+    public int MaxConcurrentProcesses { get; set; } = ProcessConcurrencyCeiling;
 
     public int ProcessTimeoutSeconds { get; set; } = 30 * 60;
 }
