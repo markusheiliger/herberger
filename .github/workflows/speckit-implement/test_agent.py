@@ -79,6 +79,11 @@ class AgentTests(unittest.TestCase):
         for path in ("src/latest.cs", "specs/x/tasks.md", "src/contest/a.cs"):
             self.assertFalse(agent.is_test_path(path), path)
 
+    def test_session_may_write_its_result_folder_outside_the_checkout(self):
+        out = Path(tempfile.gettempdir()) / "speckit-agent"
+        command = agent.copilot_command("prompt", out / "session-converge.md", "auto")
+        self.assertIn(f"--add-dir={out}", command)
+
     def test_credit_cap_is_optional_and_must_be_positive_and_finite(self):
         command = agent.copilot_command("prompt", "session.md", "auto")
         self.assertNotIn("--max-ai-credits", command)
