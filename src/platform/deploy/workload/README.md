@@ -16,8 +16,9 @@ healthy. Until initialization has succeeded, `/health/ready` reports a non-ready
 every other request gets `503 not-ready`. The `platform` service has a 1 GiB memory limit
 without swap; it includes native media processes running in the same container.
 
-No host operating system, CPU architecture or hardware is claimed as supported. The images are
-Linux images; whether a given host runs them is for the operator to verify.
+The images are Linux images. Support claims are limited to the exact deployment combinations
+listed as tested in the release notes; no other host operating system, CPU architecture or
+hardware is claimed as supported.
 
 ## Deploy a stamp
 
