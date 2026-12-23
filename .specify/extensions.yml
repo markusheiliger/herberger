@@ -46,7 +46,7 @@ hooks:
     optional: false
     priority: 10
     prompt: Execute speckit.herberger.remediate?
-    description: Fix HIGH and MEDIUM analysis findings, all at once or one by one
+    description: Fix CRITICAL and HIGH analysis findings, all at once or one by one
     condition: null
   before_implement:
   - extension: herberger

@@ -25,7 +25,7 @@ provides:
       description: "Use UTC for timestamp-based spec directory prefixes before Specify."
     - name: "speckit.herberger.remediate"
       file: "commands/remediate.md"
-      description: "Fix the HIGH and MEDIUM findings from the latest analysis report."
+      description: "Fix the CRITICAL and HIGH findings from the latest analysis report."
     - name: "speckit.herberger.dependencies"
       file: "commands/dependencies.md"
       description: "Add or update the spec's Dependencies section."
@@ -59,7 +59,7 @@ hooks:
   after_analyze:
     command: "speckit.herberger.remediate"
     optional: false
-    description: "Fix HIGH and MEDIUM analysis findings, all at once or one by one"
+    description: "Fix CRITICAL and HIGH analysis findings, all at once or one by one"
   before_implement:
     - command: "speckit.herberger.readiness"
       optional: false

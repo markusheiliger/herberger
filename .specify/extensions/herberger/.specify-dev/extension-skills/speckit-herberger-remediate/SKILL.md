@@ -1,6 +1,6 @@
 ---
 name: speckit-herberger-remediate
-description: Fix the HIGH and MEDIUM findings from the latest /speckit-analyze report,
+description: Fix the CRITICAL and HIGH findings from the latest /speckit-analyze report,
   all at once or one by one.
 compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
@@ -13,7 +13,7 @@ metadata:
 
 # Remediate
 
-Runs after the native analyze command. Applies edits that resolve every HIGH and MEDIUM finding in
+Runs after the native analyze command. Applies edits that resolve every CRITICAL and HIGH finding in
 the analysis report, then recommends the one Spec Kit command to run next.
 
 ## User Input
@@ -26,7 +26,7 @@ The input is optional. Recognize these forms and ignore anything else:
 
 - `mode=all` or `mode=each`: use that mode without asking.
 - One or more finding IDs (for example `I1 C1`): limit remediation to those findings. Only IDs with
-  HIGH or MEDIUM severity are eligible.
+  CRITICAL or HIGH severity are eligible.
 
 ## Rules
 
@@ -35,8 +35,9 @@ The input is optional. Recognize these forms and ignore anything else:
   recommend `/speckit-analyze`.
 - This command is the approval that analyze asks for in its "Offer Remediation" step. Do not ask
   that question again.
-- Fix only findings with severity HIGH or MEDIUM. List LOW findings as optional and CRITICAL findings
-  as unresolved; do not edit for them.
+- Fix only findings with severity CRITICAL or HIGH. List MEDIUM and LOW findings as optional; do not
+  edit for them. A CRITICAL constitution conflict is resolved by changing the feature's documents,
+  never by weakening or reinterpreting the principle.
 - Edit only files inside the feature directory the report analyzed (for example `spec.md`,
   `plan.md`, `tasks.md`, `research.md`, `data-model.md`, `quickstart.md`, `contracts/`). Never edit
   `.specify/memory/constitution.md`, source code, or other features. If a fix needs such an edit,
@@ -53,8 +54,8 @@ The input is optional. Recognize these forms and ignore anything else:
 ## Steps
 
 1. Locate the report and the feature directory it analyzed (the directory containing the analyzed
-   `spec.md`, `plan.md` and `tasks.md`). Build the work list: every HIGH and MEDIUM finding,
-   limited to the IDs given in the input, in report order (HIGH first). If the work list is empty,
+   `spec.md`, `plan.md` and `tasks.md`). Build the work list: every CRITICAL and HIGH finding,
+   limited to the IDs given in the input, in report order (CRITICAL first). If the work list is empty,
    say that there is nothing to fix and go to step 5.
 2. Choose the mode. If the input sets `mode`, use it. Otherwise ask the user, with **All at once**
    as the default option:
@@ -83,7 +84,7 @@ The input is optional. Recognize these forms and ignore anything else:
      with arguments naming what changed, so completed work is kept and only missing work is added.
    - Any fix was applied: `/speckit-analyze`, with arguments asking it to confirm the remediated
      IDs are resolved.
-   - Otherwise, with unchecked tasks remaining and no CRITICAL findings: `/speckit-implement`.
+   - Otherwise, with unchecked tasks remaining and no unresolved CRITICAL findings: `/speckit-implement`.
    - Otherwise: no command.
 
 ## Presenting a finding
@@ -94,7 +95,7 @@ a short description of what it is. Write in plain language for someone who has n
 recently. Present each finding in this order:
 
 1. **Heading**: position, ID, severity and a plain-language title, for example
-   `Finding 2 of 3 · C2 · MEDIUM: Staff contract tests don't check responses against the contract`.
+   `Finding 2 of 3 · C2 · HIGH: Staff contract tests don't check responses against the contract`.
 2. **What's wrong**: one or two sentences explaining the problem. Quote the conflicting or missing
    text from each affected location, naming the file and the section, requirement or task it is in,
    so the user can see the problem without opening the files.
@@ -117,8 +118,7 @@ Write a short summary:
 - **Fixed**: each finding ID with a one-line description of the edit and the files changed.
 - **Skipped**: each finding ID with the reason (user skipped, needs a decision, outside the
   feature directory).
-- **Not in scope**: CRITICAL findings (unresolved) and LOW findings (optional), each by ID with a
-  short description.
+- **Not in scope**: MEDIUM and LOW findings (optional), each by ID with a short description.
 - **Stale**: the documents found stale in step 4 and why, or "none".
 
 Then give the next command from step 5 in its own fenced `text` code block, ready to copy and
