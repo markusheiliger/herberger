@@ -87,7 +87,7 @@ public sealed partial class ObjectDeletions(PlatformDatabase database, ObjectSto
         return true;
     }
 
-    /// <summary>Attempts to drain the queue; the sweeper retries what fails here.</summary>
+    /// <summary>Attempts a background drain; failures stay queued for the next sweep.</summary>
     public async Task TryDrainAsync(CancellationToken cancellationToken)
     {
         try

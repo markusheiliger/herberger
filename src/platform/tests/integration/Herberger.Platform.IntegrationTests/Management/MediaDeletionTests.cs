@@ -5,6 +5,7 @@ using Herberger.Platform.IntegrationTests.Processing;
 using Herberger.Platform.Persistence.Analyses;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Processing.Media;
+using Herberger.Platform.Processing.Recovery;
 using Herberger.Platform.Processing.Workflows;
 using Herberger.Platform.Storage;
 using Microsoft.Extensions.DependencyInjection;
@@ -292,8 +293,76 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
             await step.RunAsync(context);
         }
 
+        Assert.NotNull(await store.GetInfoAsync(playbackKey, context.CancellationToken));
+        Assert.Equal(1, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.object_deletion"));
+        await DrainAsync(factory);
         Assert.Null(await store.GetInfoAsync(playbackKey, context.CancellationToken));
         Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.object_deletion"));
+    }
+
+    [Fact]
+    public async Task Analysis_and_deleted_video_intake_advance_while_the_sweeper_is_blocked()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
+            new Dictionary<string, string?> { ["Herberger:ObjectDeletions:SweepEnabled"] = "false" });
+        using var club = await AnalysisDriver.ClubAsync(factory);
+        var analysisId = await club.RequestAsync();
+        var (_, detection) = await club.Manager.ClaimAsync(await club.WaitForJobAsync(analysisId, "detection"));
+
+        var videoId = await MediaSeed.PendingVideoAsync(factory, club.MatchId, club.CoachMember.Id);
+        const string unrelatedKey = "backlog/blocked";
+        var playbackKey = MediaIntakeWorkflow.PlaybackKey(videoId);
+        var store = await MediaSeed.StoreAsync(factory);
+        await store.PutAsync(unrelatedKey, new MemoryStream([1]), "video/mp4", cancellation);
+        await store.PutAsync(playbackKey, new MemoryStream([2]), "video/mp4", cancellation);
+        await Seed.ExecuteAsync(factory, """
+            UPDATE app.video SET deleted_at = @now WHERE id = @videoId;
+            INSERT INTO app.object_deletion (object_key, queued_at) VALUES (@unrelatedKey, @now);
+            """, new { videoId, unrelatedKey, now = PlatformFactory.Start });
+
+        await using var sweeper = new PlatformFactory(factory.Dependencies,
+            new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false" });
+        var database = factory.Services.GetRequiredService<PlatformDatabase>();
+        await using (var connection = await database.DataSource.OpenConnectionAsync(cancellation))
+        await using (var transaction = await connection.BeginTransactionAsync(cancellation))
+        {
+            // Hold the first queue entry so the sweeper cannot reach the rendition queued by intake.
+            await using var gate = connection.CreateCommand();
+            gate.Transaction = transaction;
+            gate.CommandText = "SELECT object_key FROM app.object_deletion WHERE object_key = @key FOR UPDATE";
+            gate.Parameters.AddWithValue("key", unrelatedKey);
+            Assert.Equal(unrelatedKey, await gate.ExecuteScalarAsync(cancellation));
+
+            _ = sweeper.Services;
+            await AnalysisDriver.WaitForAsync(() => Seed.QueryAsync<bool>(factory, """
+                SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE @blocker = ANY(pg_blocking_pids(pid)))
+                """, new { blocker = connection.ProcessID }));
+
+            var intake = factory.Services.GetRequiredService<FinishIntakeStep>();
+            intake.Data.VideoId = videoId;
+            var result = await intake.RunAsync(new StepExecutionContext { CancellationToken = cancellation })
+                .WaitAsync(TimeSpan.FromSeconds(10), cancellation);
+            Assert.True(result.Proceed);
+            Assert.Equal(2, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.object_deletion"));
+            Assert.NotNull(await store.GetInfoAsync(playbackKey, cancellation));
+
+            await AnalysisDriver.SucceedAsync(factory, detection, "detection-results", [123, 125]);
+            var (_, render) = await club.Manager.ClaimAsync(await club.WaitForJobAsync(analysisId, "render"));
+            await AnalysisDriver.SucceedAsync(factory, render, "overlay-video", [0, 0, 0, 24, 102, 116, 121, 112]);
+            await AnalysisDriver.WaitForAsync(async () => await AnalysisDriver.WorkflowStatusAsync(factory, analysisId) == WorkflowStatus.Complete);
+            Assert.Equal("completed", await club.StageAsync(analysisId));
+
+            await transaction.CommitAsync(cancellation);
+        }
+
+        await AnalysisDriver.WaitForAsync(async () =>
+        {
+            sweeper.Time.Advance(ObjectDeletionSweeper.Interval);
+            return await Seed.QueryAsync<int>(sweeper, "SELECT count(*)::int FROM app.object_deletion") == 0;
+        });
+        Assert.Null(await store.GetInfoAsync(unrelatedKey, cancellation));
+        Assert.Null(await store.GetInfoAsync(playbackKey, cancellation));
     }
 
     [Fact]

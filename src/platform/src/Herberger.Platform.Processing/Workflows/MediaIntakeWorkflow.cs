@@ -122,22 +122,16 @@ public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore obje
         }
 
         var cancellationToken = context.CancellationToken;
-        var (result, drain) = await database.WriteAsync(session => FinishAsync(session, context), cancellationToken).ConfigureAwait(false);
-        if (drain)
-        {
-            await objectDeletions.TryDrainAsync(cancellationToken).ConfigureAwait(false);
-        }
-
-        return result;
+        return await database.WriteAsync(session => FinishAsync(session, context), cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<(ExecutionResult Result, bool Drain)> FinishAsync(DbSession session, IStepExecutionContext context)
+    private async Task<ExecutionResult> FinishAsync(DbSession session, IStepExecutionContext context)
     {
         var cancellationToken = context.CancellationToken;
         var renditionKey = MediaIntakeWorkflow.PlaybackKey(Data.VideoId);
         if (!await new TryLockPlaybackRenditionQuery(renditionKey).ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
         {
-            return (ExecutionResult.Sleep(TimeSpan.FromSeconds(1), context.PersistenceData), false);
+            return ExecutionResult.Sleep(TimeSpan.FromSeconds(1), context.PersistenceData);
         }
 
         var query = new GetVideoQuery(Data.VideoId, null);
@@ -145,12 +139,12 @@ public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore obje
         if (video is null)
         {
             await objectDeletions.QueueAsync(session, [renditionKey], cancellationToken).ConfigureAwait(false);
-            return (ExecutionResult.Next(), true);
+            return ExecutionResult.Next();
         }
 
         if (video.InspectionState != EnumText.ToText(InspectionState.Pending))
         {
-            return (ExecutionResult.Next(), false);
+            return ExecutionResult.Next();
         }
 
         string? playbackKey = null;
@@ -173,7 +167,7 @@ public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore obje
             {
                 if (MediaIntakeWorkflow.RetryAfterTimeout(context) is { } retry)
                 {
-                    return (retry, false);
+                    return retry;
                 }
 
                 await objectStore.AbortMultipartUploadsForKeyAsync(renditionKey, cancellationToken).ConfigureAwait(false);
@@ -187,9 +181,8 @@ public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore obje
         if (!recorded && await query.ExecuteAsync(session, cancellationToken).ConfigureAwait(false) is null)
         {
             await objectDeletions.QueueAsync(session, [renditionKey], cancellationToken).ConfigureAwait(false);
-            return (ExecutionResult.Next(), true);
         }
 
-        return (ExecutionResult.Next(), false);
+        return ExecutionResult.Next();
     }
 }

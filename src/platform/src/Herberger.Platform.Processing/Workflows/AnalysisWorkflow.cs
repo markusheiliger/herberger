@@ -114,7 +114,6 @@ public sealed partial class SettleJobStep(
         // Events published from now on belong to the next wait; earlier ones were handled by reading the state.
         Data.WaitFrom = DateTime.UtcNow;
         await database.WriteAsync(s => SettleAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
-        await objectDeletions.TryDrainAsync(cancellationToken).ConfigureAwait(false);
         return ExecutionResult.Next();
     }
 
