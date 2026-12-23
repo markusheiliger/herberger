@@ -532,29 +532,29 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
                 throw new IOException("Simulated interruption after storing the rendition.");
             }
 
-            private sealed class ScratchFixture : IDisposable
+            return true;
+        }
+    }
+
+    private sealed class ScratchFixture : IDisposable
+    {
+        private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("herberger-scratch-test-");
+
+        public IReadOnlyDictionary<string, string?> Settings => new Dictionary<string, string?>
+        {
+            ["Herberger:Media:ScratchDirectory"] = _directory.FullName,
+        };
+
+        public string PathFor(string name) => Path.Combine(_directory.FullName, name);
+
+        public void Dispose()
+        {
+            foreach (var file in _directory.EnumerateFiles())
             {
-                private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("herberger-scratch-test-");
-
-                public IReadOnlyDictionary<string, string?> Settings => new Dictionary<string, string?>
-                {
-                    ["Herberger:Media:ScratchDirectory"] = _directory.FullName,
-                };
-
-                public string PathFor(string name) => Path.Combine(_directory.FullName, name);
-
-                public void Dispose()
-                {
-                    foreach (var file in _directory.EnumerateFiles())
-                    {
-                        file.Delete();
-                    }
-
-                    _directory.Delete();
-                }
+                file.Delete();
             }
 
-            return true;
+            _directory.Delete();
         }
     }
 
