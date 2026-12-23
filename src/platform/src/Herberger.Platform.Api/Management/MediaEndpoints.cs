@@ -61,23 +61,22 @@ public static class MediaEndpoints
                     return (false, null);
                 }
 
-                var row = await new DeleteVideoCommand(id, time.GetUtcNow(), expected).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+                var now = time.GetUtcNow();
+                var row = await new DeleteVideoCommand(id, now, expected).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
                 if (row is not null)
                 {
-                    withdrawn = await AnalysisRequests.WithdrawAsync(s, WithdrawAnalysisCommand.ForVideo(id, time.GetUtcNow()), cancellationToken)
+                    withdrawn = await AnalysisRequests.WithdrawAsync(s, WithdrawAnalysisCommand.ForVideo(id, now), cancellationToken)
                         .ConfigureAwait(false);
-                    var artifactKeys = await new DeleteVideoArtifactsCommand(id, time.GetUtcNow()).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+                    await new DeleteVideoArtifactsCommand(id, now).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
 
                     // Queued with the deletion, so the objects go even when the store fails or the Platform stops afterwards. The
                     // playback key is always queued: an intake in flight may store it after this commit (FR-026).
-                    // Derived results go with the video: the overlay artifact is a rendered copy of the footage.
                     var keys = new HashSet<string> { row.SourceKey, MediaIntakeWorkflow.PlaybackKey(id) };
                     if (row.PlaybackKey is not null)
                     {
                         keys.Add(row.PlaybackKey);
                     }
 
-                    keys.UnionWith(artifactKeys);
                     await objectDeletions.QueueAsync(s, keys, cancellationToken).ConfigureAwait(false);
                 }
 

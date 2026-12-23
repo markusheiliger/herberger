@@ -2,6 +2,7 @@ using System.Net;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Processing;
+using Herberger.Platform.Persistence.Analyses;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Processing.Media;
 using Herberger.Platform.Processing.Recovery;
@@ -82,6 +83,59 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/analyses/{analysisId}")).StatusCode);
         Assert.Empty((await ManagementSession.JsonAsync(await client.GetAsync($"/matches/{matchId}/analyses"))).GetProperty("items").EnumerateArray());
         Assert.True(await Seed.QueryAsync<bool>(factory, "SELECT deleted_at IS NOT NULL FROM app.artifact WHERE id = @artifactId", new { artifactId }));
+    }
+
+    [Fact]
+    public async Task Deleting_a_video_queues_and_removes_more_than_one_batch_of_artifacts_and_unreported_uploads()
+    {
+        await using var factory = await CreateAsync();
+        var (coach, matchId) = await CoachAndMatchAsync(factory);
+        var video = await MediaSeed.AcceptedVideoAsync(factory, matchId, coach.Id, [1, 2, 3]);
+        var admin = await Seed.MemberAsync(factory, "Ada Admin", true);
+        using var administrator = await ManagementSession.SignInAsync(factory, admin);
+        var store = await MediaSeed.StoreAsync(factory);
+        var (_, artifactId, overlayKey) = await CompletedAnalysisAsync(factory, store, video.Id, coach.Id, admin.Id);
+        var cancellation = TestContext.Current.CancellationToken;
+        var uploadKeys = Enumerable.Range(1, 101).Select(i => $"artifacts/unreported/{i:D3}").ToArray();
+        foreach (var key in uploadKeys)
+        {
+            using var content = new MemoryStream([4, 5, 6]);
+            await store.PutAsync(key, content, "video/mp4", cancellation);
+        }
+
+        await Seed.ExecuteAsync(factory, """
+            INSERT INTO app.upload_session (
+                id, purpose, owner_job_attempt_id, file_name, content_type, target_key, s3_upload_id,
+                declared_size, part_size, part_count, status, created_at, last_activity_at)
+            SELECT gen_random_uuid(), 'artifact', ar.job_attempt_id, 'overlay.mp4', 'video/mp4', keys.key, 'completed',
+                   3, 3, 1, 'completed', @now, @now
+            FROM app.artifact ar CROSS JOIN unnest(@keys::text[]) AS keys(key)
+            WHERE ar.id = @artifactId
+            """, new { artifactId, keys = uploadKeys.Append(overlayKey).ToArray(), now = PlatformFactory.Start });
+
+        var database = factory.Services.GetRequiredService<PlatformDatabase>();
+        await using (var connection = await database.DataSource.OpenConnectionAsync(cancellation))
+        await using (var transaction = await connection.BeginTransactionAsync(cancellation))
+        {
+            var queued = await new DeleteVideoArtifactsCommand(video.Id, PlatformFactory.Start)
+                .ExecuteAsync(new DbSession(connection, transaction), cancellation);
+            Assert.Equal(uploadKeys.Length + 1, queued);
+            await transaction.RollbackAsync(cancellation);
+        }
+
+        Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.object_deletion"));
+        Assert.False(await Seed.QueryAsync<bool>(factory, "SELECT deleted_at IS NOT NULL FROM app.artifact WHERE id = @artifactId", new { artifactId }));
+
+        using var deleted = await administrator.SendAsync(HttpMethod.Delete, $"/videos/{video.Id}", ifMatch: 1);
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+
+        foreach (var key in uploadKeys.Append(overlayKey).Append(video.SourceKey).Append(video.PlaybackKey))
+        {
+            Assert.Null(await store.GetInfoAsync(key, cancellation));
+        }
+
+        Assert.True(await Seed.QueryAsync<bool>(factory, "SELECT deleted_at IS NOT NULL FROM app.artifact WHERE id = @artifactId", new { artifactId }));
+        Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.object_deletion"));
     }
 
     [Fact]
