@@ -1,0 +1,9 @@
+#cloud-config
+# Prepares a stamp VM for Docker Compose. install.sh does everything stamp-specific.
+# Azure can't change this on an existing VM; changes only reach newly created stamps.
+package_update: true
+packages:
+  - docker.io
+  - docker-compose-v2
+runcmd:
+  - systemctl enable --now docker

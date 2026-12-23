@@ -32,5 +32,5 @@ test-results/
 coverage/
 
 # Platform stamp operator files
-src/platform/deploy/secrets/
-src/platform/deploy/operator.env
+src/platform/deploy/workload/secrets/
+src/platform/deploy/workload/operator.env

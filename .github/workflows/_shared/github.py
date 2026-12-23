@@ -29,10 +29,28 @@ LABELS = {
     "speckit:status:implemented": ("1d76db", "Spec is implemented and converged"),
 }
 MARKER = re.compile(r"<!-- speckit-spec: (\S+) -->")
+COPILOT_REVIEWER = "copilot-pull-request-reviewer[bot]"
+COPILOT_LOGINS = (COPILOT_REVIEWER, "copilot-pull-request-reviewer", "Copilot")
+FENCE = re.compile(r"^\s*```.*?^\s*```[^\n]*$", re.MULTILINE | re.DOTALL)
 
 
 def label_names(issue):
     return [label["name"] if isinstance(label, dict) else label for label in issue.get("labels", [])]
+
+
+def assignees(issue):
+    """The human assignees of an issue, who review its pull request after Copilot."""
+    return [user["login"] for user in (issue or {}).get("assignees") or [] if not is_bot(user)]
+
+
+def comment_text(body):
+    """A comment's prose as one line, without code blocks such as suggested changes."""
+    return " ".join(FENCE.sub(" ", body or "").split())
+
+
+def command_block(command):
+    """A fenced block for a comment, so GitHub shows a copy button for the command."""
+    return f"```\n{command}\n```"
 
 
 def label_group(name):
@@ -110,6 +128,18 @@ class GitHub:
 
     def comment(self, number, body):
         self.request("POST", f"issues/{number}/comments", {"body": body})
+
+    def request_reviews(self, number, reviewers, log=print):
+        """Request each reviewer on its own, so one unavailable reviewer does not block the others."""
+        requested = []
+        for reviewer in reviewers:
+            try:
+                self.request("POST", f"pulls/{number}/requested_reviewers", {"reviewers": [reviewer]})
+                requested.append(reviewer)
+                log(f"Requested a review from `{reviewer}`.")
+            except RuntimeError as error:
+                log(f"Could not request a review from `{reviewer}`: {error}")
+        return requested
 
     def dispatch(self, workflow, ref, inputs):
         self.request("POST", f"actions/workflows/{workflow}/dispatches",

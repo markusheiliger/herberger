@@ -1,7 +1,7 @@
 # Contract: Operations (Compose stamp)
 
 **Consumer**: the operator who deploys a club stamp. **Owner**: the Platform. The definitions
-live in `src/platform/deploy` (research R8, R9). This contract makes no claim about supported
+live in `src/platform/deploy/workload` (research R8, R9). This contract makes no claim about supported
 host operating systems, CPU architectures or hardware (Principle IV; FR-045).
 
 ## Services
@@ -16,6 +16,10 @@ host operating systems, CPU architectures or hardware (Principle IV; FR-045).
 - `platform` depends on `init` with `condition: service_completed_successfully`, and on
   `postgres` and `rustfs` with `condition: service_healthy`.
 - No other service exists: no UI container, workflow server, broker or cache.
+- **Automatic HTTPS (optional)**: the `compose.caddy.yaml` override adds a `caddy` service that
+  obtains Let's Encrypt certificates for `HERBERGER_PUBLIC_HOST`, terminates TLS and forwards to
+  `platform` in trusted reverse-proxy mode. `platform` then publishes no port and needs no TLS
+  secrets (research R9).
 
 ## Secrets
 

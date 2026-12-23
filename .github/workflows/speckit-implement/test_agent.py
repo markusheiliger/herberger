@@ -1,5 +1,7 @@
 import importlib.util
 import json
+import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,39 +15,176 @@ SPEC = "20261221-210832-herberger-platform"
 
 
 class AgentTests(unittest.TestCase):
-    def test_prompt_renders_every_placeholder(self):
-        rendered = agent.render(agent.PROMPT.read_text(encoding="utf-8"), spec=SPEC, mode="task",
-                                pull_request="6", repository="o/r", result="/tmp/result.json")
-        self.assertIn(f"`{SPEC}`", rendered)
-        self.assertIn("/tmp/result.json", rendered)
-        with self.assertRaisesRegex(ValueError, "without a value: mode"):
-            agent.render("{{spec}} {{ mode }}", spec=SPEC)
+    def test_every_purpose_prompt_includes_the_rules_and_fills_every_placeholder(self):
+        values = {"spec": SPEC, "pull_request": "6", "repository": "o/r", "result": "/tmp/r.json"}
+        fix = {"failures": "- `dotnet test`", "commits": "abc1234 x", "attempt": 1, "attempts": 2}
+        for purpose in ("implement", "converge", "fix", "merge"):
+            with self.subTest(purpose=purpose):
+                extra = fix if purpose == "fix" else {"default_branch": "main", "conflicts": "- `a`"} \
+                    if purpose == "merge" else {}
+                rendered = agent.prompt(purpose, **values, **extra)
+                self.assertIn(f"`{SPEC}`", rendered)
+                self.assertIn("/tmp/r.json", rendered)
+                self.assertIn("Never ask questions", rendered)
+        with self.assertRaisesRegex(ValueError, "without a value: attempt"):
+            agent.prompt("fix", **values, failures="x", commits="x", attempts=2)
 
-    def test_result_file_is_required_and_matches_the_mode(self):
+    def test_result_file_is_required_and_matches_the_purpose(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "result.json"
             with self.assertRaisesRegex(ValueError, "without writing"):
-                agent.read_result(path, "task")
+                agent.read_result(path, "implement")
             path.write_text(json.dumps({"outcome": "converged"}), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "not one of"):
-                agent.read_result(path, "task")
-            self.assertEqual(("converged", ""), agent.read_result(path, "converge"))
+                agent.read_result(path, "implement")
+            self.assertEqual(("converged", "", []), agent.read_result(path, "converge"))
             path.write_text(json.dumps({"outcome": "noop", "reason": " "}), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "needs a reason"):
-                agent.read_result(path, "task")
+                agent.read_result(path, "implement")
+            path.write_text(json.dumps({"outcome": "failing", "failures": [{"tests": ["A"]}]}),
+                            encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "needs `failures`"):
+                agent.read_result(path, "fix")
 
-    def test_refuses_foreign_messages_and_protected_paths(self):
-        commits = [("a" * 40, f"{SPEC}: T121 done"), ("b" * 40, "fix stuff")]
+    def test_failing_phase_gets_fresh_fix_sessions_with_only_the_failures(self):
+        failing = ("failing", "red", [{"command": "dotnet test", "tests": ["T1"], "error": "boom"}])
+        calls = []
+
+        def start(results):
+            def run_one(purpose, name, values):
+                calls.append((purpose, name, values))
+                return results.pop(0)
+            return run_one
+
+        outcome, _, fixes = agent.run_sessions(
+            "implement", start([failing, ("committed", "green", [])]), lambda: "abc1234 T1")
+        self.assertEqual(("committed", 1), (outcome, fixes))
+        self.assertEqual(("fix", "fix-1"), calls[1][:2])
+        self.assertIn("`dotnet test`: boom", calls[1][2]["failures"])
+        self.assertIn("  - T1", calls[1][2]["failures"])
+        self.assertEqual("abc1234 T1", calls[1][2]["commits"])
+
+        calls.clear()
+        outcome, reason, fixes = agent.run_sessions(
+            "implement", start([failing] * (agent.MAX_FIX_SESSIONS + 1)), lambda: "")
+        self.assertEqual(("noop", agent.MAX_FIX_SESSIONS), (outcome, fixes))
+        self.assertIn("still fail", reason)
+        self.assertIn("dotnet test", reason)
+        self.assertEqual(agent.MAX_FIX_SESSIONS + 1, len(calls))
+
+    def test_finds_test_files_by_path(self):
+        for path in ("src/platform/tests/A.cs", "src/client/a.test.ts", "src/client/e2e/a.spec.ts",
+                     "test_x.py", "src/Herberger.Platform.Tests/A.cs", "src/FooTests.cs"):
+            self.assertTrue(agent.is_test_path(path), path)
+        for path in ("src/latest.cs", "specs/x/tasks.md", "src/contest/a.cs"):
+            self.assertFalse(agent.is_test_path(path), path)
+
+    def test_credit_cap_is_optional_and_must_be_positive_and_finite(self):
+        command = agent.copilot_command("prompt", "session.md", "auto")
+        self.assertNotIn("--max-ai-credits", command)
+        capped = agent.copilot_command("prompt", "session.md", "auto", "12.5")
+        self.assertEqual(["--max-ai-credits", "12.5"], capped[-2:])
+        for invalid in ("0", "-1", "NaN", "Infinity", "invalid"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                agent.validate_ai_credit_cap(invalid)
+
+    def test_noop_discards_local_commits_and_untracked_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            subprocess.run(["git", "-C", str(root), "config", "user.name", "Test"], check=True)
+            subprocess.run(["git", "-C", str(root), "config", "user.email", "test@example.com"], check=True)
+            (root / "file.txt").write_text("base", encoding="utf-8")
+            subprocess.run(["git", "-C", str(root), "add", "file.txt"], check=True)
+            subprocess.run(["git", "-C", str(root), "commit", "-qm", "base"], check=True)
+            base = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], check=True,
+                                  capture_output=True, text=True).stdout.strip()
+            (root / "file.txt").write_text("partial work", encoding="utf-8")
+            subprocess.run(["git", "-C", str(root), "commit", "-qam", "partial"], check=True)
+            (root / "untracked.txt").write_text("partial", encoding="utf-8")
+            original = os.getcwd()
+            try:
+                os.chdir(temp)
+                agent.discard_local_work(base)
+            finally:
+                os.chdir(original)
+            self.assertEqual(base, subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], check=True,
+                                                  capture_output=True, text=True).stdout.strip())
+            self.assertFalse((root / "untracked.txt").exists())
+
+    def test_refuses_commits_without_the_spec_trailer_and_protected_paths(self):
+        commits = [("a" * 40, "T121 Done", f"T121 Done\n\nT121 [US1] Do it\n\nSpec: {SPEC}\n"),
+                   ("b" * 40, "Fix stuff", "Fix stuff\n\nSpec: other-spec\n"),
+                   ("c" * 40, f"{SPEC}: T122 old style", f"{SPEC}: T122 old style\n")]
         files = ["src/x.cs", ".github/workflows/build-and-test.yml", "workflow-source/agent.py"]
         problems = agent.commit_problems(SPEC, commits, files)
-        self.assertEqual(3, len(problems))
+        self.assertEqual(4, len(problems))
         self.assertIn("bbbbbbb", problems[0])
+        self.assertIn("ccccccc", problems[1])
         self.assertEqual([], agent.commit_problems(SPEC, commits[:1], files[:1]))
+
+    def test_reads_subject_and_full_message_of_each_commit(self):
+        with tempfile.TemporaryDirectory() as temp:
+            run = lambda *args: subprocess.run(["git", "-C", temp, *args], check=True,
+                                               capture_output=True, text=True).stdout.strip()
+            run("init", "-q")
+            run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base")
+            base = run("rev-parse", "HEAD")
+            run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty",
+                "-m", "T143 Extend responses", "-m", "T143 [US2] Extend responses in src/x.cs",
+                "-m", f"Spec: {SPEC}")
+            original = os.getcwd()
+            try:
+                os.chdir(temp)
+                commits, _ = agent.commits_between(base, "HEAD")
+            finally:
+                os.chdir(original)
+            self.assertEqual(1, len(commits))
+            self.assertEqual("T143 Extend responses", commits[0][1])
+            self.assertTrue(agent.has_spec_trailer(SPEC, commits[0][2]))
 
     def test_outcome_must_match_the_commits(self):
         self.assertTrue(agent.outcome_problems("committed", []))
-        self.assertTrue(agent.outcome_problems("noop", [("a" * 40, "x")]))
+        self.assertTrue(agent.outcome_problems("noop", [("a" * 40, "x", "x")]))
         self.assertEqual([], agent.outcome_problems("converged", []))
+
+    def test_merge_result_must_be_one_clean_merge_commit_with_the_trailer(self):
+        with tempfile.TemporaryDirectory() as temp:
+            run = lambda *args: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", temp,
+                                                *args], check=True, capture_output=True, text=True).stdout.strip()
+            write = lambda name, text: (Path(temp) / name).write_text(text, encoding="utf-8")
+            run("init", "-q", "-b", "main")
+            write("a.md", "base\n")
+            run("add", "a.md")
+            run("commit", "-qm", "base")
+            run("switch", "-qc", "spec")
+            write("a.md", "spec\n")
+            run("commit", "-qam", "spec")
+            base = run("rev-parse", "HEAD")
+            run("switch", "-q", "main")
+            write("a.md", "main\n")
+            run("commit", "-qam", "main")
+            upstream = run("rev-parse", "HEAD")
+            run("switch", "-q", "spec")
+            original = os.getcwd()
+            try:
+                os.chdir(temp)
+                self.assertEqual(["a.md"], agent.start_merge(upstream))
+                write("a.md", "<<<<<<< HEAD\nspec\n=======\nmain\n>>>>>>> main\n")
+                run("commit", "-qam", "Merge main", "-m", f"Spec: {SPEC}")
+                markers = agent.merge_problems(SPEC, base, upstream, run("rev-parse", "HEAD"))
+                run("reset", "-q", "--hard", base)
+                agent.start_merge(upstream)
+                write("a.md", "spec and main\n")
+                run("commit", "-qam", "Merge main", "-m", f"Spec: {SPEC}")
+                clean = agent.merge_problems(SPEC, base, upstream, run("rev-parse", "HEAD"))
+                run("commit", "-q", "--allow-empty", "-m", "extra", "-m", f"Spec: {SPEC}")
+                extra = agent.merge_problems(SPEC, base, upstream, run("rev-parse", "HEAD"))
+            finally:
+                os.chdir(original)
+            self.assertEqual(["`a.md` still has conflict markers."], markers)
+            self.assertEqual([], clean)
+            self.assertIn("not one merge commit", extra[0])
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 # Platform deployment
 
+<<<<<<< HEAD
 A stamp is one Docker Compose project that serves exactly one club. It runs four services
 and nothing else:
 
@@ -89,9 +90,20 @@ defaults.
 
 The authoritative contract is
 [contracts/operations.md](../../../specs/20261221-210832-herberger-platform/contracts/operations.md).
+=======
+How the Platform is deployed. A stamp serves exactly one club.
+>>>>>>> origin/main
 
 Back to the [Platform README](../README.md).
 
+| Folder | Contents |
+|---|---|
+| [workload](workload/README.md) | The Docker Compose stamp that runs on any host, its operator settings and secrets, and the script that installs it on an Azure VM |
+| [infrastructure](infrastructure/README.md) | The Azure resources a stamp runs on, as a Bicep deployment at subscription scope |
+
+The Deploy workflow (`.github/workflows/deploy.yml`) deploys stamps to Azure through the
+Platform's [deploy action](../actions/deploy/README.md).
+
 **Does not belong here**: local development orchestration, which belongs in
-[Herberger.Platform.AppHost](../src/Herberger.Platform.AppHost/README.md), or secrets, which
-are supplied at runtime and never committed.
+[Herberger.Platform.AppHost](../src/Herberger.Platform.AppHost/README.md), or CI steps, which belong
+in [actions](../actions/README.md).

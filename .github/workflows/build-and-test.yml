@@ -102,6 +102,9 @@ jobs:
         with:
           ghcr-token: ${{ secrets.GITHUB_TOKEN }}
       - uses: ./src/platform/actions/test
+      # Hands the tested image to the Deploy workflow: previews of pull requests and production builds of main.
+      - if: (github.event_name == 'pull_request' || github.event_name == 'push') && !inputs.target_branch
+        uses: ./src/platform/actions/package
 
   staff:
     needs: changes

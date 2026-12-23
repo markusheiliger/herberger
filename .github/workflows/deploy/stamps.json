@@ -1,0 +1,7 @@
+{
+  "preview": {
+    "location": "westeurope",
+    "vmSize": "Standard_B2s"
+  },
+  "production": []
+}

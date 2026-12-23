@@ -1,0 +1,18 @@
+# Preview stamp: Mailpit catches every email instead of a real relay. Caddy serves its UI under
+# /mail/ when the Deploy workflow has a mail password. Added after compose.caddy.yaml.
+
+services:
+  mailpit:
+    image: axllent/mailpit:latest
+    restart: unless-stopped
+    networks: [egress]
+    environment:
+      MP_WEBROOT: /mail/
+      MP_SMTP_AUTH_ACCEPT_ANY: "true"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "true"
+      MP_MAX_MESSAGES: "500"
+
+  platform:
+    depends_on:
+      mailpit:
+        condition: service_started

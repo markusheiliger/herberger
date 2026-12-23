@@ -1,7 +1,9 @@
 """Drive one step of GitHub implementation for a spec on its `specs/<spec-id>` branch.
 
-  implement.py decide   Choose the step: `task` (next open task), `converge`, `test`, `stop`, or
-                        `skip` when the issue is no longer implementing.
+  implement.py decide   First merge the default branch into the spec branch: push a clean merge, or
+                        choose `merge` so the agent resolves its conflicts. Then choose the step:
+                        `task` (next open task), `converge`, `test`, `stop`, or `skip` when the
+                        issue is no longer implementing.
                         Writes `action`, `spec`, `pull_request`, `open` and `reason` to GITHUB_OUTPUT.
   implement.py failures Write the blocks whose `test` job failed in this run to GITHUB_OUTPUT as
                         `blocks=platform,client`, so the proof run repeats only those.
@@ -15,7 +17,7 @@ Each run does one step and dispatches the next run on the default branch. Standa
 Environment: GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_REF_NAME, DEFAULT_BRANCH, BRANCH,
 GITHUB_RUN_ID, GITHUB_SERVER_URL, GITHUB_OUTPUT, and the workflow inputs ISSUE, CONVERGED,
 CONVERGE_ROUND, FIX_ROUND. `finish` also reads ACTION, OPEN, AGENT_RESULT, PUBLISH_RESULT, PUSHED,
-TEST_RESULT and PROOF_RESULT. The agent and publish jobs use agent.py, specify.py and prompt.md.
+TEST_RESULT and PROOF_RESULT. The agent and publish jobs use agent.py, specify.py and prompt-*.md.
 """
 
 import json
@@ -27,15 +29,18 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 import tasks  # noqa: E402
 from gitops import commit_and_push  # noqa: E402
-from github import MARKER, STATUS_PREFIX, from_env, is_bot, label_names, summary  # noqa: E402
+from github import (COPILOT_REVIEWER, MARKER, STATUS_PREFIX, command_block, from_env,  # noqa: E402
+                    label_names, summary)
 
 WORKFLOW = "speckit-implement.yml"
 WORKFLOW_SOURCE = Path(__file__).resolve().parents[3]
 SPECS_SCRIPT = WORKFLOW_SOURCE / "extensions" / "herberger" / "scripts" / "specs.py"
 MAX_CONVERGE_ROUNDS = 3
 MAX_FIX_ROUNDS = 3
-COPILOT_REVIEWER = "copilot-pull-request-reviewer[bot]"
 IMPLEMENTING, FAILED = STATUS_PREFIX + "implementing", STATUS_PREFIX + "failed"
+WORKFLOWS = ".github/workflows/"
+BOT_NAME = "github-actions[bot]"
+BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
 
 
 def env(name, default=""):
@@ -93,6 +98,54 @@ def failures():
     return 0
 
 
+def git(*args, check=True):
+    return subprocess.run(["git", *args], check=check, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace")
+
+
+def manual_merge(branch, default_branch, why):
+    return (f"{why} Merge it yourself:\n\n```bash\ngit fetch origin\ngit switch {branch}\n"
+            f"git pull --ff-only\ngit merge origin/{default_branch}\ngit push\n```")
+
+
+def sync_default_branch(branch, spec, default_branch):
+    """Merge the default branch into the checked-out spec branch so the pull request stays mergeable.
+
+    Returns (state, detail): `current` when the branch already contains it, `merged` after pushing
+    a clean merge, `conflict` with the conflicted paths for the agent to resolve, or `blocked` with
+    the reason a human must merge. The job token cannot push workflow changes, so a default branch
+    that changed `.github/workflows/` since the branches diverged is `blocked`.
+    """
+    git("fetch", "--quiet", "origin", default_branch)
+    upstream = f"origin/{default_branch}"
+    if git("merge-base", "--is-ancestor", upstream, "HEAD", check=False).returncode == 0:
+        return "current", ""
+    workflows = [path for path in git("diff", "--name-only", f"HEAD...{upstream}", "--",
+                                      WORKFLOWS).stdout.splitlines() if path]
+    if workflows:
+        return "blocked", manual_merge(branch, default_branch, (
+            f"`{default_branch}` changed workflow files since `{branch}` branched off "
+            f"({', '.join(f'`{path}`' for path in workflows[:5])}"
+            f"{', ...' if len(workflows) > 5 else ''}), and the workflow token cannot push them."))
+    git("config", "user.name", BOT_NAME)
+    git("config", "user.email", BOT_EMAIL)
+    merge = git("merge", "--no-ff", "--no-edit", "-m", f"Merge {default_branch} into {branch}",
+                "-m", f"Spec: {spec}", upstream, check=False)
+    if merge.returncode != 0:
+        conflicts = [path for path in git("diff", "--name-only", "--diff-filter=U").stdout.splitlines() if path]
+        git("merge", "--abort", check=False)
+        if conflicts:
+            return "conflict", conflicts
+        return "blocked", manual_merge(branch, default_branch,
+                                       f"Merging `{default_branch}` failed: {merge.stderr.strip()}")
+    push = git("push", "origin", f"HEAD:{branch}", check=False)
+    if push.returncode != 0:
+        git("reset", "--hard", "HEAD^1")
+        return "blocked", manual_merge(branch, default_branch,
+                                       f"Pushing the merge of `{default_branch}` failed: {push.stderr.strip()}")
+    return "merged", ""
+
+
 def find_pull(github, branch):
     owner = github.repository.split("/")[0]
     pulls = github.get(f"pulls?head={owner}:{branch}&state=open")
@@ -114,6 +167,16 @@ def decide():
         reason, action = f"Issue #{issue_number} is not `{IMPLEMENTING}`; nothing to do.", "skip"
     elif pull is None:
         reason = f"No open pull request exists for `{branch}`."
+    if not reason:
+        default_branch = env("DEFAULT_BRANCH", "main")
+        state, detail = sync_default_branch(branch, spec, default_branch)
+        if state == "merged":
+            print(f"Merged `{default_branch}` into `{branch}`.")
+        elif state == "conflict":
+            action, reason = "merge", f"merge {default_branch}"
+            print(f"Merging `{default_branch}` conflicts in: {', '.join(detail)}")
+        elif state == "blocked":
+            reason = detail
     open_ids = tasks.open_tasks(tasks_text(spec)) if spec else []
     if not reason:
         action, reason = decide_action(open_ids, env("CONVERGED") == "true", int(env("CONVERGE_ROUND", "0")))
@@ -152,7 +215,8 @@ class Run:
         labels = [l for l in label_names(issue) if not l.startswith(STATUS_PREFIX)] + [FAILED]
         self.github.set_labels(self.issue, labels)
         message = (f"Spec Kit implement stopped: {reason}\n\nRun: {self.url}\n\n"
-                   f"Fix the cause, then comment `/retry` on the pull request to continue.")
+                   f"Fix the cause, then comment on the pull request to continue:\n\n"
+                   + command_block("/retry"))
         self.github.comment(self.issue, message)
         if self.pull:
             self.github.comment(self.pull, message)
@@ -166,30 +230,27 @@ class Run:
         path = Path("specs") / self.spec / "tasks.md"
         text, ids = tasks.append(path.read_text(encoding="utf-8"), "Test fixes", descriptions)
         path.write_text(text, encoding="utf-8", newline="")
-        commit_and_push(self.branch, f"{self.spec}: add test fix tasks {', '.join(ids)}")
+        commit_and_push(self.branch, f"Add test fix tasks {', '.join(ids)}", spec=self.spec)
         self.log(f"Added {', '.join(ids)} for the failed test jobs.")
 
     def request_reviews(self):
-        issue = self.github.get(f"issues/{self.issue}")
-        reviewers = [a["login"] for a in issue.get("assignees") or [] if not is_bot(a)] + [COPILOT_REVIEWER]
-        for reviewer in reviewers:
-            try:
-                self.github.request("POST", f"pulls/{self.pull}/requested_reviewers", {"reviewers": [reviewer]})
-                self.log(f"Requested a review from `{reviewer}`.")
-            except RuntimeError as error:
-                self.log(f"Could not request a review from `{reviewer}`: {error}")
+        """Request only Copilot; speckit-review requests the assignees once a Copilot review has no findings."""
+        if self.github.request_reviews(self.pull, [COPILOT_REVIEWER], self.log):
+            return "Copilot reviews it first; the assignees are asked to review once Copilot has no findings."
+        return ("Copilot could not be requested; request it from the pull request's Reviewers menu. The "
+                "assignees are asked to review once a Copilot review has no findings.")
 
     def complete(self):
         subprocess.run([sys.executable, str(SPECS_SCRIPT), "status", f"specs/{self.spec}", "Implemented"],
                        check=True)
-        commit_and_push(self.branch, f"{self.spec}: mark Implemented")
+        commit_and_push(self.branch, "Mark Implemented", spec=self.spec)
         pull = self.github.get(f"pulls/{self.pull}")
         if pull.get("draft"):
             self.github.set_draft(pull["node_id"], False)
-        self.request_reviews()
+        reviews = self.request_reviews()
         message = (f"Every task is done, converge found no gaps and Build and test passed ({self.url}). "
-                   "The pull request is ready for review. Comment `/task <text>` on a line of code in a "
-                   "review to add a task.")
+                   f"The pull request is ready for review. {reviews} To add tasks, comment on the pull "
+                   "request with one line per task:\n\n" + command_block("/task <what to change>"))
         self.github.comment(self.issue, message)
         self.log("Marked the spec Implemented and the pull request ready for review.")
 
@@ -213,6 +274,13 @@ def finish():
             if not agent_succeeded(env("AGENT_RESULT"), env("PUBLISH_RESULT")) or not env("PUSHED") \
                     or remaining >= before:
                 run.fail("The agent did not complete the next task. Its run explains what is missing.")
+            else:
+                run.next()
+        elif action == "merge":
+            if not agent_succeeded(env("AGENT_RESULT"), env("PUBLISH_RESULT")) or not env("PUSHED"):
+                run.fail(manual_merge(run.branch, run.default_branch,
+                                      f"The agent could not resolve the conflicts of merging `{run.default_branch}`. "
+                                      "Its run explains why."))
             else:
                 run.next()
         elif action == "converge":

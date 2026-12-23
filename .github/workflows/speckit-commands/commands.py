@@ -2,8 +2,12 @@
 
 A command is the first word of a comment. Each command lists the events it accepts:
 
-  /task <text>   inline review comment on code (pull_request_review_comment)   -> task.py
-  /retry         pull request conversation comment (issue_comment)             -> retry.py
+  /task <text>   one task per `/task` line, in a review comment on code or the conversation  -> task.py
+                 (pull_request_review_comment, issue_comment); a bare `/task` reply in a review
+                 adopts the comment it answers
+  /retry         pull request conversation comment (issue_comment)                         -> retry.py
+  /handover <reason>  pull request conversation comment (issue_comment): skip the findings of
+                 Copilot's latest review and request the human reviewers               -> handover.py
 
 Comments are handled only on open pull requests from a `specs/<spec-id>` branch of this repository,
 and only from authors with write access. Other words starting with `/` are ignored. A handled
@@ -20,13 +24,15 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "_shared"))
 sys.path.insert(0, str(HERE))
+import handover  # noqa: E402
 import retry  # noqa: E402
 import task  # noqa: E402
 from github import from_env, summary  # noqa: E402
 
 COMMANDS = {
-    "/task": {"events": ["pull_request_review_comment"], "handler": task.handle},
+    "/task": {"events": ["pull_request_review_comment", "issue_comment"], "handler": task.handle},
     "/retry": {"events": ["issue_comment"], "handler": retry.handle},
+    "/handover": {"events": ["issue_comment"], "handler": handover.handle},
 }
 WRITERS = ("admin", "maintain", "write")
 

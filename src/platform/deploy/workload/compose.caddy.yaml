@@ -1,0 +1,37 @@
+# Automatic HTTPS: Caddy obtains and renews a Let's Encrypt certificate for HERBERGER_PUBLIC_HOST,
+# terminates TLS and forwards to the Platform, which runs in trusted reverse-proxy mode and
+# publishes no port of its own. The host name must resolve to this host, and ports 80 and 443 must
+# reach it. Use it instead of compose.reverse-proxy.yaml:
+#   docker compose -f compose.yaml -f compose.caddy.yaml --env-file operator.env up -d
+# Route files (*.caddy) in ./caddy-routes are added to the site before the Platform route.
+
+services:
+  platform:
+    environment:
+      Herberger__ReverseProxy__Trusted: "true"
+    ports: !reset []
+    secrets: !override [postgres_password, s3_access_key, s3_secret_key, smtp_password]
+
+  caddy:
+    image: ${HERBERGER_CADDY_IMAGE:-caddy:2}
+    restart: unless-stopped
+    networks: [egress]
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      HERBERGER_PUBLIC_HOST: ${HERBERGER_PUBLIC_HOST:?Set HERBERGER_PUBLIC_HOST in operator.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy-routes:/etc/caddy/routes:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on: [platform]
+
+volumes:
+  caddy-data:
+  caddy-config:
+
+secrets:
+  tls_certificate: !reset null
+  tls_certificate_password: !reset null

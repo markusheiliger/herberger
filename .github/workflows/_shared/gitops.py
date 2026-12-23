@@ -7,10 +7,11 @@ def git(*args):
     subprocess.run(["git", *args], check=True)
 
 
-def commit_and_push(branch, message, attempts=3):
+def commit_and_push(branch, message, spec=None, attempts=3):
+    """Commit tracked changes with `message`, plus a `Spec: <spec>` trailer when `spec` is given."""
     git("config", "user.name", "github-actions[bot]")
     git("config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com")
-    git("commit", "-am", message)
+    git("commit", "-am", f"{message}\n\nSpec: {spec}" if spec else message)
     for attempt in range(attempts):
         if subprocess.run(["git", "push", "origin", f"HEAD:{branch}"]).returncode == 0:
             return
