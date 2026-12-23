@@ -16,8 +16,10 @@ Each run does one step and dispatches the next run on the default branch. Standa
 
 Environment: GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_REF_NAME, DEFAULT_BRANCH, BRANCH,
 GITHUB_RUN_ID, GITHUB_SERVER_URL, GITHUB_OUTPUT, and the workflow inputs ISSUE, CONVERGED,
-CONVERGE_ROUND, FIX_ROUND. `finish` also reads ACTION, OPEN, AGENT_RESULT, PUBLISH_RESULT, PUSHED,
-TEST_RESULT and PROOF_RESULT. The agent and publish jobs use agent.py, specify.py and prompt-*.md.
+CONVERGE_ROUND, FIX_ROUND. `decide` reads SYNC_TOKEN (`app` when the checkout uses the Spec Kit
+app token, which can push workflow files). `finish` also reads ACTION, OPEN, AGENT_RESULT,
+PUBLISH_RESULT, PUSHED, TEST_RESULT and PROOF_RESULT. The agent and publish jobs use agent.py,
+specify.py and prompt-*.md.
 """
 
 import json
@@ -108,25 +110,28 @@ def manual_merge(branch, default_branch, why):
             f"git pull --ff-only\ngit merge origin/{default_branch}\ngit push\n```")
 
 
-def sync_default_branch(branch, spec, default_branch):
+def sync_default_branch(branch, spec, default_branch, can_push_workflows=False):
     """Merge the default branch into the checked-out spec branch so the pull request stays mergeable.
 
     Returns (state, detail): `current` when the branch already contains it, `merged` after pushing
     a clean merge, `conflict` with the conflicted paths for the agent to resolve, or `blocked` with
-    the reason a human must merge. The job token cannot push workflow changes, so a default branch
-    that changed `.github/workflows/` since the branches diverged is `blocked`.
+    the reason a human must merge. GITHUB_TOKEN cannot push workflow changes, so without the
+    Spec Kit app token (`can_push_workflows`) a default branch that changed `.github/workflows/`
+    since the branches diverged is `blocked`.
     """
     git("fetch", "--quiet", "origin", default_branch)
     upstream = f"origin/{default_branch}"
     if git("merge-base", "--is-ancestor", upstream, "HEAD", check=False).returncode == 0:
         return "current", ""
-    workflows = [path for path in git("diff", "--name-only", f"HEAD...{upstream}", "--",
-                                      WORKFLOWS).stdout.splitlines() if path]
+    workflows = [] if can_push_workflows else [
+        path for path in git("diff", "--name-only", f"HEAD...{upstream}", "--", WORKFLOWS).stdout.splitlines() if path]
     if workflows:
         return "blocked", manual_merge(branch, default_branch, (
             f"`{default_branch}` changed workflow files since `{branch}` branched off "
             f"({', '.join(f'`{path}`' for path in workflows[:5])}"
-            f"{', ...' if len(workflows) > 5 else ''}), and the workflow token cannot push them."))
+            f"{', ...' if len(workflows) > 5 else ''}), and the workflow token cannot push them. "
+            "Set the `SPECKIT_APP_ID` variable and `SPECKIT_APP_PRIVATE_KEY` secret of a GitHub App "
+            "with Contents and Workflows write access to merge them automatically."))
     git("config", "user.name", BOT_NAME)
     git("config", "user.email", BOT_EMAIL)
     merge = git("merge", "--no-ff", "--no-edit", "-m", f"Merge {default_branch} into {branch}",
@@ -169,7 +174,7 @@ def decide():
         reason = f"No open pull request exists for `{branch}`."
     if not reason:
         default_branch = env("DEFAULT_BRANCH", "main")
-        state, detail = sync_default_branch(branch, spec, default_branch)
+        state, detail = sync_default_branch(branch, spec, default_branch, env("SYNC_TOKEN") == "app")
         if state == "merged":
             print(f"Merged `{default_branch}` into `{branch}`.")
         elif state == "conflict":
