@@ -23,6 +23,7 @@ public static class ProcessingServiceCollectionExtensions
         services.AddOptions<JobResourceDefaults>().Bind(configuration.GetSection("Herberger:Jobs"));
         services.AddSingleton<FfmpegSupervisor>();
         services.AddSingleton<MediaInspector>();
+        services.AddSingleton<PlaybackScratch>();
         services.AddSingleton<MediaPreparer>();
         services.AddSingleton<ObjectDeletions>();
         services.AddHostedService<ObjectDeletionSweeper>();

@@ -170,7 +170,8 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         Assert.NotNull(await direct.GetInfoAsync(uploadKey, TestContext.Current.CancellationToken));
         Assert.Equal(3, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.object_deletion"));
 
-        var deletions = new ObjectDeletions(factory.Services.GetRequiredService<PlatformDatabase>(), direct, TimeProvider.System, NullLogger<ObjectDeletions>.Instance);
+        var deletions = new ObjectDeletions(factory.Services.GetRequiredService<PlatformDatabase>(), direct,
+            factory.Services.GetRequiredService<PlaybackScratch>(), TimeProvider.System, NullLogger<ObjectDeletions>.Instance);
         Assert.Equal(0, await deletions.DrainAsync(TestContext.Current.CancellationToken));
         Assert.Null(await direct.GetInfoAsync(video.SourceKey, TestContext.Current.CancellationToken));
         Assert.Null(await direct.GetInfoAsync(video.PlaybackKey, TestContext.Current.CancellationToken));
@@ -260,17 +261,19 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
     [InlineData(true)]
     public async Task A_playback_rendition_stored_after_the_video_was_deleted_is_removed(bool interruptAfterStore)
     {
-        await using var factory = await CreateAsync();
+        using var scratch = new ScratchFixture();
+        await using var factory = await CreateAsync(scratch.Settings);
         var (coach, matchId) = await CoachAndMatchAsync(factory);
         var videoId = await MediaSeed.PendingVideoAsync(factory, matchId, coach.Id);
         using var administrator = await ManagementSession.SignInAsync(factory, await Seed.MemberAsync(factory, "Ada Admin", true));
         var store = await MediaSeed.StoreAsync(factory);
         var database = factory.Services.GetRequiredService<PlatformDatabase>();
         var deletions = factory.Services.GetRequiredService<ObjectDeletions>();
+        var scratchFile = scratch.PathFor($"{videoId:N}-{Guid.NewGuid():N}.mp4");
         var step = new FinishIntakeStep(
             database,
             store,
-            new DeletingPreparer(factory, administrator, videoId, interruptAfterStore),
+            new DeletingPreparer(factory, administrator, videoId, interruptAfterStore, scratchFile),
             deletions)
         {
             Data = new MediaIntakeData { VideoId = videoId },
@@ -296,8 +299,36 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         Assert.NotNull(await store.GetInfoAsync(playbackKey, context.CancellationToken));
         Assert.Equal(1, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.object_deletion"));
         await DrainAsync(factory);
+        Assert.False(File.Exists(scratchFile));
         Assert.Null(await store.GetInfoAsync(playbackKey, context.CancellationToken));
         Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.object_deletion"));
+    }
+
+    [Fact]
+    public async Task Restart_reclaims_abandoned_playback_scratch_without_touching_other_files()
+    {
+        using var scratch = new ScratchFixture();
+        PlatformDependencies dependencies;
+        string abandoned;
+        var legacy = scratch.PathFor($"{Guid.NewGuid():N}.mp4");
+        var unrelated = scratch.PathFor("unrelated.mp4");
+        var cancellation = TestContext.Current.CancellationToken;
+        await using (var first = await CreateAsync(scratch.Settings))
+        {
+            dependencies = first.Dependencies;
+            var (coach, matchId) = await CoachAndMatchAsync(first);
+            var videoId = await MediaSeed.PendingVideoAsync(first, matchId, coach.Id);
+            abandoned = scratch.PathFor($"{videoId:N}-{Guid.NewGuid():N}.mp4");
+            foreach (var path in new[] { abandoned, legacy, unrelated })
+            {
+                await File.WriteAllBytesAsync(path, new byte[] { 1, 2, 3 }, cancellation);
+            }
+        }
+
+        await using var resumed = new PlatformFactory(dependencies, scratch.Settings);
+        _ = resumed.Services;
+        await AnalysisDriver.WaitForAsync(() => Task.FromResult(!File.Exists(abandoned) && !File.Exists(legacy)));
+        Assert.True(File.Exists(unrelated));
     }
 
     [Fact]
@@ -481,22 +512,46 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
 
     /// <summary>Deletes the video during preparation and verifies the sweeper defers rendition cleanup.</summary>
     private sealed class DeletingPreparer(
-        PlatformFactory factory, ManagementSession administrator, Guid videoId, bool interruptAfterStore)
-        : MediaPreparer(null!, factory.Services.GetRequiredService<ObjectStore>())
+        PlatformFactory factory, ManagementSession administrator, Guid videoId, bool interruptAfterStore, string scratchFile)
+        : MediaPreparer(null!, factory.Services.GetRequiredService<ObjectStore>(), factory.Services.GetRequiredService<PlaybackScratch>())
     {
         public override async Task<bool> PrepareAsync(string sourceUrl, string playbackKey, CancellationToken cancellationToken)
         {
+            await File.WriteAllBytesAsync(scratchFile, new byte[] { 7, 8, 9 }, cancellationToken);
             using var deleted = await administrator.SendAsync(HttpMethod.Delete, $"/videos/{videoId}", ifMatch: 1);
             Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
             var store = factory.Services.GetRequiredService<ObjectStore>();
             var uploadId = await store.CreateMultipartUploadAsync(playbackKey, MediaPreparer.PlaybackContentType, cancellationToken);
             Assert.Equal(1, await factory.Services.GetRequiredService<ObjectDeletions>().DrainAsync(cancellationToken));
+            Assert.True(File.Exists(scratchFile));
             using var part = new MemoryStream([7, 8, 9]);
             var uploaded = await store.UploadPartAsync(playbackKey, uploadId, 1, part, part.Length, cancellationToken);
             await store.CompleteMultipartUploadAsync(playbackKey, uploadId, [uploaded], cancellationToken);
             if (interruptAfterStore)
             {
                 throw new IOException("Simulated interruption after storing the rendition.");
+            }
+
+            private sealed class ScratchFixture : IDisposable
+            {
+                private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("herberger-scratch-test-");
+
+                public IReadOnlyDictionary<string, string?> Settings => new Dictionary<string, string?>
+                {
+                    ["Herberger:Media:ScratchDirectory"] = _directory.FullName,
+                };
+
+                public string PathFor(string name) => Path.Combine(_directory.FullName, name);
+
+                public void Dispose()
+                {
+                    foreach (var file in _directory.EnumerateFiles())
+                    {
+                        file.Delete();
+                    }
+
+                    _directory.Delete();
+                }
             }
 
             return true;

@@ -12,7 +12,7 @@ namespace Herberger.Platform.Processing.Media;
 /// <see cref="Recovery.ObjectDeletionSweeper"/> retries queued deletions until every object is gone. Deleting a
 /// missing object succeeds, so draining is idempotent.
 /// </summary>
-public sealed partial class ObjectDeletions(PlatformDatabase database, ObjectStore objectStore, TimeProvider time, ILogger<ObjectDeletions> logger)
+public sealed partial class ObjectDeletions(PlatformDatabase database, ObjectStore objectStore, PlaybackScratch scratch, TimeProvider time, ILogger<ObjectDeletions> logger)
 {
     private const int BatchSize = 100;
 
@@ -65,7 +65,7 @@ public sealed partial class ObjectDeletions(PlatformDatabase database, ObjectSto
 
     private async Task<bool> TryDeleteAsync(string key, CancellationToken cancellationToken)
     {
-        if (key.StartsWith("media/", StringComparison.Ordinal) && key.EndsWith("/playback.mp4", StringComparison.Ordinal))
+        if (PlaybackScratch.IsPlaybackKey(key))
         {
             return await database.WriteAsync(async session =>
             {
@@ -74,6 +74,7 @@ public sealed partial class ObjectDeletions(PlatformDatabase database, ObjectSto
                     return false;
                 }
 
+                scratch.DeleteForKey(key);
                 await objectStore.AbortMultipartUploadsForKeyAsync(key, cancellationToken).ConfigureAwait(false);
                 await objectStore.DeleteAsync(key, cancellationToken).ConfigureAwait(false);
                 await new CompleteObjectDeletionCommand(key).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);

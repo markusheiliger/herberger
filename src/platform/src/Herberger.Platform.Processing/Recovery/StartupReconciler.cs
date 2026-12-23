@@ -3,6 +3,7 @@ using Herberger.Platform.Persistence.Hosting;
 using Herberger.Platform.Persistence.Recovery;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Processing.Jobs;
+using Herberger.Platform.Processing.Media;
 using Herberger.Platform.Processing.Workflows;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
@@ -25,6 +26,7 @@ public sealed partial class StartupReconciler(
     PlatformDatabase database,
     AnalysisRequests analyses,
     MediaIntake intake,
+    PlaybackScratch scratch,
     TimeProvider time,
     IConfiguration configuration,
     ILogger<StartupReconciler> logger) : BackgroundService
@@ -44,6 +46,15 @@ public sealed partial class StartupReconciler(
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await readiness.WhenReadyAsync(stoppingToken).ConfigureAwait(false);
+        try
+        {
+            await scratch.ReclaimAsync(stoppingToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DbException or TimeoutException)
+        {
+            LogScratchRecoveryFailed(logger, ex);
+        }
+
         await host.StartAsync(stoppingToken).ConfigureAwait(false);
         try
         {
@@ -57,6 +68,9 @@ public sealed partial class StartupReconciler(
             await host.StopAsync(CancellationToken.None).ConfigureAwait(false);
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not reclaim abandoned playback scratch; it is retried during preparation, deletion, or the next startup")]
+    private static partial void LogScratchRecoveryFailed(ILogger logger, Exception exception);
 
     private async Task ReconcileAtStartupAsync(CancellationToken stoppingToken)
     {
