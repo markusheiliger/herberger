@@ -140,14 +140,14 @@ public sealed partial class JobCoordinator(
         return stored;
     }
 
-    /// <summary>Ends every open attempt without progress for 5 minutes as expired (FR-030). Returns how many ended.</summary>
+    /// <summary>Expires one batch of open attempts without progress for 5 minutes (FR-030).</summary>
     public async Task<int> ExpireStaleClaimsAsync(CancellationToken cancellationToken)
     {
         var now = time.GetUtcNow();
         var ended = await database.WriteAsync(
             async session =>
             {
-                var expired = await new ExpireStaleClaimsCommand(now - JobAttempt.ClaimLifetime, JobAttempt.ExpiredReason, now)
+                var expired = await new ExpireStaleClaimsCommand(now - JobAttempt.ClaimLifetime, JobAttempt.ExpiredReason, now, SettlementBatchSize)
                     .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
                 return await SettleAsync(session, expired, AttemptResult.Expired, JobAttempt.ExpiredReason, cancellationToken).ConfigureAwait(false);
             },
@@ -203,7 +203,6 @@ public sealed partial class JobCoordinator(
     private async Task<IReadOnlyList<EndedAttempt>> SettleAsync(
         DbSession session, IReadOnlyList<EndedAttempt> attempts, AttemptResult result, string? failureReason, CancellationToken cancellationToken)
     {
-        IReadOnlyList<Domain.Members.Member>? administrators = null;
         foreach (var attempt in attempts)
         {
             var row = await new GetJobForUpdateQuery(attempt.JobId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false)
@@ -228,23 +227,17 @@ public sealed partial class JobCoordinator(
 
             if (settlement == JobSettlement.FinalFailure)
             {
-                administrators ??= NotificationRules.JobFailedRecipients(
-                    await ListAdministratorsQuery.ExecuteAsync(session, cancellationToken).ConfigureAwait(false));
-                foreach (var administrator in administrators)
-                {
-                    await outbox.EnqueueAsync(
-                        session,
-                        EmailTemplate.JobFailed,
-                        administrator.Email,
-                        new Dictionary<string, string?>
-                        {
-                            ["jobKind"] = EnumText.ToText(job.Kind),
-                            ["analysisId"] = job.AnalysisId.ToString(),
-                            ["attemptCount"] = job.AttemptCount.ToString(CultureInfo.InvariantCulture),
-                            ["failureReason"] = job.FailureReason,
-                        },
-                        cancellationToken).ConfigureAwait(false);
-                }
+                await outbox.EnqueueAdministratorEmailsAsync(
+                    session,
+                    EmailTemplate.JobFailed,
+                    new Dictionary<string, string?>
+                    {
+                        ["jobKind"] = EnumText.ToText(job.Kind),
+                        ["analysisId"] = job.AnalysisId.ToString(),
+                        ["attemptCount"] = job.AttemptCount.ToString(CultureInfo.InvariantCulture),
+                        ["failureReason"] = job.FailureReason,
+                    },
+                    cancellationToken).ConfigureAwait(false);
             }
         }
 

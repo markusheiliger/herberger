@@ -55,6 +55,54 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
     }
 
     [Fact]
+    public async Task Scheduled_sweep_drains_more_than_one_batch_without_expiring_renewed_claims()
+    {
+        await using var factory = await CreateAsync(sweep: false);
+        var club = await StaffSeed.ClubAsync(factory, [1]);
+        var registration = await StaffSeed.ManagerAsync(factory, club.Administrator.Id);
+        using var manager = StaffSession.For(factory, registration.Secret);
+        var recipient = await Seed.MemberAsync(factory, "Other administrator", true);
+        var expiredJobs = new List<Guid>();
+        for (var i = 0; i <= 2 * JobCoordinator.SettlementBatchSize; i++)
+        {
+            var video = await MediaSeed.AcceptedVideoAsync(factory, club.MatchId, club.Coach.Id, [1]);
+            var (_, jobId) = await StaffSeed.JobAsync(factory, video.Id, club.Coach.Id);
+            if (i < 2)
+            {
+                await Seed.ExecuteAsync(factory, "UPDATE app.job SET attempt_count = 2 WHERE id = @jobId", new { jobId });
+            }
+
+            await manager.ClaimAsync(jobId);
+            expiredJobs.Add(jobId);
+        }
+
+        var (_, liveJob) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id);
+        var (_, credential) = await manager.ClaimAsync(liveJob);
+        using var live = StaffSession.For(factory, credential);
+        factory.Time.Advance(TimeSpan.FromMinutes(4));
+        Assert.Equal(HttpStatusCode.OK, (await live.SendAsync(HttpMethod.Post, "/job/progress", new { percent = 10 })).StatusCode);
+        await Seed.ExecuteAsync(factory, "UPDATE app.job_attempt SET claimed_at = claimed_at - interval '1 minute' WHERE job_id = ANY(@ids)",
+            new { ids = expiredJobs.Append(liveJob).ToArray() });
+        Assert.Equal(JobCoordinator.SettlementBatchSize, await ExpireAsync(factory));
+        await using var after = new PlatformFactory(factory.Dependencies,
+            new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false" });
+        after.Time.Advance(TimeSpan.FromMinutes(4));
+        using var client = after.CreateClient();
+        using var ready = await client.GetAsync("/health/ready", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
+        await WaitForAsync(async () => await Seed.QueryAsync<long>(after,
+            "SELECT count(*) FROM app.job_attempt WHERE job_id = ANY(@ids) AND result = 'expired'",
+            new { ids = expiredJobs.ToArray() }) == expiredJobs.Count);
+        Assert.Equal(HttpStatusCode.OK, (await live.GetAsync("/job")).StatusCode);
+        Assert.Equal(0, await ExpireAsync(after));
+        Assert.Equal(4L, await EmailsAsync(after));
+        Assert.Equal(2L, await Seed.QueryAsync<long>(after, """
+            SELECT count(DISTINCT model->>'analysisId') FROM app.email_delivery
+            WHERE template = 'job-failed' AND recipient = @Email
+            """, new { recipient.Email }));
+    }
+
+    [Fact]
     public async Task Third_failed_or_expired_attempt_fails_the_job_and_emails_notifiable_administrators()
     {
         await using var factory = await CreateAsync(sweep: false);

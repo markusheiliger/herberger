@@ -14,6 +14,11 @@ public sealed class EmailOutbox(TimeProvider time)
     /// <summary>Model keys holding single-use secrets; they are removed once the email is sent.</summary>
     public static readonly IReadOnlyCollection<string> SecretModelKeys = ["token"];
 
+    public Task EnqueueAdministratorEmailsAsync(
+        DbSession session, EmailTemplate template, IReadOnlyDictionary<string, string?> model, CancellationToken cancellationToken) =>
+        new EnqueueAdministratorEmailsCommand(EnumText.ToText(template), JsonSerializer.Serialize(model), time.GetUtcNow())
+            .ExecuteAsync(session, cancellationToken);
+
     public Task EnqueueAsync(
         DbSession session,
         EmailTemplate template,

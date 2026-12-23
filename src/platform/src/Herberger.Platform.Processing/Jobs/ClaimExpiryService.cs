@@ -34,19 +34,28 @@ public sealed partial class ClaimExpiryService(
             try
             {
                 var coordinator = services.GetRequiredService<JobCoordinator>();
-                var expired = expiryEnabled ? await coordinator.ExpireStaleClaimsAsync(stoppingToken).ConfigureAwait(false) : 0;
-                if (expired > 0)
+                var moreRevocations = revocationEnabled;
+                var moreExpirations = expiryEnabled;
+                do
                 {
-                    LogExpired(logger, expired);
-                }
-
-                if (revocationEnabled)
-                {
-                    while (await coordinator.SettleRevokedAttemptsAsync(stoppingToken).ConfigureAwait(false) == JobCoordinator.SettlementBatchSize)
+                    stoppingToken.ThrowIfCancellationRequested();
+                    if (moreRevocations)
                     {
-                        stoppingToken.ThrowIfCancellationRequested();
+                        moreRevocations = await coordinator.SettleRevokedAttemptsAsync(stoppingToken).ConfigureAwait(false) == JobCoordinator.SettlementBatchSize;
+                    }
+
+                    if (moreExpirations)
+                    {
+                        var expired = await coordinator.ExpireStaleClaimsAsync(stoppingToken).ConfigureAwait(false);
+                        if (expired > 0)
+                        {
+                            LogExpired(logger, expired);
+                        }
+
+                        moreExpirations = expired == JobCoordinator.SettlementBatchSize;
                     }
                 }
+                while (moreRevocations || moreExpirations);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
