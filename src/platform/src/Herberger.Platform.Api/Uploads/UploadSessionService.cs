@@ -129,7 +129,7 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         ArgumentNullException.ThrowIfNull(request);
         if (session.Status != "open")
         {
-            return Closed(session);
+            return Closed(session.Status);
         }
 
         if (partNumber < 1 || partNumber > session.PartCount)
@@ -143,12 +143,27 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
             return FieldErrors.ForField("body", $"Part {partNumber} must be exactly {expected} bytes. Send the part again.");
         }
 
-        var stored = await objectStore.UploadPartAsync(session.TargetKey, session.S3UploadId, partNumber, request.Body, expected, cancellationToken)
-            .ConfigureAwait(false);
-        var recorded = await database.WriteAsync(
-            s => new RecordUploadPartCommand(session.Id, partNumber, stored.ETag, expected, time.GetUtcNow()).ExecuteAsync(s, cancellationToken),
-            cancellationToken).ConfigureAwait(false);
-        return recorded ? null : Closed(session with { Status = "aborted" });
+        cancellationToken.ThrowIfCancellationRequested();
+        return await database.WriteAsync<IResult?>(async s =>
+        {
+            // Hold the session lock from before the S3 write until its ETag commits.
+            var status = await new LockUploadSessionQuery(session.Id).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+            if (status != "open")
+            {
+                return status is null ? MissingUpload() : Closed(status);
+            }
+
+            var stored = await objectStore.UploadPartAsync(session.TargetKey, session.S3UploadId, partNumber, request.Body, expected, cancellationToken)
+                .ConfigureAwait(false);
+            // Once S3 acknowledges the write, record its ETag even if the caller disconnects.
+            if (!await new RecordUploadPartCommand(session.Id, partNumber, stored.ETag, expected, time.GetUtcNow())
+                    .ExecuteAsync(s, CancellationToken.None).ConfigureAwait(false))
+            {
+                throw new InvalidOperationException("An upload closed while its part was being recorded under lock.");
+            }
+
+            return null;
+        }, CancellationToken.None).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -159,47 +174,52 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         Guid sessionId, Func<DbSession, UploadSessionRow, Guid, Task> createResult, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(createResult);
-        if (await GetAsync(sessionId, cancellationToken).ConfigureAwait(false) is not var (session, parts))
+        if (await GetAsync(sessionId, cancellationToken).ConfigureAwait(false) is not var (snapshot, _))
         {
-            return new UploadCompletion(null, ProblemMapping.Problem(ProblemTypes.NotFound, "This upload doesn't exist. Start a new upload."));
+            return new UploadCompletion(null, MissingUpload());
         }
 
-        if (session.Status == "completed")
+        if (snapshot.Status != "open")
         {
-            return new UploadCompletion(session.ResultId, null);
+            return CompletionForClosedSession(snapshot);
         }
 
-        if (session.Status != "open")
-        {
-            return new UploadCompletion(null, Closed(session));
-        }
-
-        var missing = Enumerable.Range(1, session.PartCount)
-            .Where(n => !parts.Any(p => p.PartNumber == n && p.SizeBytes == session.ExpectedPartSize(n)))
-            .ToArray();
-        if (missing.Length > 0)
-        {
-            var listed = string.Join(", ", missing.Take(10)) + (missing.Length > 10 ? ", …" : string.Empty);
-            return new UploadCompletion(null, ProblemMapping.Problem(
-                ProblemTypes.Conflict,
-                $"Parts {listed} haven't arrived. Send them, then complete the upload again."));
-        }
-
-        var resultId = Ids.New(time);
-        var completion = await database.WriteAsync<UploadCompletion?>(
+        return await database.WriteAsync(
             async s =>
             {
-                if (session.OwnerJobAttemptId is { } attemptId
+                if (snapshot.OwnerJobAttemptId is { } attemptId
                     && !await new LockArtifactUploadOwnerQuery(attemptId).ExecuteAsync(s, cancellationToken).ConfigureAwait(false))
                 {
                     return new UploadCompletion(null, ProblemMapping.Problem(
                         ProblemTypes.Unauthenticated, "This job attempt has ended. The job credential is no longer valid."));
                 }
 
-                // Claim the row before touching S3. An abort cannot win while completion is in flight.
+                // Read the parts in a new statement after taking the lock, so a resend's committed ETag is visible.
+                if (await new LockUploadSessionQuery(sessionId).ExecuteAsync(s, cancellationToken).ConfigureAwait(false) is null)
+                {
+                    return new UploadCompletion(null, MissingUpload());
+                }
+
+                var (session, parts) = (await new GetUploadSessionQuery(sessionId).ExecuteAsync(s, cancellationToken).ConfigureAwait(false))!.Value;
+                if (session.Status != "open")
+                {
+                    return CompletionForClosedSession(session);
+                }
+
+                var received = parts.Where(p => p.SizeBytes == session.ExpectedPartSize(p.PartNumber)).Select(p => p.PartNumber).ToHashSet();
+                var missing = Enumerable.Range(1, session.PartCount).Where(n => !received.Contains(n)).Take(11).ToArray();
+                if (missing.Length > 0)
+                {
+                    var listed = string.Join(", ", missing.Take(10)) + (missing.Length > 10 ? ", …" : string.Empty);
+                    return new UploadCompletion(null, ProblemMapping.Problem(
+                        ProblemTypes.Conflict,
+                        $"Parts {listed} haven't arrived. Send them, then complete the upload again."));
+                }
+
+                var resultId = Ids.New(time);
                 if (!await new CompleteUploadSessionCommand(session.Id, resultId, time.GetUtcNow()).ExecuteAsync(s, cancellationToken).ConfigureAwait(false))
                 {
-                    return null;
+                    throw new InvalidOperationException("An upload closed while it was being completed under lock.");
                 }
 
                 await CompleteObjectAsync(session, parts, cancellationToken).ConfigureAwait(false);
@@ -207,15 +227,6 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
                 return new UploadCompletion(resultId, null);
             },
             cancellationToken).ConfigureAwait(false);
-        if (completion is not null)
-        {
-            return completion;
-        }
-
-        var current = await GetAsync(sessionId, cancellationToken).ConfigureAwait(false);
-        return current?.Session is { Status: "completed", ResultId: { } existing }
-            ? new UploadCompletion(existing, null)
-            : new UploadCompletion(null, Closed(current?.Session ?? session));
     }
 
     /// <summary>Aborts an open session and removes its parts. Cancelling a cancelled session succeeds.</summary>
@@ -224,7 +235,7 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         ArgumentNullException.ThrowIfNull(session);
         if (session.Status == "completed")
         {
-            return Closed(session);
+            return Closed(session.Status);
         }
 
         if (await AbortAndCleanAsync(session.Id, null, cancellationToken).ConfigureAwait(false))
@@ -233,7 +244,7 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         }
 
         var current = await GetAsync(session.Id, cancellationToken).ConfigureAwait(false);
-        return current?.Session is { Status: "completed" } completed ? Closed(completed) : null;
+        return current?.Session is { Status: "completed" } completed ? Closed(completed.Status) : null;
     }
 
     public Task<bool> AbortAbandonedAsync(Guid sessionId, DateTimeOffset inactiveSince, CancellationToken cancellationToken) =>
@@ -275,9 +286,14 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         }
     }
 
-    private static IResult Closed(UploadSessionRow session) => ProblemMapping.Problem(
+    private static UploadCompletion CompletionForClosedSession(UploadSessionRow session) =>
+        session.Status == "completed" ? new UploadCompletion(session.ResultId, null) : new UploadCompletion(null, Closed(session.Status));
+
+    private static IResult MissingUpload() => ProblemMapping.Problem(ProblemTypes.NotFound, "This upload doesn't exist. Start a new upload.");
+
+    private static IResult Closed(string status) => ProblemMapping.Problem(
         ProblemTypes.Conflict,
-        session.Status == "completed"
+        status == "completed"
             ? "This upload is already complete. Nothing more needs to be sent."
             : "This upload was cancelled or expired after 24 hours without activity. Start a new upload.");
 }

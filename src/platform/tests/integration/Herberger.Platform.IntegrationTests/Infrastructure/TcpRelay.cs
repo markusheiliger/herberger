@@ -148,19 +148,25 @@ public sealed class TcpRelay : IAsyncDisposable
                 {
                     gate = armed;
                     remaining = gate.Bytes;
-                    read = Math.Min(read, remaining);
                 }
 
-                await to.WriteAsync(buffer.AsMemory(0, read), token);
+                var forward = gate is null ? read : Math.Min(read, remaining);
+                await to.WriteAsync(buffer.AsMemory(0, forward), token);
                 if (countDownstream)
                 {
-                    Interlocked.Add(ref _downstreamBytes, read);
+                    Interlocked.Add(ref _downstreamBytes, forward);
                 }
 
-                if (gate is not null && (remaining -= read) == 0)
+                if (gate is not null && (remaining -= forward) == 0)
                 {
                     gate.Reached.TrySetResult();
-                    await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                    await gate.Released.Task.WaitAsync(token);
+                    gate = null;
+                    if (forward < read)
+                    {
+                        await to.WriteAsync(buffer.AsMemory(forward, read - forward), token);
+                        Interlocked.Add(ref _downstreamBytes, read - forward);
+                    }
                 }
             }
         }
@@ -177,10 +183,14 @@ public sealed class TcpRelay : IAsyncDisposable
 
         internal TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        internal TaskCompletionSource Released { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         internal TaskCompletionSource Disconnected { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public Task Paused => Reached.Task;
 
         public Task UpstreamDisconnected => Disconnected.Task;
+
+        public void Release() => Released.TrySetResult();
     }
 }

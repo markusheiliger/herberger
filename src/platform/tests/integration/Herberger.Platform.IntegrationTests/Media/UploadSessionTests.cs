@@ -64,6 +64,70 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
     }
 
     [Fact]
+    public async Task Overlapping_resends_record_the_etag_of_the_last_part_written_to_rustfs()
+    {
+        await using var relay = new TcpRelay(objectStore.Endpoint);
+        await using var factory = await CreateAsync(("Herberger:ObjectStore:Endpoint", relay.Endpoint.ToString()));
+        var (client, matchId) = await CoachWithMatchAsync(factory);
+        using var _ = client;
+        var uploadId = await UploadSinglePartAsync(client, matchId);
+        var latest = Bytes(10, 3);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        var gate = relay.GateNextTransfer(1);
+        var first = client.PutPartAsync(matchId, uploadId, 1, Bytes(10, 2));
+        Task<HttpResponseMessage> second;
+        try
+        {
+            await gate.Paused.WaitAsync(timeout.Token);
+            second = client.PutPartAsync(matchId, uploadId, 1, latest);
+            await WaitForUploadLockAsync(factory, second, timeout.Token);
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        using var firstResponse = await first.WaitAsync(timeout.Token);
+        using var secondResponse = await second.WaitAsync(timeout.Token);
+        Assert.Equal(HttpStatusCode.NoContent, firstResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, secondResponse.StatusCode);
+        using var completed = await client.SendAsync(HttpMethod.Post, $"/matches/{matchId}/videos/uploads/{uploadId}/complete");
+        await AssertCompletedContentAsync(factory, completed, latest);
+    }
+
+    [Fact]
+    public async Task Completion_waits_for_a_resend_and_uses_its_committed_etag()
+    {
+        await using var relay = new TcpRelay(objectStore.Endpoint);
+        await using var factory = await CreateAsync(("Herberger:ObjectStore:Endpoint", relay.Endpoint.ToString()));
+        var (client, matchId) = await CoachWithMatchAsync(factory);
+        using var _ = client;
+        var uploadId = await UploadSinglePartAsync(client, matchId);
+        var replacement = Bytes(10, 2);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        var gate = relay.GateNextTransfer(1);
+        var resend = client.PutPartAsync(matchId, uploadId, 1, replacement);
+        Task<HttpResponseMessage> completing;
+        try
+        {
+            await gate.Paused.WaitAsync(timeout.Token);
+            completing = client.SendAsync(HttpMethod.Post, $"/matches/{matchId}/videos/uploads/{uploadId}/complete");
+            await WaitForUploadLockAsync(factory, completing, timeout.Token);
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        using var resent = await resend.WaitAsync(timeout.Token);
+        using var completed = await completing.WaitAsync(timeout.Token);
+        Assert.Equal(HttpStatusCode.NoContent, resent.StatusCode);
+        await AssertCompletedContentAsync(factory, completed, replacement);
+    }
+
+    [Fact]
     public async Task Sessions_inactive_for_24_hours_are_aborted()
     {
         await using var factory = await CreateAsync();
@@ -263,17 +327,10 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
             Assert.NotNull(aborted);
             completing = client.SendAsync(HttpMethod.Post, $"/matches/{matchId}/videos/uploads/{uploadId}/complete");
 
-            // Hold the abort uncommitted until completion has read "open" and is waiting to update the same row.
+            // Hold the abort uncommitted until completion is waiting for the same row.
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             timeout.CancelAfter(TimeSpan.FromSeconds(15));
-            while (!await Seed.QueryAsync<bool>(factory, """
-                SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-                    WHERE datname = current_database() AND wait_event_type = 'Lock'
-                      AND query LIKE '%SET status = ''completed'', result_id%')
-                """))
-            {
-                await Task.Delay(TimeSpan.FromMilliseconds(20), timeout.Token);
-            }
+            await WaitForUploadLockAsync(factory, completing, timeout.Token);
 
             return (aborted.TargetKey, await store.GetInfoAsync(aborted.TargetKey, cancellation));
         }, cancellation);
@@ -309,6 +366,27 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal(HttpStatusCode.NoContent, again.StatusCode);
         Assert.Null(await store.GetInfoAsync(key, cancellation));
         Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.video"));
+    }
+
+    private static async Task WaitForUploadLockAsync(PlatformFactory factory, Task request, CancellationToken cancellationToken)
+    {
+        while (!await Seed.QueryAsync<bool>(factory, """
+            SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                WHERE datname = current_database() AND wait_event_type = 'Lock'
+                  AND query LIKE '%FROM app.upload_session%FOR NO KEY UPDATE%')
+            """))
+        {
+            Assert.False(request.IsCompleted, "The request completed while another request held the upload session.");
+            await Task.Delay(TimeSpan.FromMilliseconds(20), cancellationToken);
+        }
+    }
+
+    private static async Task AssertCompletedContentAsync(PlatformFactory factory, HttpResponseMessage completed, byte[] expected)
+    {
+        Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
+        var videoId = (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid();
+        var key = await Seed.QueryAsync<string>(factory, "SELECT source_key FROM app.video WHERE id = @videoId", new { videoId });
+        Assert.Equal(expected, await ReadObjectAsync(factory, key));
     }
 
     private static async Task<Guid> UploadSinglePartAsync(ClientSession client, Guid matchId)
