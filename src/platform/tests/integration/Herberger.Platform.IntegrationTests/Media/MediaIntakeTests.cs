@@ -33,6 +33,23 @@ namespace Herberger.Platform.IntegrationTests.Media;
 [Collection(DependenciesCollection.Name)]
 public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture objectStore)
 {
+    [Fact]
+    public async Task Noisy_process_is_drained_with_bounded_capture_and_late_source_errors_are_detected()
+    {
+        using var supervisor = new FfmpegSupervisor(
+            Options.Create(new MediaLimits { ProcessTimeoutSeconds = 10 }), NullLogger<FfmpegSupervisor>.Instance);
+        var result = await supervisor.RunAsync("bash",
+            ["-c", "printf '%1048576s' output; printf '%1048576s\\n' diagnostic >&2; printf '%s' '[https @ 0x123] [error] read failed' >&2"],
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.Succeeded);
+        Assert.True(result.OutputTruncated);
+        Assert.Equal(FfmpegSupervisor.MaxCapturedOutputLength, result.StandardOutput.Length);
+        Assert.Equal(FfmpegSupervisor.MaxCapturedErrorLength, result.StandardError.Length);
+        Assert.True(result.SourceReadFailed);
+        Assert.DoesNotContain("read failed", result.StandardError, StringComparison.Ordinal);
+    }
+
     private static readonly TimeSpan _intakeTimeout = TimeSpan.FromSeconds(90);
 
     [Fact]

@@ -17,7 +17,8 @@ public sealed class MediaInspector(FfmpegSupervisor supervisor)
             ["-v", FfmpegSupervisor.SourceReadLogLevel, "-print_format", "json", "-show_format", "-show_streams", sourceUrl],
             cancellationToken).ConfigureAwait(false);
         outcome.EnsureSourceReadCompleted(FfmpegSupervisor.Ffprobe);
-        return outcome.Succeeded ? Parse(outcome.StandardOutput) : null;
+        // A truncated ffprobe document cannot establish that the source is valid.
+        return outcome.Succeeded && !outcome.OutputTruncated ? Parse(outcome.StandardOutput) : null;
     }
 
     public static MediaProperties? Parse(string json)

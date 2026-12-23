@@ -8,27 +8,23 @@ using Microsoft.Extensions.Options;
 namespace Herberger.Platform.Processing.Media;
 
 /// <summary>The result of one FFmpeg or ffprobe run.</summary>
-public sealed partial record ProcessOutcome(int ExitCode, string StandardOutput, string StandardError, bool TimedOut)
+public sealed record ProcessOutcome(
+    int ExitCode, string StandardOutput, string StandardError, bool TimedOut, bool OutputTruncated, bool SourceReadFailed)
 {
     public bool Succeeded => ExitCode == 0 && !TimedOut;
 
     internal void EnsureSourceReadCompleted(string tool)
     {
+        if (SourceReadFailed)
+        {
+            throw new IOException($"{tool} could not read the source video from the object store.");
+        }
+
         if (TimedOut)
         {
             throw new TimeoutException($"{tool} timed out before it could finish processing the source video.");
         }
-
-        if (SourceProtocolFailure().IsMatch(StandardError))
-        {
-            throw new IOException($"{tool} could not read the source video from the object store.");
-        }
     }
-
-    // FFmpeg can log a failed read even when the process exits successfully. Use the protocol
-    // context rather than the process exit code or diagnostics from the demuxer.
-    [GeneratedRegex(@"^\[(?:https?|httpproxy|tcp|tls) @ [^\]\r\n]+\] (?:\[error\]|\[warning\] HTTP error )", RegexOptions.Multiline)]
-    private static partial Regex SourceProtocolFailure();
 }
 
 /// <summary>
@@ -41,7 +37,9 @@ public sealed partial class FfmpegSupervisor : IDisposable
     public const string Ffmpeg = "ffmpeg";
     public const string Ffprobe = "ffprobe";
     internal const string SourceReadLogLevel = "level+warning";
-    private const int MaxCapturedErrorLength = 4000;
+    public const int MaxCapturedOutputLength = 256 * 1024;
+    public const int MaxCapturedErrorLength = 4000;
+    private const int ProtocolPrefixLength = 256;
 
     private readonly SemaphoreSlim _slots;
     private readonly TimeSpan _timeout;
@@ -100,8 +98,8 @@ public sealed partial class FfmpegSupervisor : IDisposable
 
         using var process = new Process { StartInfo = start };
         process.Start();
-        var output = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
-        var error = process.StandardError.ReadToEndAsync(CancellationToken.None);
+        var output = DrainAsync(process.StandardOutput, MaxCapturedOutputLength, scanForSourceFailure: false);
+        var error = DrainAsync(process.StandardError, MaxCapturedErrorLength, scanForSourceFailure: true);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(_timeout);
@@ -114,20 +112,76 @@ public sealed partial class FfmpegSupervisor : IDisposable
         {
             process.Kill(entireProcessTree: true);
             await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
             timedOut = true;
         }
 
         var stdout = await output.ConfigureAwait(false);
         var stderr = await error.ConfigureAwait(false);
-        var outcome = new ProcessOutcome(process.ExitCode, stdout, stderr, timedOut);
-        if (!outcome.Succeeded)
+        cancellationToken.ThrowIfCancellationRequested();
+        var outcome = new ProcessOutcome(process.ExitCode, stdout.Text, stderr.Text, timedOut, stdout.Truncated, stderr.SourceReadFailed);
+        if (!outcome.Succeeded || outcome.SourceReadFailed)
         {
-            LogFailed(_logger, tool, process.ExitCode, timedOut, Truncate(stderr));
+            LogFailed(_logger, tool, process.ExitCode, timedOut, stderr.Text);
         }
 
         return outcome;
     }
+
+    private static async Task<Capture> DrainAsync(StreamReader stream, int limit, bool scanForSourceFailure)
+    {
+        var captured = new StringBuilder();
+        var buffer = new char[4096];
+        var prefix = scanForSourceFailure ? new char[ProtocolPrefixLength] : [];
+        var prefixLength = 0;
+        var found = false;
+        var truncated = false;
+        int read;
+        while ((read = await stream.ReadAsync(buffer.AsMemory()).ConfigureAwait(false)) > 0)
+        {
+            var retained = Math.Min(read, limit - captured.Length);
+            captured.Append(buffer, 0, retained);
+            truncated |= retained < read;
+            if (scanForSourceFailure && !found)
+            {
+                found = ScanProtocolPrefixes(buffer.AsSpan(0, read), prefix, ref prefixLength);
+            }
+        }
+
+        return new Capture(captured.ToString(), truncated, found || (scanForSourceFailure && SourceProtocolFailure().IsMatch(prefix.AsSpan(0, prefixLength))));
+    }
+
+    // FFmpeg can exit successfully despite a failed read. Check the protocol prefix of every
+    // diagnostic line, even when the line or the accumulated output exceeds the capture limit.
+    private static bool ScanProtocolPrefixes(ReadOnlySpan<char> chunk, Span<char> prefix, ref int length)
+    {
+        while (!chunk.IsEmpty)
+        {
+            var newline = chunk.IndexOf('\n');
+            var line = newline < 0 ? chunk : chunk[..newline];
+            var take = Math.Min(line.Length, prefix.Length - length);
+            line[..take].CopyTo(prefix[length..]);
+            length += take;
+            if (newline < 0)
+            {
+                break;
+            }
+
+            if (SourceProtocolFailure().IsMatch(prefix[..length]))
+            {
+                return true;
+            }
+
+            length = 0;
+            chunk = chunk[(newline + 1)..];
+        }
+
+        return false;
+    }
+
+    [GeneratedRegex(@"^\[(?:https?|httpproxy|tcp|tls) @ [^\]\r\n]+\] (?:\[error\]|\[warning\] HTTP error )")]
+    private static partial Regex SourceProtocolFailure();
+
+    private sealed record Capture(string Text, bool Truncated, bool SourceReadFailed);
 
     private void UpdateMax(int running)
     {
@@ -142,9 +196,6 @@ public sealed partial class FfmpegSupervisor : IDisposable
         }
         while (Interlocked.CompareExchange(ref _maxObserved, running, observed) != observed);
     }
-
-    private static string Truncate(string text) =>
-        text.Length <= MaxCapturedErrorLength ? text : new StringBuilder(text, 0, MaxCapturedErrorLength, MaxCapturedErrorLength + 1).Append('…').ToString();
 
     public void Dispose() => _slots.Dispose();
 
