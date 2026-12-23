@@ -87,7 +87,10 @@ public sealed class TeamsEndpointsTests(PostgresFixture postgres, RustFsFixture 
             HttpMethod.Put, $"/teams/{id}/coaches", new { memberIds = new[] { administrator.Id, coach.Id, invited.Id } }, team.GetProperty("version").GetInt32());
 
         await _contract.AssertMatchesAsync(assigned);
-        var coachIds = (await ManagementSession.JsonAsync(assigned)).GetProperty("coachIds").EnumerateArray().Select(e => e.GetGuid()).ToHashSet();
+        using var roster = await session.GetAsync($"/teams/{id}/coaches");
+        await _contract.AssertMatchesAsync(roster);
+        var coachIds = (await ManagementSession.JsonAsync(roster)).GetProperty("items").EnumerateArray()
+            .Select(e => e.GetProperty("id").GetGuid()).ToHashSet();
         Assert.Equal(new HashSet<Guid> { administrator.Id, coach.Id, invited.Id }, coachIds);
     }
 

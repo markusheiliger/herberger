@@ -15,6 +15,7 @@ namespace Herberger.Platform.Api.Management;
 public static class TeamsEndpoints
 {
     private const string DuplicateName = "An active team already has this name. Choose a different name.";
+    private const string MissingTeam = "This team doesn't exist. Reload the list to see the current state.";
 
     public static RouteGroupBuilder MapTeams(this RouteGroupBuilder group)
     {
@@ -23,8 +24,27 @@ public static class TeamsEndpoints
         group.MapPost("/teams", CreateAsync).Produces<TeamResponse>(StatusCodes.Status201Created);
         group.MapPatch("/teams/{id:guid}", RenameAsync).Produces<TeamResponse>();
         group.MapPost("/teams/{id:guid}/archive", ArchiveAsync).Produces<TeamResponse>();
+        group.MapGet("/teams/{id:guid}/coaches", ListCoachesAsync).Produces<PageResponse<TeamCoachResponse>>();
         group.MapPut("/teams/{id:guid}/coaches", SetCoachesAsync).Produces<TeamResponse>();
         return group;
+    }
+
+    private static async Task<IResult> ListCoachesAsync(
+        Guid id, [AsParameters] PageParameters paging, PlatformDatabase database, CancellationToken cancellationToken)
+    {
+        if (!paging.TryGetRequest(out var page, out var problem))
+        {
+            return problem!;
+        }
+
+        var roster = await database.ReadAsync(async session =>
+            await new GetTeamQuery(id).ExecuteAsync(session, cancellationToken).ConfigureAwait(false) is null
+                ? null
+                : await new ListTeamCoachesQuery(id, page).ExecuteAsync(session, cancellationToken).ConfigureAwait(false),
+            cancellationToken).ConfigureAwait(false);
+        return roster is null
+            ? ProblemMapping.Problem(ProblemTypes.NotFound, MissingTeam)
+            : TypedResults.Ok(roster.ToResponse(row => new TeamCoachResponse(row.Id, row.DisplayName, row.Status)));
     }
 
     private static async Task<IResult> ListAsync([AsParameters] PageParameters paging, PlatformDatabase database, CancellationToken cancellationToken)
@@ -137,7 +157,7 @@ public static class TeamsEndpoints
                 var team = await new GetTeamQuery(id).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
                 if (team is null)
                 {
-                    return (ProblemMapping.Problem(ProblemTypes.NotFound, "This team doesn't exist. Reload the list to see the current state."), null);
+                    return (ProblemMapping.Problem(ProblemTypes.NotFound, MissingTeam), null);
                 }
 
                 if (team.ArchivedAt is not null)

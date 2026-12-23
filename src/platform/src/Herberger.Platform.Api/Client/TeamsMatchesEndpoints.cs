@@ -154,8 +154,9 @@ public static class TeamsMatchesEndpoints
 
     internal static async Task<bool> MayAccessTeamAsync(Guid teamId, HttpContext http, PlatformDatabase database, CancellationToken cancellationToken)
     {
-        var team = await database.ReadAsync(s => new GetTeamQuery(teamId).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
-        return team is not null && AccessPolicy.MayAccessTeam(team.CoachIds.Contains(http.GetCurrentMember().Id), team.ArchivedAt is not null);
+        var memberId = http.GetCurrentMember().Id;
+        var team = await database.ReadAsync(s => new GetTeamQuery(teamId, memberId).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        return team is not null && AccessPolicy.MayAccessTeam(team.IsAssigned, team.ArchivedAt is not null);
     }
 
     internal static Task<MatchRow?> VisibleMatchAsync(Guid matchId, HttpContext http, PlatformDatabase database, CancellationToken cancellationToken)

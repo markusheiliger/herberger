@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using Herberger.Platform.ContractTests.Infrastructure;
 using static Herberger.Platform.ContractTests.Management.ManagementResponse;
 
@@ -65,7 +66,10 @@ public sealed class ManagementAdministrationContractTests(PostgresFixture postgr
         await AssertProblemAsync(stale, HttpStatusCode.Conflict, "conflict");
         using var assigned = await admin.SendAsync(HttpMethod.Put, $"{path}/coaches", roster, Version(renamedTeam));
         var assignedTeam = await AssertVersionedAsync(assigned);
-        Assert.Equal(coach.Id, Assert.Single(assignedTeam.GetProperty("coachIds").EnumerateArray()).GetGuid());
+        Assert.False(assignedTeam.TryGetProperty("coachIds", out _));
+        using var assignedCoaches = await admin.GetAsync($"{path}/coaches");
+        var assignment = Assert.Single((await AssertJsonAsync(assignedCoaches)).GetProperty("items").EnumerateArray());
+        Assert.Equal(coach.Id, assignment.GetProperty("id").GetGuid());
         using var archived = await admin.SendAsync(HttpMethod.Post, $"{path}/archive", ifMatch: Version(assignedTeam));
         var archivedTeam = await AssertVersionedAsync(archived);
         Assert.True(archivedTeam.GetProperty("archived").GetBoolean());
@@ -74,6 +78,48 @@ public sealed class ManagementAdministrationContractTests(PostgresFixture postgr
         var listed = Assert.Single((await AssertJsonAsync(list)).GetProperty("items").EnumerateArray());
         Assert.Equal(id, listed.GetProperty("id").GetGuid());
         Assert.Equal(Version(archivedTeam), Version(listed));
+    }
+
+    [Fact]
+    public async Task Large_team_rosters_are_returned_only_in_bounded_pages()
+    {
+        await using var factory = await CreateAsync();
+        using var admin = await SignInAsync(factory);
+        using var created = await admin.SendAsync(HttpMethod.Post, "/teams", new { name = "Large Team" });
+        var team = await AssertVersionedAsync(created, HttpStatusCode.Created);
+        var path = $"/teams/{team.GetProperty("id").GetGuid()}";
+        var memberIds = Enumerable.Range(1, 101).Select(_ => Guid.NewGuid()).ToArray();
+        await Seed.ExecuteAsync(factory, """
+            INSERT INTO app.member (id, email, display_name, status, security_stamp, invited_at)
+            SELECT id, id::text || '@example.org', 'Coach ' || position, 'invited', id::text, @now
+            FROM unnest(@memberIds::uuid[]) WITH ORDINALITY AS members(id, position)
+            """, new { memberIds, now = factory.Time.GetUtcNow() });
+
+        using var assigned = await admin.SendAsync(HttpMethod.Put, $"{path}/coaches", new { memberIds }, Version(team));
+        var updated = await AssertVersionedAsync(assigned);
+        Assert.False(updated.TryGetProperty("coachIds", out _));
+        using var renamed = await admin.SendAsync(HttpMethod.Patch, path, new { name = "Large Roster" }, Version(updated));
+        Assert.False((await AssertVersionedAsync(renamed)).TryGetProperty("coachIds", out _));
+        using var list = await admin.GetAsync("/teams");
+        Assert.False(Assert.Single((await AssertJsonAsync(list)).GetProperty("items").EnumerateArray()).TryGetProperty("coachIds", out _));
+
+        using var firstResponse = await admin.GetAsync($"{path}/coaches?limit=999");
+        var first = await AssertJsonAsync(firstResponse);
+        Assert.Equal(100, first.GetProperty("items").GetArrayLength());
+        var cursor = first.GetProperty("nextCursor").GetString();
+        Assert.NotNull(cursor);
+        using var lastResponse = await admin.GetAsync($"{path}/coaches?cursor={Uri.EscapeDataString(cursor)}");
+        var last = await AssertJsonAsync(lastResponse);
+        Assert.Single(last.GetProperty("items").EnumerateArray());
+        Assert.Equal(JsonValueKind.Null, last.GetProperty("nextCursor").ValueKind);
+        var returnedIds = first.GetProperty("items").EnumerateArray().Concat(last.GetProperty("items").EnumerateArray())
+            .Select(item => item.GetProperty("id").GetGuid());
+        Assert.Equal(memberIds.Order(), returnedIds.Order());
+
+        using var invalid = await admin.GetAsync($"{path}/coaches?cursor=invalid");
+        await AssertProblemAsync(invalid, HttpStatusCode.BadRequest, "validation-failed");
+        using var missing = await admin.GetAsync($"/teams/{Guid.NewGuid()}/coaches");
+        await AssertProblemAsync(missing, HttpStatusCode.NotFound, "not-found");
     }
 
     [Fact]

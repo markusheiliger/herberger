@@ -343,6 +343,28 @@ paths:
         "428":
           $ref: "#/components/responses/PreconditionRequired"
   /teams/{id}/coaches:
+    get:
+      operationId: listTeamCoaches
+      summary: List assigned coaches, including for archived teams.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of assignments, ordered by assignment time and member ID.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeamCoachPage"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
     put:
       operationId: setTeamCoaches
       summary: Replace the members who coach a team. Any member who isn't revoked can be assigned, administrators included.
@@ -944,7 +966,7 @@ components:
           type: [string, "null"]
     Team:
       type: object
-      required: [id, name, archived, createdAt, coachIds, version]
+      required: [id, name, archived, createdAt, version]
       properties:
         id:
           type: string
@@ -959,11 +981,6 @@ components:
         createdAt:
           type: string
           format: date-time
-        coachIds:
-          type: array
-          items:
-            type: string
-            format: uuid
         version:
           type: integer
     TeamPage:
@@ -974,6 +991,27 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Team"
+        nextCursor:
+          type: [string, "null"]
+    TeamCoachPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            required: [id, displayName, status]
+            properties:
+              id:
+                type: string
+                format: uuid
+              displayName:
+                type: string
+              status:
+                type: string
+                enum: [invited, active, revoked]
         nextCursor:
           type: [string, "null"]
     ManagedVideo:

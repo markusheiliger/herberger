@@ -26,8 +26,13 @@ export interface Team {
   archived: boolean;
   archivedAt?: string | null;
   createdAt: string;
-  coachIds: string[];
   version: number;
+}
+
+export interface TeamCoach {
+  id: string;
+  displayName: string;
+  status: string;
 }
 
 export interface EmailDelivery {

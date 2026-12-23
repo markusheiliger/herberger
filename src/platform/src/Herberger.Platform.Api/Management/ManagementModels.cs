@@ -40,14 +40,16 @@ public sealed record MeResponse(Guid Id, string Email, string DisplayName, bool 
 }
 
 public sealed record TeamResponse(
-    Guid Id, string Name, bool Archived, DateTimeOffset? ArchivedAt, DateTimeOffset CreatedAt, IReadOnlyList<Guid> CoachIds, int Version)
+    Guid Id, string Name, bool Archived, DateTimeOffset? ArchivedAt, DateTimeOffset CreatedAt, int Version)
 {
     public static TeamResponse From(TeamRow row)
     {
         ArgumentNullException.ThrowIfNull(row);
-        return new(row.Id, row.Name, row.ArchivedAt is not null, row.ArchivedAt, row.CreatedAt, row.CoachIds, row.Version);
+        return new(row.Id, row.Name, row.ArchivedAt is not null, row.ArchivedAt, row.CreatedAt, row.Version);
     }
 }
+
+public sealed record TeamCoachResponse(Guid Id, string DisplayName, string Status);
 
 public sealed record EmailDeliveryResponse(
     Guid Id, string Template, string Recipient, string Status, int AttemptCount, string? LastError, DateTimeOffset CreatedAt, DateTimeOffset? SentAt)

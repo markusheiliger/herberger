@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { api } from '../api/client';
-import type { Member, Team } from '../api/types';
+import type { Member, Team, TeamCoach } from '../api/types';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog, Dialog } from '../components/Dialog';
 import { PageTitle } from '../components/PageTitle';
@@ -11,11 +11,9 @@ import { usePagedList, type PagedList } from '../components/usePagedList';
 
 export function Teams() {
   const list = usePagedList<Team>('/teams');
-  const members = usePagedList<Member>('/members');
-  const names = new Map(members.items.map((m) => [m.id, m.displayName]));
-  const membersComplete = !members.loading && members.error === null && !members.hasMore;
   const [renaming, setRenaming] = useState<Team | null>(null);
   const [coaching, setCoaching] = useState<Team | null>(null);
+  const [viewing, setViewing] = useState<Team | null>(null);
   const [archiving, setArchiving] = useState<Team | null>(null);
   const archive = useAction();
 
@@ -35,14 +33,6 @@ export function Teams() {
   return (
     <>
       <PageTitle title="Teams" />
-      {members.error !== null && members.items.length === 0 ? (
-        <div className="list-error" role="alert">
-          <p>The members could not be loaded, so coach names are missing. {members.error.message}</p>
-          <button type="button" onClick={members.reload}>
-            Try loading members again
-          </button>
-        </div>
-      ) : null}
       <CreateTeamForm onCreated={list.prepend} />
       <h2>All teams</h2>
       <DataTable
@@ -55,12 +45,11 @@ export function Teams() {
           { header: 'Status', cell: (t) => (t.archived ? 'Archived' : 'Active') },
           {
             header: 'Coaches',
-            cell: (t) =>
-              t.coachIds.length === 0
-                ? 'No coaches yet'
-                : t.coachIds
-                    .map((id) => names.get(id) ?? (membersComplete ? 'Unknown member' : 'Member not loaded'))
-                    .join(', '),
+            cell: (t) => (
+              <button type="button" aria-label={`View coaches of ${t.name}`} onClick={() => setViewing(t)}>
+                View coaches
+              </button>
+            ),
           },
           {
             header: 'Actions',
@@ -102,7 +91,6 @@ export function Teams() {
       {coaching === null ? null : (
         <CoachesDialog
           team={coaching}
-          members={members}
           onDone={(team) => {
             if (team !== undefined) {
               list.replace(team, (t) => t.id);
@@ -111,6 +99,7 @@ export function Teams() {
           }}
         />
       )}
+      {viewing === null ? null : <RosterDialog team={viewing} onClose={() => setViewing(null)} />}
       <ConfirmDialog
         open={archiving !== null}
         title="Archive team"
@@ -201,32 +190,58 @@ function RenameDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => v
   );
 }
 
-function CoachesDialog({
-  team,
-  members,
-  onDone,
-}: {
-  team: Team;
-  members: PagedList<Member>;
-  onDone: (team?: Team) => void;
-}) {
-  const action = useAction();
-  const [selected, setSelected] = useState(new Set(team.coachIds));
-  const eligible = members.items.filter((m) => m.status !== 'revoked');
+function RosterDialog({ team, onClose }: { team: Team; onClose: () => void }) {
+  const roster = usePagedList<TeamCoach>(`/teams/${team.id}/coaches`);
+  return (
+    <Dialog title={`Assigned coaches of ${team.name}`} open onClose={onClose}>
+      <RosterTable roster={roster} />
+      <button type="button" onClick={onClose}>
+        Close
+      </button>
+    </Dialog>
+  );
+}
 
-  const toggle = (id: string, checked: boolean) =>
-    setSelected((current) => {
-      const next = new Set(current);
-      if (checked) {
-        next.add(id);
-      } else {
-        next.delete(id);
-      }
-      return next;
-    });
+function RosterTable({ roster }: { roster: PagedList<TeamCoach> }) {
+  return (
+    <DataTable
+      caption="Assigned coaches"
+      list={roster}
+      rowKey={(coach) => coach.id}
+      empty="No coaches are assigned to this team."
+      columns={[
+        { header: 'Name', cell: (coach) => `${coach.displayName}${coach.status === 'revoked' ? ' (revoked)' : ''}` },
+      ]}
+    />
+  );
+}
+
+function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => void }) {
+  const roster = usePagedList<TeamCoach>(`/teams/${team.id}/coaches`);
+  const members = usePagedList<Member>('/members');
+  const action = useAction();
+  const [changes, setChanges] = useState(new Map<string, boolean>());
+  const assigned = new Set(roster.items.map((coach) => coach.id));
+  const rosterComplete = !roster.loading && roster.error === null && !roster.hasMore;
+  const eligible = members.items.filter((m) => m.status !== 'revoked');
+  const revokedAssignments = roster.items.filter((coach) => coach.status === 'revoked');
+
+  const toggle = (id: string, checked: boolean) => setChanges((current) => new Map(current).set(id, checked));
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (!rosterComplete) {
+      return;
+    }
+
+    const selected = new Set(assigned);
+    for (const [id, checked] of changes) {
+      if (checked) {
+        selected.add(id);
+      } else {
+        selected.delete(id);
+      }
+    }
     let updated: Team | undefined;
     const ok = await action.run(async () => {
       updated = (
@@ -245,18 +260,30 @@ function CoachesDialog({
 
   return (
     <Dialog title={`Coaches of ${team.name}`} open onClose={() => onDone()}>
+      {!rosterComplete ? <p>Load all assigned coaches before saving changes.</p> : null}
+      <RosterTable roster={roster} />
       <form onSubmit={(event) => void submit(event)} noValidate>
-        <fieldset>
+        <fieldset disabled={!rosterComplete}>
           <legend>Choose the members who coach this team. Administrators can coach too.</legend>
-          {eligible.length === 0 && !members.loading && members.error === null ? (
+          {eligible.length === 0 && !members.loading && members.error === null && !members.hasMore ? (
             <p>There are no members to choose from. Invite members on the Members page first.</p>
           ) : null}
+          {revokedAssignments.map((coach) => (
+            <label key={coach.id} className="checkbox">
+              <input
+                type="checkbox"
+                checked={changes.get(coach.id) === false}
+                onChange={(e) => toggle(coach.id, !e.target.checked)}
+              />
+              Remove {coach.displayName} (revoked)
+            </label>
+          ))}
           {eligible.map((m) => (
             <div className="checkbox" key={m.id}>
               <input
                 id={`coach-${m.id}`}
                 type="checkbox"
-                checked={selected.has(m.id)}
+                checked={changes.get(m.id) ?? assigned.has(m.id)}
                 onChange={(e) => toggle(m.id, e.target.checked)}
               />
               <label htmlFor={`coach-${m.id}`}>
@@ -290,7 +317,7 @@ function CoachesDialog({
           <button type="button" onClick={() => onDone()}>
             Cancel
           </button>
-          <PendingButton type="submit" pending={action.pending} pendingLabel="Saving…">
+          <PendingButton type="submit" pending={action.pending} pendingLabel="Saving…" disabled={!rosterComplete}>
             Save coaches
           </PendingButton>
         </div>
