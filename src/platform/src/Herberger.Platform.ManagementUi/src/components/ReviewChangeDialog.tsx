@@ -9,7 +9,7 @@ interface Props<T> {
   title: string;
   refreshLabel: string;
   pendingLabel: string;
-  staleMessage?: string;
+  staleMessage?: string | undefined;
   message: (record: T) => string;
   review: (record: T) => string;
   unavailable: (record: T) => string | undefined;

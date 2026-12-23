@@ -174,7 +174,10 @@ test('refreshing a stale member change removes actions that no longer apply', as
 
 test('a pending member change blocks other rows without losing its feedback', async () => {
   const second = { ...coach, id: 'second-member', displayName: 'Second Coach', status: 'revoked' };
-  const response = Promise.withResolvers<void>();
+  let release: () => void = () => undefined;
+  const delay = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const calls = fakeApi([
     { path: '/me', body: administrator },
     { path: '/members', body: page([coach, second]) },
@@ -182,7 +185,7 @@ test('a pending member change blocks other rows without losing its feedback', as
       method: 'PATCH',
       path: `/members/${coach.id}`,
       body: { ...coach, isAdministrator: true },
-      delay: response.promise,
+      delay,
     },
     { method: 'POST', path: `/members/${second.id}/reinvite`, body: { ...second, status: 'invited' } },
   ]);
@@ -197,7 +200,7 @@ test('a pending member change blocks other rows without losing its feedback', as
   await user.click(grant);
   expect(grant).toHaveAttribute('aria-busy', 'true');
   expect(calls.filter((call) => call.method !== 'GET')).toHaveLength(1);
-  response.resolve();
+  release();
   expect(await screen.findByRole('status')).toHaveTextContent('Cole Coach now has administrator access.');
   expect(reinvite).toBeEnabled();
   await user.click(reinvite);

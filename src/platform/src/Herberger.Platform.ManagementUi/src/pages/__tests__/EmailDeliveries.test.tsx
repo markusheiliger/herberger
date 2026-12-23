@@ -18,11 +18,14 @@ const failed = {
 
 test('a pending email retry blocks other rows without losing its feedback', async () => {
   const second = { ...failed, id: 'delivery-two', recipient: 'second@example.org' };
-  const response = Promise.withResolvers<void>();
+  let release: () => void = () => undefined;
+  const delay = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const calls = fakeApi([
     { path: '/me', body: administrator },
     { path: '/email-deliveries', body: page([failed, second]) },
-    { method: 'POST', path: `/email-deliveries/${failed.id}/retry`, status: 204, delay: response.promise },
+    { method: 'POST', path: `/email-deliveries/${failed.id}/retry`, status: 204, delay },
     { method: 'POST', path: `/email-deliveries/${second.id}/retry`, status: 204 },
   ]);
   const user = userEvent.setup();
@@ -36,7 +39,7 @@ test('a pending email retry blocks other rows without losing its feedback', asyn
   await user.click(firstRetry);
   expect(firstRetry).toHaveAttribute('aria-busy', 'true');
   expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1);
-  response.resolve();
+  release();
   expect(await screen.findByRole('status')).toHaveTextContent('The email to cole@example.org is queued again.');
   expect(secondRetry).toBeEnabled();
   await user.click(secondRetry);
