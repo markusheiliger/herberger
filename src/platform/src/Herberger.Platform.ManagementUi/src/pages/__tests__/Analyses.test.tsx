@@ -47,6 +47,7 @@ test('processing lists the stage, last change and failure reason of every reques
   const user = userEvent.setup();
   renderApp('/analyses');
   expect(await screen.findByRole('heading', { level: 1, name: 'Processing status' })).toBeInTheDocument();
+  expect(screen.getByText(/up to three attempts in total/i)).toBeInTheDocument();
   expect(await screen.findByRole('cell', { name: "Detection didn't succeed after 3 attempts." })).toBeInTheDocument();
   expect(screen.getByRole('cell', { name: 'Failed' })).toBeInTheDocument();
   expect(screen.getByRole('cell', { name: 'Completed' })).toBeInTheDocument();

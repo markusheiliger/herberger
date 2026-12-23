@@ -45,8 +45,8 @@ export function Analyses() {
     <>
       <PageTitle title="Processing status" />
       <p>
-        Processing that coaches requested in the Client. Staff Managers do the work; a failed step is retried up to
-        three times before it is reported as failed.
+        Processing that coaches requested in the Client. Staff Managers do the work. Each processing step has up to
+        three attempts in total. If none succeeds, the step is reported as failed.
       </p>
       <div className="field">
         <label htmlFor={filterId}>Show</label>
