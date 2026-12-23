@@ -16,6 +16,7 @@ public sealed class TcpRelay : IAsyncDisposable
     private readonly Task _accepting;
     private long _downstreamBytes;
     private volatile bool _rejectNewConnections;
+    private TransferGate? _nextTransferGate;
 
     public TcpRelay(Uri target)
     {
@@ -29,6 +30,19 @@ public sealed class TcpRelay : IAsyncDisposable
 
     /// <summary>Bytes sent from the dependency back to the Platform.</summary>
     public long DownstreamBytes => Interlocked.Read(ref _downstreamBytes);
+
+    /// <summary>Pauses the next downstream transfer after forwarding exactly this many bytes.</summary>
+    public TransferGate GateNextTransfer(int bytes)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(bytes);
+        var gate = new TransferGate(bytes);
+        if (Interlocked.CompareExchange(ref _nextTransferGate, gate, null) is not null)
+        {
+            throw new InvalidOperationException("A transfer gate is already armed.");
+        }
+
+        return gate;
+    }
 
     /// <summary>Temporarily interrupts new connections without changing the address of the dependency.</summary>
     public bool RejectNewConnections
@@ -93,12 +107,22 @@ public sealed class TcpRelay : IAsyncDisposable
 
     private async Task RelayAsync(TcpClient inbound, TcpClient outbound)
     {
+        using var connection = CancellationTokenSource.CreateLinkedTokenSource(_stopping.Token);
+        TransferGate? gate = null;
         try
         {
-            await outbound.ConnectAsync(_target.Host, _target.Port, _stopping.Token);
-            var up = PumpAsync(inbound.GetStream(), outbound.GetStream(), countDownstream: false);
-            var down = PumpAsync(outbound.GetStream(), inbound.GetStream(), countDownstream: true);
-            await Task.WhenAny(up, down);
+            await outbound.ConnectAsync(_target.Host, _target.Port, connection.Token);
+            var up = PumpAsync(inbound.GetStream(), outbound.GetStream(), countDownstream: false, connection.Token);
+            var down = PumpAsync(outbound.GetStream(), inbound.GetStream(), countDownstream: true, connection.Token,
+                () => gate = Interlocked.Exchange(ref _nextTransferGate, null));
+            var finished = await Task.WhenAny(up, down);
+            await connection.CancelAsync();
+            await Task.WhenAll(up, down);
+            if (finished == up && !_stopping.IsCancellationRequested)
+            {
+                outbound.Dispose();
+                gate?.Disconnected.TrySetResult();
+            }
         }
         catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException or ObjectDisposedException)
         {
@@ -110,19 +134,49 @@ public sealed class TcpRelay : IAsyncDisposable
         }
     }
 
-    private async Task PumpAsync(Stream from, Stream to, bool countDownstream)
+    private async Task PumpAsync(Stream from, Stream to, bool countDownstream, CancellationToken token, Func<TransferGate?>? claimGate = null)
     {
         var buffer = new byte[64 * 1024];
+        TransferGate? gate = null;
+        var remaining = 0;
         try
         {
             int read;
-            while ((read = await from.ReadAsync(buffer, _stopping.Token)) > 0)
+            while ((read = await from.ReadAsync(buffer.AsMemory(0, gate is null ? buffer.Length : Math.Min(buffer.Length, remaining)), token)) > 0)
             {
-                await to.WriteAsync(buffer.AsMemory(0, read), _stopping.Token);
+                if (gate is null && claimGate?.Invoke() is { } armed)
+                {
+                    gate = armed;
+                    remaining = gate.Bytes;
+                    read = Math.Min(read, remaining);
+                }
+
+                await to.WriteAsync(buffer.AsMemory(0, read), token);
                 if (countDownstream)
                 {
                     Interlocked.Add(ref _downstreamBytes, read);
                 }
+
+                if (gate is not null && (remaining -= read) == 0)
+                {
+                    gate.Reached.TrySetResult();
+                    await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                }
+            }
+
+            public sealed class TransferGate
+            {
+                internal TransferGate(int bytes) => Bytes = bytes;
+
+                internal int Bytes { get; }
+
+                internal TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+                internal TaskCompletionSource Disconnected { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+                public Task Paused => Reached.Task;
+
+                public Task UpstreamDisconnected => Disconnected.Task;
             }
         }
         catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException or ObjectDisposedException)
