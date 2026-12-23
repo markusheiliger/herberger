@@ -8,6 +8,8 @@ using Amazon.S3.Model;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.Domain.Media;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.Persistence.Recovery;
+using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Processing.Media;
 using Herberger.Platform.Processing.Recovery;
 using Herberger.Platform.Processing.Workflows;
@@ -287,7 +289,8 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
 
         var completed = await client.UploadVideoAsync(matchId, "game.mkv", UploadSessionTests.Bytes(100, 1));
         var videoId = (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid();
-        var again = await client.SendAsync(HttpMethod.Post, completed.RequestMessage!.RequestUri!.AbsolutePath);
+        using var repeat = new HttpRequestMessage(HttpMethod.Post, completed.RequestMessage!.RequestUri);
+        using var again = await client.Client.SendAsync(repeat, cancellationToken);
         var starts = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => intake.EnsureStartedAsync(videoId, cancellationToken)));
 
         Assert.Equal(HttpStatusCode.Accepted, again.StatusCode);
@@ -299,6 +302,51 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
 
         Assert.Single(racing, started => started);
         Assert.Equal(1, await IntakeWorkflowsAsync(factory, unscheduled));
+    }
+
+    [Fact]
+    public async Task Recovery_passes_a_failed_candidate_and_retries_it_on_the_next_pass()
+    {
+        await using var factory = await PlatformFactory.CreateAsync(
+            postgres, objectStore, SmtpCaptureServer.UnreachablePort(), new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false" });
+        var (coach, matchId) = await UploadSessionTests.CoachAndMatchAsync(factory);
+        const int videoCount = 102;
+        for (var i = 0; i < videoCount; i++)
+        {
+            await MediaSeed.PendingVideoAsync(factory, matchId, coach.Id);
+        }
+
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var database = factory.Services.GetRequiredService<PlatformDatabase>();
+        var firstPage = await database.ReadAsync(
+            s => new ListUnstartedIntakesQuery(MediaIntakeWorkflow.Name, 100).ExecuteAsync(s, cancellationToken), cancellationToken);
+        Assert.Equal(100, firstPage.Count);
+        var oldest = await Seed.QueryAsync<Guid>(factory,
+            "SELECT id FROM app.video WHERE match_id = @matchId ORDER BY created_at, id LIMIT 1", new { matchId });
+        var last = await Seed.QueryAsync<Guid>(factory,
+            "SELECT id FROM app.video WHERE match_id = @matchId ORDER BY created_at DESC, id DESC LIMIT 1", new { matchId });
+        await Seed.ExecuteAsync(factory, $"""
+            CREATE FUNCTION app.reject_oldest_intake() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF NEW."Reference" = '{oldest:N}' THEN
+                    RAISE EXCEPTION 'Test intake start failure';
+                END IF;
+                RETURN NEW;
+            END;
+            $$;
+            CREATE TRIGGER reject_oldest_intake BEFORE INSERT ON wfc."Workflow"
+                FOR EACH ROW EXECUTE FUNCTION app.reject_oldest_intake();
+            """);
+
+        var intake = factory.Services.GetRequiredService<MediaIntake>();
+        Assert.Equal(videoCount - 1, await intake.RecoverAsync(cancellationToken));
+        Assert.Equal(0, await IntakeWorkflowsAsync(factory, oldest));
+        Assert.Equal(1, await IntakeWorkflowsAsync(factory, last));
+
+        await Seed.ExecuteAsync(factory, """DROP TRIGGER reject_oldest_intake ON wfc."Workflow";""");
+        Assert.Equal(1, await intake.RecoverAsync(cancellationToken));
+        Assert.Equal(1, await IntakeWorkflowsAsync(factory, oldest));
+        Assert.Equal(0, await intake.RecoverAsync(cancellationToken));
     }
 
     [Fact]
