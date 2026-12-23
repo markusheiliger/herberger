@@ -1,5 +1,5 @@
 name: Orchestrate
-run-name: Orchestrate ${{ github.event_name == 'schedule' && 'scheduled run' || 'manual run' }}
+run-name: "Orchestrate - ${{ github.event_name == 'schedule' && 'Scheduled' || 'Manual' }}"
 
 on:
   schedule:

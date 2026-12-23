@@ -1,5 +1,5 @@
 name: Review
-run-name: "Review #${{ github.event.pull_request.number }} by @${{ github.event.review.user.login }}"
+run-name: "Review - ${{ github.event.pull_request.head.ref }} - ${{ github.event.review.state }} by @${{ github.event.review.user.login }}"
 
 # Copilot reviews a spec pull request first. Its findings become a list of /task commands to copy;
 # a Copilot review without findings requests the issue's assignees. review.py has the details.

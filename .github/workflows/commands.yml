@@ -1,5 +1,10 @@
 name: Commands
-run-name: "Commands #${{ github.event.pull_request.number || github.event.issue.number }} by @${{ github.event.comment.user.login }}"
+run-name: >-
+  Commands - ${{ github.event.pull_request.head.ref || github.event.issue.title }} - ${{
+  startsWith(github.event.comment.body, '/task') && '/task' ||
+  startsWith(github.event.comment.body, '/retry') && '/retry' ||
+  startsWith(github.event.comment.body, '/handover') && '/handover' || 'comment' }}
+  by @${{ github.event.comment.user.login }}
 
 # Slash commands in pull request comments; commands.py lists them and the events each accepts.
 # /task: review comments on code and the conversation. /retry, /handover: the conversation.

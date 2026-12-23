@@ -2,9 +2,10 @@ name: Deploy
 run-name: >-
   Deploy - ${{
   github.event_name == 'schedule' && 'Sweep previews' ||
-  github.event_name == 'pull_request_target' && format('Remove preview of PR #{0}', github.event.pull_request.number) ||
-  github.event_name == 'workflow_dispatch' && format('Production from run {0}', inputs.run) ||
-  format('Preview of {0}', github.event.workflow_run.head_branch) }}
+  github.event_name == 'pull_request_target' && format('{0} - remove preview', github.event.pull_request.head.ref) ||
+  github.event_name == 'workflow_dispatch' && format('{0} - production from run {1} to {2}', github.ref_name, inputs.run, inputs.stamp || 'all stamps') ||
+  github.event.workflow_run.event == 'pull_request' && format('{0} - preview', github.event.workflow_run.head_branch) ||
+  format('{0} - build', github.event.workflow_run.head_branch) }}
 
 # Deploys tested builds in full to Azure stamps. A stamp is one club's Docker Compose project on its
 # own VM (src/platform/deploy). resolve takes the target from the Build run, never

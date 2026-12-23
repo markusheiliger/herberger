@@ -1,5 +1,5 @@
 name: Sync
-run-name: "Sync - ${{ github.event_name == 'push' && format('Push to {0}', github.ref_name) || 'Manual run' }}"
+run-name: "Sync - ${{ github.ref_name }} - ${{ github.event_name == 'push' && 'push' || 'manual' }} by @${{ github.actor }}"
 
 on:
   push:

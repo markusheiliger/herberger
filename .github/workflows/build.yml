@@ -1,7 +1,7 @@
 name: Build
 run-name: >-
-  Build and Test - ${{ inputs.blocks == '*' && 'All blocks' ||
-  (!inputs.blocks || inputs.blocks == '?') && 'Changed blocks' || 'Selected blocks' }}
+  Build - ${{ github.head_ref || github.ref_name }} - ${{ inputs.blocks == '*' && 'all blocks' ||
+  (!inputs.blocks || inputs.blocks == '?') && 'changed blocks' || inputs.blocks }}
 
 # One job per building block: a block is a folder under src/ (except src/shared). Its job has the
 # folder's name and runs the block's composite actions src/<block>/actions/{prepare,build,test}, so

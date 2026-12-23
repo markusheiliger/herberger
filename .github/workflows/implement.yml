@@ -1,5 +1,5 @@
 name: Implement
-run-name: "Implement #${{ inputs.issue }} ${{ inputs.reason }}"
+run-name: "Implement - ${{ inputs.branch }} - ${{ inputs.reason }}"
 
 # Workflows and scripts run from the default branch. `branch` names the spec branch being
 # implemented; each run does one step there and dispatches the next run on the default branch.

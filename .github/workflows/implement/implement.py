@@ -88,7 +88,7 @@ def decide_action(open_ids, converged, converge_round):
         if converge_round >= MAX_CONVERGE_ROUNDS:
             return "stop", f"Converge appended tasks {MAX_CONVERGE_ROUNDS} times in a row without converging."
         return "converge", "converge"
-    return "test", "build and test"
+    return "test", "build"
 
 
 def git(*args, check=True):
