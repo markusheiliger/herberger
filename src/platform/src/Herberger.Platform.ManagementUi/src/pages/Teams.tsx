@@ -221,10 +221,13 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
   const members = usePagedList<Member>('/members');
   const action = useAction();
   const [changes, setChanges] = useState(new Map<string, boolean>());
-  const assigned = new Set(roster.items.map((coach) => coach.id));
   const rosterComplete = !roster.loading && roster.error === null && !roster.hasMore;
-  const eligible = members.items.filter((m) => m.status !== 'revoked');
-  const revokedAssignments = roster.items.filter((coach) => coach.status === 'revoked');
+  const revoked = new Set(
+    [...roster.items, ...members.items].filter((member) => member.status === 'revoked').map((member) => member.id),
+  );
+  const assigned = new Set(roster.items.filter((coach) => !revoked.has(coach.id)).map((coach) => coach.id));
+  const eligible = members.items.filter((member) => !revoked.has(member.id));
+  const hasRevokedAssignments = roster.items.some((coach) => revoked.has(coach.id));
 
   const toggle = (id: string, checked: boolean) => setChanges((current) => new Map(current).set(id, checked));
 
@@ -236,7 +239,7 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
 
     const selected = new Set(assigned);
     for (const [id, checked] of changes) {
-      if (checked) {
+      if (checked && !revoked.has(id)) {
         selected.add(id);
       } else {
         selected.delete(id);
@@ -262,22 +265,15 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
     <Dialog title={`Coaches of ${team.name}`} open onClose={() => onDone()}>
       {!rosterComplete ? <p>Load all assigned coaches before saving changes.</p> : null}
       <RosterTable roster={roster} />
+      {hasRevokedAssignments ? (
+        <p>Saving removes revoked members from this roster. Their access stays revoked.</p>
+      ) : null}
       <form onSubmit={(event) => void submit(event)} noValidate>
         <fieldset disabled={!rosterComplete}>
           <legend>Choose the members who coach this team. Administrators can coach too.</legend>
           {eligible.length === 0 && !members.loading && members.error === null && !members.hasMore ? (
             <p>There are no members to choose from. Invite members on the Members page first.</p>
           ) : null}
-          {revokedAssignments.map((coach) => (
-            <label key={coach.id} className="checkbox">
-              <input
-                type="checkbox"
-                checked={changes.get(coach.id) === false}
-                onChange={(e) => toggle(coach.id, !e.target.checked)}
-              />
-              Remove {coach.displayName} (revoked)
-            </label>
-          ))}
           {eligible.map((m) => (
             <div className="checkbox" key={m.id}>
               <input

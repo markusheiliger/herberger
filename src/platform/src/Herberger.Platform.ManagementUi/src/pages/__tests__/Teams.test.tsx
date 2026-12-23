@@ -65,6 +65,30 @@ test('assigning a coach sends the selection with If-Match', async () => {
   expect(put?.headers['If-Match']).toBe('"2"');
 });
 
+test('saving another coach change omits revoked members and retains eligible assignments', async () => {
+  const revoked = { ...coach, id: 'revoked', displayName: 'Revoked Coach', status: 'revoked' };
+  const unassignedRevoked = { ...revoked, id: 'unassigned', displayName: 'Unassigned Revoked Member' };
+  const retained = { id: 'retained', displayName: 'Retained Coach', status: 'active' };
+  const calls = fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team]) },
+    { path: '/members', body: page([coach, revoked, unassignedRevoked]) },
+    { path: `/teams/${team.id}/coaches`, body: page([retained, revoked]) },
+    { method: 'PUT', path: `/teams/${team.id}/coaches`, body: { ...team, version: 3 } },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await user.click(await screen.findByRole('button', { name: 'Edit coaches of U17' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Coaches of U17', hidden: true }));
+  expect(await dialog.findByText('Revoked Coach (revoked)')).toBeInTheDocument();
+  expect(dialog.queryByLabelText(/Revoked Coach|Unassigned Revoked Member/)).not.toBeInTheDocument();
+  await user.click(await dialog.findByLabelText('Cole Coach'));
+  await user.click(dialog.getByRole('button', { name: 'Save coaches', hidden: true }));
+
+  expect(await screen.findByRole('status')).toHaveTextContent('The coaches of U17 are saved.');
+  expect(calls.find((call) => call.method === 'PUT')?.body).toEqual({ memberIds: [retained.id, coach.id] });
+});
+
 test('archiving needs confirmation', async () => {
   fakeApi([
     { path: '/me', body: administrator },
