@@ -248,7 +248,8 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         var stalled = false;
         proxy.Run(async context =>
         {
-            if (Volatile.Read(ref stalled) && HttpMethods.IsGet(context.Request.Method))
+            if (Volatile.Read(ref stalled) && HttpMethods.IsGet(context.Request.Method) &&
+                context.Request.Path.Value?.EndsWith("/source", StringComparison.Ordinal) == true)
             {
                 await Task.Delay(Timeout.InfiniteTimeSpan, context.RequestAborted);
                 return;
