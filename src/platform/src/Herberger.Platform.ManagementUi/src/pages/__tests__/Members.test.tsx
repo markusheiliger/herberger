@@ -115,6 +115,63 @@ test('revoking asks for confirmation with Cancel focused, then sends If-Match', 
   expect(calls.find((c) => c.method === 'POST')?.headers['If-Match']).toBe('"3"');
 });
 
+const staleVersion = {
+  title: 'Conflict',
+  status: 409,
+  staleVersion: true,
+  detail: 'This item changed. Refresh it before trying again.',
+};
+
+test('a stale revocation needs keyboard refresh and a new confirmation of the current member', async () => {
+  const path = `/members/${coach.id}/revoke`;
+  const current = { ...coach, isAdministrator: true, version: 4 };
+  const routes = [
+    { path: '/me', body: administrator },
+    { path: '/members', body: page([coach]) },
+    { path: `/members/${coach.id}`, body: current },
+  ];
+  const calls = fakeApi([...routes, { method: 'POST', path, status: 409, body: staleVersion }]);
+  const user = userEvent.setup();
+  renderApp('/members');
+  await user.click(await screen.findByRole('button', { name: 'Revoke access for Cole Coach' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Revoke access', hidden: true }));
+  await user.click(dialog.getByRole('button', { name: 'Revoke access', hidden: true }));
+  expect(await dialog.findByRole('button', { name: 'Refresh member', hidden: true })).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(await dialog.findByText(/Administrator access: Yes/)).toHaveFocus();
+  expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1);
+
+  const retry = fakeApi([...routes, { method: 'POST', path, body: { ...current, status: 'revoked', version: 5 } }]);
+  await user.tab();
+  await user.tab();
+  expect(dialog.getByRole('button', { name: 'Revoke access', hidden: true })).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(await screen.findByRole('status')).toHaveTextContent('Cole Coach’s access is revoked.');
+  expect(retry.find((call) => call.method === 'POST')?.headers['If-Match']).toBe('"4"');
+});
+
+test('refreshing a stale member change removes actions that no longer apply', async () => {
+  const path = `/members/${coach.id}`;
+  const calls = fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/members', body: page([coach]) },
+    { method: 'PATCH', path, status: 409, body: staleVersion },
+    { path, body: { ...coach, status: 'revoked', version: 4 } },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/members');
+  await user.click(await screen.findByRole('button', { name: 'Grant administrator access for Cole Coach' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Grant administrator access', hidden: true }));
+  expect(dialog.getByRole('button', { name: 'Refresh member', hidden: true })).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(await dialog.findByText(/This member’s access is already revoked/)).toHaveFocus();
+  expect(dialog.queryByRole('button', { name: 'Grant administrator access', hidden: true })).not.toBeInTheDocument();
+  await user.tab();
+  await user.keyboard('{Enter}');
+  expect(await screen.findByRole('button', { name: 'Invite again Cole Coach' })).toBeInTheDocument();
+  expect(calls.filter((call) => call.method === 'PATCH')).toHaveLength(1);
+});
+
 test('more members load on request', async () => {
   const second = { ...coach, id: '00000000-0000-0000-0000-000000000009', displayName: 'Second Page' };
   fakeApi([

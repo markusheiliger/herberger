@@ -4,11 +4,12 @@ interface DialogProps {
   title: string;
   open: boolean;
   onClose: () => void;
+  preventCancel?: boolean;
   children: ReactNode;
 }
 
 /** A modal dialog; Escape and "Cancel" close it, and focus returns to where it was. */
-export function Dialog({ title, open, onClose, children }: DialogProps) {
+export function Dialog({ title, open, onClose, preventCancel = false, children }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
 
@@ -26,7 +27,18 @@ export function Dialog({ title, open, onClose, children }: DialogProps) {
   }, [open]);
 
   return (
-    <dialog ref={ref} aria-labelledby={titleId} onClose={onClose} onCancel={onClose}>
+    <dialog
+      ref={ref}
+      aria-labelledby={titleId}
+      onClose={onClose}
+      onCancel={(event) => {
+        if (preventCancel) {
+          event.preventDefault();
+        } else {
+          onClose();
+        }
+      }}
+    >
       {open ? (
         <>
           <h2 id={titleId}>{title}</h2>

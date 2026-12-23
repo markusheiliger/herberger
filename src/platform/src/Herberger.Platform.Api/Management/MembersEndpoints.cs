@@ -17,11 +17,14 @@ namespace Herberger.Platform.Api.Management;
 /// </summary>
 public static class MembersEndpoints
 {
+    private const string MissingMember = "This member doesn't exist. Reload the list to see the current state.";
+
     public static RouteGroupBuilder MapMembers(this RouteGroupBuilder group)
     {
         ArgumentNullException.ThrowIfNull(group);
         group.MapGet("/members", ListAsync).Produces<PageResponse<MemberResponse>>();
         group.MapPost("/members/invitations", InviteAsync).Produces<MemberResponse>(StatusCodes.Status201Created);
+        group.MapGet("/members/{id:guid}", GetAsync).Produces<MemberResponse>();
         group.MapPatch("/members/{id:guid}", UpdateAsync).Produces<MemberResponse>();
         group.MapPost("/members/{id:guid}/revoke", RevokeAsync).Produces<MemberResponse>();
         group.MapPost("/members/{id:guid}/reinvite", ReinviteAsync).Produces<MemberResponse>();
@@ -37,6 +40,18 @@ public static class MembersEndpoints
 
         var result = await database.ReadAsync(s => new ListMembersQuery(page).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
         return TypedResults.Ok(result.ToResponse(MemberResponse.From));
+    }
+
+    private static async Task<IResult> GetAsync(Guid id, HttpContext http, PlatformDatabase database, CancellationToken cancellationToken)
+    {
+        var member = await database.ReadAsync(s => GetMemberForAuthQuery.ById(id).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        if (member is null)
+        {
+            return ProblemMapping.Problem(ProblemTypes.NotFound, MissingMember);
+        }
+
+        ETags.Set(http.Response, member.Version);
+        return TypedResults.Ok(MemberResponse.From(member));
     }
 
     private static async Task<IResult> InviteAsync(
@@ -133,7 +148,7 @@ public static class MembersEndpoints
                 var member = await GetMemberForAuthQuery.ById(id).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
                 if (member is null)
                 {
-                    return (ProblemMapping.Problem(ProblemTypes.NotFound, "This member doesn't exist. Reload the list to see the current state."), null);
+                    return (ProblemMapping.Problem(ProblemTypes.NotFound, MissingMember), null);
                 }
 
                 if (member.Version != expected)

@@ -272,6 +272,34 @@ test('archiving needs confirmation', async () => {
   expect(screen.getByRole('cell', { name: 'Archived' })).toBeInTheDocument();
 });
 
+test('a stale archive needs keyboard refresh and a new confirmation for the current team', async () => {
+  const path = `/teams/${team.id}/archive`;
+  const current = { ...team, name: 'U18', version: 3 };
+  const routes = [
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team]) },
+    { path: `/teams/${team.id}`, body: current },
+  ];
+  const calls = fakeApi([...routes, { method: 'POST', path, status: 409, body: staleVersion }]);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await user.click(await screen.findByRole('button', { name: 'Archive team U17' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Archive team', hidden: true }));
+  await user.click(dialog.getByRole('button', { name: 'Archive team', hidden: true }));
+  expect(await dialog.findByRole('button', { name: 'Refresh team', hidden: true })).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(await dialog.findByText(/Current team name: U18/)).toHaveFocus();
+  expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1);
+
+  const retry = fakeApi([...routes, { method: 'POST', path, body: { ...current, archived: true, version: 4 } }]);
+  await user.tab();
+  await user.tab();
+  expect(dialog.getByRole('button', { name: 'Archive team', hidden: true })).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(await screen.findByRole('status')).toHaveTextContent('U18 is archived.');
+  expect(retry.find((call) => call.method === 'POST')?.headers['If-Match']).toBe('"3"');
+});
+
 test('a failed member load is reported and can be retried', async () => {
   const calls = fakeApi([
     { path: '/me', body: administrator },

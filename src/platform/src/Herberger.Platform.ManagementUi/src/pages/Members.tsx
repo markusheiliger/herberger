@@ -1,45 +1,79 @@
 import { useState, type FormEvent } from 'react';
-import { api } from '../api/client';
+import { api, ApiError } from '../api/client';
 import type { Member } from '../api/types';
 import { DataTable } from '../components/DataTable';
-import { ConfirmDialog } from '../components/Dialog';
 import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
+import { ReviewChangeDialog } from '../components/ReviewChangeDialog';
 import { TextField } from '../components/TextField';
 import { useAction } from '../components/useAction';
 import { usePagedList } from '../components/usePagedList';
 import { formatDateTime, memberStatusLabel } from '../format';
 
+type Change = 'grant' | 'remove' | 'revoke' | 'reinvite';
+
+const labels: Record<Change, string> = {
+  grant: 'Grant administrator access',
+  remove: 'Remove administrator access',
+  revoke: 'Revoke access',
+  reinvite: 'Invite again',
+};
+
+function unavailable(member: Member, change: Change) {
+  if (change === 'reinvite') {
+    return member.status === 'revoked' ? undefined : 'This member no longer needs a new invitation.';
+  }
+  if (member.status === 'revoked') {
+    return 'This member’s access is already revoked.';
+  }
+  if (change !== 'revoke' && member.isAdministrator === (change === 'grant')) {
+    return 'The member already has the requested administrator access setting.';
+  }
+}
+
 export function Members() {
   const list = usePagedList<Member>('/members');
   const rowAction = useAction();
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [revoking, setRevoking] = useState<Member | null>(null);
+  const [reviewing, setReviewing] = useState<{ member: Member; change: Change; staleMessage?: string } | null>(null);
 
-  const change = async (member: Member, path: string, body: unknown, message: string) => {
-    setBusyId(member.id);
-    await rowAction.run(async () => {
-      const { data } = await api<Member>(path, {
-        method: body === undefined ? 'POST' : 'PATCH',
-        body,
-        ifMatch: member.version,
-      });
-      list.replace(data, (m) => m.id);
-      return message;
-    });
-    setBusyId(null);
+  const save = async (member: Member, change: Change) => {
+    const path = `/members/${member.id}`;
+    const { data } =
+      change === 'revoke' || change === 'reinvite'
+        ? await api<Member>(`${path}/${change}`, { method: 'POST', ifMatch: member.version })
+        : await api<Member>(path, {
+            method: 'PATCH',
+            body: { isAdministrator: change === 'grant' },
+            ifMatch: member.version,
+          });
+    list.replace(data, (m) => m.id);
+    switch (change) {
+      case 'grant':
+        return `${data.displayName} now has administrator access.`;
+      case 'remove':
+        return `${data.displayName} no longer has administrator access.`;
+      case 'revoke':
+        return `${data.displayName}’s access is revoked.`;
+      case 'reinvite':
+        return `A new invitation to ${data.displayName} is queued for delivery.`;
+    }
   };
 
-  const revoke = async () => {
-    if (revoking !== null) {
-      await change(
-        revoking,
-        `/members/${revoking.id}/revoke`,
-        undefined,
-        `${revoking.displayName}’s access is revoked.`,
-      );
-      setRevoking(null);
-    }
+  const change = async (member: Member, intent: Change) => {
+    setBusyId(member.id);
+    await rowAction.run(async () => {
+      try {
+        return await save(member, intent);
+      } catch (error) {
+        if (error instanceof ApiError && error.problem.staleVersion === true) {
+          setReviewing({ member, change: intent, staleMessage: error.message });
+          return undefined;
+        }
+        throw error;
+      }
+    });
+    setBusyId(null);
   };
 
   return (
@@ -69,20 +103,14 @@ export function Members() {
                     pending={busy}
                     pendingLabel="Queueing…"
                     aria-label={`Invite again ${m.displayName}`}
-                    onClick={() =>
-                      void change(
-                        m,
-                        `/members/${m.id}/reinvite`,
-                        undefined,
-                        `A new invitation to ${m.displayName} is queued for delivery.`,
-                      )
-                    }
+                    onClick={() => void change(m, 'reinvite')}
                   >
                     Invite again
                   </PendingButton>
                 );
               }
-              const accessLabel = m.isAdministrator ? 'Remove administrator access' : 'Grant administrator access';
+              const intent = m.isAdministrator ? 'remove' : 'grant';
+              const accessLabel = labels[intent];
               return (
                 <div className="row-actions">
                   <PendingButton
@@ -90,16 +118,7 @@ export function Members() {
                     pending={busy}
                     pendingLabel="Saving…"
                     aria-label={`${accessLabel} for ${m.displayName}`}
-                    onClick={() =>
-                      void change(
-                        m,
-                        `/members/${m.id}`,
-                        { isAdministrator: !m.isAdministrator },
-                        m.isAdministrator
-                          ? `${m.displayName} no longer has administrator access.`
-                          : `${m.displayName} now has administrator access.`,
-                      )
-                    }
+                    onClick={() => void change(m, intent)}
                   >
                     {accessLabel}
                   </PendingButton>
@@ -107,7 +126,7 @@ export function Members() {
                     type="button"
                     className="danger"
                     aria-label={`Revoke access for ${m.displayName}`}
-                    onClick={() => setRevoking(m)}
+                    onClick={() => setReviewing({ member: m, change: 'revoke' })}
                   >
                     Revoke access
                   </button>
@@ -117,16 +136,48 @@ export function Members() {
           },
         ]}
       />
-      <ConfirmDialog
-        open={revoking !== null}
-        title="Revoke access"
-        message={`Revoke access for ${revoking?.displayName ?? ''}? They are signed out at once and can’t sign in until they are invited again.`}
-        confirmLabel="Revoke access"
-        pending={rowAction.pending}
-        pendingLabel="Revoking…"
-        onConfirm={() => void revoke()}
-        onCancel={() => setRevoking(null)}
-      />
+      {reviewing === null ? null : (
+        <ReviewChangeDialog
+          record={reviewing.member}
+          title={labels[reviewing.change]}
+          refreshLabel="Refresh member"
+          pendingLabel={
+            reviewing.change === 'revoke' ? 'Revoking…' : reviewing.change === 'reinvite' ? 'Queueing…' : 'Saving…'
+          }
+          staleMessage={reviewing.staleMessage}
+          message={(m) =>
+            reviewing.change === 'revoke'
+              ? `Revoke access for ${m.displayName}? They are signed out at once and can’t sign in until they are invited again.`
+              : `${labels[reviewing.change]} for ${m.displayName}?`
+          }
+          review={(m) =>
+            `${m.displayName}: ${memberStatusLabel(m.status)}. Administrator access: ${m.isAdministrator ? 'Yes' : 'No'}.`
+          }
+          unavailable={(m) => unavailable(m, reviewing.change)}
+          reload={async () => {
+            const id = reviewing.member.id;
+            const { data } = await api<Member | null>(`/members/${id}`);
+            if (
+              data?.id !== id ||
+              !Number.isInteger(data.version) ||
+              typeof data.displayName !== 'string' ||
+              typeof data.isAdministrator !== 'boolean' ||
+              !['active', 'invited', 'revoked'].includes(data.status)
+            ) {
+              throw new ApiError({
+                type: 'about:blank',
+                title: 'The current member could not be read.',
+                status: 0,
+                detail: 'The current member could not be read. Try refreshing again.',
+              });
+            }
+            list.replace(data, (m) => m.id);
+            return data;
+          }}
+          save={(m) => save(m, reviewing.change)}
+          onClose={() => setReviewing(null)}
+        />
+      )}
     </>
   );
 }

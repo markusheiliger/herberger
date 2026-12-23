@@ -2,9 +2,10 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError } from '../api/client';
 import type { Member, Team, TeamCoach } from '../api/types';
 import { DataTable } from '../components/DataTable';
-import { ConfirmDialog, Dialog } from '../components/Dialog';
+import { Dialog } from '../components/Dialog';
 import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
+import { ReviewChangeDialog } from '../components/ReviewChangeDialog';
 import { TextField } from '../components/TextField';
 import { useAction } from '../components/useAction';
 import { usePagedList, type PagedList } from '../components/usePagedList';
@@ -15,20 +16,6 @@ export function Teams() {
   const [coaching, setCoaching] = useState<Team | null>(null);
   const [viewing, setViewing] = useState<Team | null>(null);
   const [archiving, setArchiving] = useState<Team | null>(null);
-  const archive = useAction();
-
-  const confirmArchive = async () => {
-    const team = archiving;
-    if (team === null) {
-      return;
-    }
-    await archive.run(async () => {
-      const { data } = await api<Team>(`/teams/${team.id}/archive`, { method: 'POST', ifMatch: team.version });
-      list.replace(data, (t) => t.id);
-      return `${team.name} is archived.`;
-    });
-    setArchiving(null);
-  };
 
   return (
     <>
@@ -100,16 +87,30 @@ export function Teams() {
         />
       )}
       {viewing === null ? null : <RosterDialog team={viewing} onClose={() => setViewing(null)} />}
-      <ConfirmDialog
-        open={archiving !== null}
-        title="Archive team"
-        message={`Archive ${archiving?.name ?? ''}? Its coaches no longer see the team or its matches and videos. Nothing is deleted.`}
-        confirmLabel="Archive team"
-        pending={archive.pending}
-        pendingLabel="Archiving…"
-        onConfirm={() => void confirmArchive()}
-        onCancel={() => setArchiving(null)}
-      />
+      {archiving === null ? null : (
+        <ReviewChangeDialog
+          record={archiving}
+          title="Archive team"
+          refreshLabel="Refresh team"
+          pendingLabel="Archiving…"
+          message={(team) =>
+            `Archive ${team.name}? Its coaches no longer see the team or its matches and videos. Nothing is deleted.`
+          }
+          review={(team) => `Current team name: ${team.name}.`}
+          unavailable={(team) => (team.archived ? 'This team is already archived. Close this dialog.' : undefined)}
+          reload={async () => {
+            const team = await readTeam(archiving.id);
+            list.replace(team, (t) => t.id);
+            return team;
+          }}
+          save={async (team) => {
+            const { data } = await api<Team>(`/teams/${team.id}/archive`, { method: 'POST', ifMatch: team.version });
+            list.replace(data, (t) => t.id);
+            return `${data.name} is archived.`;
+          }}
+          onClose={() => setArchiving(null)}
+        />
+      )}
     </>
   );
 }
@@ -351,6 +352,24 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
   );
 }
 
+async function readTeam(id: string) {
+  const { data } = await api<Team | null | undefined>(`/teams/${id}`);
+  if (
+    data?.id !== id ||
+    !Number.isInteger(data.version) ||
+    typeof data.name !== 'string' ||
+    typeof data.archived !== 'boolean'
+  ) {
+    throw new ApiError({
+      type: 'about:blank',
+      title: 'The current team could not be read.',
+      status: 0,
+      detail: 'The current team could not be read. Try refreshing again.',
+    });
+  }
+  return data;
+}
+
 function useTeamEdit(team: Team, reloadRoster?: () => void) {
   const action = useAction({ notifyError: false });
   const refresh = useAction({ notifyError: false });
@@ -360,20 +379,7 @@ function useTeamEdit(team: Team, reloadRoster?: () => void) {
 
   const reload = () =>
     refresh.run(async () => {
-      const { data } = await api<Team | null | undefined>(`/teams/${team.id}`);
-      if (
-        data?.id !== team.id ||
-        !Number.isInteger(data.version) ||
-        typeof data.name !== 'string' ||
-        typeof data.archived !== 'boolean'
-      ) {
-        throw new ApiError({
-          type: 'about:blank',
-          title: 'The current team could not be read.',
-          status: 0,
-          detail: 'The current team could not be read. Try refreshing again.',
-        });
-      }
+      const data = await readTeam(team.id);
       // Read the version first: a concurrent roster change during paging will cause another conflict.
       if (!data.archived) {
         reloadRoster?.();

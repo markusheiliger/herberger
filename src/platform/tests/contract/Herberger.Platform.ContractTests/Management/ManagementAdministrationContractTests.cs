@@ -35,7 +35,11 @@ public sealed class ManagementAdministrationContractTests(PostgresFixture postgr
         Assert.True(promoted.GetProperty("isAdministrator").GetBoolean());
         using var stale = await admin.SendAsync(HttpMethod.Post, $"{path}/revoke", ifMatch: Version(listed));
         await AssertProblemAsync(stale, HttpStatusCode.Conflict, "conflict");
-        using var revoked = await admin.SendAsync(HttpMethod.Post, $"{path}/revoke", ifMatch: Version(promoted));
+        using var refreshed = await admin.GetAsync(path);
+        var current = await AssertVersionedAsync(refreshed);
+        Assert.True(current.GetProperty("isAdministrator").GetBoolean());
+        Assert.Equal(Version(promoted), Version(current));
+        using var revoked = await admin.SendAsync(HttpMethod.Post, $"{path}/revoke", ifMatch: Version(current));
         var revokedMember = await AssertVersionedAsync(revoked);
         Assert.Equal("revoked", revokedMember.GetProperty("status").GetString());
         using var reinvited = await admin.SendAsync(HttpMethod.Post, $"{path}/reinvite", ifMatch: Version(revokedMember));
