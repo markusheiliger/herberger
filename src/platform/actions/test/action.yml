@@ -27,4 +27,4 @@ runs:
     - name: Management Web UI end-to-end tests
       shell: bash
       working-directory: src/platform/src/Herberger.Platform.ManagementUi
-      run: npx playwright install --with-deps chromium && npm run e2e
+      run: npm run e2e
