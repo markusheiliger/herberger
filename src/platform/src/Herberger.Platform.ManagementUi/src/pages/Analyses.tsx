@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { api } from '../api/client';
+import { api, ApiError } from '../api/client';
 import type { ManagedAnalysis, ManagedArtifact } from '../api/types';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog } from '../components/Dialog';
@@ -32,7 +32,21 @@ export function Analyses() {
     const { analysis, artifact } = target;
     const ok = await remove.run(async () => {
       await api(`/artifacts/${artifact.id}`, { method: 'DELETE', ifMatch: artifact.version });
-      list.replace({ ...analysis, artifacts: analysis.artifacts.filter((a) => a.id !== artifact.id) }, (a) => a.id);
+      const { data } = await api<ManagedAnalysis | null>(`/analyses/${analysis.id}`);
+      if (data?.id !== analysis.id || !Array.isArray(data.artifacts)) {
+        throw new ApiError({
+          type: 'about:blank',
+          title: 'The current analysis could not be read.',
+          status: 0,
+          detail:
+            'The result was deleted, but the current analysis could not be read. Reload the list to check its status.',
+        });
+      }
+      if (stage === '' || data.stage === stage) {
+        list.replace(data, (a) => a.id);
+      } else {
+        list.remove((a) => a.id === analysis.id);
+      }
       return `The ${artifactKindLabel(artifact.kind).toLowerCase()} of ${analysis.videoFileName} is no longer available. Storage cleanup is queued.`;
     });
     setDeleting(null);

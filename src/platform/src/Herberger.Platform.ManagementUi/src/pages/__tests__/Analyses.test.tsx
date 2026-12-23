@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
+import { formatDateTime } from '../../format';
 import { administrator, fakeApi, page } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
@@ -58,11 +59,14 @@ test('processing lists the stage, last change and failure reason of every reques
   expect(calls.at(-1)?.path).toContain('stage=failed');
 });
 
-test('deleting results needs confirmation and sends If-Match', async () => {
+const withdrawn = { ...completed, stage: 'withdrawn', stageChangedAt: '2026-01-01T11:00:00Z', artifacts: [] };
+
+test('deleting results needs confirmation and shows the latest stage and change time', async () => {
   const calls = fakeApi([
     { path: '/me', body: administrator },
     { path: '/analyses', body: page([completed]) },
     { method: 'DELETE', path: `/artifacts/${artifact.id}`, status: 204 },
+    { path: `/analyses/${completed.id}`, body: withdrawn },
   ]);
   const user = userEvent.setup();
   renderApp('/analyses');
@@ -77,5 +81,28 @@ test('deleting results needs confirmation and sends If-Match', async () => {
     'The overlay video of final.mp4 is no longer available. Storage cleanup is queued.',
   );
   expect(screen.queryByRole('button', { name: 'Delete overlay video of final.mp4' })).not.toBeInTheDocument();
+  const row = within(screen.getByRole('row', { name: /final\.mp4/ }));
+  expect(row.getByRole('cell', { name: 'Withdrawn' })).toBeInTheDocument();
+  expect(row.getByRole('cell', { name: formatDateTime(withdrawn.stageChangedAt) })).toBeInTheDocument();
   expect(calls.find((c) => c.method === 'DELETE')?.headers['If-Match']).toBe('"3"');
+});
+
+test('deleting results removes the withdrawn analysis from the Completed view', async () => {
+  fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/analyses', body: page([completed]) },
+    { path: /^\/analyses\?stage=completed/, body: page([completed]) },
+    { method: 'DELETE', path: `/artifacts/${artifact.id}`, status: 204 },
+    { path: `/analyses/${completed.id}`, body: withdrawn },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/analyses');
+  await user.selectOptions(await screen.findByLabelText('Show'), 'completed');
+  await user.click(await screen.findByRole('button', { name: 'Delete overlay video of final.mp4' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Delete results', hidden: true }));
+  await user.click(dialog.getByRole('button', { name: 'Delete results', hidden: true }));
+
+  expect(await screen.findByText('Nothing is in this stage.')).toBeInTheDocument();
+  expect(screen.getByLabelText('Show')).toHaveValue('completed');
+  expect(screen.queryByRole('row', { name: /final\.mp4/ })).not.toBeInTheDocument();
 });
