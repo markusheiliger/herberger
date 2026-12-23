@@ -106,8 +106,11 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         Assert.Equal(info.SizeBytes, start.Content.Headers.ContentRange?.Length);
     }
 
-    [Fact]
-    public async Task A_failed_rendition_completion_aborts_the_multipart_upload_and_leaves_the_video_pending()
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Interrupted_rendition_uploads_are_reclaimed_on_retry_or_deletion(bool abortFails, bool deleteAfterRestart)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var builder = WebApplication.CreateSlimBuilder();
@@ -118,7 +121,8 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         var forwarder = proxy.Services.GetRequiredService<IHttpForwarder>();
         proxy.Run(async context =>
         {
-            if (HttpMethods.IsPost(context.Request.Method) && context.Request.Query.ContainsKey("uploadId"))
+            if (context.Request.Query.ContainsKey("uploadId") &&
+                (HttpMethods.IsPost(context.Request.Method) || (abortFails && HttpMethods.IsDelete(context.Request.Method))))
             {
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;
                 return;
@@ -139,8 +143,16 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         var finish = factory.Services.GetRequiredService<FinishIntakeStep>();
         finish.Data = inspect.Data;
 
-        var error = await Assert.ThrowsAsync<AmazonS3Exception>(() => finish.RunAsync(context));
-        Assert.Equal(HttpStatusCode.Forbidden, error.StatusCode);
+        if (abortFails)
+        {
+            var error = await Assert.ThrowsAsync<AggregateException>(() => finish.RunAsync(context));
+            Assert.All(error.InnerExceptions, ex => Assert.Equal(HttpStatusCode.Forbidden, Assert.IsType<AmazonS3Exception>(ex).StatusCode));
+        }
+        else
+        {
+            var error = await Assert.ThrowsAsync<AmazonS3Exception>(() => finish.RunAsync(context));
+            Assert.Equal(HttpStatusCode.Forbidden, error.StatusCode);
+        }
         var video = await ManagementSession.JsonAsync(await client.GetAsync($"/videos/{videoId}"));
         Assert.Equal("pending", video.GetProperty("inspectionState").GetString());
         var store = factory.Services.GetRequiredService<ObjectStore>();
@@ -150,8 +162,38 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         using var s3 = new AmazonS3Client(
             new BasicAWSCredentials(RustFsFixture.AccessKey, RustFsFixture.SecretKey),
             new AmazonS3Config { ServiceURL = objectStore.Endpoint.ToString(), ForcePathStyle = true, AuthenticationRegion = "us-east-1" });
-        var uploads = await s3.ListMultipartUploadsAsync(
-            new ListMultipartUploadsRequest { BucketName = store.Bucket, Prefix = playbackKey }, cancellationToken);
+        var request = new ListMultipartUploadsRequest { BucketName = store.Bucket, Prefix = playbackKey };
+        var uploads = await s3.ListMultipartUploadsAsync(request, cancellationToken);
+        Assert.Equal(abortFails ? 1 : 0, uploads.MultipartUploads?.Count ?? 0);
+        if (!abortFails)
+        {
+            return;
+        }
+
+        await using var resumed = new PlatformFactory(factory.Dependencies with { ObjectStoreEndpoint = objectStore.Endpoint },
+            new Dictionary<string, string?>
+            {
+                ["Herberger:Workflows:Enabled"] = "false",
+                ["Herberger:ObjectDeletions:SweepEnabled"] = "false",
+            });
+        var resumedStore = resumed.Services.GetRequiredService<ObjectStore>();
+        if (deleteAfterRestart)
+        {
+            using var admin = await ManagementSession.SignInAsync(resumed, await Seed.MemberAsync(resumed, "Ada Admin", true));
+            using var deleted = await admin.SendAsync(HttpMethod.Delete, $"/videos/{videoId}", ifMatch: 1);
+            Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+            Assert.Equal(0, await resumed.Services.GetRequiredService<ObjectDeletions>().DrainAsync(cancellationToken));
+            Assert.Null(await resumedStore.GetInfoAsync(playbackKey, cancellationToken));
+        }
+        else
+        {
+            var retry = resumed.Services.GetRequiredService<FinishIntakeStep>();
+            retry.Data = finish.Data;
+            Assert.True((await retry.RunAsync(context)).Proceed);
+            Assert.NotNull(await resumedStore.GetInfoAsync(playbackKey, cancellationToken));
+        }
+
+        uploads = await s3.ListMultipartUploadsAsync(request, cancellationToken);
         Assert.Empty(uploads.MultipartUploads ?? []);
     }
 

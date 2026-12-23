@@ -122,26 +122,50 @@ public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore obje
         }
 
         var cancellationToken = context.CancellationToken;
+        var (result, drain) = await database.WriteAsync(session => FinishAsync(session, context), cancellationToken).ConfigureAwait(false);
+        if (drain)
+        {
+            await objectDeletions.TryDrainAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        return result;
+    }
+
+    private async Task<(ExecutionResult Result, bool Drain)> FinishAsync(DbSession session, IStepExecutionContext context)
+    {
+        var cancellationToken = context.CancellationToken;
+        var renditionKey = MediaIntakeWorkflow.PlaybackKey(Data.VideoId);
+        if (!await new TryLockPlaybackRenditionQuery(renditionKey).ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
+        {
+            return (ExecutionResult.Sleep(TimeSpan.FromSeconds(1), context.PersistenceData), false);
+        }
+
+        var query = new GetVideoQuery(Data.VideoId, null);
+        var video = await query.ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+        if (video is null)
+        {
+            await objectDeletions.QueueAsync(session, [renditionKey], cancellationToken).ConfigureAwait(false);
+            return (ExecutionResult.Next(), true);
+        }
+
+        if (video.InspectionState != EnumText.ToText(InspectionState.Pending))
+        {
+            return (ExecutionResult.Next(), false);
+        }
+
         string? playbackKey = null;
         var reason = Data.RejectionReason;
         if (reason is null)
         {
-            var video = await database.ReadAsync(s => new GetVideoQuery(Data.VideoId, null).ExecuteAsync(s, cancellationToken), cancellationToken)
-                .ConfigureAwait(false);
-            if (video is null)
-            {
-                // A previous attempt may have stored the rendition after deletion and stopped before queuing cleanup.
-                await RemoveDeletedVideoRenditionAsync(cancellationToken).ConfigureAwait(false);
-                return ExecutionResult.Next();
-            }
-
             var url = await objectStore.GetPresignedReadUrlAsync(video.SourceKey, ObjectStore.ProcessingReadLifetime).ConfigureAwait(false);
-            playbackKey = MediaIntakeWorkflow.PlaybackKey(Data.VideoId);
             try
             {
-                if (!await preparer.PrepareAsync(url, playbackKey, cancellationToken).ConfigureAwait(false))
+                if (await preparer.PrepareAsync(url, renditionKey, cancellationToken).ConfigureAwait(false))
                 {
-                    playbackKey = null;
+                    playbackKey = renditionKey;
+                }
+                else
+                {
                     reason = PreparationFailedReason;
                 }
             }
@@ -149,36 +173,23 @@ public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore obje
             {
                 if (MediaIntakeWorkflow.RetryAfterTimeout(context) is { } retry)
                 {
-                    return retry;
+                    return (retry, false);
                 }
 
-                playbackKey = null;
+                await objectStore.AbortMultipartUploadsForKeyAsync(renditionKey, cancellationToken).ConfigureAwait(false);
                 reason = MediaIntakeWorkflow.ProcessingTimedOutReason;
             }
         }
 
         var state = reason is null ? InspectionState.Accepted : InspectionState.Rejected;
-        var recorded = await database.WriteAsync(
-            s => new RecordInspectionCommand(Data.VideoId, state, reason, playbackKey, Data.Properties).ExecuteAsync(s, cancellationToken),
-            cancellationToken).ConfigureAwait(false);
-        if (!recorded && playbackKey is not null)
+        var recorded = await new RecordInspectionCommand(Data.VideoId, state, reason, playbackKey, Data.Properties)
+            .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+        if (!recorded && await query.ExecuteAsync(session, cancellationToken).ConfigureAwait(false) is null)
         {
-            // A video deleted while it was prepared must not keep the rendition just stored; the deletion queued this key
-            // too, but the object may have appeared after that queue was drained (FR-026).
-            var video = await database.ReadAsync(s => new GetVideoQuery(Data.VideoId, null).ExecuteAsync(s, cancellationToken), cancellationToken)
-                .ConfigureAwait(false);
-            if (video is null)
-            {
-                await RemoveDeletedVideoRenditionAsync(cancellationToken).ConfigureAwait(false);
-            }
+            await objectDeletions.QueueAsync(session, [renditionKey], cancellationToken).ConfigureAwait(false);
+            return (ExecutionResult.Next(), true);
         }
 
-        return ExecutionResult.Next();
-    }
-
-    private async Task RemoveDeletedVideoRenditionAsync(CancellationToken cancellationToken)
-    {
-        await objectDeletions.QueueAsync([MediaIntakeWorkflow.PlaybackKey(Data.VideoId)], cancellationToken).ConfigureAwait(false);
-        await objectDeletions.TryDrainAsync(cancellationToken).ConfigureAwait(false);
+        return (ExecutionResult.Next(), false);
     }
 }

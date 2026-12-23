@@ -24,6 +24,8 @@ public class MediaPreparer(FfmpegSupervisor supervisor, ObjectStore objectStore)
                  "-movflags", "+faststart", "-f", "mp4", output],
                 cancellationToken).ConfigureAwait(false);
             outcome.EnsureSourceReadCompleted(FfmpegSupervisor.Ffmpeg);
+            // Intake holds the rendition lock, so any multipart upload already present belongs to an interrupted attempt.
+            await objectStore.AbortMultipartUploadsForKeyAsync(playbackKey, cancellationToken).ConfigureAwait(false);
             if (!outcome.Succeeded)
             {
                 return false;
