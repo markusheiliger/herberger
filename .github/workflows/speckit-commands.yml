@@ -2,7 +2,7 @@ name: Spec Kit commands
 run-name: "Spec Kit commands #${{ github.event.pull_request.number || github.event.issue.number }} by @${{ github.event.comment.user.login }}"
 
 # Slash commands in pull request comments; commands.py lists them and the events each accepts.
-# /task: inline review comments on code. /retry: comments in the pull request conversation.
+# /task: review comments on code and the conversation. /retry, /handover: the conversation.
 on:
   pull_request_review_comment:
     types: [created]

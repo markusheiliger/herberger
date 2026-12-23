@@ -150,18 +150,22 @@ def is_test_path(path):
     return any(pattern.search(path) for pattern in TEST_PATHS)
 
 
+def has_spec_trailer(spec, message):
+    return re.search(rf"^Spec:[ \t]*{re.escape(spec)}[ \t]*$", message, re.MULTILINE) is not None
+
+
 def commit_problems(spec, commits, files):
-    """Reasons to refuse commits, given (sha, subject) pairs and the changed file paths."""
-    problems = [f"Commit {sha[:7]} `{subject}` does not start with `{spec}:`."
-                for sha, subject in commits if not subject.startswith(f"{spec}:")]
+    """Reasons to refuse commits, given (sha, subject, message) triples and the changed file paths."""
+    problems = [f"Commit {sha[:7]} `{subject}` has no `Spec: {spec}` trailer."
+                for sha, subject, message in commits if not has_spec_trailer(spec, message)]
     problems += [f"`{path}` must not be changed by the agent." for path in files
                  if path.startswith(PROTECTED) or path.startswith(WORKFLOW_SOURCE)]
     return problems
 
 
 def commits_between(base, tip):
-    log = git("log", "--format=%H%x00%s", f"{base}..{tip}")
-    commits = [tuple(line.split("\0", 1)) for line in log.splitlines() if line]
+    log = git("log", "--format=%H%x00%s%x00%B%x1e", f"{base}..{tip}")
+    commits = [tuple(record.strip("\n").split("\0", 2)) for record in log.split("\x1e") if record.strip()]
     files = [path for path in git("diff", "--name-only", base, tip).splitlines() if path]
     return commits, files
 
@@ -266,7 +270,7 @@ def run():
     output(outcome=outcome)
     summary(f"### Spec Kit implement agent\n\n**{mode}** → `{outcome}`"
             + (f" after {fixes} fix session(s)" if fixes else "")
-            + "".join(f"\n- {sha[:7]} {subject}" for sha, subject in commits)
+            + "".join(f"\n- {sha[:7]} {subject}" for sha, subject, _ in commits)
             + (f"\n\n{reason}" if reason else "")
             + ("\n\n**Review these tests changed by fix sessions:**"
                + "".join(f"\n- `{path}`" for path in changed_tests) if changed_tests else ""))

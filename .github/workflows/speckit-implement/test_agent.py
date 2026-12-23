@@ -110,17 +110,40 @@ class AgentTests(unittest.TestCase):
                                                   capture_output=True, text=True).stdout.strip())
             self.assertFalse((root / "untracked.txt").exists())
 
-    def test_refuses_foreign_messages_and_protected_paths(self):
-        commits = [("a" * 40, f"{SPEC}: T121 done"), ("b" * 40, "fix stuff")]
+    def test_refuses_commits_without_the_spec_trailer_and_protected_paths(self):
+        commits = [("a" * 40, "T121 Done", f"T121 Done\n\nT121 [US1] Do it\n\nSpec: {SPEC}\n"),
+                   ("b" * 40, "Fix stuff", "Fix stuff\n\nSpec: other-spec\n"),
+                   ("c" * 40, f"{SPEC}: T122 old style", f"{SPEC}: T122 old style\n")]
         files = ["src/x.cs", ".github/workflows/build-and-test.yml", "workflow-source/agent.py"]
         problems = agent.commit_problems(SPEC, commits, files)
-        self.assertEqual(3, len(problems))
+        self.assertEqual(4, len(problems))
         self.assertIn("bbbbbbb", problems[0])
+        self.assertIn("ccccccc", problems[1])
         self.assertEqual([], agent.commit_problems(SPEC, commits[:1], files[:1]))
+
+    def test_reads_subject_and_full_message_of_each_commit(self):
+        with tempfile.TemporaryDirectory() as temp:
+            run = lambda *args: subprocess.run(["git", "-C", temp, *args], check=True,
+                                               capture_output=True, text=True).stdout.strip()
+            run("init", "-q")
+            run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base")
+            base = run("rev-parse", "HEAD")
+            run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty",
+                "-m", "T143 Extend responses", "-m", "T143 [US2] Extend responses in src/x.cs",
+                "-m", f"Spec: {SPEC}")
+            original = os.getcwd()
+            try:
+                os.chdir(temp)
+                commits, _ = agent.commits_between(base, "HEAD")
+            finally:
+                os.chdir(original)
+            self.assertEqual(1, len(commits))
+            self.assertEqual("T143 Extend responses", commits[0][1])
+            self.assertTrue(agent.has_spec_trailer(SPEC, commits[0][2]))
 
     def test_outcome_must_match_the_commits(self):
         self.assertTrue(agent.outcome_problems("committed", []))
-        self.assertTrue(agent.outcome_problems("noop", [("a" * 40, "x")]))
+        self.assertTrue(agent.outcome_problems("noop", [("a" * 40, "x", "x")]))
         self.assertEqual([], agent.outcome_problems("converged", []))
 
 

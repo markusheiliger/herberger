@@ -22,7 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 from github import (IMPLEMENT_GITHUB, IMPLEMENT_LOCAL, MARKER, SPEC_LABEL, STATUS_PREFIX,  # noqa: E402
-                    from_env, label_names, summary)
+                    command_block, from_env, label_names, summary)
 
 IMPLEMENT_WORKFLOW = "speckit-implement.yml"
 READY, IMPLEMENTING = STATUS_PREFIX + "ready", STATUS_PREFIX + "implementing"
@@ -87,10 +87,14 @@ def ensure_pull_request(github, issue, spec_id, branch, base):
     existing = github.get(f"pulls?head={owner}:{branch}&state=open")
     if existing:
         return existing[0]
-    body = (f"Closes #{issue['number']}\n\nImplements [`specs/{spec_id}`](../tree/{branch}/specs/{spec_id}). "
-            "The Spec Kit implement workflow commits one task per run and marks this pull request ready "
-            "for review once every task is done, converge finds no gaps and the full build and test "
-            "suite passes.\n\nComment `/task <text>` on a line of code in a review to add a task.")
+    tree = f"../blob/{branch}/specs/{spec_id}"
+    body = (f"Closes #{issue['number']}\n\nImplements [`specs/{spec_id}`](../tree/{branch}/specs/{spec_id}): "
+            f"[spec]({tree}/spec.md), [plan]({tree}/plan.md) and [tasks]({tree}/tasks.md). "
+            "The Spec Kit implement workflow implements one task phase per run and marks this pull "
+            "request ready for review once every task is done, converge finds no gaps and the full "
+            "build and test suite passes. Copilot reviews it against the spec first; the assignees "
+            "are asked once a Copilot review has no findings.\n\nTo add tasks, comment on the pull "
+            "request with one line per task:\n\n" + command_block("/task <what to change>"))
     pull, _ = github.request("POST", "pulls", {"title": issue["title"], "head": branch, "base": base,
                                                "body": body, "draft": True})
     return pull

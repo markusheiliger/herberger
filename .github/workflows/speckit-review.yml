@@ -1,0 +1,38 @@
+name: Spec Kit review
+run-name: "Spec Kit review #${{ github.event.pull_request.number }} by @${{ github.event.review.user.login }}"
+
+# Copilot reviews a spec pull request first. Its findings become a list of /task commands to copy;
+# a Copilot review without findings requests the issue's assignees. review.py has the details.
+on:
+  pull_request_review:
+    types: [submitted]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: speckit-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  review:
+    if: >-
+      contains(github.event.review.user.login, 'copilot') &&
+      startsWith(github.event.pull_request.head.ref, 'specs/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Handle the Copilot review
+        run: python .github/workflows/speckit-review/review.py
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

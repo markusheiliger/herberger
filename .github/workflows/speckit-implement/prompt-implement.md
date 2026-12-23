@@ -14,8 +14,9 @@ in that phase, in file order, then stop before the next phase. Do not start task
 1. Follow the plan, constitution and existing code conventions. Keep test tasks and implementation
    tasks together within the phase. Tests written by test tasks are expected to fail until their
    implementation tasks are done; that is not a reason to stop.
-2. Mark each task `- [X]` only after doing its work, and commit each task on its own with the
-   message `{{spec}}: T### <task summary>`.
+2. Mark each task `- [X]` only after doing its work, and commit each task on its own. Its first
+   line is the task ID and a short title, for example `T143 Extend live Management responses`; its
+   body is the task's full line from `tasks.md` without the checkbox.
 3. After every open task in the phase is done, build the affected code and run the tests that cover
    the phase. Do not fix failures in this session: a fresh session fixes them, so report them.
 

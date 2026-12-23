@@ -27,14 +27,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 import tasks  # noqa: E402
 from gitops import commit_and_push  # noqa: E402
-from github import MARKER, STATUS_PREFIX, from_env, is_bot, label_names, summary  # noqa: E402
+from github import (COPILOT_REVIEWER, MARKER, STATUS_PREFIX, command_block, from_env,  # noqa: E402
+                    label_names, summary)
 
 WORKFLOW = "speckit-implement.yml"
 WORKFLOW_SOURCE = Path(__file__).resolve().parents[3]
 SPECS_SCRIPT = WORKFLOW_SOURCE / "extensions" / "herberger" / "scripts" / "specs.py"
 MAX_CONVERGE_ROUNDS = 3
 MAX_FIX_ROUNDS = 3
-COPILOT_REVIEWER = "copilot-pull-request-reviewer[bot]"
 IMPLEMENTING, FAILED = STATUS_PREFIX + "implementing", STATUS_PREFIX + "failed"
 
 
@@ -152,7 +152,8 @@ class Run:
         labels = [l for l in label_names(issue) if not l.startswith(STATUS_PREFIX)] + [FAILED]
         self.github.set_labels(self.issue, labels)
         message = (f"Spec Kit implement stopped: {reason}\n\nRun: {self.url}\n\n"
-                   f"Fix the cause, then comment `/retry` on the pull request to continue.")
+                   f"Fix the cause, then comment on the pull request to continue:\n\n"
+                   + command_block("/retry"))
         self.github.comment(self.issue, message)
         if self.pull:
             self.github.comment(self.pull, message)
@@ -166,30 +167,27 @@ class Run:
         path = Path("specs") / self.spec / "tasks.md"
         text, ids = tasks.append(path.read_text(encoding="utf-8"), "Test fixes", descriptions)
         path.write_text(text, encoding="utf-8", newline="")
-        commit_and_push(self.branch, f"{self.spec}: add test fix tasks {', '.join(ids)}")
+        commit_and_push(self.branch, f"Add test fix tasks {', '.join(ids)}", spec=self.spec)
         self.log(f"Added {', '.join(ids)} for the failed test jobs.")
 
     def request_reviews(self):
-        issue = self.github.get(f"issues/{self.issue}")
-        reviewers = [a["login"] for a in issue.get("assignees") or [] if not is_bot(a)] + [COPILOT_REVIEWER]
-        for reviewer in reviewers:
-            try:
-                self.github.request("POST", f"pulls/{self.pull}/requested_reviewers", {"reviewers": [reviewer]})
-                self.log(f"Requested a review from `{reviewer}`.")
-            except RuntimeError as error:
-                self.log(f"Could not request a review from `{reviewer}`: {error}")
+        """Request only Copilot; speckit-review requests the assignees once a Copilot review has no findings."""
+        if self.github.request_reviews(self.pull, [COPILOT_REVIEWER], self.log):
+            return "Copilot reviews it first; the assignees are asked to review once Copilot has no findings."
+        return ("Copilot could not be requested; request it from the pull request's Reviewers menu. The "
+                "assignees are asked to review once a Copilot review has no findings.")
 
     def complete(self):
         subprocess.run([sys.executable, str(SPECS_SCRIPT), "status", f"specs/{self.spec}", "Implemented"],
                        check=True)
-        commit_and_push(self.branch, f"{self.spec}: mark Implemented")
+        commit_and_push(self.branch, "Mark Implemented", spec=self.spec)
         pull = self.github.get(f"pulls/{self.pull}")
         if pull.get("draft"):
             self.github.set_draft(pull["node_id"], False)
-        self.request_reviews()
+        reviews = self.request_reviews()
         message = (f"Every task is done, converge found no gaps and Build and test passed ({self.url}). "
-                   "The pull request is ready for review. Comment `/task <text>` on a line of code in a "
-                   "review to add a task.")
+                   f"The pull request is ready for review. {reviews} To add tasks, comment on the pull "
+                   "request with one line per task:\n\n" + command_block("/task <what to change>"))
         self.github.comment(self.issue, message)
         self.log("Marked the spec Implemented and the pull request ready for review.")
 

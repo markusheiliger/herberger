@@ -23,8 +23,8 @@ commands, do not change `tasks.md` and do not start any task.
 3. Fix the code. The tests that the phase's test tasks wrote define the expected behavior: change a
    test only where it contradicts the spec, the plan or a contract, and name each such test in your
    reason.
-4. Rerun the failing commands, then the tests that cover the phase. Commit each fix with the
-   message `{{spec}}: fix <summary>`.
+4. Rerun the failing commands, then the tests that cover the phase. Commit each fix with the first
+   line `Fix: <summary>` and a body that names the tests it fixes and the cause.
 
 Finish with one of these outcomes:
 

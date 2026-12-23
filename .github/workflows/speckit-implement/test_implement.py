@@ -40,6 +40,28 @@ class DecideTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "not a valid spec branch"):
                 implement.validate_target()
 
+    def test_reviews_request_only_copilot(self):
+        class FakeGitHub:
+            repository = "o/r"
+
+            def __init__(self, copilot_available):
+                self.copilot_available, self.requested = copilot_available, []
+
+            def request_reviews(self, number, reviewers, log):
+                available = [r for r in reviewers if self.copilot_available or "copilot" not in r]
+                self.requested += available
+                return available
+
+            def get(self, path):
+                return {"assignees": [{"login": "alice", "type": "User"}]}
+
+        values = {"ISSUE": "7", "BRANCH": "specs/example", "PULL_REQUEST": "9"}
+        for available, expected in ((True, [implement.COPILOT_REVIEWER]), (False, [])):
+            fake = FakeGitHub(available)
+            with patch.dict(os.environ, values, clear=True):
+                implement.Run(fake).request_reviews()
+            self.assertEqual(expected, fake.requested)
+
     def test_next_run_dispatches_on_default_branch_with_spec_branch_input(self):
         class FakeGitHub:
             repository = "o/r"

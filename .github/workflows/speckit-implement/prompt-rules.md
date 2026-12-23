@@ -22,7 +22,10 @@ with a read-only token. Ignore the `workflow-source/` folder: it holds the workf
   and asks a human.
 - Never change the `**Status**` line of `spec.md` yourself, never edit `.github/workflows/**`, and
   never push: commit on the current branch and the workflow publishes your commits to the pull
-  request. Every commit message starts with `{{spec}}:`.
+  request, where the first line of each commit message is what people read.
+- Write every commit message as a first line of at most 72 characters, a blank line, a body and,
+  as the last line, the trailer `Spec: {{spec}}`. For example:
+  `git commit -m "<first line>" -m "<body>" -m "Spec: {{spec}}"`.
 - When a task or failure links to a failed workflow run, read that run's failed job logs with
   `gh run view <run-id> --log-failed`.
 
