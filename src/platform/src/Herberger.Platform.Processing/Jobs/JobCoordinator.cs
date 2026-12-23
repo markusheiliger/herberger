@@ -27,7 +27,8 @@ public sealed record AttemptEndedData(Guid AttemptId, string Result);
 
 /// <summary>
 /// Coordinates jobs for Staff Managers; it never runs detection or rendering itself (FR-032). Every attempt that
-/// ends — by outcome, release, expiry or revocation — settles its job in the same transaction: the job succeeds, is
+/// ends by outcome, release or expiry settles its job in the same transaction. Revocation ends attempts
+/// atomically and settles their jobs in background batches. The job succeeds, is
 /// made available again, or after <see cref="Job.MaxAttempts"/> attempts fails and the job-failed emails are queued
 /// (FR-030, FR-038a). After the commit, a Workflow Core <see cref="AttemptEndedEvent"/> keyed by the job is published
 /// (research R7).
@@ -40,6 +41,7 @@ public sealed partial class JobCoordinator(
     ILogger<JobCoordinator> logger)
 {
     public const string AttemptEndedEvent = "job-attempt-ended";
+    public const int SettlementBatchSize = 16;
 
     /// <summary>Claims a job for a Manager with a guarded update; of concurrent claimants exactly one wins (SC-010).</summary>
     public async Task<ClaimResult> ClaimAsync(Guid jobId, Guid managerId, byte[] credentialHash, CancellationToken cancellationToken)
@@ -159,33 +161,43 @@ public sealed partial class JobCoordinator(
     /// and queues the revocation email to its contact address (User Story 5 scenario 2, FR-038a). Returns false
     /// when the registration doesn't exist or was already revoked.
     /// </summary>
-    public async Task<bool> RevokeManagerAsync(Guid managerId, Guid revokedBy, CancellationToken cancellationToken)
+    public Task<bool> RevokeManagerAsync(Guid managerId, Guid revokedBy, CancellationToken cancellationToken)
     {
         var now = time.GetUtcNow();
-        var (revoked, ended) = await database.WriteAsync<(bool Revoked, IReadOnlyList<EndedAttempt> Ended)>(
+        return database.WriteAsync(
             async session =>
             {
-                var manager = await new GetManagerQuery(managerId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-                var attempts = manager is null
-                    ? null
-                    : await new RevokeManagerCommand(managerId, revokedBy, JobAttempt.RevokedReason, now).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-                if (attempts is null)
+                var manager = await new RevokeManagerCommand(managerId, revokedBy, JobAttempt.RevokedReason, now)
+                    .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+                if (manager is null)
                 {
-                    return (false, []);
+                    return false;
                 }
 
                 await outbox.EnqueueAsync(
                     session,
                     EmailTemplate.ManagerRevoked,
-                    NotificationRules.ManagerRevokedRecipient(manager!.ContactEmail),
+                    NotificationRules.ManagerRevokedRecipient(manager.ContactEmail),
                     new Dictionary<string, string?> { ["managerName"] = manager.DisplayName },
                     cancellationToken).ConfigureAwait(false);
-                var settled = await SettleAsync(session, attempts, AttemptResult.Failed, JobAttempt.RevokedReason, cancellationToken).ConfigureAwait(false);
-                return (true, settled);
+                return true;
+            },
+            cancellationToken);
+    }
+
+    /// <summary>Settles one batch of attempts durably ended by revocation.</summary>
+    public async Task<int> SettleRevokedAttemptsAsync(CancellationToken cancellationToken)
+    {
+        var ended = await database.WriteAsync(
+            async session =>
+            {
+                var attempts = await new TakeRevokedAttemptsCommand(SettlementBatchSize)
+                    .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+                return await SettleAsync(session, attempts, AttemptResult.Failed, JobAttempt.RevokedReason, cancellationToken).ConfigureAwait(false);
             },
             cancellationToken).ConfigureAwait(false);
         await PublishAsync(ended, AttemptResult.Failed).ConfigureAwait(false);
-        return revoked;
+        return ended.Count;
     }
 
     private async Task<IReadOnlyList<EndedAttempt>> SettleAsync(

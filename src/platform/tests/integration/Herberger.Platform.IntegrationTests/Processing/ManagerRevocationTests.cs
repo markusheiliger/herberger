@@ -91,9 +91,11 @@ public sealed class ManagerRevocationTests(PostgresFixture postgres, RustFsFixtu
             new { registration.Id, finished });
         Assert.All(attempts, a => Assert.Equal("failed:the Staff Manager was revoked", a));
         Assert.Equal(2, attempts.Length);
+        factory.Time.Advance(ClaimExpiryService.Interval);
         foreach (var jobId in new[] { first, second })
         {
-            Assert.Equal("available", await Seed.QueryAsync<string>(factory, "SELECT state FROM app.job WHERE id = @jobId", new { jobId }));
+            await AnalysisDriver.WaitForAsync(async () =>
+                await Seed.QueryAsync<string>(factory, "SELECT state FROM app.job WHERE id = @jobId", new { jobId }) == "available");
             Assert.Equal(1, await Seed.QueryAsync<int>(factory, "SELECT attempt_count FROM app.job WHERE id = @jobId", new { jobId }));
         }
 
@@ -119,4 +121,60 @@ public sealed class ManagerRevocationTests(PostgresFixture postgres, RustFsFixtu
             Assert.DoesNotContain(clubData, email.Model, StringComparison.OrdinalIgnoreCase);
         }
     }
+
+    [Fact]
+    public async Task Revocation_settlement_resumes_after_restart_and_drains_multiple_batches()
+    {
+        const int total = (2 * JobCoordinator.SettlementBatchSize) + 1;
+        PlatformDependencies dependencies;
+        Guid managerId;
+        var cancellation = TestContext.Current.CancellationToken;
+        await using (var before = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
+            new Dictionary<string, string?> { ["Herberger:Jobs:RevocationSweepEnabled"] = "false" }))
+        {
+            dependencies = before.Dependencies;
+            var club = await StaffSeed.ClubAsync(before, [1]);
+            var registration = await StaffSeed.ManagerAsync(before, club.Administrator.Id);
+            managerId = registration.Id;
+            var coordinator = before.Services.GetRequiredService<JobCoordinator>();
+            using var manager = StaffSession.For(before, registration.Secret);
+            string credential = string.Empty;
+            for (var i = 0; i < total; i++)
+            {
+                var video = await MediaSeed.AcceptedVideoAsync(before, club.MatchId, club.Coach.Id, [1]);
+                var (_, jobId) = await StaffSeed.JobAsync(before, video.Id, club.Coach.Id);
+                if (i == 0)
+                {
+                    await Seed.ExecuteAsync(before, "UPDATE app.job SET attempt_count = 2 WHERE id = @jobId", new { jobId });
+                }
+
+                (_, credential) = await manager.ClaimAsync(jobId);
+            }
+
+            Assert.True(await coordinator.RevokeManagerAsync(managerId, club.Administrator.Id, cancellation));
+            Assert.False(await coordinator.RevokeManagerAsync(managerId, club.Administrator.Id, cancellation));
+            using var invalidated = StaffSession.For(before, credential);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await invalidated.GetAsync("/job")).StatusCode);
+            Assert.Equal((long)total, await Seed.QueryAsync<long>(before,
+                "SELECT count(*) FROM app.job_attempt WHERE manager_id = @managerId AND ended_at IS NOT NULL AND revocation_pending", new { managerId }));
+            Assert.Equal((long)total, await CountJobsAsync(before, "claimed"));
+            Assert.Equal(JobCoordinator.SettlementBatchSize, await coordinator.SettleRevokedAttemptsAsync(cancellation));
+            Assert.Equal((long)total - JobCoordinator.SettlementBatchSize, await CountJobsAsync(before, "claimed"));
+        }
+
+        await using var after = new PlatformFactory(dependencies);
+        using var client = after.CreateClient();
+        using var ready = await client.GetAsync("/health/ready", cancellation);
+        Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
+        await AnalysisDriver.WaitForAsync(async () => await CountJobsAsync(after, "claimed") == 0);
+        Assert.Equal(total - 1L, await CountJobsAsync(after, "available"));
+        Assert.Equal(1L, await CountJobsAsync(after, "failed"));
+        Assert.Equal(0L, await Seed.QueryAsync<long>(after, "SELECT count(*) FROM app.job_attempt WHERE revocation_pending"));
+        Assert.Equal(0, await after.Services.GetRequiredService<JobCoordinator>().SettleRevokedAttemptsAsync(cancellation));
+        Assert.Equal(1L, await Seed.QueryAsync<long>(after, "SELECT count(*) FROM app.email_delivery WHERE template = 'manager-revoked'"));
+        Assert.Equal(1L, await Seed.QueryAsync<long>(after, "SELECT count(*) FROM app.email_delivery WHERE template = 'job-failed'"));
+    }
+
+    private static Task<long> CountJobsAsync(PlatformFactory factory, string state) =>
+        Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.job WHERE state::text = @state", new { state });
 }

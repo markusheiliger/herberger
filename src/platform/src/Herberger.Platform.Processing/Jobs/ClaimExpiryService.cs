@@ -20,7 +20,9 @@ public sealed partial class ClaimExpiryService(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!configuration.GetValue("Herberger:Jobs:ExpirySweepEnabled", true))
+        var expiryEnabled = configuration.GetValue("Herberger:Jobs:ExpirySweepEnabled", true);
+        var revocationEnabled = configuration.GetValue("Herberger:Jobs:RevocationSweepEnabled", true);
+        if (!expiryEnabled && !revocationEnabled)
         {
             return;
         }
@@ -31,10 +33,19 @@ public sealed partial class ClaimExpiryService(
         {
             try
             {
-                var expired = await services.GetRequiredService<JobCoordinator>().ExpireStaleClaimsAsync(stoppingToken).ConfigureAwait(false);
+                var coordinator = services.GetRequiredService<JobCoordinator>();
+                var expired = expiryEnabled ? await coordinator.ExpireStaleClaimsAsync(stoppingToken).ConfigureAwait(false) : 0;
                 if (expired > 0)
                 {
                     LogExpired(logger, expired);
+                }
+
+                if (revocationEnabled)
+                {
+                    while (await coordinator.SettleRevokedAttemptsAsync(stoppingToken).ConfigureAwait(false) == JobCoordinator.SettlementBatchSize)
+                    {
+                        stoppingToken.ThrowIfCancellationRequested();
+                    }
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -54,6 +65,6 @@ public sealed partial class ClaimExpiryService(
     [LoggerMessage(Level = LogLevel.Information, Message = "{Count} job claims expired.")]
     private static partial void LogExpired(ILogger logger, int count);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Expiring job claims failed; retrying on the next tick.")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Sweeping job claims failed; retrying on the next tick.")]
     private static partial void LogSweepFailed(ILogger logger, Exception exception);
 }
