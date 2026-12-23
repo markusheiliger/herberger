@@ -1,18 +1,23 @@
 """Run the Spec Kit implement agent with Copilot CLI and publish its commits.
 
-  agent.py run       In the read-only agent job, on the checked-out spec branch: render prompt.md,
-                     run `copilot -p` with it, read the result file the agent writes and check its
-                     commits. Saves `base`, `result.json`, `session.md` and, for outcome
-                     `committed`, `agent.bundle` in $RUNNER_TEMP/speckit-agent for upload. Outputs
-                     `outcome`. Outcome `noop` succeeds with its reason in the summary and no push,
-                     so the caller's finish step handles it as before.
+  agent.py run       In the read-only agent job, on the checked-out spec branch: run one Copilot CLI
+                     session per prompt-<purpose>.md (each with prompt-rules.md) and check the
+                     commits. MODE `task` runs `implement` for the first incomplete phase; when it
+                     reports `failing`, up to MAX_FIX_SESSIONS `fix` sessions follow, each with a
+                     fresh context that gets only the failures and the commits. MODE `converge`
+                     runs `converge`. Saves `base`, `result.json`, a `result-<session>.json` and
+                     `session-<session>.md` per session and, for outcome `committed`,
+                     `agent.bundle` in $RUNNER_TEMP/speckit-agent for upload. Outputs `outcome`.
+                     A phase that still fails becomes `noop`; `noop` drops this run's commits and
+                     succeeds with its reason in the summary, so the caller's finish step stops.
   agent.py publish   In the publish job, on a fresh checkout of the spec branch: check the bundle in
                      AGENT_OUTPUT again, replay its commits when the branch moved meanwhile (fails on
                      conflicts) and push with the job token. Outputs `push_commit_sha`.
 
 The agent has no write token: only `publish`, which runs from a clean checkout and repeats every
 check, can change the branch. Environment: SPEC, MODE, PULL_REQUEST, MODEL, GITHUB_REPOSITORY,
-RUNNER_TEMP, AGENT_OUTPUT, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY. Standard library only.
+RUNNER_TEMP, AGENT_OUTPUT, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY and optional MAX_AI_CREDITS.
+Standard library only.
 """
 
 import json
@@ -20,11 +25,18 @@ import os
 import re
 import subprocess
 import sys
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-PROMPT = Path(__file__).resolve().parent / "prompt.md"
+PROMPTS = Path(__file__).resolve().parent
 SPEC_ID = re.compile(r"^\d{8}-\d{6}-[a-z0-9]+(?:-[a-z0-9]+)*$")
-OUTCOMES = {"task": {"committed", "noop"}, "converge": {"committed", "converged", "noop"}}
+PURPOSES = {"task": "implement", "converge": "converge"}
+OUTCOMES = {"implement": {"committed", "failing", "noop"},
+            "converge": {"committed", "converged", "noop"},
+            "fix": {"committed", "failing", "noop"}}
+MAX_FIX_SESSIONS = 2
+TEST_PATHS = (re.compile(r"(?:^|[/._-])(?:tests?|__tests__)(?:[/._-]|$)", re.IGNORECASE),
+              re.compile(r"Tests?(?:/|\.)"), re.compile(r"\.spec\.[^/.]+$"))
 PROTECTED = ".github/workflows/"
 WORKFLOW_SOURCE = "workflow-source/"
 BOT_NAME = "github-actions[bot]"
@@ -58,12 +70,49 @@ def render(template, **values):
         template = template.replace("{{" + name + "}}", str(value))
     left = sorted(set(re.findall(r"\{\{\s*([^}]*?)\s*\}\}", template)))
     if left:
-        raise ValueError(f"prompt.md has placeholders without a value: {', '.join(left)}.")
+        raise ValueError(f"The prompt has placeholders without a value: {', '.join(left)}.")
     return template
 
 
-def read_result(path, mode):
-    """(outcome, reason) from the result file the agent writes."""
+def prompt(purpose, **values):
+    """prompt-<purpose>.md with prompt-rules.md in place of `{{rules}}`, all placeholders filled."""
+    rules = (PROMPTS / "prompt-rules.md").read_text(encoding="utf-8")
+    text = (PROMPTS / f"prompt-{purpose}.md").read_text(encoding="utf-8").replace("{{rules}}", rules)
+    return render(text, **values)
+
+
+def validate_ai_credit_cap(value):
+    """Return a positive finite Copilot credit cap, or None when no cap was configured."""
+    value = (value or "").strip()
+    if not value:
+        return None
+    try:
+        cap = Decimal(value)
+    except InvalidOperation:
+        raise ValueError(f"`{value}` is not a valid maximum AI credit value.") from None
+    if not cap.is_finite() or cap <= 0:
+        raise ValueError("The maximum AI credit value must be a positive finite number.")
+    return value
+
+
+def copilot_command(prompt, share_file, model, max_ai_credits=None):
+    command = ["copilot", "-p", prompt, "--no-ask-user", "--deny-tool=shell(git push)",
+               f"--model={model or 'auto'}",
+               "--secret-env-vars=COPILOT_GITHUB_TOKEN,GH_TOKEN", f"--share={share_file}"]
+    cap = validate_ai_credit_cap(max_ai_credits)
+    if cap is not None:
+        command.extend(["--max-ai-credits", cap])
+    return command
+
+
+def discard_local_work(base):
+    """Keep an incomplete phase's local commits and files out of the publish bundle."""
+    git("reset", "--hard", base)
+    git("clean", "-fd")
+
+
+def read_result(path, purpose):
+    """(outcome, reason, failures) from the result file a session writes."""
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -73,11 +122,32 @@ def read_result(path, mode):
     if not isinstance(data, dict):
         raise ValueError("The agent's result file is not a JSON object.")
     outcome, reason = str(data.get("outcome") or ""), str(data.get("reason") or "").strip()
-    if outcome not in OUTCOMES[mode]:
-        raise ValueError(f"Outcome `{outcome}` is not one of {sorted(OUTCOMES[mode])} for mode `{mode}`.")
+    if outcome not in OUTCOMES[purpose]:
+        raise ValueError(f"Outcome `{outcome}` is not one of {sorted(OUTCOMES[purpose])} for `{purpose}`.")
     if outcome == "noop" and not reason:
         raise ValueError("Outcome `noop` needs a reason.")
-    return outcome, reason
+    failures = data.get("failures") or []
+    if outcome == "failing":
+        if not isinstance(failures, list) or not failures or not all(
+                isinstance(item, dict) and str(item.get("command") or "").strip() for item in failures):
+            raise ValueError("Outcome `failing` needs `failures`, each with the `command` that fails.")
+    else:
+        failures = []
+    return outcome, reason, failures
+
+
+def format_failures(failures):
+    """Markdown list of failing commands with their tests, for the fix prompt and the summary."""
+    lines = []
+    for item in failures:
+        error = str(item.get("error") or "").strip()
+        lines.append(f"- `{str(item['command']).strip()}`" + (f": {error}" if error else ""))
+        lines += [f"  - {test}" for test in item.get("tests") or [] if str(test).strip()]
+    return "\n".join(lines)
+
+
+def is_test_path(path):
+    return any(pattern.search(path) for pattern in TEST_PATHS)
 
 
 def commit_problems(spec, commits, files):
@@ -111,16 +181,50 @@ def spec_from_env():
     return spec
 
 
+def session(out, purpose, name, values, model, max_ai_credits):
+    """Run one Copilot CLI session with a fresh context; returns its (outcome, reason, failures)."""
+    result = out / f"result-{name}.json"
+    result.unlink(missing_ok=True)
+    text = prompt(purpose, result=result, **values)
+    command = copilot_command(text, out / f"session-{name}.md", model, max_ai_credits)
+    code = subprocess.run(command, check=False).returncode
+    if code != 0:
+        raise RuntimeError(f"Copilot CLI exited with code {code} in the `{name}` session.")
+    return read_result(result, purpose)
+
+
+def run_sessions(purpose, start, commits_so_far):
+    """Run the purpose's session, then fresh `fix` sessions while the phase reports `failing`.
+
+    `start(purpose, name, values)` runs one session; `commits_so_far()` lists this run's commits.
+    A phase that still fails after MAX_FIX_SESSIONS becomes `noop`. Returns (outcome, reason,
+    number of fix sessions).
+    """
+    outcome, reason, failures = start(purpose, purpose, {})
+    attempt = 0
+    while outcome == "failing" and attempt < MAX_FIX_SESSIONS:
+        attempt += 1
+        outcome, reason, failures = start("fix", f"fix-{attempt}", {
+            "failures": format_failures(failures), "commits": commits_so_far() or "(none)",
+            "attempt": attempt, "attempts": MAX_FIX_SESSIONS})
+    if outcome == "failing":
+        reason = (f"The phase's tests still fail after {attempt} fix session(s). {reason}".strip()
+                  + "\n\n" + format_failures(failures))
+        outcome = "noop"
+    return outcome, reason, attempt
+
+
 def run():
     spec, mode, pull = spec_from_env(), os.environ.get("MODE", ""), os.environ.get("PULL_REQUEST", "")
-    if mode not in OUTCOMES:
+    if mode not in PURPOSES:
         raise ValueError(f"`{mode}` is not a mode.")
     if not pull.isdigit():
         raise ValueError(f"`{pull}` is not a pull request number.")
+    model, cap = os.environ.get("MODEL"), os.environ.get("MAX_AI_CREDITS")
+    validate_ai_credit_cap(cap)
     out = Path(os.environ["RUNNER_TEMP"]) / "speckit-agent"
     out.mkdir(parents=True, exist_ok=True)
-    result = out / "result.json"
-    result.unlink(missing_ok=True)
+    (out / "result.json").unlink(missing_ok=True)
 
     exclude = Path(git("rev-parse", "--git-path", "info/exclude"))
     exclude.parent.mkdir(parents=True, exist_ok=True)
@@ -131,16 +235,18 @@ def run():
     base = git("rev-parse", "HEAD")
     (out / "base").write_text(base, encoding="utf-8")
 
-    prompt = render(PROMPT.read_text(encoding="utf-8"), spec=spec, mode=mode, pull_request=pull,
-                    repository=os.environ.get("GITHUB_REPOSITORY", ""), result=result)
-    command = ["copilot", "-p", prompt, "--no-ask-user", "--allow-all", "--deny-tool=shell(git push)",
-               f"--model={os.environ.get('MODEL') or 'auto'}",
-               "--secret-env-vars=COPILOT_GITHUB_TOKEN,GH_TOKEN", f"--share={out / 'session.md'}"]
-    code = subprocess.run(command, check=False).returncode
-    if code != 0:
-        raise RuntimeError(f"Copilot CLI exited with code {code}.")
+    values = {"spec": spec, "pull_request": pull, "repository": os.environ.get("GITHUB_REPOSITORY", "")}
+    fix_base = []
 
-    outcome, reason = read_result(result, mode)
+    def start(purpose, name, extra):
+        if purpose == "fix" and not fix_base:
+            fix_base.append(git("rev-parse", "HEAD"))
+        return session(out, purpose, name, {**values, **extra}, model, cap)
+
+    outcome, reason, fixes = run_sessions(PURPOSES[mode], start,
+                                          lambda: git("log", "--format=%h %s", f"{base}..HEAD"))
+    if outcome == "noop":
+        discard_local_work(base)
     commits, files = commits_between(base, "HEAD")
     if git("status", "--porcelain"):
         print("::warning::The agent left uncommitted changes; they are not published.")
@@ -149,14 +255,23 @@ def run():
         for problem in problems:
             print(f"::error::{problem}")
         return 1
+    changed_tests = []
     if outcome == "committed":
         git("bundle", "create", str(out / "agent.bundle"), "HEAD", f"^{base}")
+        if fix_base:
+            changed_tests = [path for path in git("diff", "--name-only", fix_base[0], "HEAD").splitlines()
+                             if is_test_path(path)]
+    (out / "result.json").write_text(json.dumps({"outcome": outcome, "reason": reason,
+                                                 "fix_sessions": fixes}), encoding="utf-8")
     output(outcome=outcome)
     summary(f"### Spec Kit implement agent\n\n**{mode}** → `{outcome}`"
+            + (f" after {fixes} fix session(s)" if fixes else "")
             + "".join(f"\n- {sha[:7]} {subject}" for sha, subject in commits)
-            + (f"\n\n{reason}" if reason else ""))
+            + (f"\n\n{reason}" if reason else "")
+            + ("\n\n**Review these tests changed by fix sessions:**"
+               + "".join(f"\n- `{path}`" for path in changed_tests) if changed_tests else ""))
     if outcome == "noop":
-        print(f"::warning::The agent made no change: {reason}")
+        print(f"::warning::The agent made no change: {reason.splitlines()[0]}")
     return 0
 
 

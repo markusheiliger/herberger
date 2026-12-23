@@ -15,7 +15,7 @@ Each run does one step and dispatches the next run on the default branch. Standa
 Environment: GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_REF_NAME, DEFAULT_BRANCH, BRANCH,
 GITHUB_RUN_ID, GITHUB_SERVER_URL, GITHUB_OUTPUT, and the workflow inputs ISSUE, CONVERGED,
 CONVERGE_ROUND, FIX_ROUND. `finish` also reads ACTION, OPEN, AGENT_RESULT, PUBLISH_RESULT, PUSHED,
-TEST_RESULT and PROOF_RESULT. The agent and publish jobs use agent.py, specify.py and prompt.md.
+TEST_RESULT and PROOF_RESULT. The agent and publish jobs use agent.py, specify.py and prompt-*.md.
 """
 
 import json

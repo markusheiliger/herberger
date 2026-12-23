@@ -1,5 +1,7 @@
 import importlib.util
 import json
+import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,26 +15,100 @@ SPEC = "20261221-210832-herberger-platform"
 
 
 class AgentTests(unittest.TestCase):
-    def test_prompt_renders_every_placeholder(self):
-        rendered = agent.render(agent.PROMPT.read_text(encoding="utf-8"), spec=SPEC, mode="task",
-                                pull_request="6", repository="o/r", result="/tmp/result.json")
-        self.assertIn(f"`{SPEC}`", rendered)
-        self.assertIn("/tmp/result.json", rendered)
-        with self.assertRaisesRegex(ValueError, "without a value: mode"):
-            agent.render("{{spec}} {{ mode }}", spec=SPEC)
+    def test_every_purpose_prompt_includes_the_rules_and_fills_every_placeholder(self):
+        values = {"spec": SPEC, "pull_request": "6", "repository": "o/r", "result": "/tmp/r.json"}
+        fix = {"failures": "- `dotnet test`", "commits": "abc1234 x", "attempt": 1, "attempts": 2}
+        for purpose in ("implement", "converge", "fix"):
+            with self.subTest(purpose=purpose):
+                rendered = agent.prompt(purpose, **values, **(fix if purpose == "fix" else {}))
+                self.assertIn(f"`{SPEC}`", rendered)
+                self.assertIn("/tmp/r.json", rendered)
+                self.assertIn("Never ask questions", rendered)
+        with self.assertRaisesRegex(ValueError, "without a value: attempt"):
+            agent.prompt("fix", **values, failures="x", commits="x", attempts=2)
 
-    def test_result_file_is_required_and_matches_the_mode(self):
+    def test_result_file_is_required_and_matches_the_purpose(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "result.json"
             with self.assertRaisesRegex(ValueError, "without writing"):
-                agent.read_result(path, "task")
+                agent.read_result(path, "implement")
             path.write_text(json.dumps({"outcome": "converged"}), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "not one of"):
-                agent.read_result(path, "task")
-            self.assertEqual(("converged", ""), agent.read_result(path, "converge"))
+                agent.read_result(path, "implement")
+            self.assertEqual(("converged", "", []), agent.read_result(path, "converge"))
             path.write_text(json.dumps({"outcome": "noop", "reason": " "}), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "needs a reason"):
-                agent.read_result(path, "task")
+                agent.read_result(path, "implement")
+            path.write_text(json.dumps({"outcome": "failing", "failures": [{"tests": ["A"]}]}),
+                            encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "needs `failures`"):
+                agent.read_result(path, "fix")
+
+    def test_failing_phase_gets_fresh_fix_sessions_with_only_the_failures(self):
+        failing = ("failing", "red", [{"command": "dotnet test", "tests": ["T1"], "error": "boom"}])
+        calls = []
+
+        def start(results):
+            def run_one(purpose, name, values):
+                calls.append((purpose, name, values))
+                return results.pop(0)
+            return run_one
+
+        outcome, _, fixes = agent.run_sessions(
+            "implement", start([failing, ("committed", "green", [])]), lambda: "abc1234 T1")
+        self.assertEqual(("committed", 1), (outcome, fixes))
+        self.assertEqual(("fix", "fix-1"), calls[1][:2])
+        self.assertIn("`dotnet test`: boom", calls[1][2]["failures"])
+        self.assertIn("  - T1", calls[1][2]["failures"])
+        self.assertEqual("abc1234 T1", calls[1][2]["commits"])
+
+        calls.clear()
+        outcome, reason, fixes = agent.run_sessions(
+            "implement", start([failing] * (agent.MAX_FIX_SESSIONS + 1)), lambda: "")
+        self.assertEqual(("noop", agent.MAX_FIX_SESSIONS), (outcome, fixes))
+        self.assertIn("still fail", reason)
+        self.assertIn("dotnet test", reason)
+        self.assertEqual(agent.MAX_FIX_SESSIONS + 1, len(calls))
+
+    def test_finds_test_files_by_path(self):
+        for path in ("src/platform/tests/A.cs", "src/client/a.test.ts", "src/client/e2e/a.spec.ts",
+                     "test_x.py", "src/Herberger.Platform.Tests/A.cs", "src/FooTests.cs"):
+            self.assertTrue(agent.is_test_path(path), path)
+        for path in ("src/latest.cs", "specs/x/tasks.md", "src/contest/a.cs"):
+            self.assertFalse(agent.is_test_path(path), path)
+
+    def test_credit_cap_is_optional_and_must_be_positive_and_finite(self):
+        command = agent.copilot_command("prompt", "session.md", "auto")
+        self.assertNotIn("--max-ai-credits", command)
+        capped = agent.copilot_command("prompt", "session.md", "auto", "12.5")
+        self.assertEqual(["--max-ai-credits", "12.5"], capped[-2:])
+        for invalid in ("0", "-1", "NaN", "Infinity", "invalid"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                agent.validate_ai_credit_cap(invalid)
+
+    def test_noop_discards_local_commits_and_untracked_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            subprocess.run(["git", "-C", str(root), "config", "user.name", "Test"], check=True)
+            subprocess.run(["git", "-C", str(root), "config", "user.email", "test@example.com"], check=True)
+            (root / "file.txt").write_text("base", encoding="utf-8")
+            subprocess.run(["git", "-C", str(root), "add", "file.txt"], check=True)
+            subprocess.run(["git", "-C", str(root), "commit", "-qm", "base"], check=True)
+            base = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], check=True,
+                                  capture_output=True, text=True).stdout.strip()
+            (root / "file.txt").write_text("partial work", encoding="utf-8")
+            subprocess.run(["git", "-C", str(root), "commit", "-qam", "partial"], check=True)
+            (root / "untracked.txt").write_text("partial", encoding="utf-8")
+            original = os.getcwd()
+            try:
+                os.chdir(temp)
+                agent.discard_local_work(base)
+            finally:
+                os.chdir(original)
+            self.assertEqual(base, subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], check=True,
+                                                  capture_output=True, text=True).stdout.strip())
+            self.assertFalse((root / "untracked.txt").exists())
 
     def test_refuses_foreign_messages_and_protected_paths(self):
         commits = [("a" * 40, f"{SPEC}: T121 done"), ("b" * 40, "fix stuff")]
