@@ -197,13 +197,14 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
     {
         Guid analysisId, jobId, attemptId, unstarted;
         Guid uploadId;
-        string credential;
+        string credential, renderManagerSecret;
         PlatformDependencies dependencies;
 
         await using (var before = await AnalysisWorkflowTests.CreateAsync(postgres, objectStore))
         {
             dependencies = before.Dependencies;
             using var club = await AnalysisDriver.ClubAsync(before);
+            renderManagerSecret = (await StaffSeed.ManagerAsync(before, club.Administrator.Id, "Render rig")).Secret;
             analysisId = await club.RequestAsync();
             jobId = await club.WaitForJobAsync(analysisId, "detection");
             (attemptId, credential) = await club.Manager.ClaimAsync(jobId);
@@ -244,14 +245,23 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
 
         // Reporting the same outcome again after the restart changes nothing.
         using var job = StaffSession.For(after, credential);
-        var repeated = await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded", artifactUploadIds = new[] { uploadId } });
+        using var repeated = await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded", artifactUploadIds = new[] { uploadId } });
         Assert.Equal(HttpStatusCode.OK, repeated.StatusCode);
         Assert.Equal(PlatformFactory.Start, (await ManagementSession.JsonAsync(repeated)).GetProperty("reportedAt").GetDateTimeOffset());
-        await Task.Delay(TimeSpan.FromSeconds(6), TestContext.Current.CancellationToken);
+
+        // Drive this same recovered workflow through its render wait and observe durable completion.
+        Assert.Equal("rendering", await StageAsync(after, analysisId));
+        using var manager = StaffSession.For(after, renderManagerSecret);
+        var renderJob = await Seed.QueryAsync<Guid>(after,
+            "SELECT id FROM app.job WHERE analysis_id = @analysisId AND kind = 'render'", new { analysisId });
+        var (_, renderCredential) = await manager.ClaimAsync(renderJob);
+        await AnalysisDriver.SucceedAsync(after, renderCredential, "overlay-video", [0, 0, 0, 24, 102, 116, 121, 112]);
+        await WaitForRecoveryAsync(after, async () => await AnalysisDriver.WorkflowStatusAsync(after, analysisId) == WorkflowStatus.Complete);
+
         Assert.Equal(1L, await RenderJobsAsync(after, analysisId));
         Assert.Equal(1L, await Seed.QueryAsync<long>(
             after, "SELECT count(*) FROM app.artifact WHERE analysis_id = @analysisId AND kind = 'detection-results'", new { analysisId }));
-        Assert.Equal("rendering", await StageAsync(after, analysisId));
+        Assert.Equal("completed", await StageAsync(after, analysisId));
         Assert.NotNull(await Seed.QueryAsync<string?>(after, "SELECT workflow_instance_id FROM app.analysis WHERE id = @unstarted", new { unstarted }));
     }
 
