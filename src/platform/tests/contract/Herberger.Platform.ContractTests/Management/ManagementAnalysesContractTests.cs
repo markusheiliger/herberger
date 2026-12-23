@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Herberger.Platform.ContractTests.Infrastructure;
+using static Herberger.Platform.ContractTests.Management.ManagementResponse;
 
 namespace Herberger.Platform.ContractTests.Management;
 
@@ -50,10 +51,7 @@ public sealed class ManagementAnalysesContractTests(PostgresFixture postgres, Ru
         using var staleVersion = await admin.SendAsync(HttpMethod.Delete, artifactPath, ifMatch: version + 1);
         await AssertProblemAsync(staleVersion, HttpStatusCode.Conflict, "conflict");
         using var deleted = await admin.SendAsync(HttpMethod.Delete, artifactPath, ifMatch: version);
-        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
-        await _contract.AssertMatchesAsync(deleted);
-        Assert.Empty(await deleted.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
-        Assert.Null(deleted.Content.Headers.ContentType);
+        await AssertEmptyAsync(deleted, HttpStatusCode.NoContent);
 
         using var deletedAgain = await admin.SendAsync(HttpMethod.Delete, artifactPath, ifMatch: version);
         await AssertProblemAsync(deletedAgain, HttpStatusCode.NotFound, "not-found");
@@ -91,12 +89,5 @@ public sealed class ManagementAnalysesContractTests(PostgresFixture postgres, Ru
             using var forbidden = await coach.SendAsync(method, path);
             await AssertProblemAsync(forbidden, HttpStatusCode.Forbidden, "forbidden");
         }
-    }
-
-    private static async Task AssertProblemAsync(HttpResponseMessage response, HttpStatusCode status, string slug)
-    {
-        Assert.Equal(status, response.StatusCode);
-        await _contract.AssertMatchesAsync(response);
-        Assert.Equal($"https://herberger.app/problems/{slug}", await ManagementSession.ProblemTypeAsync(response));
     }
 }

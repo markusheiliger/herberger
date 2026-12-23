@@ -1,6 +1,7 @@
 using System.Net;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Microsoft.Net.Http.Headers;
+using static Herberger.Platform.ContractTests.Management.ManagementResponse;
 
 namespace Herberger.Platform.ContractTests.Management;
 
@@ -113,21 +114,6 @@ public sealed class ManagementAccountContractTests(PostgresFixture postgres, Rus
             factory,
             "SELECT model->>'token' FROM app.email_delivery WHERE template = @template AND recipient = @email",
             new { template, email });
-
-    private static async Task AssertProblemAsync(HttpResponseMessage response, HttpStatusCode status, string slug)
-    {
-        Assert.Equal(status, response.StatusCode);
-        await _contract.AssertMatchesAsync(response);
-        Assert.Equal($"https://herberger.app/problems/{slug}", await ManagementSession.ProblemTypeAsync(response));
-    }
-
-    private static async Task AssertEmptyAsync(HttpResponseMessage response, HttpStatusCode status)
-    {
-        Assert.Equal(status, response.StatusCode);
-        await _contract.AssertMatchesAsync(response);
-        Assert.Empty(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
-        Assert.Null(response.Content.Headers.ContentType);
-    }
 
     private async Task<PlatformFactory> CreateAsync()
     {
