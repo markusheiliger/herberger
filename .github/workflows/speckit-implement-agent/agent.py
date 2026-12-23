@@ -251,9 +251,14 @@ def show(commit, path):
 
 
 def appends_only(before, after):
-    """True when `after` keeps `before` unchanged and only adds lines after its last line."""
-    kept = before.rstrip("\r\n")
-    return after.startswith(kept) and after[len(kept):len(kept) + 1] in ("", "\r", "\n")
+    """True when `after` keeps all of `before`, line endings included, and only adds lines after it.
+
+    When `before` has no final line break, the appended text must start one, so the last existing
+    line is not extended.
+    """
+    if not after.startswith(before):
+        return False
+    return not before or before.endswith("\n") or after[len(before):len(before) + 1] in ("", "\r", "\n")
 
 
 def failed_test_jobs(jobs):

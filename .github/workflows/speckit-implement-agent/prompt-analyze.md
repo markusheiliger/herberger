@@ -22,7 +22,8 @@ section to the end of `specs/{{spec}}/tasks.md`. You MUST NOT:
 - run Spec Kit commands.
 
 When no failure is caused by the code, leave `tasks.md` byte-for-byte unchanged (no empty phase
-header). The workflow refuses a commit that changes anything above the appended section.
+header). The workflow refuses a commit that changes any byte of the existing file, including its
+line endings and final line break: add your section after it, using the file's line endings.
 
 **Constitution Authority**: `.specify/memory/constitution.md` is non-negotiable. Every task you
 append MUST comply with it; in particular, every task MUST be completable and verifiable without a

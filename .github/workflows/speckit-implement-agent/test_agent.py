@@ -162,10 +162,14 @@ class AgentTests(unittest.TestCase):
 
     def test_analysis_may_only_append_to_tasks(self):
         before = "## Phase 1\r\n\r\n- [ ] T001 A\r\n"
+        self.assertTrue(agent.appends_only(before, before))
         self.assertTrue(agent.appends_only(before, before + "\r\n## Phase 2: Test fixes\r\n\r\n- [ ] T002 B\r\n"))
-        self.assertTrue(agent.appends_only(before.rstrip(), before.rstrip() + "\n\n- [ ] T002 B\n"))
         self.assertFalse(agent.appends_only(before, before.replace("[ ] T001", "[X] T001") + "- [ ] T002 B\r\n"))
-        self.assertFalse(agent.appends_only(before.rstrip(), before.rstrip() + " changed\n"))
+        self.assertFalse(agent.appends_only(before, before[:-2] + "\n\n- [ ] T002 B\n"), "rewrote the final CRLF")
+        self.assertFalse(agent.appends_only(before, before[:-2] + "- [ ] T002 B\r\n"), "removed the final line break")
+        unterminated = before[:-2]
+        self.assertTrue(agent.appends_only(unterminated, unterminated + "\r\n- [ ] T002 B\r\n"))
+        self.assertFalse(agent.appends_only(unterminated, unterminated + " changed\r\n"), "extended the last line")
 
     def test_failed_test_jobs_skip_the_changes_job_and_other_stages(self):
         jobs = [{"name": name, "conclusion": conclusion} for name, conclusion in [
