@@ -3,10 +3,12 @@ bin/
 obj/
 *.user
 *.suo
+/packages/
 
 # Node / TypeScript
 node_modules/
 dist/
+src/platform/src/Herberger.Platform.ManagementUi/build/
 *.log
 .env*
 
