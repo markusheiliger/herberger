@@ -74,6 +74,7 @@ public static class ManagerEndpoints
         var claim = await coordinator.ClaimAsync(jobId, http.GetCurrentManager().Id, hash, cancellationToken).ConfigureAwait(false);
         return claim.Status switch
         {
+            ClaimStatus.ManagerInactive => ProblemMapping.Problem(ProblemTypes.Unauthenticated, "This Staff Manager is no longer active. Ask an administrator to register it again."),
             ClaimStatus.NotFound => ProblemMapping.Problem(ProblemTypes.NotFound, "This job doesn't exist."),
             ClaimStatus.Conflict => ProblemMapping.Problem(ProblemTypes.Conflict, "This job was already claimed or is no longer available. Look for another job."),
             _ => TypedResults.Created(

@@ -9,6 +9,12 @@ public sealed record RevokeManagerCommand(Guid Id, Guid RevokedBy, string Reason
     public async Task<IReadOnlyList<EndedAttempt>?> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
+        // Take the lock before the statement that reads attempts so its snapshot includes any claim we waited for.
+        if (await new LockActiveManagerQuery(Id).ExecuteAsync(session, cancellationToken).ConfigureAwait(false) is null)
+        {
+            return null;
+        }
+
         var rows = (await session.Connection.QueryAsync<RevokedRow>(new CommandDefinition(
             SqlResource.For<RevokeManagerCommand>(),
             new { Id, RevokedBy, Reason, Now },

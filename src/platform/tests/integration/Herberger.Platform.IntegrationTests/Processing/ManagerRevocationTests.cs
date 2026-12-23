@@ -2,6 +2,10 @@ using System.Net;
 using System.Text.Json;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.Persistence.Sql;
+using Herberger.Platform.Persistence.Staff;
+using Herberger.Platform.Processing.Jobs;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Herberger.Platform.IntegrationTests.Processing;
 
@@ -12,6 +16,48 @@ namespace Herberger.Platform.IntegrationTests.Processing;
 [Collection(DependenciesCollection.Name)]
 public sealed class ManagerRevocationTests(PostgresFixture postgres, RustFsFixture objectStore)
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Claim_and_revocation_serialize_on_the_registration(bool claimFirst)
+    {
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
+        var club = await StaffSeed.ClubAsync(factory, [1]);
+        var (_, jobId) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id);
+        var registration = await StaffSeed.ManagerAsync(factory, club.Administrator.Id);
+        var coordinator = factory.Services.GetRequiredService<JobCoordinator>();
+        var database = factory.Services.GetRequiredService<PlatformDatabase>();
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var connection = await database.DataSource.OpenConnectionAsync(cancellation);
+        await using var transaction = await connection.BeginTransactionAsync(cancellation);
+        Assert.NotNull(await new LockActiveManagerQuery(registration.Id)
+            .ExecuteAsync(new DbSession(connection, transaction), cancellation));
+
+        Task<ClaimResult> Claim() => coordinator.ClaimAsync(jobId, registration.Id, new byte[32], cancellation);
+        Task<bool> Revoke() => coordinator.RevokeManagerAsync(registration.Id, club.Administrator.Id, cancellation);
+
+        var claim = claimFirst ? Claim() : null;
+        var revoke = claimFirst ? null : Revoke();
+        Task first = (Task?)claim ?? revoke!;
+        await AnalysisDriver.WaitForAsync(async () => first.IsCompleted ||
+            await Seed.QueryAsync<bool>(factory, """
+                SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                    WHERE datname = current_database() AND @pid = ANY(pg_blocking_pids(pid)))
+                """, new { pid = connection.ProcessID }));
+        Assert.False(first.IsCompleted, "The first operation must wait for the registration lock.");
+        claim ??= Claim();
+        revoke ??= Revoke();
+        await transaction.CommitAsync(cancellation);
+
+        Assert.True(await revoke);
+        var result = await claim;
+        Assert.Equal(claimFirst ? ClaimStatus.Claimed : ClaimStatus.ManagerInactive, result.Status);
+        Assert.Equal(0L, await Seed.QueryAsync<long>(factory,
+            "SELECT count(*) FROM app.job_attempt WHERE manager_id = @Id AND ended_at IS NULL", new { registration.Id }));
+        Assert.Equal(claimFirst ? 1L : 0L, await Seed.QueryAsync<long>(factory,
+            "SELECT count(*) FROM app.job_attempt WHERE manager_id = @Id AND result = 'failed'", new { registration.Id }));
+    }
+
     [Fact]
     public async Task Revocation_ends_open_attempts_invalidates_credentials_and_emails_the_contact()
     {

@@ -17,6 +17,7 @@ public enum ClaimStatus
     Claimed,
     NotFound,
     Conflict,
+    ManagerInactive,
 }
 
 public sealed record ClaimResult(ClaimStatus Status, Guid AttemptId, DateTimeOffset ClaimExpiresAt);
@@ -48,6 +49,11 @@ public sealed partial class JobCoordinator(
         var status = await database.WriteAsync(
             async session =>
             {
+                if (await new LockActiveManagerQuery(managerId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false) is null)
+                {
+                    return ClaimStatus.ManagerInactive;
+                }
+
                 var row = await new GetJobForUpdateQuery(jobId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
                 if (row is null)
                 {
