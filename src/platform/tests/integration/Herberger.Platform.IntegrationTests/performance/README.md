@@ -46,10 +46,18 @@ k6 run src/platform/tests/integration/Herberger.Platform.IntegrationTests/perfor
 ```
 
 For the memory check, use a Linux Docker host with cgroup v2 and access to the stamp's Docker
-daemon. Start a fresh Platform container to establish a new kernel high-water mark. Set
-`HERBERGER_PLATFORM_CONTAINER` to the ID from `docker compose --env-file operator.env ps -q platform`
-in `src/platform/deploy`, `HERBERGER_MATCH_ID` to a match accessible to the coach, and
-`HERBERGER_INTAKE_MKV` to a representative H.264 Matroska source file within the stamp's limits.
+daemon. Start a fresh Platform container to establish a new kernel high-water mark. Use the same
+`operator.env` and Compose files used to start the [workload stamp](../../../../deploy/workload/README.md).
+From the repository root, resolve its running Platform container:
+
+```powershell
+$stamp = 'src/platform/deploy/workload'
+$env:HERBERGER_PLATFORM_CONTAINER = docker compose --env-file "$stamp/operator.env" -f "$stamp/compose.yaml" ps --status running --quiet platform
+```
+
+If the command returns no ID, start the stamp and wait for `platform` to become healthy before running the check.
+Set `HERBERGER_MATCH_ID` to a match accessible to the coach and `HERBERGER_INTAKE_MKV` to a
+representative H.264 Matroska source file within the stamp's limits.
 The memory check uploads and processes this file, leaving an additional video on the test stamp.
 Use `--grep-invert 'Platform container stays'` if running only the latency tests on a separate runner.
 

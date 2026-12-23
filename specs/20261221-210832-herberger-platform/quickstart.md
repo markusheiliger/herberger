@@ -86,9 +86,14 @@ The integration suite automates the same check
 *Deferred* until an environment exists that can create, deploy and remove a temporary stamp
 (SC-002).
 
+Set up `operator.env` and the secret files as described in the
+[workload instructions](../../src/platform/deploy/workload/README.md), then run from the
+repository root:
+
 ```powershell
-docker compose -f src/platform/deploy/workload/compose.yaml --env-file <operator.env> up -d
-docker compose -f src/platform/deploy/workload/compose.yaml ps
+$stamp = 'src/platform/deploy/workload'
+docker compose --env-file "$stamp/operator.env" -f "$stamp/compose.yaml" up -d
+docker compose --env-file "$stamp/operator.env" -f "$stamp/compose.yaml" ps --all
 ```
 
 **Expected**:
