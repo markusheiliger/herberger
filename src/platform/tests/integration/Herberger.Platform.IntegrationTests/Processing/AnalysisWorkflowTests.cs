@@ -71,23 +71,36 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
         Assert.Equal(0L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.job WHERE kind = 'render'"));
     }
 
-    [Fact]
-    public async Task A_final_job_failure_fails_the_analysis_with_a_user_safe_reason()
+    [Theory]
+    [InlineData("detection", "Detection didn't succeed after 3 attempts.")]
+    [InlineData("render", "Rendering the results didn't succeed after 3 attempts.")]
+    public async Task A_final_job_failure_gives_the_coach_a_next_step_when_administrators_opt_out(string kind, string failure)
     {
         await using var factory = await CreateAsync(postgres, objectStore);
         using var club = await AnalysisDriver.ClubAsync(factory);
+        await Seed.ExecuteAsync(factory, "UPDATE app.member SET notification_emails_enabled = false WHERE is_administrator");
         var analysisId = await club.RequestAsync();
-        var jobId = await club.WaitForJobAsync(analysisId, "detection");
+        var detectionJob = await club.WaitForJobAsync(analysisId, "detection");
+        if (kind == "render")
+        {
+            var (_, detection) = await club.Manager.ClaimAsync(detectionJob);
+            await AnalysisDriver.SucceedAsync(factory, detection, "detection-results", Encoding.UTF8.GetBytes("""{"players":[]}"""));
+        }
 
+        var jobId = kind == "detection" ? detectionJob : await club.WaitForJobAsync(analysisId, kind);
         await club.FailAsync(jobId, 2);
-        Assert.Equal("waiting", await club.StageAsync(analysisId));
+        Assert.Equal(kind == "detection" ? "waiting" : "rendering", await club.StageAsync(analysisId));
         await club.FailAsync(jobId, 1);
 
         await club.WaitForStageAsync(analysisId, "failed");
         var analysis = await ManagementSession.JsonAsync(await club.Coach.GetAsync($"/analyses/{analysisId}"));
-        Assert.Equal(Analysis.DetectionFailedReason, analysis.GetProperty("failureReason").GetString());
+        Assert.Equal($"{failure} Contact a club administrator for help.", analysis.GetProperty("failureReason").GetString());
         Assert.DoesNotContain("model crashed", analysis.GetRawText(), StringComparison.Ordinal);
-        Assert.Equal(0L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.job WHERE kind = 'render'"));
+        Assert.Equal(0L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.email_delivery WHERE template = 'job-failed'"));
+        if (kind == "detection")
+        {
+            Assert.Equal(0L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.job WHERE kind = 'render'"));
+        }
     }
 
     [Theory]

@@ -21,8 +21,8 @@ public enum AnalysisStage
 /// </summary>
 public sealed class Analysis
 {
-    public const string DetectionFailedReason = "Detection didn't succeed after 3 attempts. The club's administrators were notified.";
-    public const string RenderingFailedReason = "Rendering the results didn't succeed after 3 attempts. The club's administrators were notified.";
+    public const string DetectionFailedReason = "Detection didn't succeed after 3 attempts. Contact a club administrator for help.";
+    public const string RenderingFailedReason = "Rendering the results didn't succeed after 3 attempts. Contact a club administrator for help.";
 
     public required Guid Id { get; init; }
 
