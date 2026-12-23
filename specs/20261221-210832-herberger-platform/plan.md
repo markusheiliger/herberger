@@ -85,9 +85,9 @@ All Technical Context items are resolved; none still needs clarification. See
 | IV. Qualified Support Claims | **No support claims**: no host OS, CPU or GPU support is claimed. Releases publish the combinations they tested (FR-045). **Compatibility test**: Workflow Core on .NET 10 is verified by a test before it is relied on (R7 risk). | Pass |
 | V. Reviewable Compliance | **Affected scope**: the spec lists the affected components and boundaries. **Verification**: contracts, access control, initialization and support claims each have stated checks (FR-041 to FR-045; [quickstart](quickstart.md)). **Layout extension**: the three new projects are recorded in R1. | Pass |
 | VI. Code Quality | **Build checks**: analyzers with warnings as errors, `.editorconfig`, `dotnet format`, ESLint, Prettier and `tsc` (R15). One area per project (R1). **Documentation**: contracts are documented where they are defined (OpenAPI). **Errors**: handled through problem documents (R13). | Pass |
-| VII. Testing Standards | **Real dependencies**: unit tests for domain rules; integration tests against real PostgreSQL and RustFS. **Contract tests** for every interface another component consumes (Client, Staff and Management APIs). **Deterministic**: tests use `FakeTimeProvider` and no external network. **CI**: all suites run in CI (R15). | Pass |
+| VII. Testing Standards | **Real dependencies**: unit tests for domain rules; integration tests against real PostgreSQL and RustFS. **Contract tests** for every interface another component consumes (Client, Staff and Management APIs). **Deterministic**: tests use `FakeTimeProvider` and no external network. **Before merge**: the full suite passes; every check runs through `src/platform/actions/{prepare,build,test}`, on its own or in any pipeline (R15). **Tasks** are completable without a person; SC-002, the review part of SC-007 and SC-008 are manual acceptance checks ([quickstart](quickstart.md) §7) carried out at review. | Pass |
 | VIII. User Experience Consistency | **Shared conventions**: `docs/ux-conventions.md` defines terms and patterns shared with the Client (R14). **UX targets**: immediate feedback and final states, WCAG 2.2 AA checked with axe, and user-safe error text (FR-015 to FR-017). | Pass |
-| IX. Performance Requirements | **Targets** stated above and measured with k6 (R16). **Bounded work**: lists use keyset pagination with at most 100 items; media streams. **Job resources**: jobs declare CPU, memory and GPU needs, and unmet needs fail explicitly (FR-028a). | Pass |
+| IX. Performance Requirements | **Targets** stated above and measured automatically with k6 and Playwright timings, failing the test run when missed (R15, R16). **Bounded work**: lists use keyset pagination with at most 100 items; media streams. **Job resources**: jobs declare CPU, memory and GPU needs, and unmet needs fail explicitly (FR-028a). | Pass |
 
 **Post-design re-check** (after Phase 1): **Pass**. The [data model](data-model.md) and
 [contracts](contracts/) introduce no new service, store or component dependency, and keep
@@ -126,15 +126,13 @@ Directory.Packages.props              # central package versions
 global.json                           # .NET 10 SDK
 docs/
 └── ux-conventions.md                 # Shared Client / Web UI conventions (R14)
-.github/workflows/
-└── build-and-test.yml                # Runs src/platform/actions in the platform job
 src/
 ├── shared/platform-api/
 │   ├── client.v1.openapi.yaml
 │   └── staff.v1.openapi.yaml
 └── platform/
     ├── Herberger.Platform.slnx
-    ├── actions/{prepare,build,test}/            # CI composite actions (Constitution)
+    ├── actions/{prepare,build,test}/            # Toolchain, build and checks, tests; each runs on its own
     ├── src/
     │   ├── Herberger.Platform.AppHost/          # Aspire: postgres, rustfs, initialize, api, vite
     │   ├── Herberger.Platform.ServiceDefaults/  # OpenTelemetry, health checks

@@ -292,10 +292,11 @@ integration test before it is relied on (constitution Principle IV).
     for SC-006.
   - **Quality gates**: `Directory.Build.props` enables nullable references, .NET analyzers
     and warnings as errors. `.editorconfig` and `dotnet format --verify-no-changes` check
-    formatting. ESLint, Prettier and `tsc --noEmit` check the UI. GitHub Actions runs
-    everything on every pull request (Principle VI).
+    formatting. ESLint, Prettier and `tsc --noEmit` check the UI. The block's
+    `src/platform/actions/{prepare,build,test}` run every check on their own, locally or in any
+    pipeline (Principle VI).
 - **Rationale**: These satisfy Principles VI and VII directly. Testcontainers gives real
-  dependencies on any CI runner that has Docker.
+  dependencies on any machine that has Docker.
 - **Alternatives considered**: Aspire's testing host for all integration tests: kept only for
   a smoke test of the full local orchestration (User Story 7), because Testcontainers is
   faster and isolates each test class.
@@ -311,8 +312,8 @@ integration test before it is relied on (constitution Principle IV).
   - **Resource budget**: the Platform container stays under 1 GiB of memory with 2 FFmpeg
     processes and 10 active Managers.
 
-  A load test with k6 covers these targets against a Compose stamp. They are planning
-  baselines, not support claims.
+  A load test with k6 covers these targets against a Compose stamp, run automatically by the
+  test action with thresholds that fail the run. They are planning baselines, not support claims.
 - **Rationale**: These turn the spec's success criteria into budgets the Platform can measure
   (Principle IX).
 - **Alternatives considered**: No resource budget: rejected because stamps run on modest

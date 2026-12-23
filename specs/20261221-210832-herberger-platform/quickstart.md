@@ -11,7 +11,7 @@ development prerequisites, not support claims (Principle IV).
 
 - .NET 10 SDK, Node.js LTS with npm, and Docker (Docker Desktop on Windows and macOS).
 - FFmpeg with `ffprobe` on `PATH`, needed by the media integration tests.
-- k6, needed only for the performance check (§6).
+- k6, needed only to run the performance check (§6) by hand.
 - Run every command from the repository root.
 
 ## 1. Quality gates (Principle VI)
@@ -59,6 +59,9 @@ npm --prefix src/platform/src/Herberger.Platform.ManagementUi run e2e   # Playwr
 
 ## 3. Local orchestration (User Story 7)
 
+The integration suite automates this check (`AppHostSmokeTests` starts the AppHost with
+Aspire's testing host). To run it by hand:
+
 ```powershell
 dotnet run --project src/platform/src/Herberger.Platform.AppHost
 ```
@@ -71,6 +74,9 @@ dotnet run --project src/platform/src/Herberger.Platform.AppHost
 
 ## 4. Restart recovery (User Story 6)
 
+The integration suite automates this check (`WorkflowRecoveryTests` restarts the Platform host
+against the same database). To run it by hand:
+
 1. With local orchestration running, start three analyses. Let a test Staff Manager claim one
    job, use the [Staff API](contracts/staff-api.md) to complete a second, and leave the third
    waiting.
@@ -78,10 +84,10 @@ dotnet run --project src/platform/src/Herberger.Platform.AppHost
 3. Within 60 seconds of readiness, every analysis shows the same stage as before. The claimed
    job accepts its outcome, and the waiting job can still be claimed (SC-004).
 
-The integration suite automates the same check
-(`WorkflowRecoveryTests` restarts the Platform host against the same database).
-
 ## 5. Compose stamp smoke test (User Story 1)
+
+The integration suite automates this check (`ComposeStampSmokeTests` starts the stamp with test
+secrets). To run it by hand:
 
 ```powershell
 docker compose -f src/platform/deploy/workload/compose.yaml --env-file <operator.env> up -d
@@ -94,10 +100,14 @@ docker compose -f src/platform/deploy/workload/compose.yaml ps
 - Removing `smtp_password` from the secrets makes the next start fail with a message naming
   the secret ([operations contract](contracts/operations.md)).
 
-To check that the operator steps take under 30 minutes (SC-002), time this test from a clean
-machine.
+Whether an operator gets a fresh stamp to ready in under 30 minutes (SC-002) is a manual
+acceptance check (§7.1).
 
 ## 6. Performance check (Principle IX)
+
+`src/platform/actions/test` starts a Compose stamp with test secrets, runs the k6 scripts against it, removes it, and runs the Playwright
+timing tests in the `e2e` suite. A missed threshold fails the run. To run the k6 scripts by hand
+against a running stamp:
 
 ```powershell
 k6 run src/platform/tests/integration/Herberger.Platform.IntegrationTests/performance/management-ui.js
@@ -105,8 +115,48 @@ k6 run src/platform/tests/integration/Herberger.Platform.IntegrationTests/perfor
 ```
 
 **Expected**:
-- Management actions: 95% complete within 1 second.
-- Media range reads: first byte within 500 ms.
+- Management actions: visible acknowledgement within 100 ms and 95% complete within 1 second
+  (Playwright timings, SC-006).
+- Management HTTP reads: 95% complete within 1 second (k6).
+- Media range reads: first byte within 500 ms (k6, SC-005).
 - The Platform container stays under 1 GiB of memory (research R16).
 
-Record the results in the pull request.
+## 7. Manual acceptance checks
+
+These success criteria can only be verified by a person. Reviewers carry them out during pull
+request review, before merge, and fill in the results table. They never replace the automated
+tests above (Principle VII).
+
+### 7.1 Operator brings a fresh stamp online (SC-002)
+
+1. On a clean machine with Docker, start a timer and follow
+   [`src/platform/deploy/README.md`](../../src/platform/deploy/README.md) without other help.
+2. Stop the timer when `/health/ready` reports `ready`.
+3. Pass when the operator reaches ready in under 30 minutes.
+
+| Date | Reviewer | Machine and Docker version | Time to ready | Result |
+|---|---|---|---|---|
+| | | | | |
+
+### 7.2 Management Web UI accessibility review (SC-007)
+
+1. Review every Management Web UI page against `docs/ux-conventions.md` and WCAG 2.2 Level AA,
+   including what axe cannot check: meaningful focus order, understandable labels and error
+   text, and use with a screen reader.
+2. Complete each administrative task by keyboard alone.
+3. Pass when no WCAG 2.2 AA failure remains; record each finding as a review comment.
+
+| Date | Reviewer | Browser and assistive technology | Findings | Result |
+|---|---|---|---|---|
+| | | | | |
+
+### 7.3 Administrator manages a member without assistance (SC-008)
+
+1. Give an administrator who has not used the UI before a running stamp and no instructions.
+2. Time them while they invite a member, assign the member to an existing team, and later
+   revoke the member's access. Count only active time.
+3. Pass when the three steps take under 3 minutes in total without assistance.
+
+| Date | Reviewer | Administrator | Combined active time | Result |
+|---|---|---|---|---|
+| | | | | |
