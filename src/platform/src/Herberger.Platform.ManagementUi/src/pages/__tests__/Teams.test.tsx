@@ -65,6 +65,78 @@ test('assigning a coach sends the selection with If-Match', async () => {
   expect(put?.headers['If-Match']).toBe('"2"');
 });
 
+test('a failed rename is announced in the dialog and can be retried with the edited name', async () => {
+  const path = `/teams/${team.id}`;
+  const routes = [
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team]) },
+    {
+      method: 'PATCH',
+      path,
+      status: 503,
+      body: { title: 'Unavailable', detail: 'The name could not be saved. Try again.' },
+    },
+  ];
+  fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await user.click(await screen.findByRole('button', { name: 'Rename U17' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Rename U17', hidden: true }));
+  const name = dialog.getByLabelText('New team name');
+  await user.clear(name);
+  await user.type(name, 'U18');
+  await user.tab();
+  await user.tab();
+  const save = dialog.getByRole('button', { name: 'Save name', hidden: true });
+  expect(save).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(dialog.getByRole('alert')).toHaveTextContent('The name could not be saved. Try again.');
+  expect(name).toHaveValue('U18');
+  expect(name).toHaveAttribute('aria-invalid', 'false');
+
+  const retry = fakeApi([...routes, { method: 'PATCH', path, body: { ...team, name: 'U18', version: 3 } }]);
+  expect(save).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(await screen.findByRole('status')).toHaveTextContent('The team is now called U18.');
+  expect(retry.find((call) => call.method === 'PATCH')?.body).toEqual({ name: 'U18' });
+});
+
+test('a failed roster save is announced in the dialog and can be retried with the edited selection', async () => {
+  const path = `/teams/${team.id}/coaches`;
+  const routes = [
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team]) },
+    { path: '/members', body: page([coach]) },
+    { path, body: page([]) },
+    {
+      method: 'PUT',
+      path,
+      status: 503,
+      body: { title: 'Unavailable', detail: 'The coaches could not be saved. Try again.' },
+    },
+  ];
+  fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await user.click(await screen.findByRole('button', { name: 'Edit coaches of U17' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Coaches of U17', hidden: true }));
+  const choice = await dialog.findByLabelText('Cole Coach');
+  await user.click(choice);
+  await user.tab();
+  await user.tab();
+  const save = dialog.getByRole('button', { name: 'Save coaches', hidden: true });
+  expect(save).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(dialog.getByText('The coaches could not be saved. Try again.')).toHaveAttribute('role', 'alert');
+  expect(choice).toBeChecked();
+
+  const retry = fakeApi([...routes, { method: 'PUT', path, body: { ...team, version: 3 } }]);
+  expect(save).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(await screen.findByRole('status')).toHaveTextContent('The coaches of U17 are saved.');
+  expect(retry.find((call) => call.method === 'PUT')?.body).toEqual({ memberIds: [coach.id] });
+});
+
 test('saving another coach change omits revoked members and retains eligible assignments', async () => {
   const revoked = { ...coach, id: 'revoked', displayName: 'Revoked Coach', status: 'revoked' };
   const unassignedRevoked = { ...revoked, id: 'unassigned', displayName: 'Unassigned Revoked Member' };

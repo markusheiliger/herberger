@@ -10,7 +10,7 @@ export interface ActionState {
 }
 
 /** One user action with pending feedback and a final success or error notice (FR-016). */
-export function useAction(): ActionState {
+export function useAction({ notifyError = true } = {}): ActionState {
   const notify = useNotify();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
@@ -36,13 +36,15 @@ export function useAction(): ActionState {
                 detail: 'Something went wrong. Try again.',
               });
         setError(apiError);
-        notify('error', apiError.message);
+        if (notifyError) {
+          notify('error', apiError.message);
+        }
         return false;
       } finally {
         setPending(false);
       }
     },
-    [notify],
+    [notify, notifyError],
   );
 
   return { pending, error, run };

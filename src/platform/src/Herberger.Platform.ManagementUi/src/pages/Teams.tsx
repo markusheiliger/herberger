@@ -151,8 +151,9 @@ function CreateTeamForm({ onCreated }: { onCreated: (team: Team) => void }) {
 }
 
 function RenameDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => void }) {
-  const action = useAction();
+  const action = useAction({ notifyError: false });
   const [name, setName] = useState(team.name);
+  const fieldError = action.error?.fieldError('name');
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -174,9 +175,10 @@ function RenameDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => v
           value={name}
           maxLength={120}
           onChange={(e) => setName(e.target.value)}
-          error={action.error?.fieldError('name') ?? (action.error?.status === 409 ? action.error.message : undefined)}
+          error={fieldError}
           required
         />
+        <SaveError message={fieldError === undefined ? action.error?.message : undefined} />
         <div className="dialog-actions">
           <button type="button" onClick={() => onDone()}>
             Cancel
@@ -219,8 +221,9 @@ function RosterTable({ roster }: { roster: PagedList<TeamCoach> }) {
 function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => void }) {
   const roster = usePagedList<TeamCoach>(`/teams/${team.id}/coaches`);
   const members = usePagedList<Member>('/members');
-  const action = useAction();
+  const action = useAction({ notifyError: false });
   const [changes, setChanges] = useState(new Map<string, boolean>());
+  const fieldError = action.error?.fieldError('memberIds');
   const rosterComplete = !roster.loading && roster.error === null && !roster.hasMore;
   const revoked = new Set(
     [...roster.items, ...members.items].filter((member) => member.status === 'revoked').map((member) => member.id),
@@ -269,7 +272,10 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
         <p>Saving removes revoked members from this roster. Their access stays revoked.</p>
       ) : null}
       <form onSubmit={(event) => void submit(event)} noValidate>
-        <fieldset disabled={!rosterComplete}>
+        <fieldset
+          disabled={!rosterComplete}
+          aria-describedby={fieldError === undefined ? undefined : 'coach-choice-error'}
+        >
           <legend>Choose the members who coach this team. Administrators can coach too.</legend>
           {eligible.length === 0 && !members.loading && members.error === null && !members.hasMore ? (
             <p>There are no members to choose from. Invite members on the Members page first.</p>
@@ -306,9 +312,10 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
             Load more members
           </button>
         ) : null}
-        {action.error?.fieldError('memberIds') === undefined ? null : (
-          <p className="field-error">{action.error.fieldError('memberIds')}</p>
-        )}
+        <p id="coach-choice-error" role="alert" className={fieldError === undefined ? undefined : 'field-error'}>
+          {fieldError}
+        </p>
+        <SaveError message={fieldError === undefined ? action.error?.message : undefined} />
         <div className="dialog-actions">
           <button type="button" onClick={() => onDone()}>
             Cancel
@@ -319,5 +326,13 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
         </div>
       </form>
     </Dialog>
+  );
+}
+
+function SaveError({ message }: { message: string | undefined }) {
+  return (
+    <p role="alert" className={message === undefined ? 'notice' : 'notice notice-error'}>
+      {message}
+    </p>
   );
 }
