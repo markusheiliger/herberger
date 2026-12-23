@@ -1,8 +1,8 @@
-"""Decide what the Deploy workflow deploys, from a Build and test run.
+"""Decide what the Deploy workflow deploys, from a Build run.
 
 The target follows from the run GitHub reports, never from the code it built:
 
-  started by      Build and test run                        target       stamps                 environment
+  started by      Build run                        target       stamps                 environment
   workflow_run    pull_request from this repo, PR still     preview      pr-<number>            TEST
                   open and the run built its newest commit
   workflow_dispatch  push to the default branch            production   every production stamp PROD
@@ -35,7 +35,7 @@ import sys
 from pathlib import Path
 
 STAMPS = Path(".github/workflows/deploy/stamps.json")
-BUILD = ".github/workflows/build-and-test.yml"
+BUILD = ".github/workflows/build.yml"
 ARTIFACT = "platform-image"
 PREVIEW_EMAIL = "administrator@preview.herberger.test"
 NAME = re.compile(r"^[a-z][a-z0-9-]{1,28}[a-z0-9]$")
@@ -90,7 +90,7 @@ def production_stamps(config, only=""):
 
 
 def decide(event_name, run, repository, default_branch, open_pulls, config, only=""):
-    """Return the deployment for a Build and test run, or a reason why there is none."""
+    """Return the deployment for a Build run, or a reason why there is none."""
     if run.get("path") != BUILD:
         return {"reason": f"run {run.get('id')} is not a {BUILD} run"}
     if run.get("conclusion") != "success":
@@ -124,7 +124,7 @@ def image(repository, run, default_branch):
     artifact = image_artifact(repository, run["id"])
     if artifact:
         return run, artifact
-    runs = gh(f"repos/{repository}/actions/workflows/build-and-test.yml/runs"
+    runs = gh(f"repos/{repository}/actions/workflows/build.yml/runs"
               f"?branch={default_branch}&event=push&status=success&per_page=20")["workflow_runs"]
     for candidate in runs:
         artifact = image_artifact(repository, candidate["id"])
