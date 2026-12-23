@@ -1,16 +1,13 @@
-using System.Globalization;
 using System.Reflection;
 using FluentMigrator;
 using FluentMigrator.Runner;
 using FluentMigrator.Runner.VersionTableInfo;
 using Microsoft.Extensions.DependencyInjection;
-using Npgsql;
 
 namespace Herberger.Platform.Persistence.Migrations;
 
 /// <summary>
-/// Applies the <c>app</c> schema migrations, each in its own transaction, and reports the applied version
-/// for readiness (research R8).
+/// Applies the <c>app</c> schema migrations, each in its own transaction (research R8).
 /// </summary>
 public sealed class MigrationRunner(string connectionString)
 {
@@ -49,27 +46,6 @@ public sealed class MigrationRunner(string connectionString)
         {
             runner.MigrateUp();
         }
-    }
-
-    /// <summary>
-    /// The newest applied migration: null when initialization has never run (no version table), 0 when it ran but
-    /// no migration succeeded.
-    /// </summary>
-    public static async Task<long?> GetAppliedVersionAsync(NpgsqlDataSource dataSource, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(dataSource);
-        // PostgreSQL resolves every table in a statement before running it, so the existence check is its own statement.
-        await using (var exists = dataSource.CreateCommand($"SELECT to_regclass('{Schema}.\"{VersionTable}\"') IS NOT NULL"))
-        {
-            if (!(bool)(await exists.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!)
-            {
-                return null;
-            }
-        }
-
-        await using var command = dataSource.CreateCommand($"SELECT coalesce(max(\"Version\"), 0) FROM {Schema}.\"{VersionTable}\"");
-        var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-        return Convert.ToInt64(result, CultureInfo.InvariantCulture);
     }
 
     private sealed class AppVersionTable : IVersionTableMetaData

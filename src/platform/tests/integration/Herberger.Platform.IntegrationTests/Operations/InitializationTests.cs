@@ -147,7 +147,7 @@ public sealed class InitializationTests(PostgresFixture postgres, RustFsFixture 
     private static async Task<StampState> ReadStateAsync(PlatformFactory factory)
     {
         var dataSource = factory.Services.GetRequiredService<PlatformDatabase>().DataSource;
-        var version = await MigrationRunner.GetAppliedVersionAsync(dataSource, TestContext.Current.CancellationToken);
+        var version = await GetAppliedVersionQuery.ExecuteAsync(dataSource, TestContext.Current.CancellationToken);
         await using var connection = await dataSource.OpenConnectionAsync();
         var row = await connection.QuerySingleAsync<(string?, long, long, long, string?)>("""
             SELECT (SELECT name FROM app.club),

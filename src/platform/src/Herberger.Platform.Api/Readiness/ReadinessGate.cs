@@ -32,7 +32,7 @@ public interface IReadinessProbe
 public sealed class DependencyReadinessProbe(PlatformDatabase database, ObjectStore objectStore) : IReadinessProbe
 {
     public Task<long?> GetAppliedVersionAsync(CancellationToken cancellationToken) =>
-        MigrationRunner.GetAppliedVersionAsync(database.DataSource, cancellationToken);
+        GetAppliedVersionQuery.ExecuteAsync(database.DataSource, cancellationToken);
 
     public Task<long?> GetInitializedVersionAsync(CancellationToken cancellationToken) =>
         database.ReadAsync(session => GetInitializedVersionQuery.ExecuteAsync(session, cancellationToken), cancellationToken);

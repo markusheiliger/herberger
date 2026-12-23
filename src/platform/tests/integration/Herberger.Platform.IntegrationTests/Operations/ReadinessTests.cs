@@ -1,8 +1,10 @@
 using System.Net;
 using System.Text.Json;
+using Dapper;
 using Herberger.Platform.Api.Initialization;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.Persistence;
 using Herberger.Platform.Persistence.Migrations;
 using Npgsql;
 
@@ -51,6 +53,26 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
         new MigrationRunner(factory.Dependencies.ConnectionString).MigrateUp(202612210001);
 
         await AssertNotReadyAsync(factory, "initialization-failed", "migrations");
+    }
+
+    [Fact]
+    public async Task Applied_migration_query_distinguishes_absent_empty_older_and_current_versions()
+    {
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(), migrate: false);
+        var token = TestContext.Current.CancellationToken;
+        var dataSource = factory.Services.GetRequiredService<PlatformDatabase>().DataSource;
+        var runner = new MigrationRunner(factory.Dependencies.ConnectionString);
+
+        Assert.Null(await GetAppliedVersionQuery.ExecuteAsync(dataSource, token));
+        const long firstVersion = 202612210001;
+        runner.MigrateUp(firstVersion);
+        Assert.Equal(firstVersion, await GetAppliedVersionQuery.ExecuteAsync(dataSource, token));
+        runner.MigrateUp();
+        Assert.Equal(MigrationRunner.LatestVersion, await GetAppliedVersionQuery.ExecuteAsync(dataSource, token));
+
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await connection.ExecuteAsync(new CommandDefinition("""DELETE FROM app."VersionInfo";""", cancellationToken: token));
+        Assert.Equal(0L, await GetAppliedVersionQuery.ExecuteAsync(dataSource, token));
     }
 
     [Fact]
