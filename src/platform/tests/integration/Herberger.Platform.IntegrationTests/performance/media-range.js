@@ -15,7 +15,7 @@ export const options = {
     coaches: { executor: 'constant-vus', vus: Number(__ENV.VUS || 5), duration: __ENV.DURATION || '2m' },
   },
   thresholds: {
-    // Time to first byte: sending, waiting and connecting, without the body download.
+    // Waiting for the first byte after the request is sent; excludes connection and body download.
     'http_req_waiting{action:range}': ['p(95)<500'],
     checks: ['rate>0.99'],
   },

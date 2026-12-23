@@ -1,5 +1,5 @@
-// SC-006 budget (research R16): 95% of Management Web UI actions complete within 1 s.
-// Each iteration loads the Web UI and the data behind its pages, as an administrator does.
+// Management HTTP baseline (research R16). The browser harness measures SC-006 on actual UI writes.
+// Each iteration signs in and loads the Web UI and the data behind its pages.
 import http from 'k6/http';
 import { check, group } from 'k6';
 

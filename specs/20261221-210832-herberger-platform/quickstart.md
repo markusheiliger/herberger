@@ -11,7 +11,7 @@ development prerequisites, not support claims (Principle IV).
 
 - .NET 10 SDK, Node.js LTS with npm, and Docker (Docker Desktop on Windows and macOS).
 - FFmpeg with `ffprobe` on `PATH`, needed by the media integration tests.
-- k6, needed only for the performance check (§6).
+- k6 and Playwright Chromium, needed for the performance check (§6).
 - Run every command from the repository root.
 
 ## 1. Quality gates (Principle VI)
@@ -99,14 +99,17 @@ docker compose -f src/platform/deploy/compose.yaml ps
 
 ## 6. Performance check (Principle IX)
 
-```powershell
-k6 run src/platform/tests/integration/Herberger.Platform.IntegrationTests/performance/management-ui.js
-k6 run src/platform/tests/integration/Herberger.Platform.IntegrationTests/performance/media-range.js
-```
+Follow the [performance harness instructions](../../src/platform/tests/integration/Herberger.Platform.IntegrationTests/performance/README.md)
+on the local network of a disposable test stamp. Run both the browser and k6 checks:
 
-**Expected**:
-- Management actions: 95% complete within 1 second.
-- Media range reads: first byte within 500 ms.
-- The Platform container stays under 1 GiB of memory (research R16).
+| Check | Expected |
+|---|---|
+| Browser: create and archive teams (20 samples per action) | Visible acknowledgement in at most 100 ms for every sample; visible final success in at most 1 s for at least 95% of samples per action (FR-016, SC-006) |
+| Browser: start an accepted video and seek to a later position (20 samples each) | Playback starts and presents a frame, and seek completes and presents a frame near the requested position, each in at most 2 s for every sample (SC-005) |
+| k6: authenticated media range reads | First-byte waiting time at p95 below 500 ms, reported separately from browser playback and seek (R16) |
+| k6: Management HTTP reads | p95 response duration below 1 s; this is a server-side baseline, not a measure of visible UI feedback |
+| Container memory | Platform uses less than 1 GiB (R16) |
 
-Record the results in the pull request.
+Record browser p95/max per action, k6 p95s, peak memory, fixture, runner and stamp configuration
+in the pull request. The browser playback harness exercises the Platform endpoint with Chromium's
+video element; it is not a qualification of the desktop Client or of a deployment combination.
