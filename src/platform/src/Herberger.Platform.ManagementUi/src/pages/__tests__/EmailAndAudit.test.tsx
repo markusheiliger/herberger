@@ -16,7 +16,7 @@ const failed = {
   createdAt: '2026-01-01T10:00:00Z',
 };
 
-test('failed deliveries are listed by default and can be retried', async () => {
+test('retrying removes a queued delivery from the default Failed view', async () => {
   const calls = fakeApi([
     { path: '/me', body: administrator },
     { path: '/email-deliveries', body: page([failed]) },
@@ -28,7 +28,25 @@ test('failed deliveries are listed by default and can be retried', async () => {
   expect(calls[1]?.path).toContain('status=failed');
   await user.click(screen.getByRole('button', { name: 'Retry email to new@example.org' }));
   expect(await screen.findByRole('status')).toHaveTextContent('The email to new@example.org is queued again.');
+  expect(screen.getByLabelText('Show')).toHaveValue('failed');
+  expect(screen.queryByRole('cell', { name: 'new@example.org' })).not.toBeInTheDocument();
+  expect(screen.getByText('No email has failed. Nothing needs your attention.')).toBeInTheDocument();
+});
+
+test('retrying keeps the queued delivery visible in the All view', async () => {
+  fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/email-deliveries', body: page([failed]) },
+    { method: 'POST', path: `/email-deliveries/${failed.id}/retry`, status: 202 },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/email-deliveries');
+  await user.selectOptions(await screen.findByLabelText('Show'), '');
+  await user.click(await screen.findByRole('button', { name: 'Retry email to new@example.org' }));
+  expect(await screen.findByRole('status')).toHaveTextContent('The email to new@example.org is queued again.');
   expect(screen.getByRole('cell', { name: 'Queued' })).toBeInTheDocument();
+  expect(screen.getByRole('cell', { name: 'new@example.org' })).toBeInTheDocument();
+  expect(screen.queryByText(failed.lastError)).not.toBeInTheDocument();
 });
 
 test('no failed deliveries means nothing to do', async () => {

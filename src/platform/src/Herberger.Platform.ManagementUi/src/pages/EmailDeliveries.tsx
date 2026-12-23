@@ -23,7 +23,11 @@ export function EmailDeliveries() {
     setBusyId(delivery.id);
     await retry.run(async () => {
       await api(`/email-deliveries/${delivery.id}/retry`, { method: 'POST' });
-      list.replace({ ...delivery, status: 'queued', attemptCount: 0, lastError: null }, (d) => d.id);
+      if (status === 'failed') {
+        list.remove((d) => d.id === delivery.id);
+      } else {
+        list.replace({ ...delivery, status: 'queued', attemptCount: 0, lastError: null }, (d) => d.id);
+      }
       return `The email to ${delivery.recipient} is queued again.`;
     });
     setBusyId(null);
