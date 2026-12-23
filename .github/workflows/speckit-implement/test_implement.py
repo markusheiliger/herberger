@@ -23,12 +23,6 @@ class DecideTests(unittest.TestCase):
         self.assertEqual("stop", implement.decide_action([], False, 3)[0])
         self.assertEqual("test", implement.decide_action([], True, 0)[0])
 
-    def test_failed_push_counts_as_agent_failure(self):
-        self.assertTrue(implement.agent_succeeded("success", "skipped"))
-        self.assertTrue(implement.agent_succeeded("success", "success"))
-        self.assertFalse(implement.agent_succeeded("success", "failure"))
-        self.assertFalse(implement.agent_succeeded("failure", "skipped"))
-
     def test_requires_default_workflow_ref_and_spec_branch_input(self):
         with patch.dict(os.environ, {"DEFAULT_BRANCH": "main", "GITHUB_REF_NAME": "main",
                                      "BRANCH": "specs/example"}, clear=True):
@@ -84,17 +78,18 @@ class DecideTests(unittest.TestCase):
         self.assertEqual(("speckit-implement.yml", "main"), (workflow, ref))
         self.assertEqual("specs/example", inputs["branch"])
 
-    def test_failed_block_jobs_reads_one_stage_without_the_changes_job(self):
-        class FakeGitHub:
-            def paginate(self, path, key):
-                return [{"name": name, "conclusion": conclusion} for name, conclusion in [
-                    ("test / changes", "failure"), ("test / client", "failure"),
-                    ("test / platform", "failure"), ("test / staff", "success"),
-                    ("proof / client", "success"), ("proof / platform", "failure")]]
-
-        with patch.dict(os.environ, {"GITHUB_RUN_ID": "1"}, clear=True):
-            self.assertEqual(["client", "platform"], sorted(implement.failed_block_jobs(FakeGitHub(), "test")))
-            self.assertEqual(["platform"], sorted(implement.failed_block_jobs(FakeGitHub(), "proof")))
+    def test_test_branch_completes_analyzes_or_proves(self):
+        after = implement.after_test
+        self.assertEqual("complete", after("success", "skipped", "", "", 0, 0)[0])
+        self.assertEqual(("next", {"fix_round": 1, "proof_round": 0}, ""),
+                         after("failure", "success", "committed", "abc", 0, 1))
+        self.assertEqual(("next", {"proof_round": 1}, "proof run"), after("failure", "success", "environment", "", 0, 0))
+        self.assertIn("environment reasons", after("failure", "success", "environment", "", 0,
+                                                   implement.MAX_PROOF_ROUNDS)[2])
+        self.assertIn("rounds of fix tasks", after("failure", "skipped", "", "", implement.MAX_FIX_ROUNDS, 0)[2])
+        self.assertIn("did not finish", after("failure", "failure", "", "", 0, 0)[2])
+        self.assertIn("could not tell", after("failure", "success", "noop", "", 0, 0)[2])
+        self.assertEqual("fail", after("cancelled", "skipped", "", "", 0, 0)[0])
 
 
 class SyncTests(unittest.TestCase):

@@ -21,5 +21,5 @@ def handle(context, _text):
     github.dispatch("speckit-implement.yml", context.default_branch,
                     {"issue": issue["number"], "branch": context.branch,
                      "reason": f"/retry by @{context.author}", "converged": "false",
-                     "converge_round": 0, "fix_round": 0})
+                     "converge_round": 0, "fix_round": 0, "proof_round": 0})
     context.reply(f"Retrying: implementation of #{issue['number']} continues.")

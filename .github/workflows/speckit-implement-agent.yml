@@ -1,0 +1,151 @@
+name: Spec Kit implement agent
+
+# Called by Spec Kit implement for each of its agent branches (implement, converge, merge, analyze).
+# One Copilot CLI session per prompt in speckit-implement-agent/ works on the checked-out spec branch
+# without a write token; publish checks its commits again and pushes them.
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: "`task`, `converge`, `merge` or `analyze`"
+        type: string
+        required: true
+      branch:
+        description: Spec branch
+        type: string
+        required: true
+      spec:
+        description: Spec ID
+        type: string
+        required: true
+      pull_request:
+        description: Number of the spec's pull request
+        type: string
+        required: true
+    outputs:
+      outcome:
+        description: The agent's outcome, for example `committed`, `converged`, `environment` or `noop`
+        value: ${{ jobs.agent.outputs.outcome }}
+      push_commit_sha:
+        description: The pushed commit; empty when nothing was published
+        value: ${{ jobs.publish.outputs.push_commit_sha }}
+
+permissions:
+  contents: read
+
+env:
+  SPEC: ${{ inputs.spec }}
+  MODE: ${{ inputs.mode }}
+  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+
+jobs:
+  agent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    permissions:
+      actions: read
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      outcome: ${{ steps.agent.outputs.outcome }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: workflow-source
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 'lts/*'
+
+      - name: Install Copilot CLI
+        run: npm install --global @github/copilot
+
+      - uses: ./src/client/actions/prepare
+      - uses: ./src/platform/actions/prepare
+      - uses: ./src/staff/actions/prepare
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install the Spec Kit CLI
+        run: python workflow-source/.github/workflows/speckit-implement-agent/specify.py prepare
+
+      - name: Run the agent
+        id: agent
+        run: python workflow-source/.github/workflows/speckit-implement-agent/agent.py run
+        env:
+          PULL_REQUEST: ${{ inputs.pull_request }}
+          MODEL: ${{ vars.SPECKIT_AGENT_MODEL || 'auto' }}
+          MAX_AI_CREDITS: ${{ vars.SPECKIT_AGENT_MAX_CREDITS }}
+          # Approves all tools and trusts the checkout, so repository hooks in .github/hooks load too.
+          COPILOT_ALLOW_ALL: 'true'
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: speckit-agent-${{ inputs.mode }}
+          path: ${{ runner.temp }}/speckit-agent/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  publish:
+    needs: agent
+    if: needs.agent.outputs.outcome == 'committed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      push_commit_sha: ${{ steps.publish.outputs.push_commit_sha }}
+    steps:
+      # Only a merge of the default branch can bring workflow changes; other pushes keep GITHUB_TOKEN,
+      # so they do not trigger further workflow runs.
+      - name: Create the Spec Kit app token
+        id: app
+        if: vars.SPECKIT_APP_ID != '' && inputs.mode == 'merge'
+        continue-on-error: true
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.SPECKIT_APP_ID }}
+          private-key: ${{ secrets.SPECKIT_APP_PRIVATE_KEY }}
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token || github.token }}
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: workflow-source
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: speckit-agent-${{ inputs.mode }}
+          path: ${{ runner.temp }}/speckit-agent
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Push the agent's commits
+        id: publish
+        run: python workflow-source/.github/workflows/speckit-implement-agent/agent.py publish
+        env:
+          AGENT_OUTPUT: ${{ runner.temp }}/speckit-agent

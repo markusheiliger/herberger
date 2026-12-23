@@ -5,22 +5,21 @@
                         `task` (next open task), `converge`, `test`, `stop`, or `skip` when the
                         issue is no longer implementing.
                         Writes `action`, `spec`, `pull_request`, `open` and `reason` to GITHUB_OUTPUT.
-  implement.py failures Write the blocks whose `test` job failed in this run to GITHUB_OUTPUT as
-                        `blocks=platform,client`, so the proof run repeats only those.
-  implement.py finish   Act on the step's result: dispatch the next run, add test-fix tasks, mark the
-                        spec Implemented and the pull request ready for review, or stop with
-                        `speckit:status:failed`.
+  implement.py finish   Act on the step's result: dispatch the next run, mark the spec Implemented and
+                        the pull request ready for review, or stop with `speckit:status:failed`. After
+                        a failed test it acts on the analysis: fix tasks or an environment failure
+                        dispatch the next run, which tests again once the tasks are done.
 
 Each workflow and script runs from the default branch; spec files are checked out from `BRANCH`.
 Each run does one step and dispatches the next run on the default branch. Standard library only.
 
 Environment: GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_REF_NAME, DEFAULT_BRANCH, BRANCH,
 GITHUB_RUN_ID, GITHUB_SERVER_URL, GITHUB_OUTPUT, and the workflow inputs ISSUE, CONVERGED,
-CONVERGE_ROUND, FIX_ROUND. `decide` reads SYNC_TOKEN (`app` when the checkout uses the Spec Kit
-app token, which can push workflow files; `failed` when the app is configured but its token could
-not be created). `finish` also reads ACTION, OPEN, AGENT_RESULT,
-PUBLISH_RESULT, PUSHED, TEST_RESULT and PROOF_RESULT. The agent and publish jobs use agent.py,
-specify.py and prompt-*.md.
+CONVERGE_ROUND, FIX_ROUND, PROOF_ROUND. `decide` reads SYNC_TOKEN (`app` when the checkout uses
+the Spec Kit app token, which can push workflow files; `failed` when the app is configured but its
+token could not be created). `finish` also reads ACTION, OPEN, AGENT_RESULT, AGENT_OUTCOME, PUSHED,
+TEST_RESULT, ANALYZE_RESULT, ANALYZE_OUTCOME and ANALYZE_PUSHED. The agent branches call
+speckit-implement-agent.yml.
 """
 
 import json
@@ -40,6 +39,7 @@ WORKFLOW_SOURCE = Path(__file__).resolve().parents[3]
 SPECS_SCRIPT = WORKFLOW_SOURCE / "extensions" / "herberger" / "scripts" / "specs.py"
 MAX_CONVERGE_ROUNDS = 3
 MAX_FIX_ROUNDS = 3
+MAX_PROOF_ROUNDS = 2
 IMPLEMENTING, FAILED = STATUS_PREFIX + "implementing", STATUS_PREFIX + "failed"
 WORKFLOWS = ".github/workflows/"
 BOT_NAME = "github-actions[bot]"
@@ -89,22 +89,6 @@ def decide_action(open_ids, converged, converge_round):
             return "stop", f"Converge appended tasks {MAX_CONVERGE_ROUNDS} times in a row without converging."
         return "converge", "converge"
     return "test", "build and test"
-
-
-def failed_block_jobs(github, stage):
-    """Return {block: job} for the failed block jobs of a Build and test stage (`test` or `proof`)."""
-    jobs = github.paginate(f"actions/runs/{env('GITHUB_RUN_ID')}/jobs?per_page=100", key="jobs")
-    prefix = f"{stage} / "
-    return {job["name"][len(prefix):]: job for job in jobs
-            if job.get("conclusion") == "failure" and job["name"].startswith(prefix)
-            and job["name"] != f"{prefix}changes"}
-
-
-def failures():
-    blocks = sorted(failed_block_jobs(from_env(agent="speckit-implement"), "test"))
-    output(blocks=",".join(blocks))
-    summary("Spec Kit implement: failed blocks", [", ".join(blocks) or "No block job failed."])
-    return 0
 
 
 def git(*args, check=True):
@@ -208,18 +192,19 @@ class Run:
         self.pull = int(env("PULL_REQUEST") or 0)
         self.url = f"{env('GITHUB_SERVER_URL', 'https://github.com')}/{github.repository}/actions/runs/{env('GITHUB_RUN_ID')}"
         self.inputs = {"issue": self.issue, "branch": self.branch, "converged": env("CONVERGED", "false"),
-                       "converge_round": int(env("CONVERGE_ROUND", "0")), "fix_round": int(env("FIX_ROUND", "0"))}
+                       "converge_round": int(env("CONVERGE_ROUND", "0")), "fix_round": int(env("FIX_ROUND", "0")),
+                       "proof_round": int(env("PROOF_ROUND", "0"))}
         self.lines = []
 
     def log(self, message):
         print(message)
         self.lines.append(message)
 
-    def next(self, **changes):
+    def next(self, reason="", **changes):
         inputs = {**self.inputs, **changes}
         open_ids = tasks.open_tasks(tasks_text(self.spec))
-        action, reason = decide_action(open_ids, inputs["converged"] == "true", inputs["converge_round"])
-        inputs["reason"] = reason if action != "stop" else "stop"
+        action, planned = decide_action(open_ids, inputs["converged"] == "true", inputs["converge_round"])
+        inputs["reason"] = "stop" if action == "stop" else reason or planned
         self.github.dispatch(WORKFLOW, self.default_branch, inputs)
         self.log(f"Dispatched the next run: {inputs['reason']}.")
 
@@ -234,17 +219,6 @@ class Run:
         if self.pull:
             self.github.comment(self.pull, message)
         self.log(f"Stopped with `{FAILED}`: {reason}")
-
-    def add_fix_tasks(self, stage):
-        failed = failed_block_jobs(self.github, stage)
-        descriptions = [f"Fix the failing `{name}` job of Build and test: {job['html_url']}"
-                        for name, job in sorted(failed.items())] or [
-            f"Fix the failing Build and test run: {self.url}"]
-        path = Path("specs") / self.spec / "tasks.md"
-        text, ids = tasks.append(path.read_text(encoding="utf-8"), "Test fixes", descriptions)
-        path.write_text(text, encoding="utf-8", newline="")
-        commit_and_push(self.branch, f"Add test fix tasks {', '.join(ids)}", spec=self.spec)
-        self.log(f"Added {', '.join(ids)} for the failed test jobs.")
 
     def request_reviews(self):
         """Request only Copilot; speckit-review requests the assignees once a Copilot review has no findings."""
@@ -268,15 +242,36 @@ class Run:
         self.log("Marked the spec Implemented and the pull request ready for review.")
 
 
-def agent_succeeded(agent_result, publish_result):
-    """The agent finished and its commits, if any, were pushed; publish is skipped without commits."""
-    return agent_result == "success" and publish_result in ("", "success", "skipped")
+def after_test(test_result, analyze_result, analyze_outcome, analyze_pushed, fix_round, proof_round):
+    """Return (step, input changes, reason) for the test branch: step is `complete`, `next` or `fail`.
+
+    A failed test was analyzed unless the fix rounds were used up: `committed` added fix tasks,
+    `environment` asks for a proof run that repeats the tests on the same commit.
+    """
+    if test_result == "success":
+        return ("complete", {}, "")
+    if test_result != "failure":
+        return ("fail", {}, f"Build and test did not finish (`{test_result or 'not run'}`).")
+    if fix_round >= MAX_FIX_ROUNDS:
+        return ("fail", {}, f"Build and test still fails after {MAX_FIX_ROUNDS} rounds of fix tasks.")
+    if analyze_result != "success":
+        return ("fail", {}, "Build and test failed and its analysis did not finish. The analysis run explains why.")
+    if analyze_outcome == "committed" and analyze_pushed:
+        return ("next", {"fix_round": fix_round + 1, "proof_round": 0}, "")
+    if analyze_outcome == "environment":
+        if proof_round >= MAX_PROOF_ROUNDS:
+            return ("fail", {}, f"Build and test failed for environment reasons {MAX_PROOF_ROUNDS + 1} times in a row. "
+                            "The analysis in the run explains what failed.")
+        return ("next", {"proof_round": proof_round + 1}, "proof run")
+    return ("fail", {}, "Build and test failed and the analysis could not tell why. Its summary in the run "
+                    "says what it found.")
 
 
 def finish():
     validate_target()
     run = Run(from_env(agent="speckit-implement"))
     action, before = env("ACTION"), int(env("OPEN", "0"))
+    succeeded = env("AGENT_RESULT") == "success"
     try:
         if action == "skip":
             run.log("Nothing to do.")
@@ -284,38 +279,35 @@ def finish():
             run.fail(json.loads(env("REASON", '"Implementation cannot continue."')))
         elif action == "task":
             remaining = len(tasks.open_tasks(tasks_text(run.spec)))
-            if not agent_succeeded(env("AGENT_RESULT"), env("PUBLISH_RESULT")) or not env("PUSHED") \
-                    or remaining >= before:
+            if not succeeded or not env("PUSHED") or remaining >= before:
                 run.fail("The agent did not complete the next task. Its run explains what is missing.")
             else:
                 run.next()
         elif action == "merge":
-            if not agent_succeeded(env("AGENT_RESULT"), env("PUBLISH_RESULT")) or not env("PUSHED"):
+            if not succeeded or not env("PUSHED"):
                 run.fail(manual_merge(run.branch, run.default_branch,
                                       f"The agent could not resolve the conflicts of merging `{run.default_branch}`. "
                                       "Its run explains why."))
             else:
                 run.next()
         elif action == "converge":
-            if not agent_succeeded(env("AGENT_RESULT"), env("PUBLISH_RESULT")):
+            if not succeeded:
                 run.fail("Converge did not finish.")
             elif env("PUSHED"):
                 run.next(converged="false", converge_round=run.inputs["converge_round"] + 1)
             else:
                 run.next(converged="true", converge_round=0)
         elif action == "test":
-            proved = env("PROOF_RESULT") not in ("", "skipped")
-            result = env("PROOF_RESULT") if proved else env("TEST_RESULT")
-            if result == "success":
-                if tasks.open_tasks(tasks_text(run.spec)):
-                    run.next(converged="false")
-                else:
-                    run.complete()
-            elif run.inputs["fix_round"] + 1 > MAX_FIX_ROUNDS:
-                run.fail(f"Build and test still fails after {MAX_FIX_ROUNDS} rounds of fix tasks.")
+            step = after_test(env("TEST_RESULT"), env("ANALYZE_RESULT"), env("ANALYZE_OUTCOME"),
+                              env("ANALYZE_PUSHED"), run.inputs["fix_round"], run.inputs["proof_round"])
+            if step[0] == "fail":
+                run.fail(step[2])
+            elif step[0] == "next":
+                run.next(reason=step[2], **step[1])
+            elif tasks.open_tasks(tasks_text(run.spec)):
+                run.next(converged="false", proof_round=0)
             else:
-                run.add_fix_tasks("proof" if proved else "test")
-                run.next(fix_round=run.inputs["fix_round"] + 1)
+                run.complete()
         else:
             run.fail(f"Unknown step `{action}`.")
     except (RuntimeError, subprocess.CalledProcessError) as error:
@@ -326,11 +318,9 @@ def finish():
 
 if __name__ == "__main__":
     command = sys.argv[1] if len(sys.argv) > 1 else ""
-    if command not in ("validate", "decide", "failures", "finish"):
+    if command not in ("validate", "decide", "finish"):
         print(__doc__)
         sys.exit(2)
-    if command == "failures":
-        sys.exit(failures())
     if command == "validate":
         try:
             validate_target()

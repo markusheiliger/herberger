@@ -6,7 +6,10 @@
                      reports `failing`, up to MAX_FIX_SESSIONS `fix` sessions follow, each with a
                      fresh context that gets only the failures and the commits. MODE `converge`
                      runs `converge`. MODE `merge` starts merging the default branch and runs
-                     `merge` to resolve its conflicts in one merge commit. Saves `base`, `upstream`
+                     `merge` to resolve its conflicts in one merge commit. MODE `analyze` downloads
+                     the logs of this workflow run's failed `test / <block>` jobs and runs `analyze`,
+                     which either appends fix tasks to tasks.md (`committed`), blames the environment
+                     (`environment`) or gives up (`noop`). Saves `base`, `upstream`
                      for a merge, `result.json`, a `result-<session>.json` and
                      `session-<session>.md` per session and, for outcome `committed`,
                      `agent.bundle` in $RUNNER_TEMP/speckit-agent for upload. Outputs `outcome`.
@@ -19,8 +22,8 @@
 
 The agent has no write token: only `publish`, which runs from a clean checkout and repeats every
 check, can change the branch. Environment: SPEC, MODE, PULL_REQUEST, MODEL, DEFAULT_BRANCH,
-GITHUB_REPOSITORY, RUNNER_TEMP, AGENT_OUTPUT, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY and optional
-MAX_AI_CREDITS.
+GITHUB_REPOSITORY, GITHUB_RUN_ID, RUNNER_TEMP, AGENT_OUTPUT, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY and
+optional MAX_AI_CREDITS.
 Standard library only.
 """
 
@@ -34,11 +37,13 @@ from pathlib import Path
 
 PROMPTS = Path(__file__).resolve().parent
 SPEC_ID = re.compile(r"^\d{8}-\d{6}-[a-z0-9]+(?:-[a-z0-9]+)*$")
-PURPOSES = {"task": "implement", "converge": "converge", "merge": "merge"}
+PURPOSES = {"task": "implement", "converge": "converge", "merge": "merge", "analyze": "analyze"}
 OUTCOMES = {"implement": {"committed", "failing", "noop"},
             "converge": {"committed", "converged", "noop"},
             "fix": {"committed", "failing", "noop"},
-            "merge": {"committed", "noop"}}
+            "merge": {"committed", "noop"},
+            "analyze": {"committed", "environment", "noop"}}
+TEST_STAGE = "test / "
 CONFLICT_MARKER = re.compile(r"^(?:<{7}|>{7})(?: |$)", re.MULTILINE)
 MAX_FIX_SESSIONS = 2
 TEST_PATHS = (re.compile(r"(?:^|[/._-])(?:tests?|__tests__)(?:[/._-]|$)", re.IGNORECASE),
@@ -226,6 +231,47 @@ def outcome_problems(outcome, commits):
     return []
 
 
+def mode_problems(mode, spec, files):
+    """Analysis may only append tasks: it must change nothing but the spec's tasks.md."""
+    if mode != "analyze":
+        return []
+    return [f"`{path}` must not be changed by the analysis; it only appends tasks to "
+            f"`specs/{spec}/tasks.md`." for path in files if path != f"specs/{spec}/tasks.md"]
+
+
+def failed_test_jobs(jobs):
+    """{block: job} for the failed `test / <block>` jobs of Build and test, without its `changes` job."""
+    return {job["name"][len(TEST_STAGE):]: job for job in jobs
+            if job.get("conclusion") == "failure" and job.get("name", "").startswith(TEST_STAGE)
+            and job["name"] != f"{TEST_STAGE}changes"}
+
+
+def gh(*args):
+    return subprocess.run(["gh", *args], check=True, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace").stdout
+
+
+def download_failed_logs(repository, run_id, folder):
+    """Save each failed test job's log as <block>.log in `folder`; returns the markdown list for the prompt.
+
+    Job logs are read through the API because `gh run view --log-failed` waits for the whole run.
+    """
+    lines = gh("api", "--paginate", f"repos/{repository}/actions/runs/{run_id}/jobs?per_page=100",
+               "--jq", ".jobs[]").splitlines()
+    failed = failed_test_jobs([json.loads(line) for line in lines if line.strip()])
+    folder.mkdir(parents=True, exist_ok=True)
+    items = []
+    for block, job in sorted(failed.items()):
+        log = folder / f"{block}.log"
+        try:
+            log.write_text(gh("api", f"repos/{repository}/actions/jobs/{job['id']}/logs"), encoding="utf-8")
+            where = f"log `{log}`"
+        except subprocess.CalledProcessError as error:
+            where = f"log not available ({(error.stderr or '').strip()[:200]})"
+        items.append(f"- `{block}`: {job.get('html_url', '')}, {where}")
+    return "\n".join(items) or f"- No failed `test / <block>` job was found in run {run_id}; read the run's jobs."
+
+
 def spec_from_env():
     spec = os.environ.get("SPEC", "")
     if not SPEC_ID.match(spec):
@@ -312,6 +358,11 @@ def run():
             fixes = 0
         if outcome == "noop":
             abort_merge()
+    elif mode == "analyze":
+        run_id = os.environ.get("GITHUB_RUN_ID", "")
+        failed = download_failed_logs(values["repository"], run_id, out / "logs")
+        outcome, reason, _ = start("analyze", "analyze", {"run_id": run_id, "failed": failed})
+        fixes = 0
     else:
         outcome, reason, fixes = run_sessions(PURPOSES[mode], start,
                                               lambda: git("log", "--format=%h %s", f"{base}..HEAD"))
@@ -323,7 +374,8 @@ def run():
     if upstream and outcome == "committed":
         problems = merge_problems(spec, base, upstream, git("rev-parse", "HEAD"))
     else:
-        problems = outcome_problems(outcome, commits) + commit_problems(spec, commits, files)
+        problems = outcome_problems(outcome, commits) + commit_problems(spec, commits, files) \
+            + mode_problems(mode, spec, files)
     if problems:
         for problem in problems:
             print(f"::error::{problem}")
@@ -364,7 +416,8 @@ def publish():
         problems = merge_problems(spec, base, upstream, tip)
     else:
         commits, files = commits_between(base, tip)
-        problems = outcome_problems("committed", commits) + commit_problems(spec, commits, files)
+        problems = outcome_problems("committed", commits) + commit_problems(spec, commits, files) \
+            + mode_problems(os.environ.get("MODE", ""), spec, files)
     if problems:
         for problem in problems:
             print(f"::error::{problem}")

@@ -18,10 +18,10 @@ class AgentTests(unittest.TestCase):
     def test_every_purpose_prompt_includes_the_rules_and_fills_every_placeholder(self):
         values = {"spec": SPEC, "pull_request": "6", "repository": "o/r", "result": "/tmp/r.json"}
         fix = {"failures": "- `dotnet test`", "commits": "abc1234 x", "attempt": 1, "attempts": 2}
-        for purpose in ("implement", "converge", "fix", "merge"):
+        for purpose in ("implement", "converge", "fix", "merge", "analyze"):
             with self.subTest(purpose=purpose):
-                extra = fix if purpose == "fix" else {"default_branch": "main", "conflicts": "- `a`"} \
-                    if purpose == "merge" else {}
+                extra = {"fix": fix, "merge": {"default_branch": "main", "conflicts": "- `a`"},
+                         "analyze": {"run_id": "1", "failed": "- `platform`"}}.get(purpose, {})
                 rendered = agent.prompt(purpose, **values, **extra)
                 self.assertIn(f"`{SPEC}`", rendered)
                 self.assertIn("/tmp/r.json", rendered)
@@ -152,6 +152,19 @@ class AgentTests(unittest.TestCase):
         self.assertTrue(agent.outcome_problems("committed", []))
         self.assertTrue(agent.outcome_problems("noop", [("a" * 40, "x", "x")]))
         self.assertEqual([], agent.outcome_problems("converged", []))
+        self.assertEqual([], agent.outcome_problems("environment", []))
+
+    def test_analysis_may_only_change_the_spec_tasks(self):
+        tasks_md = f"specs/{SPEC}/tasks.md"
+        self.assertEqual([], agent.mode_problems("analyze", SPEC, [tasks_md]))
+        self.assertEqual(1, len(agent.mode_problems("analyze", SPEC, [tasks_md, "src/x.cs"])))
+        self.assertEqual([], agent.mode_problems("task", SPEC, [tasks_md, "src/x.cs"]))
+
+    def test_failed_test_jobs_skip_the_changes_job_and_other_stages(self):
+        jobs = [{"name": name, "conclusion": conclusion} for name, conclusion in [
+            ("test / changes", "failure"), ("test / client", "failure"), ("test / platform", "failure"),
+            ("test / staff", "success"), ("analyze / agent", "failure"), ("decide", "failure")]]
+        self.assertEqual(["client", "platform"], sorted(agent.failed_test_jobs(jobs)))
 
     def test_merge_result_must_be_one_clean_merge_commit_with_the_trailer(self):
         with tempfile.TemporaryDirectory() as temp:
