@@ -120,7 +120,8 @@ public sealed partial class SettleJobStep(
 
     private async Task<int> SettleAsync(DbSession session, CancellationToken cancellationToken)
     {
-        // The video is locked before the job, the order a video deletion takes its locks in; a deletion committed first is seen here (FR-026).
+        // Lock the footage and its parents before the job, as withdrawal does. If an archive wins,
+        // the withdrawn stage prevents rendering; otherwise the archive sees the new render job.
         var videoDeleted = await new GetAnalysisVideoDeletionQuery(Data.AnalysisId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
         var job = await new GetJobForUpdateQuery(Data.JobId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
         if (job is null)

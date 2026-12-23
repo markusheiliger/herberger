@@ -243,6 +243,89 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
         Assert.Equal("withdrawn", await Seed.QueryAsync<string>(factory, "SELECT state FROM app.job WHERE id = @Id", new { Id = step.Data.JobId }));
     }
 
+    [Theory]
+    [InlineData("archive-match")]
+    [InlineData("archive-team")]
+    public async Task Archive_committing_first_prevents_a_render_job(string action)
+    {
+        await using var factory = await CreateWithoutWorkflowRunnerAsync();
+        using var club = await AnalysisDriver.ClubAsync(factory);
+        var step = await NewRenderSettlementAsync(club);
+        var cancellation = TestContext.Current.CancellationToken;
+        var database = factory.Services.GetRequiredService<PlatformDatabase>();
+        Task<ExecutionResult>? settling = null;
+        await database.WriteAsync(async session =>
+        {
+            var withdrawal = await HideFootageAsync(club, session, action, cancellation);
+            settling = step.RunAsync(new StepExecutionContext { CancellationToken = cancellation });
+            await WaitForBlockedOrCompletedAsync(factory, session.Connection.ProcessID, settling);
+            Assert.Empty(await AnalysisRequests.WithdrawAsync(session, withdrawal, cancellation));
+        }, cancellation);
+
+        await settling!;
+        Assert.True(step.Data.Finished);
+        Assert.Equal("withdrawn", await club.StageAsync(step.Data.AnalysisId));
+        Assert.Empty(await RenderJobStatesAsync(club, step.Data.AnalysisId));
+    }
+
+    [Theory]
+    [InlineData("archive-match")]
+    [InlineData("archive-team")]
+    public async Task Render_job_committing_first_is_withdrawn(string action)
+    {
+        await using var factory = await CreateWithoutWorkflowRunnerAsync();
+        using var club = await AnalysisDriver.ClubAsync(factory);
+        using var administrator = await ManagementSession.SignInAsync(factory, club.Administrator);
+        var step = await NewRenderSettlementAsync(club);
+        var cancellation = TestContext.Current.CancellationToken;
+        var database = factory.Services.GetRequiredService<PlatformDatabase>();
+        Task<ExecutionResult>? settling = null;
+        Task<HttpResponseMessage>? archiving = null;
+        var archiveBlocker = 0;
+        var settler = await database.WriteAsync(async session =>
+        {
+            // Hold the render insert open while the archive tries to acquire its parent row.
+            await session.Connection.ExecuteAsync(new CommandDefinition(
+                "LOCK TABLE app.job IN SHARE MODE", transaction: session.Transaction, cancellationToken: cancellation));
+            settling = step.RunAsync(new StepExecutionContext { CancellationToken = cancellation });
+            var settler = await WaitForBlockedOrCompletedAsync(factory, session.Connection.ProcessID, settling);
+            Assert.NotEqual(0, settler);
+            archiving = WithdrawAsync(club, administrator, action);
+            archiveBlocker = await WaitForBlockedOrCompletedAsync(factory, settler, archiving, session.Connection.ProcessID, settler);
+            return settler;
+        }, cancellation);
+
+        await settling!;
+        using var response = await archiving!;
+        Assert.True(response.IsSuccessStatusCode, $"{action} returned {response.StatusCode}.");
+        Assert.Equal("withdrawn", await club.StageAsync(step.Data.AnalysisId));
+        Assert.Equal(["withdrawn"], await RenderJobStatesAsync(club, step.Data.AnalysisId));
+        Assert.Equal(settler, archiveBlocker);
+    }
+
+    private static async Task<SettleJobStep> NewRenderSettlementAsync(AnalysisDriver club)
+    {
+        var factory = club.Factory;
+        var cancellation = TestContext.Current.CancellationToken;
+        var create = NewAnalysis(club);
+        var database = factory.Services.GetRequiredService<PlatformDatabase>();
+        Assert.True(await database.WriteAsync(s => create.ExecuteAsync(s, cancellation), cancellation));
+
+        var detection = NewDetectionStep(factory, create.Id);
+        await detection.RunAsync(new StepExecutionContext { CancellationToken = cancellation });
+        var (_, credential) = await club.Manager.ClaimAsync(detection.Data.JobId);
+        await AnalysisDriver.SucceedAsync(factory, credential, "detection-results", "{}"u8.ToArray());
+
+        var settle = factory.Services.GetRequiredService<SettleJobStep>();
+        settle.Data = detection.Data;
+        return settle;
+    }
+
+    private static Task<string[]> RenderJobStatesAsync(AnalysisDriver club, Guid analysisId) =>
+        Seed.QueryAsync<string[]>(club.Factory, """
+            SELECT ARRAY(SELECT state::text FROM app.job WHERE analysis_id = @analysisId AND kind = 'render')
+            """, new { analysisId });
+
     private static async Task<HttpResponseMessage> WithdrawAsync(AnalysisDriver club, ManagementSession administrator, string action) =>
         action switch
         {
