@@ -12,7 +12,8 @@
                      (`environment`) or gives up (`noop`). Saves `base`, `upstream`
                      for a merge, `result.json`, a `result-<session>.json` and
                      `session-<session>.md` per session and, for outcome `committed`,
-                     `agent.bundle` in $RUNNER_TEMP/speckit-agent for upload. Outputs `outcome`.
+                     `agent.bundle` in $RUNNER_TEMP/speckit-agent for upload. Outputs `outcome` and
+                     `reason` (a JSON string).
                      A phase that still fails becomes `noop`; `noop` drops this run's commits and
                      succeeds with its reason in the summary, so the caller's finish step stops.
   agent.py publish   In the publish job, on a fresh checkout of the spec branch: check the bundle in
@@ -388,7 +389,7 @@ def run():
                              if is_test_path(path)]
     (out / "result.json").write_text(json.dumps({"outcome": outcome, "reason": reason,
                                                  "fix_sessions": fixes}), encoding="utf-8")
-    output(outcome=outcome)
+    output(outcome=outcome, reason=json.dumps(reason[:1500]))
     summary(f"### Spec Kit implement agent\n\n**{mode}** → `{outcome}`"
             + (f" after {fixes} fix session(s)" if fixes else "")
             + "".join(f"\n- {sha[:7]} {subject}" for sha, subject, _ in commits)

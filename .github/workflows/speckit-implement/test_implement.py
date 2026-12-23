@@ -89,6 +89,12 @@ class DecideTests(unittest.TestCase):
         self.assertIn("rounds of fix tasks", after("failure", "skipped", "", "", implement.MAX_FIX_ROUNDS, 0)[2])
         self.assertIn("did not finish", after("failure", "failure", "", "", 0, 0)[2])
         self.assertIn("could not tell", after("failure", "success", "noop", "", 0, 0)[2])
+        self.assertIn("> Log shows nothing useful.",
+                      after("failure", "success", "noop", "", 0, 0, "Log shows nothing useful.")[2])
+        with patch.dict(os.environ, {"AGENT_REASON": '"T184 needs a person."'}, clear=True):
+            self.assertEqual("T184 needs a person.", implement.agent_reason("AGENT_REASON"))
+        with patch.dict(os.environ, {"AGENT_REASON": "not json"}, clear=True):
+            self.assertEqual("", implement.agent_reason("AGENT_REASON"))
         self.assertEqual("fail", after("cancelled", "skipped", "", "", 0, 0)[0])
 
 

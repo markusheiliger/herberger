@@ -234,6 +234,10 @@ jobs:
             ${{ needs.decide.outputs.action == 'task' && needs.implement.outputs.outcome
             || needs.decide.outputs.action == 'converge' && needs.converge.outputs.outcome
             || needs.decide.outputs.action == 'merge' && needs.merge.outputs.outcome || '' }}
+          AGENT_REASON: >-
+            ${{ needs.decide.outputs.action == 'task' && needs.implement.outputs.reason
+            || needs.decide.outputs.action == 'converge' && needs.converge.outputs.reason
+            || needs.decide.outputs.action == 'merge' && needs.merge.outputs.reason || '' }}
           PUSHED: >-
             ${{ needs.decide.outputs.action == 'task' && needs.implement.outputs.push_commit_sha
             || needs.decide.outputs.action == 'converge' && needs.converge.outputs.push_commit_sha
@@ -241,4 +245,5 @@ jobs:
           TEST_RESULT: ${{ needs.test.result }}
           ANALYZE_RESULT: ${{ needs.analyze.result }}
           ANALYZE_OUTCOME: ${{ needs.analyze.outputs.outcome }}
+          ANALYZE_REASON: ${{ needs.analyze.outputs.reason }}
           ANALYZE_PUSHED: ${{ needs.analyze.outputs.push_commit_sha }}

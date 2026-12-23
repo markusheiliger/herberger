@@ -242,7 +242,21 @@ class Run:
         self.log("Marked the spec Implemented and the pull request ready for review.")
 
 
-def after_test(test_result, analyze_result, analyze_outcome, analyze_pushed, fix_round, proof_round):
+def agent_reason(name):
+    """The agent's reason from a JSON string output, or an empty string."""
+    try:
+        reason = json.loads(env(name) or '""')
+    except ValueError:
+        return ""
+    return reason.strip() if isinstance(reason, str) else ""
+
+
+def with_reason(message, reason, fallback):
+    return f"{message}\n\n> {reason}" if reason else f"{message} {fallback}"
+
+
+def after_test(test_result, analyze_result, analyze_outcome, analyze_pushed, fix_round, proof_round,
+               analyze_reason=""):
     """Return (step, input changes, reason) for the test branch: step is `complete`, `next` or `fail`.
 
     A failed test was analyzed unless the fix rounds were used up: `committed` added fix tasks,
@@ -260,18 +274,19 @@ def after_test(test_result, analyze_result, analyze_outcome, analyze_pushed, fix
         return ("next", {"fix_round": fix_round + 1, "proof_round": 0}, "")
     if analyze_outcome == "environment":
         if proof_round >= MAX_PROOF_ROUNDS:
-            return ("fail", {}, f"Build and test failed for environment reasons {MAX_PROOF_ROUNDS + 1} times in a row. "
-                            "The analysis in the run explains what failed.")
+            return ("fail", {}, with_reason(
+                f"Build and test failed for environment reasons {MAX_PROOF_ROUNDS + 1} times in a row.",
+                analyze_reason, "The analysis in the run explains what failed."))
         return ("next", {"proof_round": proof_round + 1}, "proof run")
-    return ("fail", {}, "Build and test failed and the analysis could not tell why. Its summary in the run "
-                    "says what it found.")
+    return ("fail", {}, with_reason("Build and test failed and the analysis could not tell why.",
+                                    analyze_reason, "Its summary in the run says what it found."))
 
 
 def finish():
     validate_target()
     run = Run(from_env(agent="speckit-implement"))
     action, before = env("ACTION"), int(env("OPEN", "0"))
-    succeeded = env("AGENT_RESULT") == "success"
+    succeeded, reason = env("AGENT_RESULT") == "success", agent_reason("AGENT_REASON")
     try:
         if action == "skip":
             run.log("Nothing to do.")
@@ -280,26 +295,28 @@ def finish():
         elif action == "task":
             remaining = len(tasks.open_tasks(tasks_text(run.spec)))
             if not succeeded or not env("PUSHED") or remaining >= before:
-                run.fail("The agent did not complete the next task. Its run explains what is missing.")
+                run.fail(with_reason("The agent did not complete the next task phase.", reason,
+                                     "Its run explains what is missing."))
             else:
                 run.next()
         elif action == "merge":
             if not succeeded or not env("PUSHED"):
-                run.fail(manual_merge(run.branch, run.default_branch,
-                                      f"The agent could not resolve the conflicts of merging `{run.default_branch}`. "
-                                      "Its run explains why."))
+                run.fail(manual_merge(run.branch, run.default_branch, with_reason(
+                    f"The agent could not resolve the conflicts of merging `{run.default_branch}`.", reason,
+                    "Its run explains why.") + "\n\n"))
             else:
                 run.next()
         elif action == "converge":
             if not succeeded:
-                run.fail("Converge did not finish.")
+                run.fail(with_reason("Converge did not finish.", reason, "Its run explains why."))
             elif env("PUSHED"):
                 run.next(converged="false", converge_round=run.inputs["converge_round"] + 1)
             else:
                 run.next(converged="true", converge_round=0)
         elif action == "test":
             step = after_test(env("TEST_RESULT"), env("ANALYZE_RESULT"), env("ANALYZE_OUTCOME"),
-                              env("ANALYZE_PUSHED"), run.inputs["fix_round"], run.inputs["proof_round"])
+                              env("ANALYZE_PUSHED"), run.inputs["fix_round"], run.inputs["proof_round"],
+                              agent_reason("ANALYZE_REASON"))
             if step[0] == "fail":
                 run.fail(step[2])
             elif step[0] == "next":

@@ -26,6 +26,9 @@ on:
       outcome:
         description: The agent's outcome, for example `committed`, `converged`, `environment` or `noop`
         value: ${{ jobs.agent.outputs.outcome }}
+      reason:
+        description: The agent's reason as a JSON string; for `noop` it says what a human must do
+        value: ${{ jobs.agent.outputs.reason }}
       push_commit_sha:
         description: The pushed commit; empty when nothing was published
         value: ${{ jobs.publish.outputs.push_commit_sha }}
@@ -49,6 +52,7 @@ jobs:
       pull-requests: read
     outputs:
       outcome: ${{ steps.agent.outputs.outcome }}
+      reason: ${{ steps.agent.outputs.reason }}
     steps:
       - uses: actions/checkout@v4
         with:
