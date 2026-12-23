@@ -81,27 +81,42 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         var id = Ids.New(time);
         var key = purpose == UploadPurpose.Video ? $"media/{id:N}/source" : $"artifacts/{id:N}/content";
         var contentType = request.ContentType!.Trim();
-        var s3UploadId = await objectStore.CreateMultipartUploadAsync(key, contentType, cancellationToken).ConfigureAwait(false);
-        var session = new UploadSessionRow
+        // Commit the key before contacting S3, even if the request is cancelled before S3 returns an upload ID.
+        var cleanupAfter = time.GetUtcNow() + AbandonedUploadCleanup.Interval;
+        await database.WriteAsync(s => new ReserveUploadCreationCommand(key, cleanupAfter).ExecuteAsync(s, cancellationToken),
+            cancellationToken).ConfigureAwait(false);
+        var created = await database.WriteAsync(async s =>
         {
-            Id = id,
-            Purpose = EnumText.ToText(purpose),
-            OwnerMemberId = owner.MemberId,
-            OwnerJobAttemptId = owner.JobAttemptId,
-            MatchId = matchId,
-            FileName = request.FileName!.Trim(),
-            ContentType = contentType,
-            TargetKey = key,
-            S3UploadId = s3UploadId,
-            DeclaredSize = size,
-            PartSize = partSize,
-            PartCount = (int)((size + partSize - 1) / partSize),
-            Status = "open",
-            CreatedAt = time.GetUtcNow(),
-            LastActivityAt = time.GetUtcNow(),
-        };
-        await database.WriteAsync(s => new CreateUploadSessionCommand(session).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
-        return (session, null);
+            // Hold the reservation lock until the new session commits; the sweeper skips locked keys.
+            if (await new FinishUploadCreationCommand(key).ExecuteAsync(s, cancellationToken).ConfigureAwait(false) != 1)
+            {
+                throw new InvalidOperationException("The multipart upload reservation expired before the upload started.");
+            }
+
+            var s3UploadId = await objectStore.CreateMultipartUploadAsync(key, contentType, cancellationToken).ConfigureAwait(false);
+            var now = time.GetUtcNow();
+            var session = new UploadSessionRow
+            {
+                Id = id,
+                Purpose = EnumText.ToText(purpose),
+                OwnerMemberId = owner.MemberId,
+                OwnerJobAttemptId = owner.JobAttemptId,
+                MatchId = matchId,
+                FileName = request.FileName!.Trim(),
+                ContentType = contentType,
+                TargetKey = key,
+                S3UploadId = s3UploadId,
+                DeclaredSize = size,
+                PartSize = partSize,
+                PartCount = (int)((size + partSize - 1) / partSize),
+                Status = "open",
+                CreatedAt = now,
+                LastActivityAt = now,
+            };
+            await new CreateUploadSessionCommand(session).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+            return session;
+        }, cancellationToken).ConfigureAwait(false);
+        return (created, null);
     }
 
     public Task<(UploadSessionRow Session, IReadOnlyList<UploadPartRow> Parts)?> GetAsync(Guid id, CancellationToken cancellationToken) =>

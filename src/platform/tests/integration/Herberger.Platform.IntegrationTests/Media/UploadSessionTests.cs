@@ -1,5 +1,7 @@
 using System.Net;
+using Amazon.Runtime;
 using Amazon.S3;
+using Amazon.S3.Model;
 using Herberger.Platform.Api.Uploads;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
@@ -7,6 +9,8 @@ using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Uploads;
 using Herberger.Platform.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
+using Npgsql;
 
 namespace Herberger.Platform.IntegrationTests.Media;
 
@@ -106,6 +110,52 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, tooLarge.StatusCode);
         Assert.Equal("https://herberger.app/problems/too-large", await ManagementSession.ProblemTypeAsync(tooLarge));
         Assert.Equal(HttpStatusCode.Created, atLimit.StatusCode);
+    }
+
+    [Fact]
+    public async Task Multipart_creation_rolled_back_at_commit_is_cleaned_after_restart_without_touching_the_retry()
+    {
+        await using var factory = await CreateAsync();
+        var (coach, matchId) = await CoachAndMatchAsync(factory);
+        using var scope = factory.Services.CreateScope();
+        var uploads = scope.ServiceProvider.GetRequiredService<UploadSessionService>();
+        var cancellation = TestContext.Current.CancellationToken;
+        var request = new UploadCreateRequest("game.mkv", 10, "video/x-matroska");
+        using var s3 = new AmazonS3Client(
+            new BasicAWSCredentials(RustFsFixture.AccessKey, RustFsFixture.SecretKey),
+            new AmazonS3Config { ServiceURL = objectStore.Endpoint.ToString(), ForcePathStyle = true, AuthenticationRegion = "us-east-1" });
+        var bucket = factory.Dependencies.Bucket;
+        await Seed.ExecuteAsync(factory, """
+            CREATE FUNCTION app.fail_upload_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                RAISE check_violation USING MESSAGE = 'Simulated failure committing the upload';
+            END;
+            $$;
+            CREATE CONSTRAINT TRIGGER fail_upload_commit AFTER INSERT ON app.upload_session
+                DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION app.fail_upload_commit();
+            """);
+
+        var failure = await Assert.ThrowsAsync<PostgresException>(() =>
+            uploads.CreateAsync(UploadPurpose.Video, new UploadOwner(coach.Id, null), matchId, request, PartSize, cancellation));
+        Assert.Equal(PostgresErrorCodes.CheckViolation, failure.SqlState);
+        Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.upload_session"));
+        var interrupted = Assert.Single((await s3.ListMultipartUploadsAsync(
+            new ListMultipartUploadsRequest { BucketName = bucket }, cancellation)).MultipartUploads);
+
+        await Seed.ExecuteAsync(factory, "DROP TRIGGER fail_upload_commit ON app.upload_session");
+        await using var restarted = new PlatformFactory(factory.Dependencies, new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false" });
+        using var client = await ClientSession.SignInAsync(restarted, coach);
+        var retryId = await UploadSinglePartAsync(client, matchId);
+        var retryKey = await Seed.QueryAsync<string>(restarted, "SELECT target_key FROM app.upload_session WHERE id = @retryId", new { retryId });
+        Assert.NotEqual(interrupted.Key, retryKey);
+
+        using var cleanup = ActivatorUtilities.CreateInstance<AbandonedUploadCleanup>(
+            restarted.Services, new FakeTimeProvider(restarted.Time.GetUtcNow().AddMinutes(30)));
+        Assert.Equal(1, await cleanup.RunOnceAsync(cancellation));
+        Assert.Equal(0, await cleanup.RunOnceAsync(cancellation));
+        var remaining = Assert.Single((await s3.ListMultipartUploadsAsync(
+            new ListMultipartUploadsRequest { BucketName = bucket }, cancellation)).MultipartUploads);
+        Assert.Equal(retryKey, remaining.Key);
     }
 
     [Fact]

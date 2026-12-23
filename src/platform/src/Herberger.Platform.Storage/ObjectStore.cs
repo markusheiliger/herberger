@@ -22,6 +22,7 @@ public sealed class ObjectStore : IDisposable
     public static readonly TimeSpan PresignedReadLifetime = TimeSpan.FromSeconds(60);
 
     private readonly AmazonS3Client _client;
+    private readonly AmazonS3Client _multipartInitiationClient;
     private readonly ObjectStoreOptions _options;
     private readonly TimeProvider _time;
 
@@ -34,7 +35,7 @@ public sealed class ObjectStore : IDisposable
         _options = options.Value;
         _time = time;
         var endpoint = _options.Endpoint ?? throw new InvalidOperationException("The object-store endpoint is not configured.");
-        var config = new AmazonS3Config
+        AmazonS3Config CreateConfig() => new()
         {
             ServiceURL = endpoint.ToString(),
             ForcePathStyle = true,
@@ -44,7 +45,12 @@ public sealed class ObjectStore : IDisposable
             ResponseChecksumValidation = ResponseChecksumValidation.WHEN_REQUIRED,
         };
         _unsignedPayloads = endpoint.Scheme == Uri.UriSchemeHttps;
-        _client = new AmazonS3Client(new BasicAWSCredentials(_options.AccessKey, _options.SecretKey), config);
+        var credentials = new BasicAWSCredentials(_options.AccessKey, _options.SecretKey);
+        _client = new AmazonS3Client(credentials, CreateConfig());
+        // Initiation is not idempotent: retrying a lost response can create another upload under the same key.
+        var initiationConfig = CreateConfig();
+        initiationConfig.MaxErrorRetry = 0;
+        _multipartInitiationClient = new AmazonS3Client(credentials, initiationConfig);
     }
 
     public string Bucket => _options.Bucket;
@@ -85,7 +91,7 @@ public sealed class ObjectStore : IDisposable
 
     public async Task<string> CreateMultipartUploadAsync(string key, string contentType, CancellationToken cancellationToken)
     {
-        var response = await _client.InitiateMultipartUploadAsync(
+        var response = await _multipartInitiationClient.InitiateMultipartUploadAsync(
             new InitiateMultipartUploadRequest { BucketName = Bucket, Key = key, ContentType = contentType },
             cancellationToken).ConfigureAwait(false);
         return response.UploadId;
@@ -211,6 +217,28 @@ public sealed class ObjectStore : IDisposable
         }
     }
 
+    /// <summary>Aborts pending uploads for an exact key when initiation did not yield a recorded upload ID.</summary>
+    public async Task AbortMultipartUploadsForKeyAsync(string key, CancellationToken cancellationToken)
+    {
+        var request = new ListMultipartUploadsRequest { BucketName = Bucket, Prefix = key };
+        ListMultipartUploadsResponse page;
+        do
+        {
+            page = await _client.ListMultipartUploadsAsync(request, cancellationToken).ConfigureAwait(false);
+            foreach (var upload in page.MultipartUploads ?? [])
+            {
+                if (string.Equals(upload.Key, key, StringComparison.Ordinal))
+                {
+                    await AbortMultipartUploadAsync(key, upload.UploadId, cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            request.KeyMarker = page.NextKeyMarker;
+            request.UploadIdMarker = page.NextUploadIdMarker;
+        }
+        while (page.IsTruncated == true);
+    }
+
     /// <summary>Lifetime of presigned reads used by inspection and preparation, which read the file for longer.</summary>
     public static readonly TimeSpan ProcessingReadLifetime = TimeSpan.FromHours(1);
 
@@ -259,5 +287,9 @@ public sealed class ObjectStore : IDisposable
     public Task DeleteAsync(string key, CancellationToken cancellationToken) =>
         _client.DeleteObjectAsync(new DeleteObjectRequest { BucketName = Bucket, Key = key }, cancellationToken);
 
-    public void Dispose() => _client.Dispose();
+    public void Dispose()
+    {
+        _multipartInitiationClient.Dispose();
+        _client.Dispose();
+    }
 }

@@ -146,6 +146,11 @@ A resumable upload of a video or a job artifact (research R5).
 | `status` | enum `open` \| `completed` \| `aborted` | |
 | `last_activity_at` | timestamptz | Sessions inactive for 24 hours are aborted |
 
+Before initiating a multipart upload, the Platform reserves its target key in
+`app.upload_creation` (`target_key`, `cleanup_after`). Publishing the session and removing the
+reservation commit together. The cleanup sweep uses expired reservations to abort interrupted
+creations by exact key, even if the store's upload ID was never received.
+
 ## Video
 
 Uploaded match footage.
