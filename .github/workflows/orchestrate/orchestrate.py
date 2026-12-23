@@ -4,12 +4,15 @@ A spec issue is a candidate when it is open and labeled `speckit:spec`, `speckit
 and `speckit:status:ready`, and every issue it is blocked by is closed as completed. Candidates
 start lowest issue number first while fewer than SPECKIT_MAX_IN_FLIGHT issues are
 `speckit:status:implementing`. Starting one means: swap the status label to implementing, create
-the branch `specs/<spec-id>` with an empty commit, open a draft pull request that closes the issue
+the branch `specs/<spec-id>` with an empty commit (resetting a branch left over from a cancelled
+implementation), open a draft pull request that closes the issue
 and is assigned to the issue's assignees, and dispatch the Implement workflow on the
 default branch with the spec branch as an input. When a step fails, the label goes back to ready
-and the issue gets a comment. An implementing issue
-whose pull request was closed without merging goes back to ready and loses
-`speckit:implement:github`, which frees its slot.
+and the issue gets a comment.
+
+Closing a spec pull request without merging cancels its implementation: an `implementing` or
+`failed` issue goes back to ready and loses `speckit:implement:github`, which frees its slot, its
+Implement runs are cancelled and its branch is deleted.
 
 Does nothing when the implement workflow does not exist on the default branch.
 Standard library only. Environment: GITHUB_TOKEN, GITHUB_REPOSITORY, SPECKIT_MAX_IN_FLIGHT.
@@ -22,10 +25,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 from github import (IMPLEMENT_GITHUB, IMPLEMENT_LOCAL, MARKER, SPEC_LABEL, STATUS_PREFIX,  # noqa: E402
-                    command_block, from_env, label_names, summary)
+                    cancelled, command_block, from_env, label_names, summary)
 
 IMPLEMENT_WORKFLOW = "implement.yml"
-READY, IMPLEMENTING = STATUS_PREFIX + "ready", STATUS_PREFIX + "implementing"
+READY, IMPLEMENTING, FAILED = STATUS_PREFIX + "ready", STATUS_PREFIX + "implementing", STATUS_PREFIX + "failed"
 
 
 def is_candidate(issue):
@@ -47,46 +50,84 @@ def plan(issues, max_in_flight):
 
 
 def release_abandoned(github, issues, log):
-    """Set implementing issues whose pull request was closed without merging back to ready.
+    """Cancel implementation of specs whose pull request was closed without merging.
 
-    `speckit:implement:github` is removed too, so the spec does not restart until someone adds it
-    again. Returns the issues with their labels updated.
+    An `implementing` or `failed` issue goes back to `ready` and loses `speckit:implement:github`,
+    so the spec does not restart until someone adds it again. Its queued and running Implement
+    runs are cancelled and its branch is deleted, so a restart begins from the default branch.
+    Returns the issues with their labels updated.
     """
-    owner = github.repository.split("/")[0]
     for issue in issues:
         labels = label_names(issue)
         marker = MARKER.search(issue.get("body") or "")
-        if IMPLEMENTING not in labels or not marker:
+        if not marker or not {IMPLEMENTING, FAILED} & set(labels):
             continue
-        pulls = github.get(f"pulls?head={owner}:specs/{marker.group(1)}&state=all&sort=created&direction=desc")
-        if not pulls or pulls[0].get("state") != "closed" or pulls[0].get("merged_at"):
+        branch = f"specs/{marker.group(1)}"
+        pull = github.latest_pull(branch)
+        if not cancelled(pull):
             continue
-        labels = [l for l in labels if l not in (IMPLEMENTING, IMPLEMENT_GITHUB)] + [READY]
+        labels = [l for l in labels if l not in (IMPLEMENTING, FAILED, IMPLEMENT_GITHUB)] + [READY]
         github.set_labels(issue["number"], labels)
-        github.comment(issue["number"], f"#{pulls[0]['number']} was closed without merging, so implementation on "
-                                        f"GitHub stopped and the issue is `{READY}` again. Add "
-                                        f"`{IMPLEMENT_GITHUB}` to start over.")
+        runs = cancel_runs(github, branch)
+        deleted = delete_branch(github, branch)
+        done = ([f"cancelled {runs} Implement run{'' if runs == 1 else 's'}"] if runs else []) + \
+               ([f"deleted `{branch}`"] if deleted else [])
+        github.comment(issue["number"], f"#{pull['number']} was closed without merging, so implementation on "
+                                        f"GitHub was cancelled{': ' + ' and '.join(done) if done else ''}. The "
+                                        f"issue is `{READY}` again. Add `{IMPLEMENT_GITHUB}` to start over "
+                                        "from scratch.")
         issue["labels"] = [{"name": l} for l in labels]
-        log(f"#{issue['number']}: released, #{pulls[0]['number']} was closed without merging.")
+        log(f"#{issue['number']}: cancelled, #{pull['number']} was closed without merging.")
     return issues
 
 
-def ensure_branch(github, branch, base, spec_id):
-    if github.get(f"git/ref/heads/{branch}", accept_missing=True):
+def cancel_runs(github, branch):
+    """Cancel the queued and running Implement runs of `branch`; returns how many.
+
+    Implement runs carry their branch only in the run name `Implement - <branch> - <reason>`.
+    """
+    prefix, count = f"Implement - {branch} - ", 0
+    for status in ("queued", "in_progress", "waiting"):
+        runs = github.paginate(f"actions/workflows/{IMPLEMENT_WORKFLOW}/runs?status={status}&per_page=100",
+                               key="workflow_runs")
+        for run in runs:
+            if (run.get("display_title") or "").startswith(prefix):
+                github.request("POST", f"actions/runs/{run['id']}/cancel", accept_missing=True)
+                count += 1
+    return count
+
+
+def delete_branch(github, branch):
+    """Delete `branch` when it exists; returns whether it did."""
+    if not github.get(f"git/ref/heads/{branch}", accept_missing=True):
         return False
+    github.request("DELETE", f"git/refs/heads/{branch}", accept_missing=True)
+    return True
+
+
+def ensure_branch(github, branch, base, spec_id, keep):
+    """Return `created`, `reset` or `reused`.
+
+    A branch with an open pull request is kept. Any other existing branch is left over from a
+    cancelled implementation and is reset to the base, so implementation starts from scratch.
+    """
+    exists = github.get(f"git/ref/heads/{branch}", accept_missing=True)
+    if exists and keep:
+        return "reused"
     head = github.get(f"git/ref/heads/{base}")["object"]["sha"]
     tree = github.get(f"git/commits/{head}")["tree"]["sha"]
     commit, _ = github.request("POST", "git/commits", {"message": f"Start implementing {spec_id}",
                                                       "tree": tree, "parents": [head]})
+    if exists:
+        github.request("PATCH", f"git/refs/heads/{branch}", {"sha": commit.get("sha"), "force": True})
+        return "reset"
     github.request("POST", "git/refs", {"ref": f"refs/heads/{branch}", "sha": commit.get("sha")})
-    return True
+    return "created"
 
 
-def ensure_pull_request(github, issue, spec_id, branch, base):
-    owner = github.repository.split("/")[0]
-    existing = github.get(f"pulls?head={owner}:{branch}&state=open")
+def ensure_pull_request(github, issue, spec_id, branch, base, existing):
     if existing:
-        return existing[0]
+        return existing
     tree = f"../blob/{branch}/specs/{spec_id}"
     body = (f"Closes #{issue['number']}\n\nImplements [`specs/{spec_id}`](../tree/{branch}/specs/{spec_id}): "
             f"[spec]({tree}/spec.md), [plan]({tree}/plan.md) and [tasks]({tree}/tasks.md). "
@@ -106,15 +147,17 @@ def start(github, issue, base, log):
     labels = label_names(issue)
     github.set_labels(number, [l for l in labels if l != READY] + [IMPLEMENTING])
     try:
-        created = ensure_branch(github, branch, base, spec_id)
-        pull = ensure_pull_request(github, issue, spec_id, branch, base)
+        latest = github.latest_pull(branch)
+        existing = latest if latest and latest.get("state") == "open" else None
+        state = ensure_branch(github, branch, base, spec_id, keep=bool(existing))
+        pull = ensure_pull_request(github, issue, spec_id, branch, base, existing)
         assignees = [a["login"] for a in issue.get("assignees") or []]
         if assignees and pull.get("number"):
             github.request("POST", f"issues/{pull['number']}/assignees", {"assignees": assignees})
         github.dispatch(IMPLEMENT_WORKFLOW, base, {"issue": number, "branch": branch})
         github.comment(number, f"Implementation started on GitHub in #{pull.get('number')} "
                                f"(branch `{branch}`).")
-        log(f"#{number} {spec_id}: started, {'created' if created else 'reused'} `{branch}`, "
+        log(f"#{number} {spec_id}: started, {state} `{branch}`, "
             f"pull request #{pull.get('number')}.")
         return True
     except RuntimeError as error:

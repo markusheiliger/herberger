@@ -38,6 +38,11 @@ def label_names(issue):
     return [label["name"] if isinstance(label, dict) else label for label in issue.get("labels", [])]
 
 
+def cancelled(pull):
+    """True when a spec pull request was closed without merging, which cancels its implementation."""
+    return bool(pull) and pull.get("state") == "closed" and not pull.get("merged_at")
+
+
 def assignees(issue):
     """The human assignees of an issue, who review its pull request after Copilot."""
     return [user["login"] for user in (issue or {}).get("assignees") or [] if not is_bot(user)]
@@ -99,6 +104,12 @@ class GitHub:
 
     def get(self, path, accept_missing=False):
         return self.request("GET", path, accept_missing=accept_missing)[0]
+
+    def latest_pull(self, branch):
+        """The newest pull request from `branch` of this repository, open or closed, or None."""
+        owner = self.repository.split("/")[0]
+        pulls = self.get(f"pulls?head={owner}:{branch}&state=all&sort=created&direction=desc")
+        return pulls[0] if pulls else None
 
     def paginate(self, path, key=None):
         """Follow `Link: rel="next"`; `key` names the list inside object responses."""

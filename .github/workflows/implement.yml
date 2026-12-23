@@ -79,7 +79,10 @@ jobs:
           app-id: ${{ vars.SPECKIT_APP_ID }}
           private-key: ${{ secrets.SPECKIT_APP_PRIVATE_KEY }}
 
+      # A missing branch is not an error here: decide skips a cancelled spec and stops otherwise.
       - uses: actions/checkout@v4
+        id: branch
+        continue-on-error: true
         with:
           ref: ${{ inputs.branch }}
           fetch-depth: 0
@@ -104,6 +107,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SYNC_TOKEN: ${{ steps.app.outputs.token && 'app' || vars.SPECKIT_APP_ID != '' && 'failed' || '' }}
+          BRANCH_CHECKOUT: ${{ steps.branch.outcome }}
 
   # The agent branches: each calls agent.yml, which runs one Copilot CLI session
   # without a write token and publishes its checked commits.
@@ -199,7 +203,9 @@ jobs:
       issues: write
       pull-requests: write
     steps:
+      # skip and stop only update the issue and pull request, and the branch may be gone.
       - uses: actions/checkout@v4
+        if: needs.decide.outputs.action != 'skip' && needs.decide.outputs.action != 'stop'
         with:
           ref: ${{ inputs.branch }}
           fetch-depth: 0

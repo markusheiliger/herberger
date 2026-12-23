@@ -3,7 +3,8 @@
   implement.py decide   First merge the default branch into the spec branch: push a clean merge, or
                         choose `merge` so the agent resolves its conflicts. Then choose the step:
                         `task` (next open task), `converge`, `test`, `stop`, or `skip` when the
-                        issue is no longer implementing.
+                        issue is no longer implementing or its pull request was closed without
+                        merging, which cancels implementation.
                         Writes `action`, `spec`, `pull_request`, `open` and `reason` to GITHUB_OUTPUT.
   implement.py finish   Act on the step's result: dispatch the next run, mark the spec Implemented and
                         the pull request ready for review, or stop with `speckit:status:failed`. After
@@ -17,7 +18,8 @@ Environment: GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_REF_NAME, DEFAULT_BRANCH, B
 GITHUB_RUN_ID, GITHUB_SERVER_URL, GITHUB_OUTPUT, and the workflow inputs ISSUE, CONVERGED,
 CONVERGE_ROUND, FIX_ROUND, PROOF_ROUND. `decide` reads SYNC_TOKEN (`app` when the checkout uses
 the Spec Kit app token, which can push workflow files; `failed` when the app is configured but its
-token could not be created). `finish` also reads ACTION, OPEN, AGENT_RESULT, AGENT_OUTCOME, PUSHED,
+token could not be created) and BRANCH_CHECKOUT (the outcome of checking out the spec branch).
+`finish` also reads ACTION, OPEN, AGENT_RESULT, AGENT_OUTCOME, PUSHED,
 TEST_RESULT, ANALYZE_RESULT, ANALYZE_OUTCOME and ANALYZE_PUSHED. The agent branches call
 agent.yml.
 """
@@ -31,8 +33,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 import tasks  # noqa: E402
 from gitops import commit_and_push  # noqa: E402
-from github import (COPILOT_REVIEWER, MARKER, STATUS_PREFIX, command_block, from_env,  # noqa: E402
-                    label_names, summary)
+from github import (COPILOT_REVIEWER, MARKER, STATUS_PREFIX, cancelled, command_block,  # noqa: E402
+                    from_env, label_names, summary)
 
 WORKFLOW = "implement.yml"
 WORKFLOW_SOURCE = Path(__file__).resolve().parents[3]
@@ -142,12 +144,6 @@ def sync_default_branch(branch, spec, default_branch, can_push_workflows=False, 
     return "merged", ""
 
 
-def find_pull(github, branch):
-    owner = github.repository.split("/")[0]
-    pulls = github.get(f"pulls?head={owner}:{branch}&state=open")
-    return pulls[0] if pulls else None
-
-
 def decide():
     validate_target()
     github = from_env(agent="speckit-implement")
@@ -155,14 +151,19 @@ def decide():
     spec = branch[len("specs/"):]
     issue = github.get(f"issues/{issue_number}")
     marker = MARKER.search(issue.get("body") or "")
-    pull = find_pull(github, branch) if spec else None
+    latest = github.latest_pull(branch) if spec else None
+    pull = latest if latest and latest.get("state") == "open" else None
     reason, action = None, "stop"
     if not spec or not marker or marker.group(1) != spec:
         reason = f"Branch `{branch}` does not belong to the spec of issue #{issue_number}."
+    elif cancelled(latest):
+        reason, action = f"#{latest['number']} was closed without merging; implementation was cancelled.", "skip"
     elif IMPLEMENTING not in label_names(issue):
         reason, action = f"Issue #{issue_number} is not `{IMPLEMENTING}`; nothing to do.", "skip"
     elif pull is None:
         reason = f"No open pull request exists for `{branch}`."
+    elif env("BRANCH_CHECKOUT", "success") != "success":
+        reason = f"Branch `{branch}` could not be checked out; it may have been deleted."
     if not reason:
         default_branch = env("DEFAULT_BRANCH", "main")
         state, detail = sync_default_branch(branch, spec, default_branch, env("SYNC_TOKEN") == "app",

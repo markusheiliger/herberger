@@ -97,6 +97,34 @@ class DecideTests(unittest.TestCase):
             self.assertEqual("", implement.agent_reason("AGENT_REASON"))
         self.assertEqual("fail", after("cancelled", "skipped", "", "", 0, 0)[0])
 
+    def test_decide_skips_a_spec_whose_pull_request_was_closed_without_merging(self):
+        class FakeGitHub:
+            repository = "o/r"
+
+            def __init__(self, pull):
+                self.pull = pull
+
+            def get(self, path):
+                return {"body": "<!-- speckit-spec: example -->", "labels": [{"name": implement.IMPLEMENTING}]}
+
+            def latest_pull(self, branch):
+                return self.pull
+
+        values = {"ISSUE": "7", "BRANCH": "specs/example", "DEFAULT_BRANCH": "main", "GITHUB_REF_NAME": "main",
+                  "BRANCH_CHECKOUT": "failure"}
+        cases = (({"number": 9, "state": "closed", "merged_at": None}, "skip", "closed without merging"),
+                 ({"number": 9, "state": "open"}, "stop", "could not be checked out"),
+                 (None, "stop", "No open pull request"))
+        for pull, action, reason in cases:
+            with patch.dict(os.environ, values, clear=True), \
+                    patch.object(implement, "from_env", return_value=FakeGitHub(pull)), \
+                    patch.object(implement, "tasks_text", return_value=""), \
+                    patch.object(implement, "output") as output:
+                implement.decide()
+            values_out = output.call_args.kwargs
+            self.assertEqual(action, values_out["action"])
+            self.assertIn(reason, values_out["reason"])
+
 
 class SyncTests(unittest.TestCase):
     """sync_default_branch against a real origin with `main` and `specs/example`."""

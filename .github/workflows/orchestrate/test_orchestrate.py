@@ -21,20 +21,22 @@ READY = ["speckit:spec", "speckit:status:ready", "speckit:implement:github"]
 class FakeGitHub(github.GitHub):
     def __init__(self, fail_on=None):
         super().__init__("token", "o/r")
-        self.calls, self.fail_on, self.history = [], fail_on, {}
+        self.calls, self.fail_on, self.history, self.branches, self.runs = [], fail_on, {}, set(), {}
 
     def request(self, method, path, data=None, accept_missing=False):
         self.calls.append((method, path, data))
         if self.fail_on and self.fail_on in path:
             raise RuntimeError("boom")
         if path.startswith("git/ref/heads/specs/"):
-            return None, None
+            return ({"object": {"sha": "old"}} if path[len("git/ref/heads/"):] in self.branches else None), None
         if path.startswith("git/ref/heads/"):
             return {"object": {"sha": "base"}}, None
         if path.startswith("git/commits/"):
             return {"tree": {"sha": "tree"}}, None
         if path == "git/commits":
             return {"sha": "empty"}, None
+        if "/runs?status=" in path:
+            return {"workflow_runs": self.runs.get(path.split("status=")[1].split("&")[0], [])}, None
         if path.startswith("pulls?") and "state=all" in path:
             return self.history.get(path.split("specs/")[1].split("&")[0], []), None
         if path.startswith("pulls?"):
@@ -81,6 +83,34 @@ class OrchestrateTests(unittest.TestCase):
         puts = [(p, d) for m, p, d in fake.calls if m == "PUT"]
         self.assertEqual([("issues/1/labels", {"labels": ["speckit:spec", "speckit:status:ready"]})], puts)
         self.assertEqual(1, orchestrate.plan(issues, 3)[0])
+
+    def test_cancel_releases_failed_issue_cancels_its_runs_and_deletes_its_branch(self):
+        fake = FakeGitHub()
+        fake.history = {"a": [{"number": 8, "state": "closed", "merged_at": None}]}
+        fake.branches = {"specs/a"}
+        fake.runs = {"queued": [{"id": 1, "display_title": "Implement - specs/a - converge"},
+                                {"id": 2, "display_title": "Implement - specs/ab - converge"}],
+                     "in_progress": [{"id": 3, "display_title": "Implement - specs/a - T012"}]}
+        failed = issue(1, ["speckit:spec", "speckit:status:failed", "speckit:implement:github"], "a")
+        orchestrate.release_abandoned(fake, [failed], lambda _: None)
+        self.assertIn(("PUT", "issues/1/labels", {"labels": ["speckit:spec", "speckit:status:ready"]}), fake.calls)
+        cancels = [p for m, p, d in fake.calls if p.endswith("/cancel")]
+        self.assertEqual(["actions/runs/1/cancel", "actions/runs/3/cancel"], cancels)
+        self.assertIn(("DELETE", "git/refs/heads/specs/a", None), fake.calls)
+
+    def test_start_resets_a_leftover_branch_and_keeps_one_with_an_open_pull_request(self):
+        fake = FakeGitHub()
+        fake.branches = {"specs/x"}
+        fake.history = {"x": [{"number": 8, "state": "closed", "merged_at": None}]}
+        self.assertTrue(orchestrate.start(fake, issue(3, READY, "x"), "main", lambda _: None))
+        self.assertIn(("PATCH", "git/refs/heads/specs/x", {"sha": "empty", "force": True}), fake.calls)
+        self.assertIn(("POST", "pulls"), [(m, p) for m, p, d in fake.calls])
+
+        fake = FakeGitHub()
+        fake.branches = {"specs/x"}
+        fake.history = {"x": [{"number": 9, "state": "open"}]}
+        self.assertTrue(orchestrate.start(fake, issue(3, READY, "x"), "main", lambda _: None))
+        self.assertFalse([p for m, p, d in fake.calls if m in ("PATCH", "DELETE") or p in ("git/refs", "pulls")])
 
 
 if __name__ == "__main__":
