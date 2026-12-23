@@ -22,4 +22,16 @@ public sealed class ResponseSchemaValidatorTests
 
         Assert.Contains(errors, e => e.Contains("not documented", StringComparison.Ordinal));
     }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("video/mp4")]
+    public void Bodyless_response_rejects_a_body_regardless_of_content_type(string? contentType)
+    {
+        var path = $"/api/client/v1/videos/{Guid.NewGuid()}/playback";
+
+        Assert.Empty(ResponseSchemaValidator.Client.Check(HttpMethod.Head, path, 200, contentType, string.Empty));
+        var errors = ResponseSchemaValidator.Client.Check(HttpMethod.Head, path, 200, contentType, "unexpected bytes");
+        Assert.Contains(errors, e => e.Contains("documents no body", StringComparison.Ordinal));
+    }
 }

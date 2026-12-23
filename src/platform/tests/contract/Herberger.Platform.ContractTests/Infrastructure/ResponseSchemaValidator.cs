@@ -67,7 +67,7 @@ public sealed class ResponseSchemaValidator
         var content = response["content"] as JsonObject;
         if (content is null || content.Count == 0)
         {
-            return string.IsNullOrEmpty(body) || media.Length == 0 ? [] : [$"{method} {template} {status} documents no body."];
+            return string.IsNullOrEmpty(body) ? [] : [$"{method} {template} {status} documents no body."];
         }
 
         var matched = content.ContainsKey(media) ? media : content.ContainsKey(media.Split('/')[0] + "/*") ? media.Split('/')[0] + "/*" : "*/*";

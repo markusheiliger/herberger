@@ -26,6 +26,7 @@ public sealed class ClientVideosContractTests(PostgresFixture postgres, RustFsFi
 
         var created = await client.SendAsync(
             HttpMethod.Post, $"/matches/{matchId}/videos/uploads", new { fileName = "game.mkv", sizeBytes = content.LongLength, contentType = "video/x-matroska" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         await _contract.AssertMatchesAsync(created);
         var upload = await ManagementSession.JsonAsync(created);
         var uploadId = upload.GetProperty("uploadId").GetGuid();
@@ -37,6 +38,7 @@ public sealed class ClientVideosContractTests(PostgresFixture postgres, RustFsFi
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, tooLarge.StatusCode);
 
         var part = await client.PutPartAsync(matchId, uploadId, 1, content);
+        Assert.Equal(HttpStatusCode.NoContent, part.StatusCode);
         await _contract.AssertMatchesAsync(part);
         var progress = await client.GetAsync($"/matches/{matchId}/videos/uploads/{uploadId}");
         await _contract.AssertMatchesAsync(progress);
@@ -60,8 +62,11 @@ public sealed class ClientVideosContractTests(PostgresFixture postgres, RustFsFi
 
         var accepted = await MediaSeed.AcceptedVideoAsync(factory, matchId, coach.Id, content);
         var playback = await client.GetAsync($"/videos/{accepted.Id}/playback");
+        Assert.Equal(HttpStatusCode.OK, playback.StatusCode);
         await _contract.AssertMatchesAsync(playback);
         Assert.Equal(content, await playback.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+        await MediaHeadContract.AssertMatchesAsync(
+            _contract, client.Client, $"{ClientSession.Prefix}/videos/{accepted.Id}/playback", "video/mp4", content.LongLength);
 
         var cancelled = await client.SendAsync(
             HttpMethod.Post, $"/matches/{matchId}/videos/uploads", new { fileName = "other.mkv", sizeBytes = 10L, contentType = "video/x-matroska" });

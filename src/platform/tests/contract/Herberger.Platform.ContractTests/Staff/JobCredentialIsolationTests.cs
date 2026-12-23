@@ -44,13 +44,17 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
         Assert.DoesNotContain("media/", await descriptor.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
 
         var read = await a.GetAsync($"/job/inputs/{club.VideoId}");
+        Assert.Equal(HttpStatusCode.OK, read.StatusCode);
         await _contract.AssertMatchesAsync(read);
         Assert.Equal(content, await read.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
         using var rangeRequest = new HttpRequestMessage(HttpMethod.Get, $"{StaffSession.Prefix}/job/inputs/{club.VideoId}");
         rangeRequest.Headers.Range = new RangeHeaderValue(100, 199);
         var range = await a.Client.SendAsync(rangeRequest, TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.PartialContent, range.StatusCode);
+        await _contract.AssertMatchesAsync(range);
         Assert.Equal(content[100..200], await range.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+        await MediaHeadContract.AssertMatchesAsync(
+            _contract, a.Client, $"{StaffSession.Prefix}/job/inputs/{club.VideoId}", "video/mp4", content.LongLength);
 
         var otherInput = await a.GetAsync($"/job/inputs/{otherVideo.Id}");
         await _contract.AssertMatchesAsync(otherInput);
@@ -126,6 +130,10 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
         await AssertRejectedAsync(new { result = "succeeded" }, HttpStatusCode.BadRequest);
         await AssertRejectedAsync(new { result = "succeeded", artifactUploadIds = Array.Empty<Guid>() }, HttpStatusCode.BadRequest);
         await AssertRejectedAsync(new { result = "succeeded", artifactUploadIds = new[] { uploadId } }, HttpStatusCode.Conflict);
+
+        using var cancelled = await job.SendAsync(HttpMethod.Delete, $"/job/artifacts/uploads/{uploadId}");
+        Assert.Equal(HttpStatusCode.NoContent, cancelled.StatusCode);
+        await _contract.AssertMatchesAsync(cancelled);
 
         var validUpload = await job.UploadArtifactAsync(artifactKind, [1]);
         var extraUpload = await job.UploadArtifactAsync(artifactKind, [2]);
