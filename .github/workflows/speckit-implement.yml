@@ -67,6 +67,8 @@ jobs:
       - name: Create the Spec Kit app token
         id: app
         if: vars.SPECKIT_APP_ID != ''
+        # A token that cannot be created falls back to GITHUB_TOKEN; decide then explains why.
+        continue-on-error: true
         uses: actions/create-github-app-token@v2
         with:
           app-id: ${{ vars.SPECKIT_APP_ID }}
@@ -96,7 +98,7 @@ jobs:
         run: python workflow-source/.github/workflows/speckit-implement/implement.py decide
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SYNC_TOKEN: ${{ steps.app.outputs.token && 'app' || '' }}
+          SYNC_TOKEN: ${{ steps.app.outputs.token && 'app' || vars.SPECKIT_APP_ID != '' && 'failed' || '' }}
 
   # Implements the first incomplete task phase, runs converge, or resolves the conflicts of merging
   # the default branch, with Copilot CLI and the speckit-implement/prompt-*.md prompts. The agent has
@@ -184,6 +186,7 @@ jobs:
       - name: Create the Spec Kit app token
         id: app
         if: vars.SPECKIT_APP_ID != '' && needs.decide.outputs.action == 'merge'
+        continue-on-error: true
         uses: actions/create-github-app-token@v2
         with:
           app-id: ${{ vars.SPECKIT_APP_ID }}

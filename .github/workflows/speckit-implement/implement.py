@@ -17,7 +17,8 @@ Each run does one step and dispatches the next run on the default branch. Standa
 Environment: GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_REF_NAME, DEFAULT_BRANCH, BRANCH,
 GITHUB_RUN_ID, GITHUB_SERVER_URL, GITHUB_OUTPUT, and the workflow inputs ISSUE, CONVERGED,
 CONVERGE_ROUND, FIX_ROUND. `decide` reads SYNC_TOKEN (`app` when the checkout uses the Spec Kit
-app token, which can push workflow files). `finish` also reads ACTION, OPEN, AGENT_RESULT,
+app token, which can push workflow files; `failed` when the app is configured but its token could
+not be created). `finish` also reads ACTION, OPEN, AGENT_RESULT,
 PUBLISH_RESULT, PUSHED, TEST_RESULT and PROOF_RESULT. The agent and publish jobs use agent.py,
 specify.py and prompt-*.md.
 """
@@ -43,6 +44,12 @@ IMPLEMENTING, FAILED = STATUS_PREFIX + "implementing", STATUS_PREFIX + "failed"
 WORKFLOWS = ".github/workflows/"
 BOT_NAME = "github-actions[bot]"
 BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
+APP_TOKEN_SETUP = ("Set the `SPECKIT_APP_ID` variable and `SPECKIT_APP_PRIVATE_KEY` secret of a GitHub App "
+                   "with Contents and Workflows write access to merge them automatically.")
+APP_TOKEN_FAILED = ("The Spec Kit app token could not be created, so the run fell back to the workflow token: "
+                    "check that `SPECKIT_APP_PRIVATE_KEY` belongs to app `SPECKIT_APP_ID` and that the app is "
+                    "installed on this repository with Contents and Workflows write access. The run's "
+                    "`Create the Spec Kit app token` step shows the error.")
 
 
 def env(name, default=""):
@@ -110,14 +117,15 @@ def manual_merge(branch, default_branch, why):
             f"git pull --ff-only\ngit merge origin/{default_branch}\ngit push\n```")
 
 
-def sync_default_branch(branch, spec, default_branch, can_push_workflows=False):
+def sync_default_branch(branch, spec, default_branch, can_push_workflows=False, app_token_failed=False):
     """Merge the default branch into the checked-out spec branch so the pull request stays mergeable.
 
     Returns (state, detail): `current` when the branch already contains it, `merged` after pushing
     a clean merge, `conflict` with the conflicted paths for the agent to resolve, or `blocked` with
     the reason a human must merge. GITHUB_TOKEN cannot push workflow changes, so without the
     Spec Kit app token (`can_push_workflows`) a default branch that changed `.github/workflows/`
-    since the branches diverged is `blocked`.
+    since the branches diverged is `blocked`; `app_token_failed` says the app is configured but its
+    token could not be created.
     """
     git("fetch", "--quiet", "origin", default_branch)
     upstream = f"origin/{default_branch}"
@@ -130,8 +138,7 @@ def sync_default_branch(branch, spec, default_branch, can_push_workflows=False):
             f"`{default_branch}` changed workflow files since `{branch}` branched off "
             f"({', '.join(f'`{path}`' for path in workflows[:5])}"
             f"{', ...' if len(workflows) > 5 else ''}), and the workflow token cannot push them. "
-            "Set the `SPECKIT_APP_ID` variable and `SPECKIT_APP_PRIVATE_KEY` secret of a GitHub App "
-            "with Contents and Workflows write access to merge them automatically."))
+            + (APP_TOKEN_FAILED if app_token_failed else APP_TOKEN_SETUP)))
     git("config", "user.name", BOT_NAME)
     git("config", "user.email", BOT_EMAIL)
     merge = git("merge", "--no-ff", "--no-edit", "-m", f"Merge {default_branch} into {branch}",
@@ -174,7 +181,8 @@ def decide():
         reason = f"No open pull request exists for `{branch}`."
     if not reason:
         default_branch = env("DEFAULT_BRANCH", "main")
-        state, detail = sync_default_branch(branch, spec, default_branch, env("SYNC_TOKEN") == "app")
+        state, detail = sync_default_branch(branch, spec, default_branch, env("SYNC_TOKEN") == "app",
+                                            env("SYNC_TOKEN") == "failed")
         if state == "merged":
             print(f"Merged `{default_branch}` into `{branch}`.")
         elif state == "conflict":
