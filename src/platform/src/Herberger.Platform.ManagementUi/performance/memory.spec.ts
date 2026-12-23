@@ -30,7 +30,12 @@ function memory(container: string) {
   if (!/^\d+$/.test(peak) || !/^\d+$/.test(limit)) {
     throw new Error('Run with a numeric memory limit on a Linux cgroup v2 Docker stamp.');
   }
-  const counters = new Map(events.map((event) => event.split(' ')));
+  const counters = new Map(
+    events.map((event) => {
+      const [name, value] = event.split(' ');
+      return [name, value] as const;
+    }),
+  );
   const limitHits = counters.get('max');
   const oom = counters.get('oom');
   const oomKills = counters.get('oom_kill');
