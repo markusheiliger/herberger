@@ -8,7 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Herberger.Platform.IntegrationTests.Media;
 
 /// <summary>Authorized media reads streamed through the Platform with YARP (research R6; FR-023).</summary>
-[Collection(DependenciesCollection.Name)]
+[Collection(MediaReadCollection.Name)]
 public sealed class MediaReadTests(PostgresFixture postgres, RustFsFixture objectStore)
 {
     private const int Size = 3_000_000;
