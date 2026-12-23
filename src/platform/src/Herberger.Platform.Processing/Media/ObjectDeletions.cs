@@ -7,8 +7,8 @@ namespace Herberger.Platform.Processing.Media;
 
 /// <summary>
 /// Removes the stored objects of deleted videos and artifacts (FR-026). The keys are queued in the transaction that
-/// deletes the owner, so a store failure or a stop right after the commit loses nothing: the queue is drained after
-/// the commit and again by <see cref="Recovery.ObjectDeletionSweeper"/> until every object is gone. Deleting a
+/// deletes the owner, so a store failure or a stop right after the commit loses nothing:
+/// <see cref="Recovery.ObjectDeletionSweeper"/> retries queued deletions until every object is gone. Deleting a
 /// missing object succeeds, so draining is idempotent.
 /// </summary>
 public sealed partial class ObjectDeletions(PlatformDatabase database, ObjectStore objectStore, TimeProvider time, ILogger<ObjectDeletions> logger)
@@ -61,14 +61,14 @@ public sealed partial class ObjectDeletions(PlatformDatabase database, ObjectSto
         }
     }
 
-    /// <summary>Drains right after a commit; the sweeper finishes what fails here.</summary>
+    /// <summary>Attempts to drain the queue; the sweeper retries what fails here.</summary>
     public async Task TryDrainAsync(CancellationToken cancellationToken)
     {
         try
         {
             await DrainAsync(cancellationToken).ConfigureAwait(false);
         }
-#pragma warning disable CA1031 // The deletion is committed and queued, so the caller's request still succeeds.
+#pragma warning disable CA1031 // The deletion is committed and queued, so a later drain can retry.
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
 #pragma warning restore CA1031
         {

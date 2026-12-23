@@ -45,7 +45,9 @@ test('deleting a video needs confirmation and sends If-Match', async () => {
 
   await user.click(within(dialog).getByRole('button', { name: 'Delete video', hidden: true }));
 
-  expect(await screen.findByRole('status')).toHaveTextContent('game.mkv is deleted.');
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    'game.mkv is no longer available. Storage cleanup is queued.',
+  );
   expect(screen.queryByRole('cell', { name: 'game.mkv' })).not.toBeInTheDocument();
   expect(calls.find((c) => c.method === 'DELETE')?.headers['If-Match']).toBe('"4"');
 });

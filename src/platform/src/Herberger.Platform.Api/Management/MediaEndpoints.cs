@@ -20,7 +20,7 @@ public sealed record ManagedVideoResponse(
     }
 }
 
-/// <summary>Media administration (FR-026): list videos and delete one, removing its stored objects.</summary>
+/// <summary>Media administration (FR-026): list videos and queue storage cleanup when deleting media.</summary>
 public static class MediaEndpoints
 {
     public static RouteGroupBuilder MapMedia(this RouteGroupBuilder group)
@@ -92,11 +92,10 @@ public static class MediaEndpoints
             return ETags.Stale();
         }
 
-        await objectDeletions.TryDrainAsync(cancellationToken).ConfigureAwait(false);
         return TypedResults.NoContent();
     }
 
-    /// <summary>Deletes an artifact and its stored object; an analysis still running is withdrawn (FR-026).</summary>
+    /// <summary>Deletes an artifact and queues its stored object for cleanup; an analysis still running is withdrawn (FR-026).</summary>
     private static async Task<IResult> DeleteArtifactAsync(
         Guid id, HttpContext http, PlatformDatabase database, ObjectDeletions objectDeletions, TimeProvider time,
         CancellationToken cancellationToken)
@@ -136,7 +135,6 @@ public static class MediaEndpoints
             return ETags.Stale();
         }
 
-        await objectDeletions.TryDrainAsync(cancellationToken).ConfigureAwait(false);
         return TypedResults.NoContent();
     }
 }

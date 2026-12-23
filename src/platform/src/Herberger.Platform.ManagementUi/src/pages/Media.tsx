@@ -22,7 +22,7 @@ export function Media() {
     const ok = await remove.run(async () => {
       await api(`/videos/${video.id}`, { method: 'DELETE', ifMatch: video.version });
       list.remove((v) => v.id === video.id);
-      return `${video.originalFileName} is deleted.`;
+      return `${video.originalFileName} is no longer available. Storage cleanup is queued.`;
     });
     setDeleting(null);
     if (!ok) {
@@ -35,8 +35,8 @@ export function Media() {
     <>
       <PageTitle title="Media" />
       <p>
-        Videos that coaches uploaded for their matches. Deleting a video removes it and its prepared copy from storage.
-        To hide a match&apos;s videos without deleting them, a coach archives the match in the Client.
+        Videos that coaches uploaded for their matches. Deleting a video hides it immediately and queues storage
+        cleanup. To hide a match&apos;s videos without deleting them, a coach archives the match in the Client.
       </p>
       <DataTable
         caption="Videos of the club"
@@ -68,7 +68,7 @@ export function Media() {
       <ConfirmDialog
         open={deleting !== null}
         title="Delete video"
-        message={`Delete ${deleting?.originalFileName ?? ''} of ${deleting?.matchTitle ?? ''} (${deleting?.teamName ?? ''})? The video, its prepared copy and its processing results are removed from storage and coaches can no longer see them. This can't be undone.`}
+        message={`Delete ${deleting?.originalFileName ?? ''} of ${deleting?.matchTitle ?? ''} (${deleting?.teamName ?? ''})? Coaches lose access immediately, and the video, its prepared copy and its processing results are queued for storage cleanup. This can't be undone.`}
         confirmLabel="Delete video"
         pending={remove.pending}
         pendingLabel="Deleting…"

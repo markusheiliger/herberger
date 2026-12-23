@@ -5,7 +5,6 @@ using Herberger.Platform.IntegrationTests.Processing;
 using Herberger.Platform.Persistence.Analyses;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Processing.Media;
-using Herberger.Platform.Processing.Recovery;
 using Herberger.Platform.Processing.Workflows;
 using Herberger.Platform.Storage;
 using Microsoft.Extensions.DependencyInjection;
@@ -49,12 +48,15 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         await _contract.AssertMatchesAsync(deleted);
         Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
 
-        Assert.Null(await store.GetInfoAsync(video.SourceKey, TestContext.Current.CancellationToken));
-        Assert.Null(await store.GetInfoAsync(video.PlaybackKey, TestContext.Current.CancellationToken));
+        Assert.NotNull(await store.GetInfoAsync(video.SourceKey, TestContext.Current.CancellationToken));
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/videos/{video.Id}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/videos/{video.Id}/playback")).StatusCode);
         Assert.Empty((await ManagementSession.JsonAsync(await client.GetAsync($"/matches/{matchId}/videos"))).GetProperty("items").EnumerateArray());
         Assert.Empty((await ManagementSession.JsonAsync(await administrator.GetAsync("/videos"))).GetProperty("items").EnumerateArray());
+
+        await DrainAsync(factory);
+        Assert.Null(await store.GetInfoAsync(video.SourceKey, TestContext.Current.CancellationToken));
+        Assert.Null(await store.GetInfoAsync(video.PlaybackKey, TestContext.Current.CancellationToken));
 
         var again = await administrator.SendAsync(HttpMethod.Delete, $"/videos/{video.Id}", ifMatch: version);
         await _contract.AssertMatchesAsync(again);
@@ -78,11 +80,12 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
             .GetProperty("version").GetInt32();
         Assert.Equal(HttpStatusCode.NoContent, (await administrator.SendAsync(HttpMethod.Delete, $"/videos/{video.Id}", ifMatch: version)).StatusCode);
 
-        Assert.Null(await store.GetInfoAsync(overlayKey, TestContext.Current.CancellationToken));
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/artifacts/{artifactId}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/analyses/{analysisId}")).StatusCode);
         Assert.Empty((await ManagementSession.JsonAsync(await client.GetAsync($"/matches/{matchId}/analyses"))).GetProperty("items").EnumerateArray());
         Assert.True(await Seed.QueryAsync<bool>(factory, "SELECT deleted_at IS NOT NULL FROM app.artifact WHERE id = @artifactId", new { artifactId }));
+        await DrainAsync(factory);
+        Assert.Null(await store.GetInfoAsync(overlayKey, TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -128,7 +131,10 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
 
         using var deleted = await administrator.SendAsync(HttpMethod.Delete, $"/videos/{video.Id}", ifMatch: 1);
         Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        Assert.Equal(uploadKeys.Length + 3, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.object_deletion"));
+        Assert.NotNull(await store.GetInfoAsync(overlayKey, cancellation));
 
+        await DrainAsync(factory);
         foreach (var key in uploadKeys.Append(overlayKey).Append(video.SourceKey).Append(video.PlaybackKey))
         {
             Assert.Null(await store.GetInfoAsync(key, cancellation));
@@ -216,12 +222,13 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         using var secondResponse = await second;
         Assert.Equal(HttpStatusCode.NoContent, (completeFirst ? secondResponse : firstResponse).StatusCode);
         Assert.Equal(completeFirst ? HttpStatusCode.OK : HttpStatusCode.Unauthorized, (completeFirst ? firstResponse : secondResponse).StatusCode);
+        await DrainAsync(factory);
         Assert.Null(await (await MediaSeed.StoreAsync(factory)).GetInfoAsync(uploadKey, cancellation));
         Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.object_deletion"));
     }
 
     [Fact]
-    public async Task An_artifact_deletion_interrupted_by_the_object_store_is_finished_by_the_background_sweep()
+    public async Task An_artifact_deletion_returns_without_draining_the_backlog_and_the_background_sweep_finishes_it()
     {
         await using var factory = await CreateAsync();
         var (coach, matchId) = await CoachAndMatchAsync(factory);
@@ -230,20 +237,21 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         using var administrator = await ManagementSession.SignInAsync(factory, admin);
         var store = await MediaSeed.StoreAsync(factory);
         var (_, artifactId, overlayKey) = await CompletedAnalysisAsync(factory, store, video.Id, coach.Id, admin.Id);
-        await Seed.ExecuteAsync(
-            factory,
-            "UPDATE app.artifact SET deleted_at = @now, version = version + 1 WHERE id = @artifactId; INSERT INTO app.object_deletion (object_key, queued_at) VALUES (@overlayKey, @now)",
-            new { artifactId, overlayKey, now = PlatformFactory.Start });
+        await Seed.ExecuteAsync(factory, """
+            INSERT INTO app.object_deletion (object_key, queued_at)
+            SELECT 'backlog/' || i, @now FROM generate_series(1, 101) AS i
+            """, new { now = PlatformFactory.Start });
+
+        using var deleted = await administrator.SendAsync(HttpMethod.Delete, $"/artifacts/{artifactId}", ifMatch: 1);
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        Assert.Equal(102, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.object_deletion"));
         Assert.NotNull(await store.GetInfoAsync(overlayKey, TestContext.Current.CancellationToken));
 
-        for (var i = 0; i < 20 && await store.GetInfoAsync(overlayKey, TestContext.Current.CancellationToken) is not null; i++)
-        {
-            factory.Time.Advance(ObjectDeletionSweeper.Interval);
-            await Task.Delay(250, TestContext.Current.CancellationToken);
-        }
-
+        await using var resumed = new PlatformFactory(factory.Dependencies,
+            new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false" });
+        await AnalysisDriver.WaitForAsync(async () =>
+            await Seed.QueryAsync<int>(resumed, "SELECT count(*)::int FROM app.object_deletion") == 0);
         Assert.Null(await store.GetInfoAsync(overlayKey, TestContext.Current.CancellationToken));
-        Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.object_deletion"));
     }
 
     [Theory]
@@ -384,8 +392,12 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         postgres,
         objectStore,
         SmtpCaptureServer.UnreachablePort(),
-        new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false" }.Concat(settings ?? new Dictionary<string, string?>())
+        new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false", ["Herberger:ObjectDeletions:SweepEnabled"] = "false" }
+            .Concat(settings ?? new Dictionary<string, string?>())
             .ToDictionary(p => p.Key, p => p.Value));
+
+    private static async Task DrainAsync(PlatformFactory factory) =>
+        Assert.Equal(0, await factory.Services.GetRequiredService<ObjectDeletions>().DrainAsync(TestContext.Current.CancellationToken));
 
     /// <summary>A store client that reaches the real object store even when the factory's route to it is cut.</summary>
     private ObjectStore DirectStore(PlatformFactory factory) => new(
@@ -407,6 +419,7 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         {
             using var deleted = await administrator.SendAsync(HttpMethod.Delete, $"/videos/{videoId}", ifMatch: 1);
             Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+            await DrainAsync(factory);
             Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.object_deletion"));
             await factory.Services.GetRequiredService<ObjectStore>().PutAsync(
                 playbackKey, new MemoryStream([7, 8, 9]), MediaPreparer.PlaybackContentType, cancellationToken);

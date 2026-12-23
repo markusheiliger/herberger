@@ -30,7 +30,7 @@ scenario 4).
 | Teams | `GET /teams`; `POST /teams`; `PATCH /teams/{id}` (rename); `POST /teams/{id}/archive`; `GET /teams/{id}/coaches`; `PUT /teams/{id}/coaches` `{ memberIds }` | Team responses are summaries. Read the roster (including for archived teams) in pages of 50 by default, at most 100, ordered by assignment time and member ID. `PUT` replaces the full roster and uses the team's `If-Match` version. Any member who isn't revoked can be assigned, administrators included. Changes are visible to coaches on their next request. |
 | Staff Managers | `GET /staff-managers`; `POST /staff-managers` `{ displayName, contactEmail }` → `201` with `{ id, secret: "hm_…" }` (the secret is shown once); `POST /staff-managers/{id}/revoke`; `GET /staff-managers/{id}/attempts` | Revoking ends every open attempt and queues the revocation email to `contactEmail` (FR-038a). |
 | Analyses | `GET /analyses?stage=` ; `GET /analyses/{id}` | Club-wide workflow status (FR-011, FR-033) |
-| Media | `GET /videos?matchId=`; `DELETE /videos/{id}`; `DELETE /artifacts/{id}` | Deleting requires `If-Match` and removes the stored objects (FR-026). The UI asks for confirmation first. |
+| Media | `GET /videos?matchId=`; `DELETE /videos/{id}`; `DELETE /artifacts/{id}` | Deleting requires `If-Match`, removes access immediately, and queues removal of the stored objects (FR-026). The UI asks for confirmation first. |
 | Email | `GET /email-deliveries?status=failed`; `POST /email-deliveries/{id}/retry` | Delivery failures are shown here only (FR-038a). |
 | Audit | `GET /access-denials` | FR-005 |
 | Settings | `GET /me`; `PATCH /me/notification-settings` | FR-038b |

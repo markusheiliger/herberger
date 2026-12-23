@@ -33,7 +33,7 @@ export function Analyses() {
     const ok = await remove.run(async () => {
       await api(`/artifacts/${artifact.id}`, { method: 'DELETE', ifMatch: artifact.version });
       list.replace({ ...analysis, artifacts: analysis.artifacts.filter((a) => a.id !== artifact.id) }, (a) => a.id);
-      return `Deleted the ${artifactKindLabel(artifact.kind).toLowerCase()} of ${analysis.videoFileName}.`;
+      return `The ${artifactKindLabel(artifact.kind).toLowerCase()} of ${analysis.videoFileName} is no longer available. Storage cleanup is queued.`;
     });
     setDeleting(null);
     if (!ok) {
@@ -105,7 +105,7 @@ export function Analyses() {
       <ConfirmDialog
         open={deleting !== null}
         title="Delete results"
-        message={`Delete the ${artifactKindLabel(deleting?.artifact.kind ?? '').toLowerCase()} of ${deleting?.analysis.videoFileName ?? ''} (${deleting?.analysis.matchTitle ?? ''})? They are removed from storage and coaches can no longer open them. Processing that is still running for this video is stopped. This can't be undone.`}
+        message={`Delete the ${artifactKindLabel(deleting?.artifact.kind ?? '').toLowerCase()} of ${deleting?.analysis.videoFileName ?? ''} (${deleting?.analysis.matchTitle ?? ''})? Coaches lose access immediately and storage cleanup is queued. Processing that is still running for this video is stopped. This can't be undone.`}
         confirmLabel="Delete results"
         pending={remove.pending}
         pendingLabel="Deleting…"
