@@ -93,9 +93,12 @@ public sealed partial class EmailDispatcher(
             return;
         }
 
+        // Relay acceptance cannot be undone. Give its database update a bounded chance even during shutdown.
+        using var acceptedDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var acceptedToken = acceptedDeadline.Token;
         await database.WriteAsync(
-            session => new MarkEmailSentCommand(email.Id, time.GetUtcNow(), EmailOutbox.SecretModelKeys).ExecuteAsync(session, cancellationToken),
-            cancellationToken).ConfigureAwait(false);
+            session => new MarkEmailSentCommand(email.Id, time.GetUtcNow(), EmailOutbox.SecretModelKeys).ExecuteAsync(session, acceptedToken),
+            acceptedToken).ConfigureAwait(false);
     }
 
     /// <summary>A short description for administrators; it never contains credentials.</summary>

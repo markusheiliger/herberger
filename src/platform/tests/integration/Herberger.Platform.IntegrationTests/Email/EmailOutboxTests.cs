@@ -1,3 +1,6 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
 using Dapper;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.Email;
@@ -6,6 +9,7 @@ using Herberger.Platform.Email.Outbox;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Persistence.Sql;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Herberger.Platform.IntegrationTests.Email;
 
@@ -89,6 +93,60 @@ public sealed class EmailOutboxTests(PostgresFixture postgres, RustFsFixture obj
     }
 
     [Fact]
+    public async Task A_relay_disconnect_after_acceptance_does_not_resend_the_message()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var ct = TestContext.Current.CancellationToken;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(30));
+        var relay = AcceptAndDropOnQuitAsync(listener, deadline.Token);
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, ((IPEndPoint)listener.LocalEndpoint).Port);
+        var services = factory.Services;
+        var database = services.GetRequiredService<PlatformDatabase>();
+        var dispatcher = services.GetRequiredService<EmailDispatcher>();
+        var logs = new DisconnectLogProvider();
+        services.GetRequiredService<ILoggerFactory>().AddProvider(logs);
+        await database.WriteAsync(
+            s => services.GetRequiredService<EmailOutbox>().EnqueueAsync(s, EmailTemplate.Invitation, "alex@example.org", _invitationModel, ct),
+            ct);
+
+        Assert.Equal(1, await dispatcher.DispatchDueAsync(ct));
+        await relay;
+        Assert.Single(logs.Warnings, m => m.Contains("SMTP disconnect failed", StringComparison.Ordinal));
+        Assert.Equal(1, await CountAsync(database, "SELECT count(*) FROM app.email_delivery WHERE status = 'sent' AND attempt_count = 1"));
+        factory.Time.Advance(TimeSpan.FromHours(1));
+        Assert.Equal(0, await dispatcher.DispatchDueAsync(ct));
+    }
+
+    private static async Task AcceptAndDropOnQuitAsync(TcpListener listener, CancellationToken cancellationToken)
+    {
+        using var connection = await listener.AcceptTcpClientAsync(cancellationToken);
+        await using var stream = connection.GetStream();
+        using var reader = new StreamReader(stream, leaveOpen: true);
+        await using var writer = new StreamWriter(stream, leaveOpen: true) { AutoFlush = true, NewLine = "\r\n" };
+        await writer.WriteLineAsync("220 localhost SMTP ready");
+        Assert.StartsWith("EHLO ", await reader.ReadLineAsync(cancellationToken));
+        await writer.WriteLineAsync("250 localhost");
+        Assert.StartsWith("MAIL FROM:", await reader.ReadLineAsync(cancellationToken));
+        await writer.WriteLineAsync("250 OK");
+        Assert.StartsWith("RCPT TO:", await reader.ReadLineAsync(cancellationToken));
+        await writer.WriteLineAsync("250 OK");
+        Assert.Equal("DATA", await reader.ReadLineAsync(cancellationToken));
+        await writer.WriteLineAsync("354 Send message");
+        string? line;
+        do
+        {
+            line = await reader.ReadLineAsync(cancellationToken);
+            Assert.NotNull(line);
+        }
+        while (line != ".");
+
+        await writer.WriteLineAsync("250 Accepted");
+        Assert.Equal("QUIT", await reader.ReadLineAsync(cancellationToken));
+    }
+
+    [Fact]
     public async Task Unreachable_relay_retries_after_1_5_and_15_minutes_then_fails()
     {
         await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
@@ -125,5 +183,28 @@ public sealed class EmailOutboxTests(PostgresFixture postgres, RustFsFixture obj
     {
         await using var connection = await database.DataSource.OpenConnectionAsync();
         return await connection.ExecuteScalarAsync<long>(sql);
+    }
+
+    private sealed class DisconnectLogProvider : ILoggerProvider, ILogger
+    {
+        public ConcurrentQueue<string> Warnings { get; } = new();
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public bool IsEnabled(LogLevel logLevel) => logLevel == LogLevel.Warning;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (IsEnabled(logLevel))
+            {
+                Warnings.Enqueue(formatter(state, exception));
+            }
+        }
+
+        public void Dispose()
+        {
+        }
     }
 }
