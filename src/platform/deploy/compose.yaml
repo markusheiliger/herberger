@@ -43,6 +43,8 @@ services:
   platform:
     <<: *platform
     restart: unless-stopped
+    mem_limit: 1g
+    memswap_limit: 1g
     # The SMTP relay is external, so the Platform also joins the default network for outbound mail.
     networks: [internal, egress]
     ports:

@@ -12,7 +12,8 @@ and nothing else:
 
 `platform` starts only after `init` completed successfully and `postgres` and `rustfs` are
 healthy. Until initialization has succeeded, `/health/ready` reports a non-ready status and
-every other request gets `503 not-ready`.
+every other request gets `503 not-ready`. The `platform` service has a 1 GiB memory limit
+without swap; it includes native media processes running in the same container.
 
 No host operating system, CPU architecture or hardware is claimed as supported. The images are
 Linux images; whether a given host runs them is for the operator to verify.

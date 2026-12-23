@@ -9,6 +9,7 @@ separate from `dotnet test` and the default Playwright suite.
 | Playwright: start playback and seek | Play to first presented frame with playback started; seek to `seeked` and a presented frame within 250 ms of the target on the video timeline. Max 2 s for each wall-clock measurement (SC-005). |
 | k6 `management-ui.js` | Sign-in and Management HTTP reads: p95 below 1 s. Not a browser or write-completion metric. |
 | k6 `media-range.js` | HTTP range waiting time (`http_req_waiting`, first byte): p95 below 500 ms, separate from decoded playback and seek. |
+| Playwright: Platform memory under media load | Peak cgroup memory at most 1 GiB, without hitting the hard limit, OOM or restarting, while reading an accepted video and inspecting and preparing another. |
 
 ## Run
 
@@ -44,12 +45,21 @@ k6 run src/platform/tests/integration/Herberger.Platform.IntegrationTests/perfor
 k6 run src/platform/tests/integration/Herberger.Platform.IntegrationTests/performance/media-range.js
 ```
 
+For the memory check, use a Linux Docker host with cgroup v2 and access to the stamp's Docker
+daemon. Start a fresh Platform container to establish a new kernel high-water mark. Set
+`HERBERGER_PLATFORM_CONTAINER` to the ID from `docker compose --env-file operator.env ps -q platform`
+in `src/platform/deploy`, `HERBERGER_MATCH_ID` to a match accessible to the coach, and
+`HERBERGER_INTAKE_MKV` to a representative H.264 Matroska source file within the stamp's limits.
+The memory check uploads and processes this file, leaving an additional video on the test stamp.
+Use `--grep-invert 'Platform container stays'` if running only the latency tests on a separate runner.
+
 For a self-signed development certificate set `HERBERGER_INSECURE_TLS=true`. For k6 only,
 `VUS` defaults to 5 and `DURATION` to `2m`. Keep TLS verification enabled for trusted certificates.
 
 The browser runs unthrottled, measures 20 samples per operation and reports p95 and max in
 milliseconds. Each playback sample starts with a fresh media load (browser HTTP cache disabled),
 then seeks to a deterministic point between 70% and 95% of the video. Playwright and k6 exit
-nonzero on budget failure. While checks run, monitor Platform memory with `docker stats`; it
-should stay under 1 GiB (R16). Record the measurements and tested conditions in the pull
+nonzero on budget failure. The memory check reports the kernel's container-lifetime
+`memory.peak`, which includes FFmpeg, ffprobe and charged file cache and does not miss
+short-lived spikes between samples. Record the measurements and tested conditions in the pull
 request without claiming support for untested combinations.

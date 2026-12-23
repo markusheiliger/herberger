@@ -108,7 +108,7 @@ on the local network of a disposable test stamp. Run both the browser and k6 che
 | Browser: start an accepted video and seek to a later position (20 samples each) | Playback starts and presents a frame, and seek completes and presents a frame near the requested position, each in at most 2 s for every sample (SC-005) |
 | k6: authenticated media range reads | First-byte waiting time at p95 below 500 ms, reported separately from browser playback and seek (R16) |
 | k6: Management HTTP reads | p95 response duration below 1 s; this is a server-side baseline, not a measure of visible UI feedback |
-| Container memory | Platform uses less than 1 GiB (R16) |
+| Playwright: Compose container memory during video intake and range reads | Kernel-reported peak at most 1 GiB, including native FFmpeg and ffprobe, with no hard-limit pressure, OOM or restart (R16) |
 
 Record browser p95/max per action, k6 p95s, peak memory, fixture, runner and stamp configuration
 in the pull request. The browser playback harness exercises the Platform endpoint with Chromium's
