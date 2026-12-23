@@ -23,6 +23,97 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
 {
     private static readonly byte[] _detections = Encoding.UTF8.GetBytes("""{"players":[]}""");
 
+    [Theory]
+    [InlineData("rendering")]
+    [InlineData("failed")]
+    [InlineData("withdrawn")]
+    public async Task Rendering_and_terminal_analyses_preserve_their_history_across_a_restart(string stage)
+    {
+        Guid analysisId, renderJob, detectionsId;
+        string credential, history, workflow;
+        PlatformDependencies dependencies;
+        DateTimeOffset restartAt;
+
+        await using (var before = await AnalysisWorkflowTests.CreateAsync(postgres, objectStore))
+        {
+            dependencies = before.Dependencies;
+            using var club = await AnalysisDriver.ClubAsync(before);
+            analysisId = await club.RequestAsync();
+            var (_, detection) = await club.Manager.ClaimAsync(await club.WaitForJobAsync(analysisId, "detection"));
+            before.Time.Advance(TimeSpan.FromMinutes(1));
+            await AnalysisDriver.SucceedAsync(before, detection, "detection-results", _detections);
+            renderJob = await club.WaitForJobAsync(analysisId, "render");
+            detectionsId = await Seed.QueryAsync<Guid>(
+                before, "SELECT id FROM app.artifact WHERE analysis_id = @analysisId AND kind = 'detection-results'", new { analysisId });
+
+            before.Time.Advance(TimeSpan.FromMinutes(1));
+            if (stage == "failed")
+            {
+                await club.FailAsync(renderJob, 2);
+            }
+
+            (_, credential) = await club.Manager.ClaimAsync(renderJob);
+            if (stage == "failed")
+            {
+                using var job = StaffSession.For(before, credential);
+                using var outcome = await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "failed", failureReason = "model crashed" });
+                Assert.Equal(HttpStatusCode.OK, outcome.StatusCode);
+            }
+            else if (stage == "withdrawn")
+            {
+                using var archived = await club.Coach.SendAsync(HttpMethod.Post, $"/matches/{club.MatchId}/archive");
+                Assert.True(archived.IsSuccessStatusCode);
+            }
+
+            await club.WaitForStageAsync(analysisId, stage);
+            if (stage != "rendering")
+            {
+                await AnalysisDriver.WaitForAsync(async () => await AnalysisDriver.WorkflowStatusAsync(before, analysisId) == WorkflowStatus.Complete);
+            }
+
+            history = await AnalysisHistoryAsync(before, analysisId);
+            workflow = await WorkflowRecordAsync(before, analysisId);
+            restartAt = before.Time.GetUtcNow().AddMinutes(1);
+        }
+
+        await using var after = Restart(dependencies);
+        after.Time.SetUtcNow(restartAt);
+        using var client = after.CreateDefaultClient(new Uri("https://localhost"));
+        using var ready = await client.GetAsync("/health/ready", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
+        var clock = Stopwatch.StartNew();
+
+        await after.Services.GetRequiredService<StartupReconciler>().ReconcileAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(stage, await StageAsync(after, analysisId));
+        Assert.Equal(history, await AnalysisHistoryAsync(after, analysisId));
+        Assert.Equal(1L, await AnalysisWorkflowCountAsync(after, analysisId));
+        Assert.Equal(1L, await RenderJobsAsync(after, analysisId));
+
+        using var resumed = StaffSession.For(after, credential);
+        using var descriptor = await resumed.GetAsync("/job");
+        if (stage != "rendering")
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, descriptor.StatusCode);
+            Assert.Equal(WorkflowStatus.Complete, await AnalysisDriver.WorkflowStatusAsync(after, analysisId));
+            Assert.Equal(workflow, await WorkflowRecordAsync(after, analysisId));
+            return;
+        }
+
+        Assert.Equal(HttpStatusCode.OK, descriptor.StatusCode);
+        Assert.Equal(renderJob, (await ManagementSession.JsonAsync(descriptor)).GetProperty("jobId").GetGuid());
+        using var results = await resumed.GetAsync($"/job/inputs/{detectionsId}");
+        Assert.Equal(HttpStatusCode.OK, results.StatusCode);
+        Assert.Equal(_detections, await results.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+
+        await AnalysisDriver.SucceedAsync(after, credential, "overlay-video", [0, 0, 0, 24, 102, 116, 121, 112]);
+        await AnalysisDriver.WaitForAsync(async () => await AnalysisDriver.WorkflowStatusAsync(after, analysisId) == WorkflowStatus.Complete);
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(60), $"The render workflow resumed after {clock.Elapsed}.");
+        Assert.Equal("completed", await StageAsync(after, analysisId));
+        Assert.Equal(1L, await RenderJobsAsync(after, analysisId));
+        Assert.Equal(2L, await Seed.QueryAsync<long>(
+            after, "SELECT count(*) FROM app.artifact WHERE analysis_id = @analysisId", new { analysisId }));
+    }
+
     [Fact]
     public async Task Analyses_keep_their_stage_and_results_and_continue_after_a_restart()
     {
@@ -279,6 +370,25 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
 
     private static Task<string?> RecordedInstanceAsync(PlatformFactory factory, Guid analysisId) =>
         Seed.QueryAsync<string?>(factory, "SELECT workflow_instance_id FROM app.analysis WHERE id = @analysisId", new { analysisId });
+
+    private static Task<string> AnalysisHistoryAsync(PlatformFactory factory, Guid analysisId) =>
+        Seed.QueryAsync<string>(factory, """
+            SELECT jsonb_build_object(
+                'analysis', to_jsonb(a),
+                'jobs', (SELECT jsonb_agg(to_jsonb(j) ORDER BY j.id) FROM app.job j WHERE j.analysis_id = a.id),
+                'attempts', (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM app.job_attempt t
+                             JOIN app.job j ON j.id = t.job_id WHERE j.analysis_id = a.id),
+                'artifacts', (SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id) FROM app.artifact r WHERE r.analysis_id = a.id)
+            )::text
+            FROM app.analysis a WHERE a.id = @analysisId
+            """, new { analysisId });
+
+    private static Task<string> WorkflowRecordAsync(PlatformFactory factory, Guid analysisId) =>
+        Seed.QueryAsync<string>(factory, """
+            SELECT to_jsonb(w)::text FROM wfc."Workflow" w
+            JOIN app.analysis a ON a.workflow_instance_id = w."InstanceId"::text
+            WHERE a.id = @analysisId
+            """, new { analysisId });
 
     private static Task<long> AnalysisWorkflowCountAsync(PlatformFactory factory, Guid analysisId) =>
         Seed.QueryAsync<long>(
