@@ -1,0 +1,477 @@
+"""Run the Agent with Copilot CLI and publish its commits.
+
+  agent.py run       In the read-only agent job, on the checked-out spec branch: run one Copilot CLI
+                     session per prompt-<purpose>.md (each with prompt-rules.md) and check the
+                     commits. MODE `task` runs `implement` for the first incomplete phase; when it
+                     reports `failing`, up to MAX_FIX_SESSIONS `fix` sessions follow, each with a
+                     fresh context that gets only the failures and the commits. MODE `converge`
+                     runs `converge`. MODE `merge` starts merging the default branch and runs
+                     `merge` to resolve its conflicts in one merge commit. MODE `analyze` downloads
+                     the logs of this workflow run's failed `test / <block>` jobs and runs `analyze`,
+                     which either appends fix tasks to tasks.md (`committed`), blames the environment
+                     (`environment`) or gives up (`noop`). Saves `base`, `upstream`
+                     for a merge, `result.json`, a `result-<session>.json` and
+                     `session-<session>.md` per session and, for outcome `committed`,
+                     `agent.bundle` in $RUNNER_TEMP/speckit-agent for upload. Outputs `outcome` and
+                     `reason` (a JSON string).
+                     A phase that still fails becomes `noop`; `noop` drops this run's commits and
+                     succeeds with its reason in the summary, so the caller's finish step stops.
+  agent.py publish   In the publish job, on a fresh checkout of the spec branch: check the bundle in
+                     AGENT_OUTPUT again, replay its commits when the branch moved meanwhile (fails on
+                     conflicts, and always for a merge) and push with the job token. Outputs
+                     `push_commit_sha`.
+
+The agent has no write token: only `publish`, which runs from a clean checkout and repeats every
+check, can change the branch. Environment: SPEC, MODE, PULL_REQUEST, MODEL, DEFAULT_BRANCH,
+GITHUB_REPOSITORY, GITHUB_RUN_ID, RUNNER_TEMP, AGENT_OUTPUT, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY and
+optional MAX_AI_CREDITS.
+Standard library only.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+
+PROMPTS = Path(__file__).resolve().parent
+SPEC_ID = re.compile(r"^\d{8}-\d{6}-[a-z0-9]+(?:-[a-z0-9]+)*$")
+PURPOSES = {"task": "implement", "converge": "converge", "merge": "merge", "analyze": "analyze"}
+OUTCOMES = {"implement": {"committed", "failing", "noop"},
+            "converge": {"committed", "converged", "noop"},
+            "fix": {"committed", "failing", "noop"},
+            "merge": {"committed", "noop"},
+            "analyze": {"committed", "environment", "noop"}}
+TEST_STAGE = "test / "
+CONFLICT_MARKER = re.compile(r"^(?:<{7}|>{7})(?: |$)", re.MULTILINE)
+MAX_FIX_SESSIONS = 2
+TEST_PATHS = (re.compile(r"(?:^|[/._-])(?:tests?|__tests__)(?:[/._-]|$)", re.IGNORECASE),
+              re.compile(r"Tests?(?:/|\.)"), re.compile(r"\.spec\.[^/.]+$"))
+PROTECTED = ".github/workflows/"
+WORKFLOW_SOURCE = "workflow-source/"
+BOT_NAME = "github-actions[bot]"
+BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
+
+
+def git(*args):
+    return subprocess.run(["git", *args], check=True, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace").stdout.strip()
+
+
+def output(**values):
+    path = os.environ.get("GITHUB_OUTPUT")
+    for key, value in values.items():
+        print(f"{key}={value}")
+        if path:
+            with open(path, "a", encoding="utf-8") as handle:
+                handle.write(f"{key}={value}\n")
+
+
+def summary(text):
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if path:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(text + "\n")
+
+
+def render(template, **values):
+    """Replace `{{name}}` placeholders; every placeholder must have a value."""
+    for name, value in values.items():
+        template = template.replace("{{" + name + "}}", str(value))
+    left = sorted(set(re.findall(r"\{\{\s*([^}]*?)\s*\}\}", template)))
+    if left:
+        raise ValueError(f"The prompt has placeholders without a value: {', '.join(left)}.")
+    return template
+
+
+def prompt(purpose, **values):
+    """prompt-<purpose>.md with prompt-rules.md in place of `{{rules}}`, all placeholders filled."""
+    rules = (PROMPTS / "prompt-rules.md").read_text(encoding="utf-8")
+    text = (PROMPTS / f"prompt-{purpose}.md").read_text(encoding="utf-8").replace("{{rules}}", rules)
+    return render(text, **values)
+
+
+def validate_ai_credit_cap(value):
+    """Return a positive finite Copilot credit cap, or None when no cap was configured."""
+    value = (value or "").strip()
+    if not value:
+        return None
+    try:
+        cap = Decimal(value)
+    except InvalidOperation:
+        raise ValueError(f"`{value}` is not a valid maximum AI credit value.") from None
+    if not cap.is_finite() or cap <= 0:
+        raise ValueError("The maximum AI credit value must be a positive finite number.")
+    return value
+
+
+def copilot_command(prompt, share_file, model, max_ai_credits=None):
+    # The result and session files live outside the checkout; without --add-dir the CLI denies the
+    # write, and an unattended run has nobody to approve it.
+    command = ["copilot", "-p", prompt, "--no-ask-user", "--deny-tool=shell(git push)",
+               f"--model={model or 'auto'}", f"--add-dir={Path(share_file).parent}",
+               "--secret-env-vars=COPILOT_GITHUB_TOKEN,GH_TOKEN", f"--share={share_file}"]
+    cap = validate_ai_credit_cap(max_ai_credits)
+    if cap is not None:
+        command.extend(["--max-ai-credits", cap])
+    return command
+
+
+def discard_local_work(base):
+    """Keep an incomplete phase's local commits and files out of the publish bundle."""
+    git("reset", "--hard", base)
+    git("clean", "-fd")
+
+
+def read_result(path, purpose):
+    """(outcome, reason, failures) from the result file a session writes."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise ValueError("The agent ended without writing its result file.") from None
+    except ValueError as error:
+        raise ValueError(f"The agent's result file is not valid JSON: {error}.") from None
+    if not isinstance(data, dict):
+        raise ValueError("The agent's result file is not a JSON object.")
+    outcome, reason = str(data.get("outcome") or ""), str(data.get("reason") or "").strip()
+    if outcome not in OUTCOMES[purpose]:
+        raise ValueError(f"Outcome `{outcome}` is not one of {sorted(OUTCOMES[purpose])} for `{purpose}`.")
+    if outcome == "noop" and not reason:
+        raise ValueError("Outcome `noop` needs a reason.")
+    failures = data.get("failures") or []
+    if outcome == "failing":
+        if not isinstance(failures, list) or not failures or not all(
+                isinstance(item, dict) and str(item.get("command") or "").strip() for item in failures):
+            raise ValueError("Outcome `failing` needs `failures`, each with the `command` that fails.")
+    else:
+        failures = []
+    return outcome, reason, failures
+
+
+def format_failures(failures):
+    """Markdown list of failing commands with their tests, for the fix prompt and the summary."""
+    lines = []
+    for item in failures:
+        error = str(item.get("error") or "").strip()
+        lines.append(f"- `{str(item['command']).strip()}`" + (f": {error}" if error else ""))
+        lines += [f"  - {test}" for test in item.get("tests") or [] if str(test).strip()]
+    return "\n".join(lines)
+
+
+def is_test_path(path):
+    return any(pattern.search(path) for pattern in TEST_PATHS)
+
+
+def has_spec_trailer(spec, message):
+    return re.search(rf"^Spec:[ \t]*{re.escape(spec)}[ \t]*$", message, re.MULTILINE) is not None
+
+
+def commit_problems(spec, commits, files):
+    """Reasons to refuse commits, given (sha, subject, message) triples and the changed file paths."""
+    problems = [f"Commit {sha[:7]} `{subject}` has no `Spec: {spec}` trailer."
+                for sha, subject, message in commits if not has_spec_trailer(spec, message)]
+    problems += [f"`{path}` must not be changed by the agent." for path in files if is_protected(path)]
+    return problems
+
+
+def is_protected(path):
+    return path.startswith(PROTECTED) or path.startswith(WORKFLOW_SOURCE)
+
+
+def changed_paths(a, b):
+    return {path for path in git("diff", "--name-only", a, b).splitlines() if path}
+
+
+def has_conflict_markers(tip, path):
+    shown = subprocess.run(["git", "show", f"{tip}:{path}"], check=False, capture_output=True,
+                           text=True, encoding="utf-8", errors="replace")
+    return shown.returncode == 0 and CONFLICT_MARKER.search(shown.stdout) is not None
+
+
+def merge_problems(spec, base, upstream, tip):
+    """Reasons to refuse a merge result: it must be one merge commit of `upstream` into `base`.
+
+    Files that differ from both parents are the agent's resolutions; they follow the commit rules
+    and must not keep conflict markers.
+    """
+    parents = git("rev-list", "--parents", "-n", "1", tip).split()[1:]
+    if parents != [base, upstream]:
+        return [f"The result is not one merge commit of {upstream[:7]} into {base[:7]}."]
+    message = git("log", "-1", "--format=%B", tip)
+    problems = [] if has_spec_trailer(spec, message) else [f"Merge commit {tip[:7]} has no `Spec: {spec}` trailer."]
+    resolved = sorted(changed_paths(base, tip) & changed_paths(upstream, tip))
+    problems += [f"`{path}` must not be changed by the agent." for path in resolved if is_protected(path)]
+    problems += [f"`{path}` still has conflict markers." for path in resolved if has_conflict_markers(tip, path)]
+    return problems
+
+
+def start_merge(upstream):
+    """Merge `upstream` without committing; returns the conflicted paths."""
+    subprocess.run(["git", "merge", "--no-ff", "--no-commit", upstream], check=False, capture_output=True)
+    return [path for path in git("diff", "--name-only", "--diff-filter=U").splitlines() if path]
+
+
+def abort_merge():
+    subprocess.run(["git", "merge", "--abort"], check=False, capture_output=True)
+
+
+def commits_between(base, tip, first_parent=False):
+    log = git("log", *(["--first-parent"] if first_parent else []), "--format=%H%x00%s%x00%B%x1e", f"{base}..{tip}")
+    commits = [tuple(record.strip("\n").split("\0", 2)) for record in log.split("\x1e") if record.strip()]
+    files = [path for path in git("diff", "--name-only", base, tip).splitlines() if path]
+    return commits, files
+
+
+def outcome_problems(outcome, commits):
+    if outcome == "committed" and not commits:
+        return ["The agent reported `committed` but made no commit."]
+    if outcome != "committed" and commits:
+        return [f"The agent reported `{outcome}` but made {len(commits)} commit(s)."]
+    return []
+
+
+def mode_problems(mode, spec, files, base="", tip=""):
+    """Analysis may only append tasks: it changes nothing but the spec's tasks.md, and only at its end."""
+    if mode != "analyze":
+        return []
+    tasks_md = f"specs/{spec}/tasks.md"
+    problems = [f"`{path}` must not be changed by the analysis; it only appends tasks to "
+                f"`{tasks_md}`." for path in files if path != tasks_md]
+    if base and tip and tasks_md in files and not appends_only(show(base, tasks_md), show(tip, tasks_md)):
+        problems.append(f"The analysis changed existing content of `{tasks_md}`; it may only append.")
+    return problems
+
+
+def show(commit, path):
+    shown = subprocess.run(["git", "show", f"{commit}:{path}"], check=False, capture_output=True,
+                           text=True, encoding="utf-8", errors="replace")
+    return shown.stdout if shown.returncode == 0 else ""
+
+
+def appends_only(before, after):
+    """True when `after` keeps all of `before`, line endings included, and only adds lines after it.
+
+    When `before` has no final line break, the appended text must start one, so the last existing
+    line is not extended.
+    """
+    if not after.startswith(before):
+        return False
+    return not before or before.endswith("\n") or after[len(before):len(before) + 1] in ("", "\r", "\n")
+
+
+def failed_test_jobs(jobs):
+    """{block: job} for the failed `test / <block>` jobs of Build, without its `changes` job."""
+    return {job["name"][len(TEST_STAGE):]: job for job in jobs
+            if job.get("conclusion") == "failure" and job.get("name", "").startswith(TEST_STAGE)
+            and job["name"] != f"{TEST_STAGE}changes"}
+
+
+def gh(*args):
+    return subprocess.run(["gh", *args], check=True, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace").stdout
+
+
+def download_failed_logs(repository, run_id, folder):
+    """Save each failed test job's log as <block>.log in `folder`; returns the markdown list for the prompt.
+
+    Job logs are read through the API because `gh run view --log-failed` waits for the whole run.
+    """
+    lines = gh("api", "--paginate", f"repos/{repository}/actions/runs/{run_id}/jobs?per_page=100",
+               "--jq", ".jobs[]").splitlines()
+    failed = failed_test_jobs([json.loads(line) for line in lines if line.strip()])
+    folder.mkdir(parents=True, exist_ok=True)
+    items = []
+    for block, job in sorted(failed.items()):
+        log = folder / f"{block}.log"
+        try:
+            log.write_text(gh("api", f"repos/{repository}/actions/jobs/{job['id']}/logs"), encoding="utf-8")
+            where = f"log `{log}`"
+        except subprocess.CalledProcessError as error:
+            where = f"log not available ({(error.stderr or '').strip()[:200]})"
+        items.append(f"- `{block}`: {job.get('html_url', '')}, {where}")
+    return "\n".join(items) or f"- No failed `test / <block>` job was found in run {run_id}; read the run's jobs."
+
+
+def spec_from_env():
+    spec = os.environ.get("SPEC", "")
+    if not SPEC_ID.match(spec):
+        raise ValueError(f"`{spec}` is not a spec ID.")
+    return spec
+
+
+def session(out, purpose, name, values, model, max_ai_credits):
+    """Run one Copilot CLI session with a fresh context; returns its (outcome, reason, failures)."""
+    result = out / f"result-{name}.json"
+    result.unlink(missing_ok=True)
+    text = prompt(purpose, result=result, **values)
+    command = copilot_command(text, out / f"session-{name}.md", model, max_ai_credits)
+    code = subprocess.run(command, check=False).returncode
+    if code != 0:
+        raise RuntimeError(f"Copilot CLI exited with code {code} in the `{name}` session.")
+    return read_result(result, purpose)
+
+
+def run_sessions(purpose, start, commits_so_far):
+    """Run the purpose's session, then fresh `fix` sessions while the phase reports `failing`.
+
+    `start(purpose, name, values)` runs one session; `commits_so_far()` lists this run's commits.
+    A phase that still fails after MAX_FIX_SESSIONS becomes `noop`. Returns (outcome, reason,
+    number of fix sessions).
+    """
+    outcome, reason, failures = start(purpose, purpose, {})
+    attempt = 0
+    while outcome == "failing" and attempt < MAX_FIX_SESSIONS:
+        attempt += 1
+        outcome, reason, failures = start("fix", f"fix-{attempt}", {
+            "failures": format_failures(failures), "commits": commits_so_far() or "(none)",
+            "attempt": attempt, "attempts": MAX_FIX_SESSIONS})
+    if outcome == "failing":
+        reason = (f"The phase's tests still fail after {attempt} fix session(s). {reason}".strip()
+                  + "\n\n" + format_failures(failures))
+        outcome = "noop"
+    return outcome, reason, attempt
+
+
+def run():
+    spec, mode, pull = spec_from_env(), os.environ.get("MODE", ""), os.environ.get("PULL_REQUEST", "")
+    if mode not in PURPOSES:
+        raise ValueError(f"`{mode}` is not a mode.")
+    if not pull.isdigit():
+        raise ValueError(f"`{pull}` is not a pull request number.")
+    model, cap = os.environ.get("MODEL"), os.environ.get("MAX_AI_CREDITS")
+    validate_ai_credit_cap(cap)
+    out = Path(os.environ["RUNNER_TEMP"]) / "speckit-agent"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "result.json").unlink(missing_ok=True)
+
+    exclude = Path(git("rev-parse", "--git-path", "info/exclude"))
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    with exclude.open("a", encoding="utf-8") as handle:
+        handle.write(f"\n/{WORKFLOW_SOURCE}\n")
+    git("config", "user.name", BOT_NAME)
+    git("config", "user.email", BOT_EMAIL)
+    base = git("rev-parse", "HEAD")
+    (out / "base").write_text(base, encoding="utf-8")
+
+    values = {"spec": spec, "pull_request": pull, "repository": os.environ.get("GITHUB_REPOSITORY", "")}
+    fix_base = []
+
+    def start(purpose, name, extra):
+        if purpose == "fix" and not fix_base:
+            fix_base.append(git("rev-parse", "HEAD"))
+        return session(out, purpose, name, {**values, **extra}, model, cap)
+
+    upstream = ""
+    (out / "upstream").unlink(missing_ok=True)
+    if mode == "merge":
+        default_branch = os.environ.get("DEFAULT_BRANCH") or "main"
+        upstream = git("rev-parse", f"origin/{default_branch}")
+        (out / "upstream").write_text(upstream, encoding="utf-8")
+        conflicts = start_merge(upstream)
+        message = ["-m", f"Merge {default_branch} into specs/{spec}", "-m", f"Spec: {spec}"]
+        if not conflicts:
+            git("commit", *message)
+            outcome, reason, fixes = "committed", f"`{default_branch}` merged without conflicts.", 0
+        else:
+            outcome, reason, _ = start("merge", "merge", {
+                "default_branch": default_branch, "conflicts": "\n".join(f"- `{path}`" for path in conflicts)})
+            fixes = 0
+        if outcome == "noop":
+            abort_merge()
+    elif mode == "analyze":
+        run_id = os.environ.get("GITHUB_RUN_ID", "")
+        failed = download_failed_logs(values["repository"], run_id, out / "logs")
+        outcome, reason, _ = start("analyze", "analyze", {"run_id": run_id, "failed": failed})
+        fixes = 0
+    else:
+        outcome, reason, fixes = run_sessions(PURPOSES[mode], start,
+                                              lambda: git("log", "--format=%h %s", f"{base}..HEAD"))
+    if outcome == "noop":
+        discard_local_work(base)
+    commits, files = commits_between(base, "HEAD", first_parent=bool(upstream))
+    if git("status", "--porcelain"):
+        print("::warning::The agent left uncommitted changes; they are not published.")
+    if upstream and outcome == "committed":
+        problems = merge_problems(spec, base, upstream, git("rev-parse", "HEAD"))
+    else:
+        problems = outcome_problems(outcome, commits) + commit_problems(spec, commits, files) \
+            + mode_problems(mode, spec, files, base, git("rev-parse", "HEAD"))
+    if problems:
+        for problem in problems:
+            print(f"::error::{problem}")
+        return 1
+    changed_tests = []
+    if outcome == "committed":
+        git("bundle", "create", str(out / "agent.bundle"), "HEAD", f"^{base}")
+        if fix_base:
+            changed_tests = [path for path in git("diff", "--name-only", fix_base[0], "HEAD").splitlines()
+                             if is_test_path(path)]
+    (out / "result.json").write_text(json.dumps({"outcome": outcome, "reason": reason,
+                                                 "fix_sessions": fixes}), encoding="utf-8")
+    output(outcome=outcome, reason=json.dumps(reason[:1500]))
+    summary(f"### Agent\n\n**{mode}** → `{outcome}`"
+            + (f" after {fixes} fix session(s)" if fixes else "")
+            + "".join(f"\n- {sha[:7]} {subject}" for sha, subject, _ in commits)
+            + (f"\n\n{reason}" if reason else "")
+            + ("\n\n**Review these tests changed by fix sessions:**"
+               + "".join(f"\n- `{path}`" for path in changed_tests) if changed_tests else ""))
+    if outcome == "noop":
+        print(f"::warning::The agent made no change: {reason.splitlines()[0]}")
+    return 0
+
+
+def publish():
+    spec = spec_from_env()
+    out = Path(os.environ["AGENT_OUTPUT"])
+    base = (out / "base").read_text(encoding="utf-8").strip()
+    bundle = str(out / "agent.bundle")
+    git("bundle", "verify", bundle)
+    git("fetch", bundle, "HEAD")
+    tip = git("rev-parse", "FETCH_HEAD")
+    if subprocess.run(["git", "merge-base", "--is-ancestor", base, tip], check=False).returncode != 0:
+        raise RuntimeError("The agent's commits do not build on the spec branch.")
+    upstream_file = out / "upstream"
+    upstream = upstream_file.read_text(encoding="utf-8").strip() if upstream_file.exists() else ""
+    if upstream:
+        problems = merge_problems(spec, base, upstream, tip)
+    else:
+        commits, files = commits_between(base, tip)
+        problems = outcome_problems("committed", commits) + commit_problems(spec, commits, files) \
+            + mode_problems(os.environ.get("MODE", ""), spec, files, base, tip)
+    if problems:
+        for problem in problems:
+            print(f"::error::{problem}")
+        return 1
+    head = git("rev-parse", "HEAD")
+    if head != base and upstream:
+        raise RuntimeError(f"`specs/{spec}` moved from {base[:7]} to {head[:7]} while the agent merged; "
+                           "the next run merges again.")
+    if head != base:
+        print(f"::notice::`specs/{spec}` moved from {base[:7]} to {head[:7]} while the agent ran; "
+              "replaying the agent's commits on top.")
+        git("config", "user.name", BOT_NAME)
+        git("config", "user.email", BOT_EMAIL)
+        try:
+            git("cherry-pick", f"{base}..{tip}")
+        except subprocess.CalledProcessError:
+            subprocess.run(["git", "cherry-pick", "--abort"], check=False)
+            raise RuntimeError(f"The agent's commits conflict with changes pushed to `specs/{spec}` "
+                               "while it ran.") from None
+        tip = git("rev-parse", "HEAD")
+    git("push", "origin", f"{tip}:refs/heads/specs/{spec}")
+    output(push_commit_sha=tip)
+    return 0
+
+
+if __name__ == "__main__":
+    commands = {"run": run, "publish": publish}
+    if len(sys.argv) != 2 or sys.argv[1] not in commands:
+        print(__doc__)
+        sys.exit(2)
+    try:
+        sys.exit(commands[sys.argv[1]]())
+    except (ValueError, RuntimeError, OSError, subprocess.CalledProcessError) as error:
+        print(f"::error::{error} {getattr(error, 'stderr', '') or ''}".strip())
+        sys.exit(1)

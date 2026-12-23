@@ -1,0 +1,249 @@
+name: Implement
+run-name: "Implement - ${{ inputs.branch }} - ${{ inputs.reason }}"
+
+# Workflows and scripts run from the default branch. `branch` names the spec branch being
+# implemented; each run does one step there and dispatches the next run on the default branch.
+on:
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Number of the spec's issue
+        type: string
+        required: true
+      branch:
+        description: Spec branch to implement
+        type: string
+        required: true
+      reason:
+        description: What this run works on
+        type: string
+        default: start
+      converged:
+        description: "'true' once converge found no gaps since the last task"
+        type: string
+        default: 'false'
+      converge_round:
+        description: Converge runs in a row that appended tasks
+        type: string
+        default: '0'
+      fix_round:
+        description: Rounds of test fix tasks so far
+        type: string
+        default: '0'
+      proof_round:
+        description: Test runs in a row whose failures the analysis blamed on the environment
+        type: string
+        default: '0'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: speckit-implement-${{ inputs.branch }}
+  cancel-in-progress: false
+
+env:
+  ISSUE: ${{ inputs.issue }}
+  BRANCH: ${{ inputs.branch }}
+  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+  CONVERGED: ${{ inputs.converged }}
+  CONVERGE_ROUND: ${{ inputs.converge_round }}
+  FIX_ROUND: ${{ inputs.fix_round }}
+  PROOF_ROUND: ${{ inputs.proof_round }}
+
+jobs:
+  decide:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # contents: write pushes a clean merge of the default branch into the spec branch. When the
+    # SPECKIT_APP_ID variable is set, that push uses the Spec Kit app token, which can also push the
+    # default branch's workflow changes; GITHUB_TOKEN cannot.
+    permissions:
+      contents: write
+      issues: read
+      pull-requests: read
+    outputs:
+      action: ${{ steps.decide.outputs.action }}
+      spec: ${{ steps.decide.outputs.spec }}
+      pull_request: ${{ steps.decide.outputs.pull_request }}
+      open: ${{ steps.decide.outputs.open }}
+      reason: ${{ steps.decide.outputs.reason }}
+    steps:
+      - name: Create the Spec Kit app token
+        id: app
+        if: vars.SPECKIT_APP_ID != ''
+        # A token that cannot be created falls back to GITHUB_TOKEN; decide then explains why.
+        continue-on-error: true
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.SPECKIT_APP_ID }}
+          private-key: ${{ secrets.SPECKIT_APP_PRIVATE_KEY }}
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token || github.token }}
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: workflow-source
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Validate workflow ref and spec branch
+        run: python workflow-source/.github/workflows/implement/implement.py validate
+
+      - name: Decide the step
+        id: decide
+        run: python workflow-source/.github/workflows/implement/implement.py decide
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SYNC_TOKEN: ${{ steps.app.outputs.token && 'app' || vars.SPECKIT_APP_ID != '' && 'failed' || '' }}
+
+  # The agent branches: each calls agent.yml, which runs one Copilot CLI session
+  # without a write token and publishes its checked commits.
+  implement:
+    needs: decide
+    if: needs.decide.outputs.action == 'task'
+    permissions:
+      actions: read
+      contents: write
+      issues: read
+      pull-requests: read
+    uses: ./.github/workflows/agent.yml
+    with:
+      mode: task
+      branch: ${{ inputs.branch }}
+      spec: ${{ needs.decide.outputs.spec }}
+      pull_request: ${{ needs.decide.outputs.pull_request }}
+    secrets: inherit
+
+  converge:
+    needs: decide
+    if: needs.decide.outputs.action == 'converge'
+    permissions:
+      actions: read
+      contents: write
+      issues: read
+      pull-requests: read
+    uses: ./.github/workflows/agent.yml
+    with:
+      mode: converge
+      branch: ${{ inputs.branch }}
+      spec: ${{ needs.decide.outputs.spec }}
+      pull_request: ${{ needs.decide.outputs.pull_request }}
+    secrets: inherit
+
+  merge:
+    needs: decide
+    if: needs.decide.outputs.action == 'merge'
+    permissions:
+      actions: read
+      contents: write
+      issues: read
+      pull-requests: read
+    uses: ./.github/workflows/agent.yml
+    with:
+      mode: merge
+      branch: ${{ inputs.branch }}
+      spec: ${{ needs.decide.outputs.spec }}
+      pull_request: ${{ needs.decide.outputs.pull_request }}
+    secrets: inherit
+
+  # build's platform job publishes its image on main pushes only, but a caller must still
+  # grant every permission a called job requests.
+  test:
+    needs: decide
+    if: needs.decide.outputs.action == 'test'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/build.yml
+    with:
+      blocks: '*'
+      target_branch: ${{ inputs.branch }}
+
+  # Reads the failed test jobs' logs and appends fix tasks for code failures, or reports that the
+  # environment failed so the next run repeats the tests. Skipped once the fix rounds are used up.
+  analyze:
+    needs: [decide, test]
+    if: >-
+      always() && needs.decide.outputs.action == 'test' && needs.test.result == 'failure'
+      && fromJSON(inputs.fix_round) < 3
+    permissions:
+      actions: read
+      contents: write
+      issues: read
+      pull-requests: read
+    uses: ./.github/workflows/agent.yml
+    with:
+      mode: analyze
+      branch: ${{ inputs.branch }}
+      spec: ${{ needs.decide.outputs.spec }}
+      pull_request: ${{ needs.decide.outputs.pull_request }}
+    secrets: inherit
+
+  finish:
+    needs: [decide, implement, converge, merge, test, analyze]
+    if: always() && needs.decide.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+          fetch-depth: 0
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: workflow-source
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Validate workflow ref and spec branch
+        run: python workflow-source/.github/workflows/implement/implement.py validate
+
+      - name: Finish the step
+        run: python workflow-source/.github/workflows/implement/implement.py finish
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTION: ${{ needs.decide.outputs.action }}
+          OPEN: ${{ needs.decide.outputs.open }}
+          REASON: ${{ needs.decide.outputs.reason }}
+          PULL_REQUEST: ${{ needs.decide.outputs.pull_request }}
+          # The agent branch that ran for this action; the others are skipped.
+          AGENT_RESULT: >-
+            ${{ needs.decide.outputs.action == 'task' && needs.implement.result
+            || needs.decide.outputs.action == 'converge' && needs.converge.result
+            || needs.decide.outputs.action == 'merge' && needs.merge.result || '' }}
+          AGENT_OUTCOME: >-
+            ${{ needs.decide.outputs.action == 'task' && needs.implement.outputs.outcome
+            || needs.decide.outputs.action == 'converge' && needs.converge.outputs.outcome
+            || needs.decide.outputs.action == 'merge' && needs.merge.outputs.outcome || '' }}
+          AGENT_REASON: >-
+            ${{ needs.decide.outputs.action == 'task' && needs.implement.outputs.reason
+            || needs.decide.outputs.action == 'converge' && needs.converge.outputs.reason
+            || needs.decide.outputs.action == 'merge' && needs.merge.outputs.reason || '' }}
+          PUSHED: >-
+            ${{ needs.decide.outputs.action == 'task' && needs.implement.outputs.push_commit_sha
+            || needs.decide.outputs.action == 'converge' && needs.converge.outputs.push_commit_sha
+            || needs.decide.outputs.action == 'merge' && needs.merge.outputs.push_commit_sha || '' }}
+          TEST_RESULT: ${{ needs.test.result }}
+          ANALYZE_RESULT: ${{ needs.analyze.result }}
+          ANALYZE_OUTCOME: ${{ needs.analyze.outputs.outcome }}
+          ANALYZE_REASON: ${{ needs.analyze.outputs.reason }}
+          ANALYZE_PUSHED: ${{ needs.analyze.outputs.push_commit_sha }}

@@ -1,0 +1,120 @@
+name: Build
+run-name: >-
+  Build - ${{ github.head_ref || github.ref_name }} - ${{ inputs.blocks == '*' && 'all blocks' ||
+  (!inputs.blocks || inputs.blocks == '?') && 'changed blocks' || inputs.blocks }}
+
+# One job per building block: a block is a folder under src/ (except src/shared). Its job has the
+# folder's name and runs the block's composite actions src/<block>/actions/{prepare,build,test}, so
+# a block's build changes without touching this file. The changes job fails when a block has no
+# job or is missing one of the actions.
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'docs/ux-conventions.md'
+      - 'Directory.Build.props'
+      - 'Directory.Packages.props'
+      - 'global.json'
+      - '.editorconfig'
+      - '.github/workflows/build.yml'
+      - '.github/workflows/build/**'
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'docs/ux-conventions.md'
+      - 'Directory.Build.props'
+      - 'Directory.Packages.props'
+      - 'global.json'
+      - '.editorconfig'
+      - '.github/workflows/build.yml'
+      - '.github/workflows/build/**'
+  workflow_dispatch:
+    inputs:
+      blocks:
+        description: "'?' changed blocks, '*' every block, or names such as 'platform,client'"
+        type: string
+        default: '?'
+  workflow_call:
+    inputs:
+      blocks:
+        description: "'?' changed blocks, '*' every block, or names such as 'platform,client'"
+        type: string
+        default: '?'
+      target_branch:
+        description: Spec branch whose source and tests should be checked out
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      blocks: ${{ steps.changes.outputs.blocks }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Select blocks
+        id: changes
+        run: python .github/workflows/build/changes.py
+        env:
+          BLOCKS: ${{ inputs.blocks }}
+          TARGET_BRANCH: ${{ inputs.target_branch }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+
+  client:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.blocks), 'client')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target_branch || github.ref }}
+      - uses: ./src/client/actions/prepare
+      - uses: ./src/client/actions/build
+      - uses: ./src/client/actions/test
+
+  platform:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.blocks), 'platform')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target_branch || github.ref }}
+      - uses: ./src/platform/actions/prepare
+      - uses: ./src/platform/actions/build
+        with:
+          ghcr-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: ./src/platform/actions/test
+      # Hands the tested image to the Deploy workflow: previews of pull requests and production builds of main.
+      - if: (github.event_name == 'pull_request' || github.event_name == 'push') && !inputs.target_branch
+        uses: ./src/platform/actions/package
+
+  staff:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.blocks), 'staff')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target_branch || github.ref }}
+      - uses: ./src/staff/actions/prepare
+      - uses: ./src/staff/actions/build
+      - uses: ./src/staff/actions/test

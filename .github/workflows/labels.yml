@@ -1,0 +1,33 @@
+name: Labels
+run-name: "Labels - ${{ github.event.issue.title }} - ${{ github.event.label.name }}"
+
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: speckit-labels-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  labels:
+    if: startsWith(github.event.label.name, 'speckit:')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/workflows
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Keep one label per group
+        run: python .github/workflows/labels/labels.py
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

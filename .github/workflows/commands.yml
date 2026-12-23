@@ -1,0 +1,50 @@
+name: Commands
+run-name: >-
+  Commands - ${{ github.event.pull_request.head.ref || github.event.issue.title }} - ${{
+  startsWith(github.event.comment.body, '/task') && '/task' ||
+  startsWith(github.event.comment.body, '/retry') && '/retry' ||
+  startsWith(github.event.comment.body, '/handover') && '/handover' || 'comment' }}
+  by @${{ github.event.comment.user.login }}
+
+# Slash commands in pull request comments; commands.py lists them and the events each accepts.
+# /task: review comments on code and the conversation. /retry, /handover: the conversation.
+on:
+  pull_request_review_comment:
+    types: [created]
+  issue_comment:
+    types: [created]
+
+permissions:
+  actions: write
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  command:
+    if: >-
+      startsWith(github.event.comment.body, '/') &&
+      (github.event_name == 'pull_request_review_comment' || github.event.issue.pull_request)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.ref || github.event.repository.default_branch }}
+          fetch-depth: 0
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: workflow-source
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Run the command
+        run: python workflow-source/.github/workflows/commands/commands.py
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}

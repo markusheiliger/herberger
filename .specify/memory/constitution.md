@@ -1,30 +1,3 @@
-<!--
-Sync Impact Report
-==================
-Version change: 1.2.0 → 1.3.0
-Bump rationale: MINOR. The building-block build rule moves from workflow jobs to composite actions
-in each block, and a rule is added for specs that change GitHub workflow files; no principle
-removed or redefined.
-
-Modified principles: none.
-
-Added sections: none.
-
-Modified sections:
-- Development Workflow and Quality Gates: each building block keeps its prepare, build, and test
-  steps as composite actions in src/<block>/actions/; specs that change .github/workflows/ must be
-  implemented locally.
-
-Removed sections: none
-
-Templates reviewed (read constitution at runtime; not modified by this command):
-- .specify/templates/plan-template.md: Constitution Check derives from this file ✅ no edit needed
-- .specify/templates/spec-template.md ✅ no edit needed
-- .specify/templates/tasks-template.md ✅ no edit needed
-
-Deferred TODOs: none
--->
-
 # Herberger Constitution
 
 ## Core Principles
@@ -54,7 +27,8 @@ and lets untrusted-hardware compute stay narrowly scoped.
 - The Client, Management Web UI, Staff Manager, and Staff Containers MUST reach the Platform only
   through authenticated HTTPS interfaces.
 - Every request MUST be authorized against the calling user's or job's permissions; Staff
-  credentials MUST be scoped to the claimed job.
+  credentials MUST be scoped to the claimed job. Changes to access control MUST verify that
+  unauthorized users and jobs are rejected.
 - Media and artifacts MUST be stored privately, and reads MUST be mediated by the Platform.
 - Clients and Staff MUST NOT receive direct access to PostgreSQL or the object store.
 - Deployment secrets MUST NOT be committed to source control; they MUST be supplied at runtime
@@ -69,13 +43,14 @@ only reliable place to enforce club data protection.
 - Platform data access MUST use Dapper with CQRS-style commands and queries.
 - Application schema changes MUST be delivered as FluentMigrator migrations.
 - Platform readiness MUST be gated on successful one-shot initialization, including migrations.
+  Changes to initialization or migrations MUST verify that readiness stays gated.
 - RustFS is the default S3-compatible object store; the Platform MUST access it through the S3
   API so the store remains replaceable.
 - Workflow Core MUST stay embedded in the Platform; a separate workflow server, broker, or cache
-  MUST NOT be introduced without architecture review.
+  MUST NOT be introduced.
 - Each Platform stamp serves one club and is deployed with Docker Compose.
 
-Any change to these boundaries MUST pass explicit architecture review (see Governance).
+Changing any of these boundaries is an architecture change (see Architecture Constraints).
 
 Rationale: A small, explicit deployment footprint is operable by club-level operators and keeps
 state recovery predictable.
@@ -96,18 +71,18 @@ claims cause failures that the project cannot diagnose remotely.
 
 ### V. Reviewable Compliance
 
-- Every spec, plan, and pull request MUST identify which components and boundaries it affects.
-- Each MUST state how relevant contracts, access controls, initialization behavior, and support
-  claims will be verified.
-- Material architecture changes MUST be recorded with their rationale and impact before or
-  alongside the implementing change.
+- Every spec, plan, and pull request MUST identify which components and boundaries it affects,
+  and how the affected contracts, access controls, initialization behavior, support claims, UX
+  conventions, and performance targets are verified.
+- Architecture changes MUST be recorded with their rationale and impact before or alongside the
+  implementing change.
 
 Rationale: Compliance that is written down can be checked in review instead of rediscovered
 after release.
 
 ### VI. Code Quality
 
-- Code MUST follow the formatting and analyzer configuration checked into the repository for its
+- Code MUST pass the formatting and analyzer configuration checked into the repository for its
   language; builds MUST treat new analyzer warnings as errors.
 - Each module, class, and function MUST have one clear responsibility. Duplicated logic MUST be
   extracted once it appears a third time.
@@ -116,7 +91,7 @@ after release.
 - Errors MUST be handled explicitly: failures are either recovered with a stated reason or
   surfaced with enough context to diagnose them. Silent catch-and-ignore is prohibited.
 - Dead code, commented-out code, and unexplained TODOs MUST NOT be merged.
-- Every change MUST be reviewed by someone other than its author before merge.
+- Every change MUST be reviewed by someone other than its author.
 
 Rationale: Herberger is maintained by a small group of contributors; consistent, readable code
 keeps changes cheap and reviews meaningful.
@@ -132,11 +107,19 @@ keeps changes cheap and reviews meaningful.
 - Tests MUST be deterministic: no reliance on wall-clock time, test order, or external network
   services. A flaky test MUST be fixed or quarantined with a tracked issue before further merges
   to the affected area.
-- The full automated suite MUST pass in CI before merge; skipping or disabling tests requires a
-  documented justification in the pull request.
+- The full automated suite MUST pass; skipping or disabling tests requires a documented
+  justification in the pull request.
+- Every task in `tasks.md` MUST be completable and verifiable without a person; tasks MUST NOT
+  require a human to perform, observe, or time something.
+- Success criteria that only a person can verify, such as timed or unassisted usability
+  walkthroughs, MUST be written as manual acceptance checks in the spec's `quickstart.md`, with
+  the steps and a results table. Reviewers carry them out and record the results; they never
+  replace the automated tests this principle requires.
 
 Rationale: Components run on hardware the project does not control; automated evidence is the
-only scalable way to know a change works before it reaches a club.
+only scalable way to know a change works before it reaches a club. A task that needs a person
+cannot be finished or verified by whoever implements it, so human judgment is gathered once, at
+review, where a person is present.
 
 ### VIII. User Experience Consistency
 
@@ -158,7 +141,8 @@ predictable behavior reduces errors and support effort.
 ### IX. Performance Requirements
 
 - Every spec that affects user-facing latency, processing throughput, or resource use MUST
-  state measurable performance targets for the affected flows.
+  state measurable performance targets for the affected flows, and changes to those flows MUST
+  include a measurement showing the targets are still met.
 - Interactive Client and Management Web UI actions MUST acknowledge input within 100 ms and
   SHOULD complete within 1 s; work that cannot meet this MUST move to background processing
   with progress feedback (Principle VIII).
@@ -166,47 +150,42 @@ predictable behavior reduces errors and support effort.
   streamed, and media MUST be streamed rather than buffered in full.
 - Staff jobs MUST declare their expected resource needs (CPU, memory, GPU) and MUST fail with a
   clear error rather than degrade silently when those needs are not met.
-- A change that regresses a stated target MUST NOT merge without an approved justification in
-  the plan's Complexity Tracking.
+- A change that regresses a stated target requires an approved justification in Complexity
+  Tracking.
 
 Rationale: Clubs run Herberger on modest, self-managed hardware; explicit budgets keep the
 product usable without requiring operators to scale infrastructure.
 
 ## Architecture Constraints
 
-- The [Fundamental Architecture](../../docs/Herberger-Fundamental-Architecture.md) is the source of truth for runtime target matrices and
-  selected implementation technologies. This constitution governs boundaries and process; it
-  does not duplicate those details.
-- Selected technologies are commitments for design, not qualification claims.
+- The [Fundamental Architecture](../../docs/Herberger-Fundamental-Architecture.md) is the source
+  of truth for runtime target matrices and selected implementation technologies. This
+  constitution governs boundaries and process; it does not duplicate those details.
+- Selected technologies are commitments for design, not qualification claims (Principle IV).
 - Unselected implementation details remain open and MUST NOT be treated as mandated by this
   constitution, including: the Client camera-normalization encoder, detector/model
   implementations, the rendering framework, and the allowlist-based HTML sanitizer.
-- Selecting one of these open items, or replacing a selected technology, is an architecture
-  change under Principle V.
+- An architecture change is a change to a boundary in Principles I or III, the selection of an
+  open item, or the replacement of a selected technology. It MUST be recorded under Principle V
+  and approved by a repository maintainer before the implementing change merges.
+- Every folder under `src/` except `src/shared` is a building block. Its toolchain setup, build
+  and checks, and tests MUST live in `src/<block>/actions/prepare`, `build`, and `test`, and each
+  MUST be runnable on its own, so that any pipeline only invokes them and changing how a block is
+  built or tested changes only the block.
 
 ## Development Workflow and Quality Gates
 
-- Plans MUST pass the Constitution Check against Principles I–IX before design work and again
-  after design.
-- Any deviation MUST be justified in the plan's Complexity Tracking with the simpler alternative
-  that was rejected.
-- Changes to Platform interfaces MUST include contract verification for affected callers.
-- Changes to access control MUST include verification that unauthorized users and jobs are
-  rejected.
-- Changes to initialization or migrations MUST verify that Platform readiness stays gated on
-  successful initialization.
-- Changes MUST pass formatting, analyzers, and the full automated test suite in CI.
-- Every folder under `src/` except `src/shared` is a building block. Its toolchain setup, build
-  and checks, and tests MUST live in the composite actions `src/<block>/actions/prepare`,
-  `build`, and `test`, which `.github/workflows/build-and-test.yml` runs in a job with the
-  folder's name. Changing how a block is built or tested MUST NOT require editing that workflow.
-- Specs SHOULD NOT require changes under `.github/workflows/`. Automated implementation on GitHub
-  cannot push workflow files, so a spec with such tasks MUST be implemented locally.
-- User-facing changes MUST be checked against the shared UX conventions and accessibility
-  requirements of Principle VIII.
-- Changes to flows with stated performance targets MUST include a measurement showing the
-  targets are still met.
-- Reviewers MUST block merges that violate a principle without an approved justification.
+Each gate references the rules it checks; the rules themselves are stated once, above.
+
+- **Spec**: affected components and boundaries identified (V); UX and performance expectations
+  stated (VIII, IX); human-only success criteria written as manual acceptance checks (VII).
+- **Plan**: the Constitution Check against Principles I–IX passes before design and again after
+  design; deviations and trade-offs are recorded in Complexity Tracking (Governance).
+- **Tasks**: every task is completable and verifiable without a person (VII).
+- **Merge**: formatting, analyzers, and the full automated test suite pass (VI, VII); the
+  verification stated under Principle V is present; manual acceptance checks are carried out and
+  recorded (VII); the change is reviewed by someone other than its author (VI). Reviewers MUST
+  block merges that violate a principle without an approved exception.
 
 ## Governance
 
@@ -217,16 +196,13 @@ product usable without requiring operators to scale infrastructure.
   - MAJOR: removal or backward-incompatible redefinition of a principle or governance rule.
   - MINOR: a new principle or section, or materially expanded guidance.
   - PATCH: clarifications and wording fixes with no change in meaning.
-- Compliance is reviewed on every spec, plan, and pull request through the gates above.
-- Technical decisions and implementation choices MUST be justified against these principles:
-  - Specs MUST state UX and performance expectations; plans MUST show how the design meets
-    Principles VI–IX and record any trade-off between them.
-  - When principles conflict, security and data protection (Principle II) take precedence,
-    followed by correctness verified by tests (Principle VII), then user experience
-    (Principle VIII), then performance (Principle IX). The chosen trade-off MUST be documented.
-  - Prefer the simplest option that satisfies all principles; additional complexity MUST be
-    justified in Complexity Tracking with the simpler alternative that was rejected.
-  - A principle MUST NOT be waived silently. A temporary exception requires maintainer approval,
-    a tracked follow-up issue, and a stated removal condition.
+- When principles conflict, security and data protection (Principle II) take precedence,
+  followed by correctness verified by tests (Principle VII), then user experience
+  (Principle VIII), then performance (Principle IX). The chosen trade-off MUST be documented.
+- Prefer the simplest option that satisfies all principles. Any deviation or additional
+  complexity MUST be justified in the plan's Complexity Tracking with the simpler alternative
+  that was rejected.
+- A principle MUST NOT be waived silently. A temporary exception requires maintainer approval,
+  a tracked follow-up issue, and a stated removal condition.
 
-**Version**: 1.3.0 | **Ratified**: 2026-12-15 | **Last Amended**: 2026-12-22
+**Version**: 1.0.0 | **Ratified**: 2026-12-23 | **Last Amended**: 2026-12-23

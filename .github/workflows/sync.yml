@@ -1,0 +1,38 @@
+name: Sync
+run-name: "Sync - ${{ github.ref_name }} - ${{ github.event_name == 'push' && 'push' || 'manual' }} by @${{ github.actor }}"
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'specs/**'
+      - 'extensions/herberger/scripts/specs.py'
+      - '.github/workflows/sync.yml'
+      - '.github/workflows/sync/**'
+      - '.github/workflows/_shared/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: speckit-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Sync specs to issues
+        run: python .github/workflows/sync/sync.py
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
