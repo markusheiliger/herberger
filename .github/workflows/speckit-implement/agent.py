@@ -102,8 +102,10 @@ def validate_ai_credit_cap(value):
 
 
 def copilot_command(prompt, share_file, model, max_ai_credits=None):
+    # The result and session files live outside the checkout; without --add-dir the CLI denies the
+    # write, and an unattended run has nobody to approve it.
     command = ["copilot", "-p", prompt, "--no-ask-user", "--deny-tool=shell(git push)",
-               f"--model={model or 'auto'}",
+               f"--model={model or 'auto'}", f"--add-dir={Path(share_file).parent}",
                "--secret-env-vars=COPILOT_GITHUB_TOKEN,GH_TOKEN", f"--share={share_file}"]
     cap = validate_ai_credit_cap(max_ai_credits)
     if cap is not None:
