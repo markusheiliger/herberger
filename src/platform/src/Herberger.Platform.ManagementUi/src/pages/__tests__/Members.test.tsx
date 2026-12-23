@@ -50,11 +50,23 @@ test('inviting a member sends the antiforgery token and adds them to the list', 
   await user.type(screen.getByLabelText('Name'), 'New Member');
   await user.click(screen.getByRole('button', { name: 'Send invitation' }));
 
-  expect(await screen.findByRole('status')).toHaveTextContent('Invitation sent to new@example.org.');
+  expect(await screen.findByRole('status')).toHaveTextContent('Invitation to new@example.org is queued for delivery.');
   expect(screen.getByRole('cell', { name: 'New Member' })).toBeInTheDocument();
   const post = calls.find((c) => c.method === 'POST');
   expect(post?.headers['X-XSRF-TOKEN']).toBe('token-1');
   expect(post?.body).toEqual({ email: 'new@example.org', displayName: 'New Member', isAdministrator: false });
+});
+
+test('inviting a revoked member again reports queueing, not delivery', async () => {
+  fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/members', body: page([{ ...coach, status: 'revoked' }]) },
+    { method: 'POST', path: `/members/${coach.id}/reinvite`, body: { ...coach, status: 'invited', version: 4 } },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/members');
+  await user.click(await screen.findByRole('button', { name: 'Invite again Cole Coach' }));
+  expect(await screen.findByRole('status')).toHaveTextContent('A new invitation to Cole Coach is queued for delivery.');
 });
 
 test('a field error is shown next to its field', async () => {

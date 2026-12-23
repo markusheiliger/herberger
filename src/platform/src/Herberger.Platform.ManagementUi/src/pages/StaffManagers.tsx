@@ -29,7 +29,7 @@ export function StaffManagers() {
     const ok = await revoke.run(async () => {
       const { data } = await api<StaffManager>(`/staff-managers/${manager.id}/revoke`, { method: 'POST' });
       list.replace(data, (m) => m.id);
-      return `${manager.displayName} is revoked. Its running jobs were stopped and its contact was emailed.`;
+      return `${manager.displayName} is revoked. Its running attempts ended, and a notice to ${data.contactEmail} is queued for delivery.`;
     });
     setRevoking(null);
     if (!ok) {
@@ -89,7 +89,7 @@ export function StaffManagers() {
       <ConfirmDialog
         open={revoking !== null}
         title="Revoke Staff Manager"
-        message={`Revoke ${revoking?.displayName ?? ''}? Its secret stops working at once, the jobs it is running are stopped and offered to other Managers, and ${revoking?.contactEmail ?? ''} is emailed. This can't be undone; register it again to continue.`}
+        message={`Revoke ${revoking?.displayName ?? ''}? Its secret stops working at once and its running attempts end. Jobs with attempts remaining are offered to other Managers; jobs on their final attempt fail. A notice to ${revoking?.contactEmail ?? ''} will be queued for delivery. This can't be undone; register it again to continue.`}
         confirmLabel="Revoke"
         pending={revoke.pending}
         pendingLabel="Revoking…"
@@ -136,7 +136,7 @@ function RegisterForm({ onRegistered }: { onRegistered: (registered: StaffManage
         />
         <TextField
           label="Contact email"
-          hint="Receives an email if the registration is revoked."
+          hint="Address used for the revocation notice."
           type="email"
           value={contactEmail}
           maxLength={254}

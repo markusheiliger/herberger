@@ -60,7 +60,7 @@ test('an administrator signs in, invites, assigns, archives and revokes using on
   await keyboardFill(page, page.getByLabel('Email address'), memberEmail);
   await keyboardFill(page, page.getByLabel('Name', { exact: true }), 'Erin Example');
   await keyboardPress(page, page.getByRole('button', { name: 'Send invitation' }));
-  await expect(page.getByRole('status')).toHaveText(`Invitation sent to ${memberEmail}.`);
+  await expect(page.getByRole('status')).toHaveText(`Invitation to ${memberEmail} is queued for delivery.`);
 
   await keyboardPress(page, page.getByRole('link', { name: 'Teams' }));
   await expect(page.getByRole('heading', { level: 1, name: 'Teams' })).toBeVisible();
@@ -151,7 +151,7 @@ test('pending feedback appears within 100 ms', async ({ page }) => {
   );
   await button.click();
   expect(await measurement).toBeLessThan(100);
-  await expect(page.getByRole('status')).toContainText('Invitation sent to');
+  await expect(page.getByRole('status')).toContainText('is queued for delivery.');
 });
 
 test('there are no coaching screens, and a coach is told whom to ask', async ({ page }) => {

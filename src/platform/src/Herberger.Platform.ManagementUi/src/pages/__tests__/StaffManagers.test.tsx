@@ -87,12 +87,17 @@ test('revoking needs confirmation that names the consequences', async () => {
   renderApp('/staff-managers');
   await user.click(await screen.findByRole('button', { name: 'Revoke Garage rig' }));
   const dialog = await screen.findByRole('dialog', { name: 'Revoke Staff Manager', hidden: true });
-  expect(dialog).toHaveTextContent('rig@example.net is emailed');
+  expect(dialog).toHaveTextContent(
+    'Jobs with attempts remaining are offered to other Managers; jobs on their final attempt fail.',
+  );
+  expect(dialog).toHaveTextContent('A notice to rig@example.net will be queued for delivery.');
   expect(calls.some((c) => c.method === 'POST')).toBe(false);
 
   await user.click(within(dialog).getByRole('button', { name: 'Revoke', hidden: true }));
 
-  expect(await screen.findByRole('status')).toHaveTextContent('Garage rig is revoked.');
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    'Garage rig is revoked. Its running attempts ended, and a notice to rig@example.net is queued for delivery.',
+  );
   expect(screen.getByRole('cell', { name: 'Revoked' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Revoke Garage rig' })).not.toBeInTheDocument();
 });
