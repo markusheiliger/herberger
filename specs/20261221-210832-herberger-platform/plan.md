@@ -165,6 +165,8 @@ in `src/platform/src` and `src/platform/README.md` to list them.
 **Dependency direction**:
 - `Api` → Domain, Processing, Email, Persistence, Storage and ServiceDefaults.
 - `Processing` and `Email` → Domain, Persistence and Storage.
+- `Processing` → Email's outbox to enqueue analysis and job notifications in
+  the same transaction as the state change (R11). Email does not depend on Processing.
 - `Persistence` and `Storage` → Domain.
 - `Domain` → nothing.
 
