@@ -171,23 +171,30 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         }
 
         var resultId = Ids.New(time);
-        var claimed = await database.WriteAsync(
+        var completion = await database.WriteAsync<UploadCompletion?>(
             async s =>
             {
+                if (session.OwnerJobAttemptId is { } attemptId
+                    && !await new LockArtifactUploadOwnerQuery(attemptId).ExecuteAsync(s, cancellationToken).ConfigureAwait(false))
+                {
+                    return new UploadCompletion(null, ProblemMapping.Problem(
+                        ProblemTypes.Unauthenticated, "This job attempt has ended. The job credential is no longer valid."));
+                }
+
                 // Claim the row before touching S3. An abort cannot win while completion is in flight.
                 if (!await new CompleteUploadSessionCommand(session.Id, resultId, time.GetUtcNow()).ExecuteAsync(s, cancellationToken).ConfigureAwait(false))
                 {
-                    return false;
+                    return null;
                 }
 
                 await CompleteObjectAsync(session, parts, cancellationToken).ConfigureAwait(false);
                 await createResult(s, session, resultId).ConfigureAwait(false);
-                return true;
+                return new UploadCompletion(resultId, null);
             },
             cancellationToken).ConfigureAwait(false);
-        if (claimed)
+        if (completion is not null)
         {
-            return new UploadCompletion(resultId, null);
+            return completion;
         }
 
         var current = await GetAsync(sessionId, cancellationToken).ConfigureAwait(false);

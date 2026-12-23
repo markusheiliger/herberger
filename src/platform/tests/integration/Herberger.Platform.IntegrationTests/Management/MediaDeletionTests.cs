@@ -1,6 +1,7 @@
 using System.Net;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.IntegrationTests.Processing;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Processing.Media;
 using Herberger.Platform.Processing.Recovery;
@@ -90,7 +91,11 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         await using var factory = await CreateAsync(new Dictionary<string, string?> { ["Herberger:ObjectStore:Endpoint"] = relay.Endpoint.ToString() });
         var (coach, matchId) = await CoachAndMatchAsync(factory);
         var video = await MediaSeed.AcceptedVideoAsync(factory, matchId, coach.Id, [1, 2, 3]);
-        using var administrator = await ManagementSession.SignInAsync(factory, await Seed.MemberAsync(factory, "Ada Admin", true));
+        var admin = await Seed.MemberAsync(factory, "Ada Admin", true);
+        using var administrator = await ManagementSession.SignInAsync(factory, admin);
+        using var job = await ClaimRenderJobAsync(factory, video.Id, coach.Id, admin.Id);
+        var uploadId = await job.UploadArtifactAsync("overlay-video", [4, 5, 6]);
+        var uploadKey = await UploadKeyAsync(factory, uploadId);
         var version = Assert.Single((await ManagementSession.JsonAsync(await administrator.GetAsync("/videos"))).GetProperty("items").EnumerateArray())
             .GetProperty("version").GetInt32();
         using var direct = DirectStore(factory);
@@ -101,15 +106,64 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
         Assert.NotNull(await direct.GetInfoAsync(video.SourceKey, TestContext.Current.CancellationToken));
         Assert.NotNull(await direct.GetInfoAsync(video.PlaybackKey, TestContext.Current.CancellationToken));
-        Assert.Equal(2, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.object_deletion"));
+        Assert.NotNull(await direct.GetInfoAsync(uploadKey, TestContext.Current.CancellationToken));
+        Assert.Equal(3, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.object_deletion"));
 
         var deletions = new ObjectDeletions(factory.Services.GetRequiredService<PlatformDatabase>(), direct, TimeProvider.System, NullLogger<ObjectDeletions>.Instance);
         Assert.Equal(0, await deletions.DrainAsync(TestContext.Current.CancellationToken));
         Assert.Null(await direct.GetInfoAsync(video.SourceKey, TestContext.Current.CancellationToken));
         Assert.Null(await direct.GetInfoAsync(video.PlaybackKey, TestContext.Current.CancellationToken));
+        Assert.Null(await direct.GetInfoAsync(uploadKey, TestContext.Current.CancellationToken));
         Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.object_deletion"));
         Assert.Equal(0, await deletions.DrainAsync(TestContext.Current.CancellationToken));
         Assert.Equal(HttpStatusCode.NotFound, (await administrator.SendAsync(HttpMethod.Delete, $"/videos/{video.Id}", ifMatch: version)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Staff_upload_completion_racing_video_deletion_leaves_no_object(bool completeFirst)
+    {
+        await using var factory = await CreateAsync();
+        var (coach, matchId) = await CoachAndMatchAsync(factory);
+        var video = await MediaSeed.AcceptedVideoAsync(factory, matchId, coach.Id, [1, 2, 3]);
+        var admin = await Seed.MemberAsync(factory, "Ada Admin", true);
+        using var administrator = await ManagementSession.SignInAsync(factory, admin);
+        using var job = await ClaimRenderJobAsync(factory, video.Id, coach.Id, admin.Id);
+        using var created = await job.SendAsync(HttpMethod.Post, "/job/artifacts/uploads",
+            new { fileName = "overlay.mp4", sizeBytes = 3, contentType = "video/mp4", kind = "overlay-video" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var uploadId = (await ManagementSession.JsonAsync(created)).GetProperty("uploadId").GetGuid();
+        using var part = await job.PutPartAsync(uploadId, 1, [4, 5, 6]);
+        Assert.Equal(HttpStatusCode.NoContent, part.StatusCode);
+        var uploadKey = await UploadKeyAsync(factory, uploadId);
+        var cancellation = TestContext.Current.CancellationToken;
+        var database = factory.Services.GetRequiredService<PlatformDatabase>();
+        await using var connection = await database.DataSource.OpenConnectionAsync(cancellation);
+        await using var transaction = await connection.BeginTransactionAsync(cancellation);
+        await using var gate = connection.CreateCommand();
+        gate.Transaction = transaction;
+        gate.CommandText = completeFirst
+            ? "SELECT id FROM app.upload_session WHERE id = $1 FOR NO KEY UPDATE"
+            : "SELECT id FROM app.video WHERE id = $1 FOR NO KEY UPDATE";
+        gate.Parameters.Add(new Npgsql.NpgsqlParameter<Guid> { TypedValue = completeFirst ? uploadId : video.Id });
+        await gate.ExecuteScalarAsync(cancellation);
+
+        Task<HttpResponseMessage> CompleteAsync() => job.SendAsync(HttpMethod.Post, $"/job/artifacts/uploads/{uploadId}/complete");
+        Task<HttpResponseMessage> DeleteAsync() => administrator.SendAsync(HttpMethod.Delete, $"/videos/{video.Id}", ifMatch: 1);
+        var first = completeFirst ? CompleteAsync() : DeleteAsync();
+        var firstPid = await WaitForBlockedOrCompletedAsync(factory, first, connection.ProcessID, connection.ProcessID);
+        Assert.NotEqual(0, firstPid);
+        var second = completeFirst ? DeleteAsync() : CompleteAsync();
+        await WaitForBlockedOrCompletedAsync(factory, second, firstPid, connection.ProcessID, firstPid);
+        await transaction.CommitAsync(cancellation);
+
+        using var firstResponse = await first;
+        using var secondResponse = await second;
+        Assert.Equal(HttpStatusCode.NoContent, (completeFirst ? secondResponse : firstResponse).StatusCode);
+        Assert.Equal(completeFirst ? HttpStatusCode.OK : HttpStatusCode.Unauthorized, (completeFirst ? firstResponse : secondResponse).StatusCode);
+        Assert.Null(await (await MediaSeed.StoreAsync(factory)).GetInfoAsync(uploadKey, cancellation));
+        Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.object_deletion"));
     }
 
     [Fact]
@@ -203,6 +257,9 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         var (coach, matchId) = await CoachAndMatchAsync(factory);
         var video = await MediaSeed.AcceptedVideoAsync(factory, matchId, coach.Id, [1, 2, 3]);
         using var client = await ClientSession.SignInAsync(factory, coach);
+        var admin = await Seed.MemberAsync(factory, "Ada Admin", true);
+        var store = await MediaSeed.StoreAsync(factory);
+        var (_, artifactId, overlayKey) = await CompletedAnalysisAsync(factory, store, video.Id, coach.Id, admin.Id);
 
         Assert.Equal(HttpStatusCode.NoContent, (await client.SendAsync(HttpMethod.Post, $"/matches/{matchId}/archive")).StatusCode);
 
@@ -210,8 +267,40 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/videos/{video.Id}/playback")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/matches/{matchId}/videos")).StatusCode);
         Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.video WHERE deleted_at IS NOT NULL"));
-        Assert.NotNull(await factory.Services.GetRequiredService<ObjectStore>().GetInfoAsync(video.PlaybackKey, TestContext.Current.CancellationToken));
+        Assert.NotNull(await store.GetInfoAsync(video.PlaybackKey, TestContext.Current.CancellationToken));
+        Assert.NotNull(await store.GetInfoAsync(overlayKey, TestContext.Current.CancellationToken));
+        Assert.False(await Seed.QueryAsync<bool>(factory, "SELECT deleted_at IS NOT NULL FROM app.artifact WHERE id = @artifactId", new { artifactId }));
     }
+
+    private static async Task<int> WaitForBlockedOrCompletedAsync(PlatformFactory factory, Task request, int blocker, int gate, int ignore = 0)
+    {
+        var waiter = 0;
+        await AnalysisDriver.WaitForAsync(async () =>
+        {
+            waiter = await Seed.QueryAsync<int>(factory, """
+                SELECT COALESCE((
+                    SELECT pid FROM pg_stat_activity
+                    WHERE datname = current_database() AND pid <> @ignore
+                      AND pg_blocking_pids(pid) && ARRAY[@blocker, @gate]
+                    LIMIT 1
+                ), 0)
+                """, new { blocker, gate, ignore });
+            return waiter != 0 || request.IsCompleted;
+        });
+        return waiter;
+    }
+
+    private static async Task<StaffSession> ClaimRenderJobAsync(PlatformFactory factory, Guid videoId, Guid coachId, Guid adminId)
+    {
+        var manager = await StaffSeed.ManagerAsync(factory, adminId);
+        var (_, jobId) = await StaffSeed.JobAsync(factory, videoId, coachId, kind: "render");
+        using var staff = StaffSession.For(factory, manager.Secret);
+        var (_, credential) = await staff.ClaimAsync(jobId);
+        return StaffSession.For(factory, credential);
+    }
+
+    private static Task<string> UploadKeyAsync(PlatformFactory factory, Guid id) =>
+        Seed.QueryAsync<string>(factory, "SELECT target_key FROM app.upload_session WHERE id = @id", new { id });
 
     /// <summary>A completed analysis of the video with a stored overlay video artifact.</summary>
     private static async Task<(Guid AnalysisId, Guid ArtifactId, string ObjectKey)> CompletedAnalysisAsync(

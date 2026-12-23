@@ -260,6 +260,8 @@ reuses the existing artifact (FR-031).
 ## Object Deletion
 
 The object-store keys of a deleted video or artifact whose objects are not yet removed (FR-026).
+Deleting a video also queues completed Staff uploads for its analyses, even when no artifact
+record was created. Archiving alone does not queue committed artifacts.
 Rows are written in the transaction that deletes the owner, so a failed or interrupted deletion
 is retried until the object is gone; the row is removed after the object is. A video's playback
 key is always queued, because an intake in flight may store it after the deletion.
