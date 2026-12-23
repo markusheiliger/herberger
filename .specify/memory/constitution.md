@@ -1,19 +1,20 @@
 <!--
 Sync Impact Report
 ==================
-Version change: 1.2.0 → 1.3.0
-Bump rationale: MINOR. The building-block build rule moves from workflow jobs to composite actions
-in each block, and a rule is added for specs that change GitHub workflow files; no principle
-removed or redefined.
+Version change: 1.3.0 → 1.4.0
+Bump rationale: MINOR. Principle VII gains rules that every task must be completable without a
+person and that human-only success criteria become manual acceptance checks at review; a matching
+review gate is added. No principle removed or redefined.
 
-Modified principles: none.
+Modified principles:
+- VII. Testing Standards: added task automatability, manual acceptance checks in quickstart.md,
+  and that manual checks never replace automated tests; rationale extended.
 
 Added sections: none.
 
 Modified sections:
-- Development Workflow and Quality Gates: each building block keeps its prepare, build, and test
-  steps as composite actions in src/<block>/actions/; specs that change .github/workflows/ must be
-  implemented locally.
+- Development Workflow and Quality Gates: reviewers carry out and record a spec's manual
+  acceptance checks before merge.
 
 Removed sections: none
 
@@ -134,9 +135,19 @@ keeps changes cheap and reviews meaningful.
   to the affected area.
 - The full automated suite MUST pass in CI before merge; skipping or disabling tests requires a
   documented justification in the pull request.
+- Every task in `tasks.md` MUST be completable and verifiable without a person. Automated
+  implementation, including converge and test-failure analysis, MUST NOT emit tasks that need a
+  human to perform, observe, or time something.
+- Success criteria that only a person can verify, such as timed or unassisted usability
+  walkthroughs, MUST be written as manual acceptance checks in the spec's `quickstart.md`, with the
+  steps and a results table. They are carried out during pull request review before merge, not as
+  implementation tasks.
+- A manual acceptance check never replaces the automated tests this principle requires as
+  evidence of behavior.
 
 Rationale: Components run on hardware the project does not control; automated evidence is the
-only scalable way to know a change works before it reaches a club.
+only scalable way to know a change works before it reaches a club. Tasks that need a person stall
+unattended implementation, so human judgment is gathered once, at review, where a person is present.
 
 ### VIII. User Experience Consistency
 
@@ -196,6 +207,8 @@ product usable without requiring operators to scale infrastructure.
 - Changes to initialization or migrations MUST verify that Platform readiness stays gated on
   successful initialization.
 - Changes MUST pass formatting, analyzers, and the full automated test suite in CI.
+- Reviewers MUST carry out a spec's manual acceptance checks in `quickstart.md` and record their
+  results before merge (Principle VII).
 - Every folder under `src/` except `src/shared` is a building block. Its toolchain setup, build
   and checks, and tests MUST live in the composite actions `src/<block>/actions/prepare`,
   `build`, and `test`, which `.github/workflows/build-and-test.yml` runs in a job with the
@@ -229,4 +242,4 @@ product usable without requiring operators to scale infrastructure.
   - A principle MUST NOT be waived silently. A temporary exception requires maintainer approval,
     a tracked follow-up issue, and a stated removal condition.
 
-**Version**: 1.3.0 | **Ratified**: 2026-12-15 | **Last Amended**: 2026-12-22
+**Version**: 1.4.0 | **Ratified**: 2026-12-15 | **Last Amended**: 2026-12-23
