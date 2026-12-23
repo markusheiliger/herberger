@@ -10,6 +10,7 @@ using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Teams;
 using Herberger.Platform.Persistence.Videos;
 using Herberger.Platform.Processing.Jobs;
+using Herberger.Platform.Processing.Recovery;
 using Herberger.Platform.Processing.Workflows;
 using Microsoft.Extensions.DependencyInjection;
 using WorkflowCore.Interface;
@@ -123,7 +124,11 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
         Assert.Equal("withdrawn", await Seed.QueryAsync<string>(factory, "SELECT state FROM app.job WHERE id = @jobId", new { jobId }));
         using var job = StaffSession.For(factory, credential);
         Assert.Equal(HttpStatusCode.Unauthorized, (await job.GetAsync("/job")).StatusCode);
-        await AnalysisDriver.WaitForAsync(async () => await AnalysisDriver.WorkflowStatusAsync(factory, analysisId) == WorkflowStatus.Complete);
+        await AnalysisDriver.WaitForAsync(async () =>
+        {
+            factory.Time.Advance(StartupReconciler.RecoveryInterval);
+            return await AnalysisDriver.WorkflowStatusAsync(factory, analysisId) == WorkflowStatus.Complete;
+        });
     }
 
     [Theory]
@@ -150,7 +155,7 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
         await database.WriteAsync(async session =>
         {
             var withdrawal = await HideFootageAsync(club, session, action, cancellation);
-            await AnalysisRequests.WithdrawAsync(session, withdrawal, cancellation);
+            await withdrawal.ExecuteAsync(session, cancellation);
             creation = TryCreateAsync();
             await WaitForBlockedOrCompletedAsync(factory, session.Connection.ProcessID, creation);
         }, cancellation);
@@ -259,7 +264,7 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
             var withdrawal = await HideFootageAsync(club, session, action, cancellation);
             settling = step.RunAsync(new StepExecutionContext { CancellationToken = cancellation });
             await WaitForBlockedOrCompletedAsync(factory, session.Connection.ProcessID, settling);
-            Assert.Empty(await AnalysisRequests.WithdrawAsync(session, withdrawal, cancellation));
+            await withdrawal.ExecuteAsync(session, cancellation);
         }, cancellation);
 
         await settling!;

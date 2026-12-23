@@ -68,7 +68,7 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
             await club.WaitForStageAsync(analysisId, stage);
             if (stage != "rendering")
             {
-                await AnalysisDriver.WaitForAsync(async () => await AnalysisDriver.WorkflowStatusAsync(before, analysisId) == WorkflowStatus.Complete);
+                await WaitForRecoveryAsync(before, async () => await AnalysisDriver.WorkflowStatusAsync(before, analysisId) == WorkflowStatus.Complete);
             }
 
             history = await AnalysisHistoryAsync(before, analysisId);
@@ -317,6 +317,47 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
         Assert.NotNull(await RecordedInstanceAsync(factory, analysisId));
         await club.WaitForJobAsync(analysisId, "detection");
         Assert.Equal(1L, await AnalysisWorkflowCountAsync(factory, analysisId));
+    }
+
+    [Fact]
+    public async Task Archive_leaves_more_than_one_batch_of_workflows_for_recovery_after_restart()
+    {
+        const int analysisCount = 101;
+        PlatformDependencies dependencies;
+        Guid videoId;
+        await using (var before = await AnalysisWorkflowTests.CreateAsync(postgres, objectStore))
+        {
+            dependencies = before.Dependencies;
+            using var club = await AnalysisDriver.ClubAsync(before);
+            videoId = club.VideoId;
+            await Seed.ExecuteAsync(before, """
+                INSERT INTO app.analysis (id, video_id, requested_by, stage, stage_changed_at, created_at)
+                SELECT gen_random_uuid(), @videoId, @coachId, 'waiting', @now, @now
+                FROM generate_series(1, @analysisCount)
+                """, new { videoId, coachId = club.CoachMember.Id, now = PlatformFactory.Start, analysisCount });
+            await before.Services.GetRequiredService<StartupReconciler>().ReconcileAsync(TestContext.Current.CancellationToken);
+            await AnalysisDriver.WaitForAsync(async () => analysisCount == await Seed.QueryAsync<long>(before, """
+                SELECT count(*) FROM app.job j JOIN app.analysis a ON j.analysis_id = a.id WHERE a.video_id = @videoId
+                """, new { videoId }));
+
+            using var archived = await club.Coach.SendAsync(HttpMethod.Post, $"/matches/{club.MatchId}/archive");
+            Assert.Equal(HttpStatusCode.NoContent, archived.StatusCode);
+            Assert.Equal(analysisCount, await Seed.QueryAsync<long>(before, """
+                SELECT count(*) FROM app.job j JOIN app.analysis a ON j.analysis_id = a.id
+                WHERE a.video_id = @videoId AND a.stage = 'withdrawn' AND j.state = 'withdrawn'
+                """, new { videoId }));
+            Assert.Equal(0L, await Seed.QueryAsync<long>(before, """SELECT count(*) FROM wfc."Event" WHERE "EventName" = @name""",
+                new { name = JobCoordinator.AttemptEndedEvent }));
+        }
+
+        await using var after = Restart(dependencies);
+        using var client = after.CreateDefaultClient(new Uri("https://localhost"));
+        using var ready = await client.GetAsync("/health/ready", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
+        await AnalysisDriver.WaitForAsync(async () => analysisCount == await Seed.QueryAsync<long>(after, """
+            SELECT count(*) FROM app.analysis a JOIN wfc."Workflow" w ON w."InstanceId"::text = a.workflow_instance_id
+            WHERE a.video_id = @videoId AND w."Status" = @complete
+            """, new { videoId, complete = (int)WorkflowStatus.Complete }));
     }
 
     [Fact]

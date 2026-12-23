@@ -4,7 +4,6 @@ using Herberger.Platform.Domain.Teams;
 using Herberger.Platform.Persistence.Analyses;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Teams;
-using Herberger.Platform.Processing.Workflows;
 
 namespace Herberger.Platform.Api.Management;
 
@@ -96,28 +95,26 @@ public static class TeamsEndpoints
     }
 
     /// <summary>Archives a team and withdraws its unfinished analyses (FR-026).</summary>
-    private static async Task<IResult> ArchiveAsync(
-        Guid id, HttpContext http, PlatformDatabase database, AnalysisRequests analyses, TimeProvider time, CancellationToken cancellationToken)
+    private static Task<IResult> ArchiveAsync(
+        Guid id, HttpContext http, PlatformDatabase database, TimeProvider time, CancellationToken cancellationToken)
     {
-        IReadOnlyList<Guid> withdrawn = [];
-        var result = await ChangeAsync(
+        return ChangeAsync(
             id,
             http,
             database,
             async (session, expected) =>
             {
-                if (await new ArchiveTeamCommand(id, time.GetUtcNow(), expected).ExecuteAsync(session, cancellationToken).ConfigureAwait(false) is null)
+                var now = time.GetUtcNow();
+                if (await new ArchiveTeamCommand(id, now, expected).ExecuteAsync(session, cancellationToken).ConfigureAwait(false) is null)
                 {
                     return ETags.Stale();
                 }
 
-                withdrawn = await AnalysisRequests.WithdrawAsync(session, WithdrawAnalysisCommand.ForTeam(id, time.GetUtcNow()), cancellationToken)
+                await WithdrawAnalysisCommand.ForTeam(id, now).ExecuteAsync(session, cancellationToken)
                     .ConfigureAwait(false);
                 return null;
             },
-            cancellationToken).ConfigureAwait(false);
-        await analyses.WakeAsync(withdrawn).ConfigureAwait(false);
-        return result;
+            cancellationToken);
     }
 
     private static Task<IResult> SetCoachesAsync(

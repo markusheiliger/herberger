@@ -125,8 +125,8 @@ public sealed partial class StartupReconciler(
         return (started, announced, intakes);
     }
 
-    // Retry from terminal job state, not from individual attempts. An intermediate retry leaves the workflow
-    // waiting on the same job regardless of whether it heard about that attempt.
+    // Archive and delete only write terminal state. Read committed job ends in pages, including withdrawals that
+    // never published an event. An intermediate retry leaves the workflow waiting on the same job.
     private async Task<int> AnnounceJobEndsAsync(CancellationToken cancellationToken)
     {
         var announced = 0;
