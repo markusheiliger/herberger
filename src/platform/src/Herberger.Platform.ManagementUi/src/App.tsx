@@ -7,11 +7,11 @@ import { SessionProvider } from './session';
 export function App() {
   return (
     <SessionProvider>
-      <AppShell>
-        <NoticeProvider>
+      <NoticeProvider>
+        <AppShell>
           <AppRoutes />
-        </NoticeProvider>
-      </AppShell>
+        </AppShell>
+      </NoticeProvider>
     </SessionProvider>
   );
 }

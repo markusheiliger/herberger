@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useMemo, useState, type ReactNo
 type Notify = (kind: 'success' | 'error', message: string) => void;
 
 const NoticeContext = createContext<Notify>(() => undefined);
+const MessagesContext = createContext({ success: '', error: '' });
 
 /**
  * The final-state notices of every action (docs/ux-conventions.md § Feedback). Both live regions are always in
@@ -23,19 +24,26 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(() => notify, [notify]);
+  const messages = useMemo(() => ({ success, error }), [success, error]);
 
   return (
     <NoticeContext.Provider value={value}>
-      <div className="notices">
-        <p role="status" aria-live="polite" className={success ? 'notice notice-success' : 'notice'}>
-          {success}
-        </p>
-        <p role="alert" aria-live="assertive" className={error ? 'notice notice-error' : 'notice'}>
-          {error}
-        </p>
-      </div>
-      {children}
+      <MessagesContext.Provider value={messages}>{children}</MessagesContext.Provider>
     </NoticeContext.Provider>
+  );
+}
+
+export function Notices() {
+  const { success, error } = useContext(MessagesContext);
+  return (
+    <div className="notices">
+      <p role="status" aria-live="polite" className={success ? 'notice notice-success' : 'notice'}>
+        {success}
+      </p>
+      <p role="alert" aria-live="assertive" className={error ? 'notice notice-error' : 'notice'}>
+        {error}
+      </p>
+    </div>
   );
 }
 

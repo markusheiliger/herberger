@@ -64,7 +64,7 @@ async function readProblem(response: Response): Promise<Problem> {
   try {
     const problem = (await response.json()) as Problem;
     if (typeof problem.title === 'string') {
-      return problem;
+      return { ...problem, status: response.status };
     }
   } catch {
     // Not a problem document; fall through to a generic message.
