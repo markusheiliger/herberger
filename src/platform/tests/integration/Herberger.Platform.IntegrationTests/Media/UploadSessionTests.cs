@@ -212,6 +212,41 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
     }
 
     [Fact]
+    public async Task Failed_oldest_session_does_not_block_later_cleanup_and_is_retried()
+    {
+        await using var factory = await CreateAsync();
+        var (client, matchId) = await CoachWithMatchAsync(factory);
+        using var _ = client;
+        var oldest = await UploadSinglePartAsync(client, matchId);
+        factory.Time.Advance(TimeSpan.FromMinutes(1));
+        var later = await UploadSinglePartAsync(client, matchId);
+        await Seed.ExecuteAsync(factory, $"""
+            CREATE FUNCTION app.fail_oldest_upload_cleanup() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                RAISE check_violation USING MESSAGE = 'Simulated failure recording upload cleanup';
+            END;
+            $$;
+            CREATE TRIGGER fail_oldest_upload_cleanup BEFORE UPDATE ON app.upload_session
+                FOR EACH ROW WHEN (OLD.id = '{oldest}' AND OLD.cleanup_pending AND NOT NEW.cleanup_pending)
+                EXECUTE FUNCTION app.fail_oldest_upload_cleanup();
+            """);
+
+        using var cleanup = ActivatorUtilities.CreateInstance<AbandonedUploadCleanup>(
+            factory.Services, new FakeTimeProvider(factory.Time.GetUtcNow().AddHours(25)));
+        var cancellation = TestContext.Current.CancellationToken;
+
+        Assert.Equal(1, await cleanup.RunOnceAsync(cancellation));
+        Assert.True(await Seed.QueryAsync<bool>(factory,
+            "SELECT status = 'aborted' AND cleanup_pending FROM app.upload_session WHERE id = @oldest", new { oldest }));
+        Assert.True(await Seed.QueryAsync<bool>(factory,
+            "SELECT status = 'aborted' AND NOT cleanup_pending FROM app.upload_session WHERE id = @later", new { later }));
+
+        await Seed.ExecuteAsync(factory, "DROP TRIGGER fail_oldest_upload_cleanup ON app.upload_session");
+        Assert.Equal(1, await cleanup.RunOnceAsync(cancellation));
+        Assert.Equal(0, await cleanup.RunOnceAsync(cancellation));
+    }
+
+    [Fact]
     public async Task Cancellation_winning_the_row_prevents_in_flight_completion_from_materializing_an_object()
     {
         await using var factory = await CreateAsync();

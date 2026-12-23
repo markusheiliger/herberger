@@ -1,7 +1,9 @@
+using Amazon.Runtime;
 using Herberger.Platform.Persistence.Hosting;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Uploads;
 using Herberger.Platform.Storage;
+using Npgsql;
 
 namespace Herberger.Platform.Api.Uploads;
 
@@ -15,6 +17,8 @@ public sealed partial class AbandonedUploadCleanup(
     TimeProvider time, ILogger<AbandonedUploadCleanup> logger)
     : BackgroundService
 {
+    private const int BatchSize = 100;
+
     public static readonly TimeSpan InactivityLimit = TimeSpan.FromHours(24);
     public static readonly TimeSpan Interval = TimeSpan.FromMinutes(15);
 
@@ -31,23 +35,33 @@ public sealed partial class AbandonedUploadCleanup(
             total++;
         }
 
+        Guid? after = null;
         while (true)
         {
-            var ids = await database.ReadAsync(
-                s => new ListAbandonedUploadSessionsQuery(inactiveSince).ExecuteAsync(s, cancellationToken),
-                cancellationToken).ConfigureAwait(false);
+            var query = new ListAbandonedUploadSessionsQuery(inactiveSince, BatchSize, after);
+            var ids = await database.ReadAsync(s => query.ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
             foreach (var id in ids)
             {
-                if (await uploads.AbortAbandonedAsync(id, inactiveSince, cancellationToken).ConfigureAwait(false))
+                try
                 {
-                    total++;
+                    if (await uploads.AbortAbandonedAsync(id, inactiveSince, cancellationToken).ConfigureAwait(false))
+                    {
+                        total++;
+                    }
+                }
+                catch (Exception ex) when (!cancellationToken.IsCancellationRequested
+                    && ex is AmazonServiceException or NpgsqlException or HttpRequestException or TimeoutException or OperationCanceledException)
+                {
+                    LogSessionFailed(logger, id, ex);
                 }
             }
 
-            if (ids.Count < 100)
+            if (ids.Count < BatchSize)
             {
                 return total;
             }
+
+            after = ids[^1];
         }
     }
 
@@ -91,4 +105,7 @@ public sealed partial class AbandonedUploadCleanup(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Cleaning up abandoned uploads failed; it runs again later")]
     private static partial void LogFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Cleaning up abandoned upload {UploadId} failed; it will be retried on a later sweep")]
+    private static partial void LogSessionFailed(ILogger logger, Guid uploadId, Exception exception);
 }
