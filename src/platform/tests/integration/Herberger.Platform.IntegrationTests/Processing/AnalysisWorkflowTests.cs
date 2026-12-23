@@ -1,9 +1,16 @@
 using System.Net;
 using System.Text;
+using Dapper;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.Domain.Processing;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.Persistence.Analyses;
+using Herberger.Platform.Persistence.Matches;
+using Herberger.Platform.Persistence.Sql;
+using Herberger.Platform.Persistence.Teams;
+using Herberger.Platform.Persistence.Videos;
 using Herberger.Platform.Processing.Jobs;
+using Herberger.Platform.Processing.Workflows;
 using Microsoft.Extensions.DependencyInjection;
 using WorkflowCore.Interface;
 using WorkflowCore.Models;
@@ -96,18 +103,7 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
         var (_, credential) = await club.Manager.ClaimAsync(jobId);
 
         using var administrator = await ManagementSession.SignInAsync(factory, club.Administrator);
-        var response = action switch
-        {
-            "archive-match" => await club.Coach.SendAsync(HttpMethod.Post, $"/matches/{club.MatchId}/archive"),
-            "archive-team" => await administrator.SendAsync(
-                HttpMethod.Post,
-                $"/teams/{club.TeamId}/archive",
-                ifMatch: await Seed.QueryAsync<int>(factory, "SELECT version FROM app.team WHERE id = @TeamId", new { club.TeamId })),
-            _ => await administrator.SendAsync(
-                HttpMethod.Delete,
-                $"/videos/{club.VideoId}",
-                ifMatch: await Seed.QueryAsync<int>(factory, "SELECT version FROM app.video WHERE id = @VideoId", new { club.VideoId })),
-        };
+        using var response = await WithdrawAsync(club, administrator, action);
         Assert.True(response.IsSuccessStatusCode, $"{action} returned {response.StatusCode}.");
 
         Assert.Equal("withdrawn", await club.StageAsync(analysisId));
@@ -116,6 +112,195 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
         Assert.Equal(HttpStatusCode.Unauthorized, (await job.GetAsync("/job")).StatusCode);
         await AnalysisDriver.WaitForAsync(async () => await AnalysisDriver.WorkflowStatusAsync(factory, analysisId) == WorkflowStatus.Complete);
     }
+
+    [Theory]
+    [InlineData("archive-match", false)]
+    [InlineData("archive-team", false)]
+    [InlineData("delete-video", false)]
+    [InlineData("archive-match", true)]
+    [InlineData("archive-team", true)]
+    [InlineData("delete-video", true)]
+    public async Task Withdrawal_committing_first_prevents_new_analysis_or_first_job(string action, bool createFirstJob)
+    {
+        await using var factory = await CreateWithoutWorkflowRunnerAsync();
+        using var club = await AnalysisDriver.ClubAsync(factory);
+        var database = factory.Services.GetRequiredService<PlatformDatabase>();
+        var create = NewAnalysis(club);
+        var cancellation = TestContext.Current.CancellationToken;
+        if (createFirstJob)
+        {
+            Assert.True(await database.WriteAsync(s => create.ExecuteAsync(s, cancellation), cancellation));
+        }
+
+        var step = NewDetectionStep(factory, create.Id);
+        Task<bool>? creation = null;
+        await database.WriteAsync(async session =>
+        {
+            var withdrawal = await HideFootageAsync(club, session, action, cancellation);
+            await AnalysisRequests.WithdrawAsync(session, withdrawal, cancellation);
+            creation = TryCreateAsync();
+            await WaitForBlockedOrCompletedAsync(factory, session.Connection.ProcessID, creation);
+        }, cancellation);
+
+        Assert.False(await creation!);
+        if (createFirstJob)
+        {
+            Assert.Equal("withdrawn", await club.StageAsync(create.Id));
+            Assert.Equal(0L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.job WHERE analysis_id = @Id", new { create.Id }));
+        }
+        else
+        {
+            Assert.Equal(0L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.analysis WHERE id = @Id", new { create.Id }));
+        }
+
+        async Task<bool> TryCreateAsync()
+        {
+            if (!createFirstJob)
+            {
+                return await database.WriteAsync(s => create.ExecuteAsync(s, cancellation), cancellation);
+            }
+
+            await step.RunAsync(new StepExecutionContext { CancellationToken = cancellation });
+            return !step.Data.Finished;
+        }
+    }
+
+    [Theory]
+    [InlineData("archive-match")]
+    [InlineData("archive-team")]
+    [InlineData("delete-video")]
+    public async Task Analysis_committing_first_is_withdrawn(string action)
+    {
+        await using var factory = await CreateWithoutWorkflowRunnerAsync();
+        using var club = await AnalysisDriver.ClubAsync(factory);
+        using var administrator = await ManagementSession.SignInAsync(factory, club.Administrator);
+        var database = factory.Services.GetRequiredService<PlatformDatabase>();
+        var create = NewAnalysis(club);
+        var cancellation = TestContext.Current.CancellationToken;
+        Task<HttpResponseMessage>? withdrawing = null;
+        await database.WriteAsync(async session =>
+        {
+            Assert.True(await create.ExecuteAsync(session, cancellation));
+            withdrawing = WithdrawAsync(club, administrator, action);
+            await WaitForBlockedOrCompletedAsync(factory, session.Connection.ProcessID, withdrawing);
+        }, cancellation);
+
+        using var response = await withdrawing!;
+        Assert.True(response.IsSuccessStatusCode, $"{action} returned {response.StatusCode}.");
+        Assert.Equal("withdrawn", await club.StageAsync(create.Id));
+    }
+
+    [Theory]
+    [InlineData("archive-match")]
+    [InlineData("archive-team")]
+    [InlineData("delete-video")]
+    public async Task First_job_committing_first_is_withdrawn(string action)
+    {
+        await using var factory = await CreateWithoutWorkflowRunnerAsync();
+        using var club = await AnalysisDriver.ClubAsync(factory);
+        using var administrator = await ManagementSession.SignInAsync(factory, club.Administrator);
+        var database = factory.Services.GetRequiredService<PlatformDatabase>();
+        var create = NewAnalysis(club);
+        var cancellation = TestContext.Current.CancellationToken;
+        Assert.True(await database.WriteAsync(s => create.ExecuteAsync(s, cancellation), cancellation));
+
+        var step = NewDetectionStep(factory, create.Id);
+        Task<ExecutionResult>? creatingJob = null;
+        Task<HttpResponseMessage>? withdrawing = null;
+        var withdrawalBlocker = 0;
+        var creator = await database.WriteAsync(async session =>
+        {
+            // Pause the first-job insert after the step has decided to create it.
+            await session.Connection.ExecuteAsync(new CommandDefinition(
+                "LOCK TABLE app.job IN SHARE MODE", transaction: session.Transaction, cancellationToken: cancellation));
+            creatingJob = step.RunAsync(new StepExecutionContext { CancellationToken = cancellation });
+            var creator = await WaitForBlockedOrCompletedAsync(factory, session.Connection.ProcessID, creatingJob);
+            Assert.NotEqual(0, creator);
+            withdrawing = WithdrawAsync(club, administrator, action);
+            // Either the creator's source locks or this test's table lock stops withdrawal.
+            withdrawalBlocker = await WaitForBlockedOrCompletedAsync(factory, creator, withdrawing, session.Connection.ProcessID, creator);
+            return creator;
+        }, cancellation);
+
+        await creatingJob!;
+        using var response = await withdrawing!;
+        Assert.True(response.IsSuccessStatusCode, $"{action} returned {response.StatusCode}.");
+        Assert.Equal(creator, withdrawalBlocker);
+        Assert.Equal("withdrawn", await club.StageAsync(create.Id));
+        Assert.Equal("withdrawn", await Seed.QueryAsync<string>(factory, "SELECT state FROM app.job WHERE id = @Id", new { Id = step.Data.JobId }));
+    }
+
+    private static async Task<HttpResponseMessage> WithdrawAsync(AnalysisDriver club, ManagementSession administrator, string action) =>
+        action switch
+        {
+            "archive-match" => await club.Coach.SendAsync(HttpMethod.Post, $"/matches/{club.MatchId}/archive"),
+            "archive-team" => await administrator.SendAsync(
+                HttpMethod.Post,
+                $"/teams/{club.TeamId}/archive",
+                ifMatch: await Seed.QueryAsync<int>(club.Factory, "SELECT version FROM app.team WHERE id = @TeamId", new { club.TeamId })),
+            "delete-video" => await administrator.SendAsync(
+                HttpMethod.Delete,
+                $"/videos/{club.VideoId}",
+                ifMatch: await Seed.QueryAsync<int>(club.Factory, "SELECT version FROM app.video WHERE id = @VideoId", new { club.VideoId })),
+            _ => throw new ArgumentOutOfRangeException(nameof(action)),
+        };
+
+    private static async Task<WithdrawAnalysisCommand> HideFootageAsync(
+        AnalysisDriver club, DbSession session, string action, CancellationToken cancellation)
+    {
+        var now = club.Factory.Time.GetUtcNow();
+        switch (action)
+        {
+            case "archive-match":
+                Assert.NotNull(await new ArchiveMatchCommand(club.MatchId, now).ExecuteAsync(session, cancellation));
+                return WithdrawAnalysisCommand.ForMatch(club.MatchId, now);
+            case "archive-team":
+                Assert.NotNull(await new ArchiveTeamCommand(club.TeamId, now, 1).ExecuteAsync(session, cancellation));
+                return WithdrawAnalysisCommand.ForTeam(club.TeamId, now);
+            case "delete-video":
+                Assert.NotNull(await new DeleteVideoCommand(club.VideoId, now, 1).ExecuteAsync(session, cancellation));
+                return WithdrawAnalysisCommand.ForVideo(club.VideoId, now);
+            default:
+                throw new ArgumentOutOfRangeException(nameof(action));
+        }
+    }
+
+    private static async Task<int> WaitForBlockedOrCompletedAsync(
+        PlatformFactory factory, int blocker, Task work, int otherBlocker = 0, int ignoreWaiter = 0)
+    {
+        var waiterOrBlocker = 0;
+        await AnalysisDriver.WaitForAsync(async () =>
+        {
+            waiterOrBlocker = await Seed.QueryAsync<int>(factory, """
+                SELECT COALESCE((
+                    SELECT CASE WHEN @otherBlocker = 0 THEN pid ELSE blocking END
+                    FROM pg_stat_activity CROSS JOIN LATERAL unnest(pg_blocking_pids(pid)) AS locks(blocking)
+                    WHERE datname = current_database() AND pid <> @ignoreWaiter
+                      AND blocking IN (@blocker, @otherBlocker)
+                    LIMIT 1
+                ), 0)
+                """, new { blocker, otherBlocker, ignoreWaiter });
+            return waiterOrBlocker != 0 || work.IsCompleted;
+        });
+        return waiterOrBlocker;
+    }
+
+    private static CreateAnalysisCommand NewAnalysis(AnalysisDriver club) =>
+        new(Guid.NewGuid(), club.VideoId, club.CoachMember.Id, club.Factory.Time.GetUtcNow());
+
+    private static CreateDetectionJobStep NewDetectionStep(PlatformFactory factory, Guid analysisId)
+    {
+        var step = factory.Services.GetRequiredService<CreateDetectionJobStep>();
+        step.Data = new AnalysisData { AnalysisId = analysisId };
+        return step;
+    }
+
+    private Task<PlatformFactory> CreateWithoutWorkflowRunnerAsync() =>
+        PlatformFactory.CreateAsync(
+            postgres,
+            objectStore,
+            SmtpCaptureServer.UnreachablePort(),
+            new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false" });
 
     internal static Task<PlatformFactory> CreateAsync(PostgresFixture postgres, RustFsFixture objectStore) =>
         PlatformFactory.CreateAsync(

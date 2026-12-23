@@ -62,7 +62,7 @@ public static class AnalysesEndpoints
 
         var analysisId = await analyses.RequestAsync(videoId, memberId, cancellationToken).ConfigureAwait(false);
         return analysisId is null
-            ? ProblemMapping.Problem(ProblemTypes.Conflict, "Only an accepted video can be analysed. Wait until the video is accepted.")
+            ? ProblemMapping.Problem(ProblemTypes.Conflict, "This video isn't available for analysis. Reload the match to check its videos.")
             : TypedResults.Accepted($"{Routing.ApiRoutes.Client}/analyses/{analysisId}", new AnalysisRequestedResponse(analysisId.Value, "waiting"));
     }
 

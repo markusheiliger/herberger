@@ -67,7 +67,7 @@ public sealed class AnalysisWorkflow : IWorkflow<AnalysisData>
     public static string ArtifactKey(Guid analysisId, string kind) => $"artifacts/{analysisId:N}/{kind}";
 }
 
-/// <summary>Creates the analysis's detection job, unless the analysis already finished.</summary>
+/// <summary>Creates the detection job unless the analysis already finished or its footage was withdrawn.</summary>
 public sealed class CreateDetectionJobStep(PlatformDatabase database, IOptions<JobResourceDefaults> resources, TimeProvider time) : StepBodyAsync
 {
     public AnalysisData Data { get; set; } = new();
@@ -81,7 +81,8 @@ public sealed class CreateDetectionJobStep(PlatformDatabase database, IOptions<J
             async s =>
             {
                 var analysis = await new GetAnalysisQuery(Data.AnalysisId, null).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
-                if (analysis is null || Analysis.IsFinalStage(EnumText.Parse<AnalysisStage>(analysis.Stage)))
+                if (analysis is null || Analysis.IsFinalStage(EnumText.Parse<AnalysisStage>(analysis.Stage))
+                    || !await new LockAnalyzableVideoQuery(analysis.VideoId).ExecuteAsync(s, cancellationToken).ConfigureAwait(false))
                 {
                     Data.Finished = true;
                     return 0;
