@@ -189,6 +189,12 @@ integration test before it is relied on (constitution Principle IV).
 - **Alternatives considered**: An extra reverse-proxy container: rejected because it adds an
   operational component. Environment-variable secrets: rejected because they leak through
   process listings and container inspection.
+- **Addendum (Azure deployment)**: Stamps that should obtain and renew certificates themselves
+  can add the optional `compose.caddy.yaml` override: Caddy terminates TLS with Let's Encrypt and
+  the Platform runs in trusted forwarded-headers mode. The base stamp keeps its four services, and
+  operator-supplied certificates and own proxies stay supported. In-Platform ACME was rejected:
+  YARP doesn't manage certificates, and the Kestrel integration it documented (LettuceEncrypt)
+  is archived.
 
 ## R10. Media inspection, preparation and limits
 

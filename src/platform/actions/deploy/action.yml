@@ -1,0 +1,65 @@
+name: Deploy Platform
+description: Deploy the tested Platform image to one Azure stamp with Bicep and wait until it answers over HTTPS. Run azure/login first.
+
+inputs:
+  stamp:
+    description: The stamp as JSON (name, kind, location, vmSize, clubName, firstAdministratorEmail, smtp, pr).
+    required: true
+  subscription-id:
+    description: The Azure subscription of the stamp.
+    required: true
+  image-artifact-id:
+    description: ID of the platform-image artifact to deploy, as uploaded by the package action.
+    required: true
+  image-tag:
+    description: Tag the image gets on the stamp, for example the first 12 characters of its commit.
+    required: true
+  github-token:
+    description: Token with actions:read that the VM uses to download the image artifact.
+    required: true
+  smtp-password:
+    description: Password of the stamp's SMTP relay; empty when the relay needs none.
+    required: false
+    default: ''
+  mail-password:
+    description: Previews only. Password of the Mailpit UI under /mail/; without it the UI is not served.
+    required: false
+    default: ''
+
+outputs:
+  url:
+    description: The stamp's public base URL.
+    value: https://${{ steps.stamp.outputs.fqdn }}
+
+runs:
+  using: composite
+  steps:
+    - name: Deploy the stamp and install the Platform
+      id: stamp
+      uses: azure/bicep-deploy@v2
+      with:
+        type: deployment
+        operation: create
+        scope: subscription
+        name: herberger-${{ fromJSON(inputs.stamp).name }}
+        location: ${{ fromJSON(inputs.stamp).location }}
+        subscription-id: ${{ inputs.subscription-id }}
+        template-file: src/platform/deploy/infrastructure/main.bicep
+        parameters: >-
+          {
+          "stamp": ${{ inputs.stamp }},
+          "image": {
+          "url": "${{ github.api_url }}/repos/${{ github.repository }}/actions/artifacts/${{ inputs.image-artifact-id }}/zip",
+          "tag": "${{ inputs.image-tag }}"
+          },
+          "imageToken": ${{ toJSON(inputs.github-token) }},
+          "smtpPassword": ${{ toJSON(inputs.smtp-password) }},
+          "mailPassword": ${{ toJSON(inputs.mail-password) }},
+          "deployment": "${{ github.run_id }}-${{ github.run_attempt }}"
+          }
+
+    - name: Wait until the Platform answers over HTTPS
+      shell: bash
+      run: >-
+        curl --fail --silent --show-error --output /dev/null --retry 60 --retry-delay 10 --retry-all-errors
+        "https://${{ steps.stamp.outputs.fqdn }}/health/ready"

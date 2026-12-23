@@ -16,7 +16,7 @@
 **/Dockerfile*
 **/.dockerignore
 src/platform/src/Herberger.Platform.Api/wwwroot/
-src/platform/deploy/secrets/
+src/platform/deploy/workload/secrets/
 specs/
 docs/
 .specify/

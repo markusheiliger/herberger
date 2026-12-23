@@ -1,0 +1,182 @@
+name: Deploy
+run-name: >-
+  Deploy - ${{
+  github.event_name == 'schedule' && 'Sweep previews' ||
+  github.event_name == 'pull_request_target' && format('Remove preview of PR #{0}', github.event.pull_request.number) ||
+  github.event_name == 'workflow_dispatch' && format('Production from run {0}', inputs.run) ||
+  format('Preview of {0}', github.event.workflow_run.head_branch) }}
+
+# Deploys tested builds in full to Azure stamps. A stamp is one club's Docker Compose project on its
+# own VM (src/platform/deploy). resolve takes the target from the Build and test run, never
+# from the code it built: a pull request's build becomes the preview stamp pr-<number> in TEST; a
+# push build of main becomes every production stamp in PROD, only when started here by hand with
+# its run ID. Each building block that runs in Azure owns its deploy sequence as the composite
+# action src/<block>/actions/deploy, called by the block's job (today only platform). Jobs that log
+# in to Azure only run code from main; builds only supply their image. Previews are removed when
+# their pull request closes and swept nightly. Settings and production stamps: deploy/stamps.json.
+on:
+  workflow_run:
+    workflows: [Build and test]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run:
+        description: ID of a successful Build and test run of a push to main
+        type: string
+        required: true
+      stamp:
+        description: Production stamp to deploy (empty for every stamp)
+        type: string
+        default: ''
+  pull_request_target:
+    types: [closed]
+  schedule:
+    - cron: '17 3 * * *'
+
+permissions: {}
+
+jobs:
+  resolve:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      target: ${{ steps.resolve.outputs.target }}
+      environment: ${{ steps.resolve.outputs.environment }}
+      sha: ${{ steps.resolve.outputs.sha }}
+      image-artifact: ${{ steps.resolve.outputs.image-artifact }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      stamps: ${{ steps.resolve.outputs.stamps }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Resolve the deployment
+        id: resolve
+        run: python .github/workflows/deploy/resolve.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run || github.event.workflow_run.id }}
+          STAMP: ${{ inputs.stamp }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+
+  platform:
+    needs: resolve
+    if: needs.resolve.outputs.target != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      max-parallel: 1
+      fail-fast: true
+      matrix:
+        stamp: ${{ fromJSON(needs.resolve.outputs.stamps) }}
+    concurrency:
+      group: deploy-${{ matrix.stamp.name }}
+      cancel-in-progress: false
+    environment:
+      name: ${{ needs.resolve.outputs.environment }}
+      url: ${{ steps.deploy.outputs.url }}
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    outputs:
+      url: ${{ steps.deploy.outputs.url }}
+    steps:
+      # The default branch's code only; never the build's.
+      - uses: actions/checkout@v4
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - id: deploy
+        uses: ./src/platform/actions/deploy
+        with:
+          stamp: ${{ toJSON(matrix.stamp) }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          image-artifact-id: ${{ needs.resolve.outputs.image-artifact }}
+          image-tag: ${{ needs.resolve.outputs.tag }}
+          github-token: ${{ github.token }}
+          smtp-password: ${{ matrix.stamp.smtpSecret && secrets[matrix.stamp.smtpSecret] || '' }}
+          mail-password: ${{ matrix.stamp.kind == 'preview' && secrets.PREVIEW_MAIL_PASSWORD || '' }}
+
+  report:
+    needs: [resolve, platform]
+    if: always() && needs.resolve.outputs.target == 'preview'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show the result on the pull request
+        run: python3 .github/workflows/deploy/report.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.resolve.outputs.sha }}
+          RESULT: ${{ needs.platform.result }}
+          URL: ${{ needs.platform.outputs.url }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+  teardown:
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: deploy-pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    environment: TEST
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # pull_request_target checks out the default branch; the pull request's code is never used.
+      - uses: actions/checkout@v4
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Remove the preview
+        run: python3 .github/workflows/deploy/cleanup.py teardown
+        env:
+          PR: ${{ github.event.pull_request.number }}
+
+  sweep:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: TEST
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Remove previews of closed pull requests
+        run: python3 .github/workflows/deploy/cleanup.py sweep
+        env:
+          GH_TOKEN: ${{ github.token }}

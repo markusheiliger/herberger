@@ -84,8 +84,8 @@ The integration suite automates the same check
 ## 5. Compose stamp smoke test (User Story 1)
 
 ```powershell
-docker compose -f src/platform/deploy/compose.yaml --env-file <operator.env> up -d
-docker compose -f src/platform/deploy/compose.yaml ps
+docker compose -f src/platform/deploy/workload/compose.yaml --env-file <operator.env> up -d
+docker compose -f src/platform/deploy/workload/compose.yaml ps
 ```
 
 **Expected**:

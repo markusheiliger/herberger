@@ -1,0 +1,18 @@
+name: Package Platform
+description: Save the tested Platform image as the platform-image artifact for the Deploy workflow. Run Build Platform and Test Platform first.
+
+runs:
+  using: composite
+  steps:
+    - name: Save the Platform image
+      shell: bash
+      run: docker save herberger-platform:ci | gzip -1 > "$RUNNER_TEMP/platform-image.tar.gz"
+
+    # Previews only need the newest build of a pull request; production deploys builds of main by hand.
+    - name: Upload the Platform image
+      uses: actions/upload-artifact@v4
+      with:
+        name: platform-image
+        path: ${{ runner.temp }}/platform-image.tar.gz
+        compression-level: 0
+        retention-days: ${{ github.event_name == 'push' && 30 || 7 }}

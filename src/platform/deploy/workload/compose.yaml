@@ -8,7 +8,7 @@ name: herberger-${HERBERGER_STAMP:-club}
 x-platform: &platform
   image: ${HERBERGER_PLATFORM_IMAGE:-herberger-platform:latest}
   build:
-    context: ../../..
+    context: ../../../..
     dockerfile: src/platform/src/Herberger.Platform.Api/Dockerfile
   networks: [internal]
   environment: &platform-environment
