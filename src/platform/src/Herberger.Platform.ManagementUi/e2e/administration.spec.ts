@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
 import { administrator, coach } from './environment';
 
 /** Presses Tab until the target has focus, proving it is reachable with the keyboard alone. */
@@ -39,8 +40,9 @@ async function expectAccessible(page: Page): Promise<void> {
 }
 
 test('an administrator signs in, invites, assigns, archives and revokes using only the keyboard', async ({ page }) => {
-  const suffix = Date.now().toString(36);
+  const suffix = randomUUID().slice(0, 8);
   const memberEmail = `erin.${suffix}@e2e.example.org`;
+  const memberName = `Erin ${suffix}`;
   const teamName = `U15 ${suffix}`;
 
   await page.goto('/sign-in');
@@ -58,7 +60,7 @@ test('an administrator signs in, invites, assigns, archives and revokes using on
   await expect(page.getByRole('main')).toBeFocused();
 
   await keyboardFill(page, page.getByLabel('Email address'), memberEmail);
-  await keyboardFill(page, page.getByLabel('Name', { exact: true }), 'Erin Example');
+  await keyboardFill(page, page.getByLabel('Name', { exact: true }), memberName);
   await keyboardPress(page, page.getByRole('button', { name: 'Send invitation' }));
   await expect(page.getByRole('status')).toHaveText(`Invitation sent to ${memberEmail}.`);
 
@@ -83,11 +85,11 @@ test('an administrator signs in, invites, assigns, archives and revokes using on
   await expect(page.getByRole('status')).toHaveText(`${teamName} is archived.`);
 
   await keyboardPress(page, page.getByRole('link', { name: 'Members' }));
-  await keyboardPress(page, page.getByRole('button', { name: 'Revoke access for Erin Example' }));
+  await keyboardPress(page, page.getByRole('button', { name: `Revoke access for ${memberName}` }));
   const revoke = page.getByRole('dialog', { name: 'Revoke access' });
   await expect(revoke.getByRole('button', { name: 'Cancel' })).toBeFocused();
   await keyboardPress(page, revoke.getByRole('button', { name: 'Revoke access' }));
-  await expect(page.getByRole('status')).toHaveText('Erin Example’s access is revoked.');
+  await expect(page.getByRole('status')).toHaveText(`${memberName}’s access is revoked.`);
 });
 
 test('every page has no WCAG 2.2 AA violations', async ({ page }) => {
