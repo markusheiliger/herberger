@@ -76,7 +76,9 @@ test('an administrator signs in, invites, assigns, archives and revokes using on
   await keyboardFill(page, page.getByLabel('Email address'), memberEmail);
   await keyboardFill(page, page.getByLabel('Name', { exact: true }), memberName);
   await keyboardPress(page, page.getByRole('button', { name: 'Send invitation' }));
-  await expect(page.getByRole('status')).toHaveText(`Invitation sent to ${memberEmail}.`);
+  await expect(page.getByRole('status')).toHaveText(
+    `Invitation queued for ${memberEmail}. Check Email deliveries for its status.`,
+  );
 
   await keyboardPress(page, page.getByRole('link', { name: 'Teams' }));
   await expect(page.getByRole('heading', { level: 1, name: 'Teams' })).toBeVisible();
@@ -116,7 +118,7 @@ test('an administrator signs in, invites, assigns, archives and revokes using on
   await keyboardPress(page, revoke.getByRole('button', { name: 'Revoke access' }));
   await expect(page.getByRole('status')).toHaveText(`${memberName}’s access is revoked.`);
   await keyboardPress(page, page.getByRole('button', { name: `Invite again ${memberName}` }));
-  await expectFeedback(page, `A new invitation to ${memberName} is on its way.`);
+  await expectFeedback(page, `A new invitation to ${memberName} is queued. Check Email deliveries for its status.`);
 });
 
 test('administrator access and notification preferences can be changed by keyboard', async ({ page }) => {
@@ -147,8 +149,9 @@ test('a Staff Manager can be registered, inspected and revoked by keyboard', asy
   await keyboardPress(page, page.getByRole('link', { name: 'Staff Managers' }));
   const suffix = randomUUID().slice(0, 8);
   const manager = `Garage ${suffix}`;
+  const contact = `garage.${suffix}@smtp-unavailable.example.org`;
   await keyboardFill(page, page.getByLabel('Name', { exact: true }), manager);
-  await keyboardFill(page, page.getByLabel('Contact email'), `garage.${suffix}@e2e.example.org`);
+  await keyboardFill(page, page.getByLabel('Contact email'), contact);
   await keyboardPress(page, page.getByRole('button', { name: 'Register Staff Manager' }));
   const secret = page.getByRole('dialog', { name: `Secret for ${manager}` });
   await expect(secret.getByRole('button', { name: 'Copy secret' })).toBeFocused();
@@ -168,7 +171,21 @@ test('a Staff Manager can be registered, inspected and revoked by keyboard', asy
 
   await keyboardPress(page, page.getByRole('button', { name: `Revoke ${manager}` }));
   await confirmByKeyboard(page, 'Revoke Staff Manager', 'Revoke');
-  await expectFeedback(page, `${manager} is revoked. Its running jobs were stopped and its contact was emailed.`);
+  await expectFeedback(
+    page,
+    `${manager} is revoked. Its running jobs were stopped. The revocation email is queued; check Email deliveries for its status.`,
+  );
+  await expect
+    .poll(async () => {
+      const response = await page.request.get('/api/management/v1/email-deliveries?status=queued');
+      expect(response.ok()).toBe(true);
+      const { items } = (await response.json()) as { items: EmailDelivery[] };
+      return items.find((delivery) => delivery.recipient === contact)?.lastError;
+    })
+    .toContain('(451)');
+  await keyboardPress(page, page.getByRole('link', { name: 'Email deliveries' }));
+  await page.getByLabel('Show').selectOption('queued');
+  await expect(page.getByRole('row').filter({ hasText: contact }).getByRole('cell', { name: 'Queued' })).toBeVisible();
 });
 
 test('video and results deletion and failed email retry can be operated by keyboard', async ({ page }) => {

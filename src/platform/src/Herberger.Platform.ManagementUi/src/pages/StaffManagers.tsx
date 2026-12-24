@@ -29,7 +29,7 @@ export function StaffManagers() {
     const ok = await revoke.run(async () => {
       const { data } = await api<StaffManager>(`/staff-managers/${manager.id}/revoke`, { method: 'POST' });
       list.replace(data, (m) => m.id);
-      return `${manager.displayName} is revoked. Its running jobs were stopped and its contact was emailed.`;
+      return `${manager.displayName} is revoked. Its running jobs were stopped. The revocation email is queued; check Email deliveries for its status.`;
     });
     setRevoking(null);
     if (!ok) {
@@ -89,7 +89,7 @@ export function StaffManagers() {
       <ConfirmDialog
         open={revoking !== null}
         title="Revoke Staff Manager"
-        message={`Revoke ${revoking?.displayName ?? ''}? Its secret stops working at once, the jobs it is running are stopped and offered to other Managers, and ${revoking?.contactEmail ?? ''} is emailed. This can't be undone; register it again to continue.`}
+        message={`Revoke ${revoking?.displayName ?? ''}? Its secret stops working at once, the jobs it is running are stopped and offered to other Managers, and an email is queued for ${revoking?.contactEmail ?? ''}. This can't be undone; register it again to continue.`}
         confirmLabel="Revoke"
         pending={revoke.pending}
         pendingLabel="Revoking…"

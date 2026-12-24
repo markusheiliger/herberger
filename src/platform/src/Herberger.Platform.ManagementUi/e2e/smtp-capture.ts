@@ -5,7 +5,7 @@ export interface CapturedMail {
   data: string;
 }
 
-/** A minimal SMTP server that accepts every message and keeps it, so tests can read invitation links. */
+/** Captures email for tests, with a reserved recipient domain that simulates a temporary outage. */
 export class SmtpCapture {
   readonly messages: CapturedMail[] = [];
   private readonly server: Server;
@@ -84,6 +84,10 @@ export class SmtpCapture {
           socket.write('250 OK\r\n');
         } else if (verb === 'RCPT') {
           const address = /<([^>]+)>/.exec(line)?.[1];
+          if (address?.endsWith('@smtp-unavailable.example.org')) {
+            socket.write('451 Mail service temporarily unavailable\r\n');
+            continue;
+          }
           if (address !== undefined) {
             current.to.push(address);
           }

@@ -50,7 +50,9 @@ test('inviting a member sends the antiforgery token and adds them to the list', 
   await user.type(screen.getByLabelText('Name'), 'New Member');
   await user.click(screen.getByRole('button', { name: 'Send invitation' }));
 
-  expect(await screen.findByRole('status')).toHaveTextContent('Invitation sent to new@example.org.');
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    'Invitation queued for new@example.org. Check Email deliveries for its status.',
+  );
   expect(screen.getByRole('cell', { name: 'New Member' })).toBeInTheDocument();
   const post = calls.find((c) => c.method === 'POST');
   expect(post?.headers['X-XSRF-TOKEN']).toBe('token-1');

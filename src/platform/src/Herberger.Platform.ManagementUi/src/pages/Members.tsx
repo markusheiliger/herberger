@@ -74,7 +74,7 @@ export function Members() {
                         m,
                         `/members/${m.id}/reinvite`,
                         undefined,
-                        `A new invitation to ${m.displayName} is on its way.`,
+                        `A new invitation to ${m.displayName} is queued. Check Email deliveries for its status.`,
                       )
                     }
                   >
@@ -145,7 +145,7 @@ function InviteForm({ onInvited }: { onInvited: (member: Member) => void }) {
         body: { email, displayName, isAdministrator },
       });
       onInvited(data);
-      return `Invitation sent to ${data.email}.`;
+      return `Invitation queued for ${data.email}. Check Email deliveries for its status.`;
     });
     if (invited) {
       setEmail('');

@@ -75,7 +75,11 @@ test('management actions acknowledge within 100 ms and reach p95 completion with
 
     await page.getByLabel('Email address').fill(email);
     await page.getByLabel('Name', { exact: true }).fill(memberName);
-    await record('invite', page.getByRole('button', { name: 'Send invitation' }), `Invitation sent to ${email}.`);
+    await record(
+      'invite',
+      page.getByRole('button', { name: 'Send invitation' }),
+      `Invitation queued for ${email}. Check Email deliveries for its status.`,
+    );
 
     await page.getByRole('link', { name: 'Teams' }).click();
     await page.getByLabel('Team name').fill(teamName);
