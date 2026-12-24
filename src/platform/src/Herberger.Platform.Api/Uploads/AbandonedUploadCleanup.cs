@@ -21,11 +21,12 @@ public sealed partial class AbandonedUploadCleanup(
     {
         using var scope = scopes.CreateScope();
         var uploads = scope.ServiceProvider.GetRequiredService<UploadSessionService>();
+        var inactiveSince = time.GetUtcNow() - InactivityLimit;
         var total = 0;
         while (true)
         {
             var ids = await database.ReadAsync(
-                s => new ListAbandonedUploadSessionsQuery(time.GetUtcNow() - InactivityLimit).ExecuteAsync(s, cancellationToken),
+                s => new ListAbandonedUploadSessionsQuery(inactiveSince).ExecuteAsync(s, cancellationToken),
                 cancellationToken).ConfigureAwait(false);
             foreach (var id in ids)
             {

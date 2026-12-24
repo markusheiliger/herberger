@@ -12,9 +12,9 @@ using Microsoft.Extensions.Options;
 namespace Herberger.Platform.Email.Dispatch;
 
 /// <summary>
-/// Sends queued email. A failed send is retried automatically after 1, 5 and 15 minutes; after that the email
-/// is <c>failed</c> and shown to administrators, who can retry it. No email is sent about a failed delivery
-/// (research R11, FR-038a).
+/// After readiness, sends email due in the persisted outbox, including entries that became due during downtime.
+/// A failed send is retried automatically after 1, 5 and 15 minutes; after that the email is <c>failed</c> and
+/// shown to administrators, who can retry it. No email is sent about a failed delivery (research R11, FR-038a).
 /// </summary>
 public sealed partial class EmailDispatcher(
     PlatformDatabase database,
@@ -54,7 +54,6 @@ public sealed partial class EmailDispatcher(
             return;
         }
 
-        // Queued email is stored, so after a restart the first pass sends whatever became due meanwhile.
         await readiness.WhenReadyAsync(stoppingToken).ConfigureAwait(false);
         using var timer = new PeriodicTimer(options.Value.PollInterval, time);
         do

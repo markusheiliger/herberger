@@ -3,7 +3,12 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Herberger.Platform.ContractTests.Infrastructure;
+using Herberger.Platform.Email;
+using Herberger.Platform.Email.Outbox;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.Persistence.Club;
+using Herberger.Platform.Persistence.Sql;
+using Microsoft.Extensions.DependencyInjection;
 using WorkflowCore.Models;
 
 namespace Herberger.Platform.IntegrationTests.Processing;
@@ -148,6 +153,60 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
         Assert.Equal(1L, await Seed.QueryAsync<long>(
             after, "SELECT count(*) FROM app.artifact WHERE analysis_id = @analysisId AND kind = 'overlay-video'", new { analysisId }));
         Assert.NotNull(await Seed.QueryAsync<string?>(after, "SELECT workflow_instance_id FROM app.analysis WHERE id = @unstarted", new { unstarted }));
+    }
+
+    [Fact]
+    public async Task Persisted_background_work_runs_after_readiness_without_waiting_for_a_timer_tick()
+    {
+        await using var smtp = new SmtpCaptureServer();
+        var ct = TestContext.Current.CancellationToken;
+        const string recipient = "restart@example.org";
+        Guid jobId, uploadId;
+        PlatformDependencies dependencies;
+
+        await using (var before = await PlatformFactory.CreateAsync(
+            postgres, objectStore, smtp.Port, new Dictionary<string, string?> { ["Herberger:Jobs:ExpirySweepEnabled"] = "false" }))
+        {
+            dependencies = before.Dependencies;
+            using var club = await AnalysisDriver.ClubAsync(before);
+            jobId = await club.WaitForJobAsync(await club.RequestAsync(), "detection");
+            await club.Manager.ClaimAsync(jobId);
+            using var upload = await club.Coach.SendAsync(HttpMethod.Post, $"/matches/{club.MatchId}/videos/uploads",
+                new { fileName = "abandoned.mkv", sizeBytes = 4L, contentType = "video/x-matroska" });
+            Assert.Equal(HttpStatusCode.Created, upload.StatusCode);
+            uploadId = (await ManagementSession.JsonAsync(upload)).GetProperty("uploadId").GetGuid();
+
+            var outbox = before.Services.GetRequiredService<EmailOutbox>();
+            await before.Services.GetRequiredService<PlatformDatabase>().WriteAsync(
+                s => outbox.EnqueueAsync(s, EmailTemplate.Invitation, recipient,
+                    new Dictionary<string, string?> { ["displayName"] = "Restart", ["token"] = "test-invitation" }, ct), ct);
+            await Seed.ExecuteAsync(before, "DELETE FROM app.club");
+        }
+
+        await using var after = new PlatformFactory(dependencies,
+            new Dictionary<string, string?> { ["Herberger:Email:DispatcherEnabled"] = "true" });
+        // Only time spent offline passes. No fake-clock ticks are delivered to the new host.
+        after.Time.Advance(TimeSpan.FromHours(25));
+        using var client = after.CreateClient();
+        using var notReady = await client.GetAsync("/health/ready", ct);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, notReady.StatusCode);
+        Assert.Equal(("claimed", "open", "queued"), await BackgroundStateAsync());
+        Assert.Empty(smtp.Messages);
+
+        await after.Services.GetRequiredService<PlatformDatabase>().WriteAsync(
+            s => new EnsureClubCommand(Guid.NewGuid(), "Test Club", after.Time.GetUtcNow()).ExecuteAsync(s, ct), ct);
+
+        await AnalysisDriver.WaitForAsync(async () => await BackgroundStateAsync() == ("available", "aborted", "sent"));
+        Assert.Equal(recipient, Assert.Single(smtp.Messages).To.Mailboxes.Single().Address);
+
+        Task<(string Job, string Upload, string Email)> BackgroundStateAsync() =>
+            Seed.QueryAsync<(string, string, string)>(after,
+                """
+                SELECT (SELECT state FROM app.job WHERE id = @jobId),
+                       (SELECT status FROM app.upload_session WHERE id = @uploadId),
+                       (SELECT status FROM app.email_delivery WHERE recipient = @recipient)
+                """,
+                new { jobId, uploadId, recipient });
     }
 
     private static async Task<Stopwatch> StartAtReadinessAsync(PlatformFactory factory)
