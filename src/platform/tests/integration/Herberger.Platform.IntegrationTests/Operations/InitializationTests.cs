@@ -58,6 +58,21 @@ public sealed class InitializationTests(PostgresFixture postgres, RustFsFixture 
     }
 
     [Fact]
+    public async Task Missing_administrator_rolls_back_club_creation()
+    {
+        await using var factory = await PlatformFactory.CreateAsync(
+            postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
+            new Dictionary<string, string?> { ["Herberger:Club:FirstAdministratorEmail"] = "" }, migrate: false);
+
+        var result = await factory.InitializeAsync();
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(InitializeCommand.ClubStep, result.FailedStep);
+        Assert.Contains("Herberger__Club__FirstAdministratorEmail", result.Message, StringComparison.Ordinal);
+        Assert.Null((await ReadStateAsync(factory)).ClubName);
+    }
+
+    [Fact]
     public async Task Failing_migration_stops_initialization_naming_the_step()
     {
         await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(), migrate: false);

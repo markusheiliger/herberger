@@ -6,7 +6,7 @@ namespace Herberger.Platform.Api.Configuration;
 public sealed class PlatformStartupException(string message) : Exception(message);
 
 /// <summary>
-/// Compose secrets mounted as files under <c>/run/secrets</c>, read with the key-per-file provider (research R9).
+/// Compose secrets mounted as key-per-file files under <c>/run/secrets</c> (research R9).
 /// Deployed stamps only accept secrets from files; local orchestration and tests may supply settings.
 /// </summary>
 public static class SecretsConfiguration
@@ -35,20 +35,34 @@ public static class SecretsConfiguration
             return builder.AddKeyPerFile(path, optional: true);
         }
 
-        using var secrets = new ConfigurationManager();
-        secrets.AddKeyPerFile(path, optional: true);
         return builder.AddInMemoryCollection(new Dictionary<string, string?>
         {
-            [PostgresPassword] = secrets[PostgresPassword],
-            [S3AccessKey] = secrets[S3AccessKey],
-            [S3SecretKey] = secrets[S3SecretKey],
-            [SmtpPassword] = secrets[SmtpPassword],
-            [TlsCertificatePassword] = secrets[TlsCertificatePassword],
+            [PostgresPassword] = ReadSecret(path, PostgresPassword),
+            [S3AccessKey] = ReadSecret(path, S3AccessKey),
+            [S3SecretKey] = ReadSecret(path, S3SecretKey),
+            [SmtpPassword] = ReadSecret(path, SmtpPassword),
+            [TlsCertificatePassword] = ReadSecret(path, TlsCertificatePassword),
             [$"ConnectionStrings:{ConnectionStringName}"] = null,
             ["Herberger:ObjectStore:AccessKey"] = null,
             ["Herberger:ObjectStore:SecretKey"] = null,
             ["Herberger:Smtp:Password"] = null,
         });
+    }
+
+    private static string? ReadSecret(string directory, string name)
+    {
+        try
+        {
+            return File.ReadAllText(Path.Combine(directory, name)).TrimEnd('\r', '\n');
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new PlatformStartupException($"The secret '{name}' could not be read. Check the secret file and its permissions.");
+        }
     }
 
     /// <summary>Stops startup with a message naming the first missing secret, never showing any value.</summary>

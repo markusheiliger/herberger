@@ -101,11 +101,7 @@ public static partial class InitializeCommand
 
         try
         {
-            var error = await EnsureClubAsync(services, options.Club, cancellationToken).ConfigureAwait(false);
-            if (error is not null)
-            {
-                return Fail(logger, ClubStep, error);
-            }
+            await EnsureClubAsync(services, options.Club, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -116,30 +112,33 @@ public static partial class InitializeCommand
         return InitializeResult.Success;
     }
 
-    private static async Task<string?> EnsureClubAsync(IServiceProvider services, ClubOptions club, CancellationToken cancellationToken)
+    private static async Task EnsureClubAsync(IServiceProvider services, ClubOptions club, CancellationToken cancellationToken)
     {
         var time = services.GetRequiredService<TimeProvider>();
         var tokens = services.GetRequiredService<MemberTokenService>();
         var outbox = services.GetRequiredService<EmailOutbox>();
-        return await services.GetRequiredService<PlatformDatabase>().WriteAsync(
+        await services.GetRequiredService<PlatformDatabase>().WriteAsync(
             async session =>
             {
                 if (!await new EnsureClubCommand(Ids.New(time), string.IsNullOrWhiteSpace(club.Name) ? null : club.Name.Trim(), time.GetUtcNow()).ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
                 {
-                    return "Herberger__Club__Name is required on first initialization.";
+                    throw new PlatformStartupException("Herberger__Club__Name is required on first initialization.");
+                }
+
+                if (await AdministratorExistsAsync(session, cancellationToken).ConfigureAwait(false))
+                {
+                    return;
                 }
 
                 if (string.IsNullOrWhiteSpace(club.FirstAdministratorEmail))
                 {
-                    return await AdministratorExistsAsync(session, cancellationToken).ConfigureAwait(false)
-                        ? null
-                        : "Herberger__Club__FirstAdministratorEmail is required on first initialization.";
+                    throw new PlatformStartupException("Herberger__Club__FirstAdministratorEmail is required on first initialization.");
                 }
 
                 var invited = Member.Invite(club.FirstAdministratorEmail, "Club administrator", isAdministrator: true, invitedBy: null, time);
                 if (!invited.IsSuccess)
                 {
-                    return $"Herberger__Club__FirstAdministratorEmail is not valid: {invited.Error!.Message}";
+                    throw new PlatformStartupException($"Herberger__Club__FirstAdministratorEmail is not valid: {invited.Error!.Message}");
                 }
 
                 var token = tokens.Create(MemberTokenPurpose.Invitation);
@@ -154,8 +153,6 @@ public static partial class InitializeCommand
                         new Dictionary<string, string?> { ["displayName"] = member.DisplayName, ["token"] = token.Token },
                         cancellationToken).ConfigureAwait(false);
                 }
-
-                return null;
             },
             cancellationToken).ConfigureAwait(false);
     }
