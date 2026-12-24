@@ -1,9 +1,8 @@
 # Platform release checklist
 
 Every Platform release publishes exactly what it tested, and claims nothing else
-(constitution Principle IV, FR-045). Copy this checklist into the release notes and fill it in.
-A combination that isn't listed under **Tested combinations** is not supported by that release,
-however similar it is to one that is.
+(constitution Principle IV, FR-045). Copy the result tables into the release notes and link the
+test evidence. A successful run qualifies only the combination and scenarios recorded for it.
 
 ## Before the release
 
@@ -23,32 +22,31 @@ however similar it is to one that is.
 
 List one row per combination you actually ran. Leave out anything you didn't run.
 
-| Host OS and version | CPU architecture | Container engine and version | Compose version | Object store | SMTP relay | Result |
-|---------------------|------------------|------------------------------|-----------------|--------------|------------|--------|
-| | | | | | | |
+| Host OS and version | CPU architecture | Container engine and version | Compose version | Platform, PostgreSQL and object-store image versions | SMTP relay and version | TLS mode | Test evidence and result |
+|---------------------|------------------|------------------------------|-----------------|------------------------------------------------------|------------------------|----------|--------------------------|
+| | | | | | | | |
 
 ## Measured performance
 
-| Combination (row above) | Hardware | Management actions p95 | Range read first byte p95 | Platform memory peak |
+| Combination (row above) | Hardware | Management reads p95 | Range read first byte max | Platform memory peak |
 |-------------------------|----------|------------------------|---------------------------|----------------------|
 | | | | | |
 
 These are measurements on the listed hardware, not guarantees for other hardware.
 
-## Not qualified by this release
+## Separate qualifications
 
-State each of these explicitly in the release notes. They are qualified separately, never
-implied by another result:
+For each area, publish its tested combination, scenario, and evidence, or state **not qualified**.
+None can be inferred from headless operation or from another qualification.
 
 - **GPU access**: the Platform doesn't use a GPU, and a Platform release doesn't qualify any
   GPU, driver or GPU passthrough for Staff.
 - **Workload compatibility**: a Platform release doesn't qualify Staff Managers, Detector or
   Render Containers, or the desktop Client on any combination. They are qualified in their own
   releases.
-- **Unattended Docker availability**: a passing smoke test doesn't establish that the container
-  engine restarts the stamp unattended after a host reboot or an engine update, unless that
-  was tested and is listed above.
-- **Headless operation** doesn't establish any of the above.
+- **Unattended Docker availability**: report separately whether the engine starts without an
+  interactive login and whether the stamp recovers after a host reboot or engine update. A passing
+  smoke test does not establish either.
 - **Replacement object stores**: the Platform uses a replaceable S3-compatible store. Only the
   stores listed under **Tested combinations** were tested; RustFS is the default, not a claim
   about the others.
