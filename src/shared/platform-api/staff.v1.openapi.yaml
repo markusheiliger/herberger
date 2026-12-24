@@ -350,6 +350,9 @@ paths:
     post:
       operationId: reportOutcome
       summary: Report the final outcome. Idempotent; a repeated report returns the stored outcome (FR-031).
+      description: >-
+        Report only completed uploads from this attempt that match the job's artifact kind, or the request returns
+        409. Revocation, expiry or withdrawal invalidates the credential, including for outcome replays.
       security:
         - jobCredential: []
       requestBody:
