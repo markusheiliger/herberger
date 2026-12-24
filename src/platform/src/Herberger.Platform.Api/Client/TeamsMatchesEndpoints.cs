@@ -4,7 +4,6 @@ using Herberger.Platform.Api.Http;
 using Herberger.Platform.Api.Management;
 using Herberger.Platform.Domain.Authorization;
 using Herberger.Platform.Domain.Matches;
-using Herberger.Platform.Persistence.Analyses;
 using Herberger.Platform.Persistence.Matches;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Teams;
@@ -133,7 +132,6 @@ public static class TeamsMatchesEndpoints
         return TypedResults.Ok(MatchResponse.From(row));
     }
 
-    /// <summary>Hides the match and its media from coaches; nothing is deleted (FR-026).</summary>
     /// <summary>Archives a match and withdraws its unfinished analyses (FR-026).</summary>
     private static async Task<IResult> ArchiveMatchAsync(
         Guid matchId, HttpContext http, PlatformDatabase database, AnalysisRequests analyses, TimeProvider time, CancellationToken cancellationToken)
@@ -144,11 +142,7 @@ public static class TeamsMatchesEndpoints
         }
 
         var withdrawn = await database.WriteAsync(
-            async s =>
-            {
-                await new ArchiveMatchCommand(matchId, time.GetUtcNow()).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
-                return await AnalysisRequests.WithdrawAsync(s, WithdrawAnalysisCommand.ForMatch(matchId, time.GetUtcNow()), cancellationToken).ConfigureAwait(false);
-            },
+            s => new ArchiveMatchCommand(matchId, time.GetUtcNow()).ExecuteAsync(s, cancellationToken),
             cancellationToken).ConfigureAwait(false);
         await analyses.WakeAsync(withdrawn).ConfigureAwait(false);
         return TypedResults.NoContent();

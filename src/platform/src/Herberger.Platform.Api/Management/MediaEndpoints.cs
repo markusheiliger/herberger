@@ -52,6 +52,7 @@ public static class MediaEndpoints
             return problem!;
         }
 
+        var now = time.GetUtcNow();
         IReadOnlyList<Guid> withdrawn = [];
         IReadOnlyList<string> artifactKeys = [];
         var (exists, deleted) = await database.WriteAsync(
@@ -62,12 +63,12 @@ public static class MediaEndpoints
                     return (false, null);
                 }
 
-                var row = await new DeleteVideoCommand(id, time.GetUtcNow(), expected).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+                var row = await new DeleteVideoCommand(id, now, expected).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
                 if (row is not null)
                 {
-                    withdrawn = await AnalysisRequests.WithdrawAsync(s, WithdrawAnalysisCommand.ForVideo(id, time.GetUtcNow()), cancellationToken)
+                    withdrawn = await AnalysisRequests.WithdrawAsync(s, WithdrawAnalysisCommand.ForVideo(id, now), cancellationToken)
                         .ConfigureAwait(false);
-                    artifactKeys = await new DeleteVideoArtifactsCommand(id, time.GetUtcNow()).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+                    artifactKeys = await new DeleteVideoArtifactsCommand(id, now).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
                 }
 
                 return (true, row);

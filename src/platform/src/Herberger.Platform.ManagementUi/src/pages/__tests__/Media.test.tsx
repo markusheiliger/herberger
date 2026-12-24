@@ -21,6 +21,7 @@ const video = {
 test('videos list their match, team, status and size', async () => {
   fakeApi([
     { path: '/me', body: administrator },
+    { path: '/analyses', body: page([]) },
     { path: '/videos', body: page([video]) },
   ]);
   renderApp('/media');
@@ -33,6 +34,7 @@ test('videos list their match, team, status and size', async () => {
 test('deleting a video needs confirmation and sends If-Match', async () => {
   const calls = fakeApi([
     { path: '/me', body: administrator },
+    { path: '/analyses', body: page([]) },
     { path: '/videos', body: page([video]) },
     { method: 'DELETE', path: `/videos/${video.id}`, status: 204 },
   ]);
@@ -53,6 +55,7 @@ test('deleting a video needs confirmation and sends If-Match', async () => {
 test('a stale video shows the conflict and reloads the list', async () => {
   const calls = fakeApi([
     { path: '/me', body: administrator },
+    { path: '/analyses', body: page([]) },
     { path: '/videos', body: page([video]) },
     {
       method: 'DELETE',

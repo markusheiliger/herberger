@@ -1,18 +1,21 @@
 using Dapper;
+using Herberger.Platform.Persistence.Analyses;
 using Herberger.Platform.Persistence.Sql;
 
 namespace Herberger.Platform.Persistence.Matches;
 
-/// <summary>Archives a match, which hides it and its media from coaches without deleting anything (FR-026). Returns the new version, or null when it was already archived.</summary>
+/// <summary>Archives a match and withdraws its unfinished analyses without deleting media (FR-026).</summary>
 public sealed record ArchiveMatchCommand(Guid Id, DateTimeOffset Now)
 {
-    public Task<int?> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<Guid>> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
-        return session.Connection.QuerySingleOrDefaultAsync<int?>(new CommandDefinition(
+        var version = await session.Connection.QuerySingleOrDefaultAsync<int?>(new CommandDefinition(
             SqlResource.For<ArchiveMatchCommand>(),
             new { Id, Now },
             session.Transaction,
-            cancellationToken: cancellationToken));
+            cancellationToken: cancellationToken)).ConfigureAwait(false);
+        return version is null ? [] : await WithdrawAnalysisCommand.ForMatch(Id, Now)
+            .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
     }
 }

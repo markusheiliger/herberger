@@ -1,7 +1,6 @@
 using Herberger.Platform.Api.Http;
 using Herberger.Platform.Api.Problems;
 using Herberger.Platform.Domain.Teams;
-using Herberger.Platform.Persistence.Analyses;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Teams;
 using Herberger.Platform.Processing.Workflows;
@@ -86,13 +85,13 @@ public static class TeamsEndpoints
             database,
             async (session, expected) =>
             {
-                if (await new ArchiveTeamCommand(id, time.GetUtcNow(), expected).ExecuteAsync(session, cancellationToken).ConfigureAwait(false) is null)
+                var jobs = await new ArchiveTeamCommand(id, time.GetUtcNow(), expected).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+                if (jobs is null)
                 {
                     return ETags.Stale();
                 }
 
-                withdrawn = await AnalysisRequests.WithdrawAsync(session, WithdrawAnalysisCommand.ForTeam(id, time.GetUtcNow()), cancellationToken)
-                    .ConfigureAwait(false);
+                withdrawn = jobs;
                 return null;
             },
             cancellationToken).ConfigureAwait(false);

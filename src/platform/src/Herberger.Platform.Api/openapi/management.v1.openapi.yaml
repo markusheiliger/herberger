@@ -609,7 +609,7 @@ paths:
   /artifacts/{id}:
     delete:
       operationId: deleteArtifact
-      summary: Delete an artifact and its stored object; an analysis still running is withdrawn (FR-026).
+      summary: Delete an artifact and its stored object, withdrawing its analysis if it is still running (FR-026).
       parameters:
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"

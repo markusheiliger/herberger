@@ -57,14 +57,15 @@ test('processing lists the stage, last change and failure reason of every reques
   expect(calls.at(-1)?.path).toContain('stage=failed');
 });
 
-test('deleting results needs confirmation and sends If-Match', async () => {
+test('deleting results on Media needs confirmation and sends If-Match', async () => {
   const calls = fakeApi([
     { path: '/me', body: administrator },
+    { path: '/videos', body: page([]) },
     { path: '/analyses', body: page([completed]) },
     { method: 'DELETE', path: `/artifacts/${artifact.id}`, status: 204 },
   ]);
   const user = userEvent.setup();
-  renderApp('/analyses');
+  renderApp('/media');
   await user.click(await screen.findByRole('button', { name: 'Delete overlay video of final.mp4' }));
   const dialog = await screen.findByRole('dialog', { name: 'Delete results', hidden: true });
   expect(dialog).toHaveTextContent("This can't be undone.");
