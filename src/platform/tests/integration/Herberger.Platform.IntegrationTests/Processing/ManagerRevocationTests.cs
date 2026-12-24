@@ -18,6 +18,7 @@ public sealed class ManagerRevocationTests(PostgresFixture postgres, RustFsFixtu
         await using var factory = await PlatformFactory.CreateAsync(
             postgres, objectStore, SmtpCaptureServer.UnreachablePort(), new Dictionary<string, string?> { ["Herberger:Jobs:ExpirySweepEnabled"] = "false" });
         var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
+        await Seed.ExecuteAsync(factory, "UPDATE app.member SET notification_emails_enabled = false");
         var otherVideo = await MediaSeed.AcceptedVideoAsync(factory, club.MatchId, club.Coach.Id, [4]);
         var finishedVideo = await MediaSeed.AcceptedVideoAsync(factory, club.MatchId, club.Coach.Id, [5]);
         var (_, first) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id);
@@ -60,6 +61,8 @@ public sealed class ManagerRevocationTests(PostgresFixture postgres, RustFsFixtu
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await manager.GetAsync("/manager/me")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await otherManager.GetAsync("/manager/me")).StatusCode);
+        using var previouslyFinished = StaffSession.For(factory, credentialDone);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await previouslyFinished.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded" })).StatusCode);
 
         var email = await Seed.QueryAsync<(string Recipient, string Model)>(
             factory, "SELECT recipient::text, model::text FROM app.email_delivery WHERE template = 'manager-revoked'");
