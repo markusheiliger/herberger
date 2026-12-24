@@ -8,7 +8,9 @@ using Herberger.Platform.Email.Outbox;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Persistence.Club;
 using Herberger.Platform.Persistence.Sql;
+using Herberger.Platform.Processing.Recovery;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using WorkflowCore.Models;
 
 namespace Herberger.Platform.IntegrationTests.Processing;
@@ -23,6 +25,20 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
 {
     private static readonly byte[] _detections = Encoding.UTF8.GetBytes("""{"players":[]}""");
     private static readonly byte[] _overlay = [0, 0, 0, 24, 102, 116, 121, 112];
+
+    [Fact]
+    public async Task Repeated_shutdown_of_a_running_workflow_host_succeeds()
+    {
+        await using var factory = await AnalysisWorkflowTests.CreateAsync(postgres, objectStore);
+        using var club = await AnalysisDriver.ClubAsync(factory);
+        await club.WaitForJobAsync(await club.RequestAsync(), "detection");
+
+        var reconciler = factory.Services.GetServices<IHostedService>().OfType<StartupReconciler>().Single();
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await reconciler.StopAsync(cancellationToken);
+        await reconciler.StopAsync(cancellationToken);
+        Assert.True(reconciler.ExecuteTask?.IsCompletedSuccessfully);
+    }
 
     [Fact]
     public async Task Analyses_keep_their_stage_and_results_and_continue_after_a_restart()
