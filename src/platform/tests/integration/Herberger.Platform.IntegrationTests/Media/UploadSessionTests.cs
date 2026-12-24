@@ -1,4 +1,6 @@
 using System.Net;
+using Amazon.S3;
+using Amazon.S3.Model;
 using Herberger.Platform.Api.Uploads;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
@@ -132,6 +134,68 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal("https://herberger.app/problems/dependency-unavailable", await ManagementSession.ProblemTypeAsync(completed));
         Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.video"));
         Assert.Equal("open", await Seed.QueryAsync<string>(factory, "SELECT status FROM app.upload_session WHERE id = @uploadId", new { uploadId }));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Closed_uploads_retry_multipart_cleanup_after_store_loss(bool expired)
+    {
+        await using var relay = new TcpRelay(objectStore.Endpoint);
+        var ct = TestContext.Current.CancellationToken;
+        PlatformDependencies dependencies;
+        Guid id;
+        (string Key, string UploadId) multipart;
+        using var s3 = new AmazonS3Client(RustFsFixture.AccessKey, RustFsFixture.SecretKey, new AmazonS3Config
+        {
+            ServiceURL = objectStore.Endpoint.ToString(),
+            ForcePathStyle = true,
+            AuthenticationRegion = "us-east-1",
+        });
+        await using (var before = await CreateAsync(("Herberger:ObjectStore:Endpoint", relay.Endpoint.ToString())))
+        {
+            dependencies = before.Dependencies;
+            var (client, matchId) = await CoachWithMatchAsync(before);
+            using var coach = client;
+            var uploads = $"/matches/{matchId}/videos/uploads";
+            using var created = await coach.SendAsync(HttpMethod.Post, uploads,
+                new { fileName = "partial.mkv", sizeBytes = PartSize + 1, contentType = "video/x-matroska" });
+            id = (await ManagementSession.JsonAsync(created)).GetProperty("uploadId").GetGuid();
+            Assert.Equal(HttpStatusCode.NoContent, (await coach.PutPartAsync(matchId, id, 2, [1])).StatusCode);
+            multipart = await Seed.QueryAsync<(string, string)>(before,
+                "SELECT target_key, s3_upload_id FROM app.upload_session WHERE id = @id", new { id });
+            Assert.Single((await s3.ListPartsAsync(PartsRequest(), ct)).Parts);
+
+            await relay.StopAsync();
+            if (expired)
+            {
+                await Seed.ExecuteAsync(before, "UPDATE app.upload_session SET last_activity_at = @old WHERE id = @id",
+                    new { id, old = PlatformFactory.Start.AddDays(-2) });
+                Assert.Equal(0, await before.Services.GetRequiredService<AbandonedUploadCleanup>().RunOnceAsync(ct));
+            }
+            else
+            {
+                using var cancel = await coach.SendAsync(HttpMethod.Delete, $"{uploads}/{id}");
+                Assert.Equal(HttpStatusCode.ServiceUnavailable, cancel.StatusCode);
+            }
+
+            Assert.True(await Seed.QueryAsync<bool>(before,
+                "SELECT status = 'aborted' AND multipart_cleanup_pending FROM app.upload_session WHERE id = @id", new { id }));
+            using var completed = await coach.SendAsync(HttpMethod.Post, $"{uploads}/{id}/complete");
+            Assert.Equal(HttpStatusCode.Conflict, completed.StatusCode);
+            Assert.Equal(0L, await Seed.QueryAsync<long>(before, "SELECT count(*) FROM app.video"));
+            Assert.Single((await s3.ListPartsAsync(PartsRequest(), ct)).Parts);
+        }
+
+        await using var after = new PlatformFactory(dependencies);
+        await after.Services.GetRequiredService<AbandonedUploadCleanup>().RunOnceAsync(ct);
+        Assert.False(await Seed.QueryAsync<bool>(after,
+            "SELECT multipart_cleanup_pending FROM app.upload_session WHERE id = @id", new { id }));
+        var missing = await Assert.ThrowsAsync<AmazonS3Exception>(() => s3.ListPartsAsync(PartsRequest(), ct));
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.Null(await after.Services.GetRequiredService<ObjectStore>().GetInfoAsync(multipart.Key, ct));
+
+        ListPartsRequest PartsRequest() => new() { BucketName = dependencies.Bucket, Key = multipart.Key, UploadId = multipart.UploadId };
     }
 
     // Intake would inspect the uploaded bytes in the background; these tests are about the upload alone.

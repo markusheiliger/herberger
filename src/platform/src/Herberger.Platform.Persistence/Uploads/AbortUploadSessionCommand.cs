@@ -3,7 +3,7 @@ using Herberger.Platform.Persistence.Sql;
 
 namespace Herberger.Platform.Persistence.Uploads;
 
-/// <summary>Aborts an open session. Returns the session when it was open, so the caller can abort the S3 multipart upload; otherwise null.</summary>
+/// <summary>Closes an open session and returns it until its multipart cleanup is confirmed.</summary>
 public sealed record AbortUploadSessionCommand(Guid Id, DateTimeOffset Now)
 {
     public Task<UploadSessionRow?> ExecuteAsync(DbSession session, CancellationToken cancellationToken)

@@ -23,22 +23,25 @@ public sealed partial class AbandonedUploadCleanup(
         var uploads = scope.ServiceProvider.GetRequiredService<UploadSessionService>();
         var inactiveSince = time.GetUtcNow() - InactivityLimit;
         var total = 0;
-        while (true)
+        var ids = await database.ReadAsync(
+            s => new ListAbandonedUploadSessionsQuery(inactiveSince).ExecuteAsync(s, cancellationToken),
+            cancellationToken).ConfigureAwait(false);
+        foreach (var id in ids)
         {
-            var ids = await database.ReadAsync(
-                s => new ListAbandonedUploadSessionsQuery(inactiveSince).ExecuteAsync(s, cancellationToken),
-                cancellationToken).ConfigureAwait(false);
-            foreach (var id in ids)
+            try
             {
-                await uploads.AbortAsync(id, cancellationToken).ConfigureAwait(false);
+                if (await uploads.AbortAsync(id, cancellationToken).ConfigureAwait(false))
+                {
+                    total++;
+                }
             }
-
-            total += ids.Count;
-            if (ids.Count < 100)
+            catch (Exception ex) when (ex is Amazon.Runtime.AmazonServiceException || DependencyFailureHandler.IsDependencyFailure(ex))
             {
-                return total;
+                LogSessionFailed(logger, ex, id);
             }
         }
+
+        return total;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -68,4 +71,8 @@ public sealed partial class AbandonedUploadCleanup(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Cleaning up abandoned uploads failed; it runs again later")]
     private static partial void LogFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Removing multipart upload for session {SessionId} failed; it will retry")]
+    private static partial void LogSessionFailed(ILogger logger, Exception exception, Guid sessionId);
 }
+using Herberger.Platform.Api.Problems;

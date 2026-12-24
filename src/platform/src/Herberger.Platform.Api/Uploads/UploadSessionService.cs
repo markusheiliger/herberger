@@ -221,15 +221,20 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         return null;
     }
 
-    public async Task AbortAsync(Guid sessionId, CancellationToken cancellationToken)
+    public async Task<bool> AbortAsync(Guid sessionId, CancellationToken cancellationToken)
     {
         var aborted = await database.WriteAsync(
             s => new AbortUploadSessionCommand(sessionId, time.GetUtcNow()).ExecuteAsync(s, cancellationToken),
             cancellationToken).ConfigureAwait(false);
-        if (aborted is not null)
+        if (aborted is null)
         {
-            await objectStore.AbortMultipartUploadAsync(aborted.TargetKey, aborted.S3UploadId, cancellationToken).ConfigureAwait(false);
+            return false;
         }
+
+        await objectStore.AbortMultipartUploadAsync(aborted.TargetKey, aborted.S3UploadId, cancellationToken).ConfigureAwait(false);
+        return await database.WriteAsync(
+            s => new ConfirmUploadCleanupCommand(sessionId).ExecuteAsync(s, cancellationToken),
+            cancellationToken).ConfigureAwait(false);
     }
 
     private static IResult Closed(UploadSessionRow session) => ProblemMapping.Problem(
