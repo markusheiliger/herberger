@@ -49,6 +49,7 @@ for name in postgres_password s3_access_key s3_secret_key tls_certificate_passwo
 done
 touch "$stamp/secrets/smtp_password"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+  -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' \
   -keyout "$stamp/key.pem" -out "$stamp/cert.pem" 2>/dev/null
 openssl pkcs12 -export -inkey "$stamp/key.pem" -in "$stamp/cert.pem" \
   -out "$stamp/secrets/tls_certificate" -passout "file:$stamp/secrets/tls_certificate_password"
@@ -120,7 +121,7 @@ if [[ -z "$playback" ]]; then
   echo 'No accepted Client video was available for the first-frame check.' >&2
   status=1
 else
-  NODE_TLS_REJECT_UNAUTHORIZED=0 node "$performance/playback-first-frame.mjs" "$playback" || status=1
+  NODE_EXTRA_CA_CERTS="$stamp/cert.pem" node "$performance/playback-first-frame.mjs" "$playback" || status=1
 fi
 k6 run "$performance/management-ui.js" || status=1
 exit "$status"

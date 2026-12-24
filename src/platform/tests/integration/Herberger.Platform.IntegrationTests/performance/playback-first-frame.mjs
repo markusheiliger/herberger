@@ -2,6 +2,10 @@ import { spawn } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
 
 const budgetMs = 2000;
+const caFile = process.env.NODE_EXTRA_CA_CERTS;
+if (!caFile) {
+  throw new Error('Set NODE_EXTRA_CA_CERTS to the performance stamp certificate.');
+}
 const base = new URL(process.env.HERBERGER_URL);
 const playback = new URL(process.argv[2]);
 if (playback.origin !== base.origin || !/^\/api\/client\/v1\/videos\/[0-9a-f-]+\/playback$/i.test(playback.pathname)) {
@@ -30,6 +34,7 @@ function firstFrame(seekArgs) {
     const start = performance.now();
     const player = spawn('ffmpeg', [
       '-nostdin', '-v', 'error', ...seekArgs,
+      '-tls_verify', '1', '-ca_file', caFile,
       '-headers', `Authorization: Bearer ${accessToken}\r\n`,
       '-i', playback.href, '-map', '0:v:0', '-frames:v', '1', '-an',
       '-pix_fmt', 'yuv420p', '-threads', '1', '-f', 'rawvideo', 'pipe:1',
