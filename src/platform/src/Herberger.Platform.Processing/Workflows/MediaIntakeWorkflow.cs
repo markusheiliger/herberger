@@ -94,7 +94,7 @@ public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore obje
         }
 
         var cancellationToken = context.CancellationToken;
-        string? playbackKey = null;
+        string? sourceUrl = null;
         var reason = Data.RejectionReason;
         if (reason is null)
         {
@@ -105,19 +105,42 @@ public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore obje
                 return ExecutionResult.Next();
             }
 
-            var url = await objectStore.GetPresignedReadUrlAsync(video.SourceKey, ObjectStore.ProcessingReadLifetime).ConfigureAwait(false);
-            playbackKey = MediaIntakeWorkflow.PlaybackKey(Data.VideoId);
-            if (!await preparer.PrepareAsync(url, playbackKey, cancellationToken).ConfigureAwait(false))
+            sourceUrl = await objectStore.GetPresignedReadUrlAsync(video.SourceKey, ObjectStore.ProcessingReadLifetime).ConfigureAwait(false);
+        }
+
+        var playback = sourceUrl is null ? null : await preparer.PrepareAsync(sourceUrl, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            reason ??= playback is null ? PreparationFailedReason : null;
+            var state = reason is null ? InspectionState.Accepted : InspectionState.Rejected;
+            await database.WriteAsync(async s =>
             {
-                playbackKey = null;
-                reason = PreparationFailedReason;
+                string? playbackKey = null;
+                if (playback is not null)
+                {
+                    // Deletion can proceed during FFmpeg, but must serialize with publication to the final key.
+                    if (!await LockPendingVideoQuery.ExecuteAsync(s, Data.VideoId, cancellationToken).ConfigureAwait(false))
+                    {
+                        return;
+                    }
+
+                    playbackKey = MediaIntakeWorkflow.PlaybackKey(Data.VideoId);
+                    await objectStore.PutAsync(playbackKey, playback, MediaPreparer.PlaybackContentType, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+
+                await new RecordInspectionCommand(Data.VideoId, state, reason, playbackKey, Data.Properties)
+                    .ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (playback is not null)
+            {
+                await playback.DisposeAsync().ConfigureAwait(false);
             }
         }
 
-        var state = reason is null ? InspectionState.Accepted : InspectionState.Rejected;
-        await database.WriteAsync(
-            s => new RecordInspectionCommand(Data.VideoId, state, reason, playbackKey, Data.Properties).ExecuteAsync(s, cancellationToken),
-            cancellationToken).ConfigureAwait(false);
         return ExecutionResult.Next();
     }
 }

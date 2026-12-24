@@ -1,21 +1,19 @@
-using Herberger.Platform.Storage;
-
 namespace Herberger.Platform.Processing.Media;
 
 /// <summary>
-/// Remuxes a video into a fast-start MP4 without re-encoding (FFmpeg stream copy) and stores it as the playback
-/// rendition (research R10). Converting footage is the Client's job; the Platform only rewraps it.
+/// Remuxes a video into a temporary fast-start MP4 without re-encoding (FFmpeg stream copy).
 /// </summary>
-public sealed class MediaPreparer(FfmpegSupervisor supervisor, ObjectStore objectStore)
+public class MediaPreparer(FfmpegSupervisor supervisor)
 {
     public const string PlaybackContentType = "video/mp4";
 
-    /// <summary>Returns false when FFmpeg can't rewrap the video.</summary>
-    public async Task<bool> PrepareAsync(string sourceUrl, string playbackKey, CancellationToken cancellationToken)
+    /// <summary>Returns a stream that deletes the temporary rendition on disposal, or null if FFmpeg can't rewrap it.</summary>
+    public virtual async Task<FileStream?> PrepareAsync(string sourceUrl, CancellationToken cancellationToken)
     {
         var directory = Path.Combine(Path.GetTempPath(), "herberger-media");
         Directory.CreateDirectory(directory);
         var output = Path.Combine(directory, $"{Guid.NewGuid():N}.mp4");
+        FileStream? file = null;
         try
         {
             var outcome = await supervisor.RunAsync(
@@ -25,20 +23,19 @@ public sealed class MediaPreparer(FfmpegSupervisor supervisor, ObjectStore objec
                 cancellationToken).ConfigureAwait(false);
             if (!outcome.Succeeded)
             {
-                return false;
+                return null;
             }
 
-            var file = File.OpenRead(output);
-            await using (file.ConfigureAwait(false))
-            {
-                await objectStore.PutAsync(playbackKey, file, PlaybackContentType, cancellationToken).ConfigureAwait(false);
-            }
-
-            return true;
+            file = new FileStream(output, FileMode.Open, FileAccess.Read, FileShare.Read, 4096,
+                FileOptions.Asynchronous | FileOptions.SequentialScan | FileOptions.DeleteOnClose);
+            return file;
         }
         finally
         {
-            File.Delete(output);
+            if (file is null)
+            {
+                File.Delete(output);
+            }
         }
     }
 }

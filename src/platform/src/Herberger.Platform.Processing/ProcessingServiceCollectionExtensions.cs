@@ -30,6 +30,8 @@ public static class ProcessingServiceCollectionExtensions
         services.AddSingleton<FfmpegSupervisor>();
         services.AddSingleton<MediaInspector>();
         services.AddSingleton<MediaPreparer>();
+        services.AddSingleton<MediaCleanup>();
+        services.AddHostedService(sp => sp.GetRequiredService<MediaCleanup>());
         services.AddWorkflow(o =>
         {
             o.UsePostgreSQL(connectionString, canCreateDB: false, canMigrateDB: false, WorkflowSchema.Name);

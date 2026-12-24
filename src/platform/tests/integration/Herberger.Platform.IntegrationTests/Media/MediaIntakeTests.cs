@@ -203,7 +203,7 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
     }
 
     /// <summary>A two-second 320×240 test pattern at 25 fps, encoded with the given arguments.</summary>
-    private static async Task<byte[]> GenerateClipAsync(string extension, params string[] codec)
+    internal static async Task<byte[]> GenerateClipAsync(string extension, params string[] codec)
     {
         var path = Path.Combine(Path.GetTempPath(), $"herberger-{Guid.NewGuid():N}.{extension}");
         try

@@ -1,7 +1,13 @@
 using System.Net;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.IntegrationTests.Media;
 using Herberger.Platform.IntegrationTests.Processing;
+using Herberger.Platform.Processing.Media;
+using Herberger.Platform.Processing.Workflows;
+using Microsoft.Extensions.DependencyInjection;
+using WorkflowCore.Interface;
+using WorkflowCore.Models;
 
 namespace Herberger.Platform.IntegrationTests.Management;
 
@@ -9,6 +15,72 @@ namespace Herberger.Platform.IntegrationTests.Management;
 public sealed class AnalysisMediaDeletionTests(PostgresFixture postgres, RustFsFixture objectStore)
 {
     private static readonly ResponseSchemaValidator _contract = ResponseSchemaValidator.Management;
+
+    [Fact]
+    public async Task Deletion_during_store_loss_hides_the_video_and_retries_after_restart()
+    {
+        await using var relay = new TcpRelay(objectStore.Endpoint);
+        PlatformDependencies dependencies;
+        string playbackKey;
+        var ct = TestContext.Current.CancellationToken;
+        await using (var before = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
+            new Dictionary<string, string?> { ["Herberger:ObjectStore:Endpoint"] = relay.Endpoint.ToString() }))
+        {
+            dependencies = before.Dependencies;
+            using var club = await AnalysisDriver.ClubAsync(before);
+            using var admin = await ManagementSession.SignInAsync(before, club.Administrator);
+            var video = await Seed.QueryAsync<(string PlaybackKey, int Version)>(before,
+                "SELECT playback_key, version FROM app.video WHERE id = @VideoId", new { club.VideoId });
+            playbackKey = video.PlaybackKey;
+            await relay.StopAsync();
+            using var deleted = await admin.SendAsync(HttpMethod.Delete, $"/videos/{club.VideoId}", ifMatch: video.Version);
+            Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await club.Coach.GetAsync($"/videos/{club.VideoId}")).StatusCode);
+            Assert.Equal(1, await Seed.QueryAsync<int>(before,
+                "SELECT count(*)::int FROM app.media_cleanup WHERE object_key = @playbackKey", new { playbackKey }));
+        }
+
+        await using var after = new PlatformFactory(dependencies);
+        var store = await MediaSeed.StoreAsync(after);
+        await AnalysisDriver.WaitForAsync(async () => await store.GetInfoAsync(playbackKey, ct) is null);
+    }
+
+    [Fact]
+    public async Task Deleting_a_video_while_remuxing_prevents_later_playback_publication()
+    {
+        var prepared = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
+            configureServices: services => services.AddSingleton<MediaPreparer>(sp =>
+                new PausedPreparer(sp.GetRequiredService<FfmpegSupervisor>(), prepared, resume)));
+        var (coach, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
+        using var client = coach;
+        var administrator = await Seed.MemberAsync(factory, "Admin", true);
+        using var admin = await ManagementSession.SignInAsync(factory, administrator);
+        var clip = await MediaIntakeTests.GenerateClipAsync("mkv", "-c:v", "libx264", "-pix_fmt", "yuv420p");
+        using var completed = await client.UploadVideoAsync(matchId, "game.mkv", clip);
+        var videoId = (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid();
+        var ct = TestContext.Current.CancellationToken;
+        try
+        {
+            await prepared.Task.WaitAsync(TimeSpan.FromSeconds(45), ct);
+            var version = await Seed.QueryAsync<int>(factory, "SELECT version FROM app.video WHERE id = @videoId", new { videoId });
+            using var deleted = await admin.SendAsync(HttpMethod.Delete, $"/videos/{videoId}", ifMatch: version);
+            Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        }
+        finally
+        {
+            resume.TrySetResult();
+        }
+
+        var workflow = await Seed.QueryAsync<string>(factory,
+            """SELECT "InstanceId"::text FROM wfc."Workflow" WHERE "Reference" = @reference""",
+            new { reference = videoId.ToString("N") });
+        var persistence = factory.Services.GetRequiredService<IPersistenceProvider>();
+        await AnalysisDriver.WaitForAsync(async () => (await persistence.GetWorkflowInstance(workflow, ct)).Status == WorkflowStatus.Complete);
+        var store = await MediaSeed.StoreAsync(factory);
+        Assert.Null(await store.GetInfoAsync(MediaIntakeWorkflow.PlaybackKey(videoId), ct));
+    }
 
     [Theory]
     [InlineData(false)]
@@ -82,4 +154,30 @@ public sealed class AnalysisMediaDeletionTests(PostgresFixture postgres, RustFsF
 
     private static Task<string> ArtifactKeyAsync(PlatformFactory factory, Guid id) =>
         Seed.QueryAsync<string>(factory, "SELECT object_key FROM app.artifact WHERE id = @id", new { id });
+
+    private sealed class PausedPreparer(FfmpegSupervisor supervisor, TaskCompletionSource prepared, TaskCompletionSource resume)
+        : MediaPreparer(supervisor)
+    {
+        public override async Task<FileStream?> PrepareAsync(string sourceUrl, CancellationToken cancellationToken)
+        {
+            var playback = await base.PrepareAsync(sourceUrl, cancellationToken);
+            if (playback is null)
+            {
+                prepared.TrySetException(new InvalidOperationException("The test clip was not remuxed."));
+                return null;
+            }
+
+            prepared.TrySetResult();
+            try
+            {
+                await resume.Task.WaitAsync(cancellationToken);
+                return playback;
+            }
+            catch
+            {
+                await playback.DisposeAsync();
+                throw;
+            }
+        }
+    }
 }

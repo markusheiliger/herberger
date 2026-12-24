@@ -20,7 +20,8 @@ public sealed record PlatformDependencies(string ConnectionString, Uri ObjectSto
 /// The real Platform against real PostgreSQL and RustFS, with a <see cref="FakeTimeProvider"/>, test secrets
 /// and the email dispatcher switched off so tests dispatch explicitly (research R15).
 /// </summary>
-public sealed class PlatformFactory(PlatformDependencies dependencies, IReadOnlyDictionary<string, string?>? settings = null)
+public sealed class PlatformFactory(PlatformDependencies dependencies, IReadOnlyDictionary<string, string?>? settings = null,
+    Action<IServiceCollection>? configureServices = null)
     : WebApplicationFactory<Program>
 {
     public static readonly DateTimeOffset Start = new(2026, 12, 21, 9, 0, 0, TimeSpan.Zero);
@@ -36,7 +37,8 @@ public sealed class PlatformFactory(PlatformDependencies dependencies, IReadOnly
         RustFsFixture objectStore,
         int smtpPort,
         IReadOnlyDictionary<string, string?>? settings = null,
-        bool migrate = true)
+        bool migrate = true,
+        Action<IServiceCollection>? configureServices = null)
     {
         ArgumentNullException.ThrowIfNull(postgres);
         ArgumentNullException.ThrowIfNull(objectStore);
@@ -65,7 +67,7 @@ public sealed class PlatformFactory(PlatformDependencies dependencies, IReadOnly
 
         return new PlatformFactory(
             new PlatformDependencies(connectionString, objectStore.Endpoint, bucket, smtpPort, statePath),
-            settings);
+            settings, configureServices);
     }
 
     public PlatformDependencies Dependencies => dependencies;
@@ -111,6 +113,7 @@ public sealed class PlatformFactory(PlatformDependencies dependencies, IReadOnly
         {
             services.AddSingleton<TimeProvider>(Time);
             services.AddSingleton(new InitializationState(dependencies.InitializationStatePath));
+            configureServices?.Invoke(services);
         });
     }
 }
