@@ -10,8 +10,14 @@ import { useAction } from '../components/useAction';
 import { usePagedList } from '../components/usePagedList';
 
 /** Loads every member for choosing coaches; clubs are small, and the loop stops after 20 pages. */
-function useAllMembers(): Member[] {
-  const [members, setMembers] = useState<Member[]>([]);
+function useAllMembers() {
+  const [members, setMembers] = useState<Member[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const retry = () => {
+    setFailed(false);
+    setAttempt((current) => current + 1);
+  };
   useEffect(() => {
     let cancelled = false;
     void (async () => {
@@ -22,24 +28,29 @@ function useAllMembers(): Member[] {
         all.push(...data.items);
         cursor = data.nextCursor;
         if (cursor === null) {
-          break;
+          if (!cancelled) {
+            setMembers(all);
+          }
+          return;
         }
       }
+      throw new Error('Member list exceeded the coach selection limit.');
+    })().catch(() => {
       if (!cancelled) {
-        setMembers(all);
+        setFailed(true);
       }
-    })().catch(() => undefined);
+    });
     return () => {
       cancelled = true;
     };
-  }, []);
-  return members;
+  }, [attempt]);
+  return { members, failed, retry };
 }
 
 export function Teams() {
   const list = usePagedList<Team>('/teams');
-  const members = useAllMembers();
-  const names = new Map(members.map((m) => [m.id, m.displayName]));
+  const candidates = useAllMembers();
+  const names = new Map(candidates.members?.map((m) => [m.id, m.displayName]));
   const [renaming, setRenaming] = useState<Team | null>(null);
   const [coaching, setCoaching] = useState<Team | null>(null);
   const [archiving, setArchiving] = useState<Team | null>(null);
@@ -118,7 +129,7 @@ export function Teams() {
       {coaching === null ? null : (
         <CoachesDialog
           team={coaching}
-          members={members.filter((m) => m.status !== 'revoked')}
+          candidates={candidates}
           onDone={(team) => {
             if (team !== undefined) {
               list.replace(team, (t) => t.id);
@@ -217,9 +228,18 @@ function RenameDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => v
   );
 }
 
-function CoachesDialog({ team, members, onDone }: { team: Team; members: Member[]; onDone: (team?: Team) => void }) {
+function CoachesDialog({
+  team,
+  candidates,
+  onDone,
+}: {
+  team: Team;
+  candidates: ReturnType<typeof useAllMembers>;
+  onDone: (team?: Team) => void;
+}) {
   const action = useAction();
   const [selected, setSelected] = useState(new Set(team.coachIds));
+  const members = candidates.members?.filter((member) => member.status !== 'revoked') ?? null;
 
   const toggle = (id: string, checked: boolean) =>
     setSelected((current) => {
@@ -234,6 +254,9 @@ function CoachesDialog({ team, members, onDone }: { team: Team; members: Member[
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (members === null) {
+      return;
+    }
     let updated: Team | undefined;
     const ok = await action.run(async () => {
       updated = (
@@ -255,10 +278,22 @@ function CoachesDialog({ team, members, onDone }: { team: Team; members: Member[
       <form onSubmit={(event) => void submit(event)} noValidate>
         <fieldset>
           <legend>Choose the members who coach this team. Administrators can coach too.</legend>
-          {members.length === 0 ? (
+          {members === null ? (
+            candidates.failed ? (
+              <>
+                <p role="alert">Coach candidates could not be loaded. Try loading them again before saving.</p>
+                <button type="button" onClick={candidates.retry}>
+                  Retry loading coaches
+                </button>
+              </>
+            ) : (
+              <p role="status">Loading coach candidates…</p>
+            )
+          ) : null}
+          {members?.length === 0 ? (
             <p>There are no members to choose from. Invite members on the Members page first.</p>
           ) : null}
-          {members.map((m) => (
+          {members?.map((m) => (
             <div className="checkbox" key={m.id}>
               <input
                 id={`coach-${m.id}`}
@@ -281,7 +316,7 @@ function CoachesDialog({ team, members, onDone }: { team: Team; members: Member[
           <button type="button" onClick={() => onDone()}>
             Cancel
           </button>
-          <PendingButton type="submit" pending={action.pending} pendingLabel="Saving…">
+          <PendingButton type="submit" disabled={members === null} pending={action.pending} pendingLabel="Saving…">
             Save coaches
           </PendingButton>
         </div>

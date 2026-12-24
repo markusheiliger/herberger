@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
-import { administrator, fakeApi, page } from '../../test/fakeApi';
+import { administrator, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -80,4 +80,39 @@ test('archiving needs confirmation', async () => {
   await user.click(within(dialog).getByRole('button', { name: 'Archive team', hidden: true }));
   expect(await screen.findByRole('status')).toHaveTextContent('U17 is archived.');
   expect(screen.getByRole('cell', { name: 'Archived' })).toBeInTheDocument();
+});
+
+test('coach selection cannot be saved until a failed load is retried successfully', async () => {
+  let finishLoad!: () => void;
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([{ ...team, coachIds: [coach.id] }]) },
+    {
+      path: '/members',
+      status: 503,
+      delay: new Promise<void>((resolve) => {
+        finishLoad = resolve;
+      }),
+    },
+    { method: 'PUT', path: `/teams/${team.id}/coaches`, body: { ...team, coachIds: [coach.id], version: 3 } },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await user.click(await screen.findByRole('button', { name: 'Edit coaches of U17' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Coaches of U17', hidden: true }));
+  const save = dialog.getByRole('button', { name: 'Save coaches', hidden: true });
+  expect(dialog.getByText('Loading coach candidates…')).toBeInTheDocument();
+  expect(save).toBeDisabled();
+
+  finishLoad();
+  expect(await dialog.findByText(/Coach candidates could not be loaded/)).toBeInTheDocument();
+  await user.click(save);
+  expect(calls.some((call) => call.method === 'PUT')).toBe(false);
+
+  routes.push({ path: '/members', body: page([coach]) });
+  await user.click(dialog.getByRole('button', { name: 'Retry loading coaches', hidden: true }));
+  expect(await dialog.findByLabelText('Cole Coach')).toBeChecked();
+  await user.click(save);
+  expect(calls.find((call) => call.method === 'PUT')?.body).toEqual({ memberIds: [coach.id] });
 });
