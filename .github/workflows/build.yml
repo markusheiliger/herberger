@@ -7,28 +7,15 @@ run-name: >-
 # folder's name and runs the block's composite actions src/<block>/actions/{prepare,build,test}, so
 # a block's build changes without touching this file. The changes job fails when a block has no
 # job or is missing one of the actions.
+#
+# Runs by itself only for pushes to main that change src/. Other branches, such as a spec's pull
+# request branch, are built when started by hand (which also deploys the preview of the branch's
+# open pull request) or by another workflow, such as the implement workflow's test step.
 on:
-  pull_request:
-    paths:
-      - 'src/**'
-      - 'docs/ux-conventions.md'
-      - 'Directory.Build.props'
-      - 'Directory.Packages.props'
-      - 'global.json'
-      - '.editorconfig'
-      - '.github/workflows/build.yml'
-      - '.github/workflows/build/**'
   push:
     branches: [main]
     paths:
       - 'src/**'
-      - 'docs/ux-conventions.md'
-      - 'Directory.Build.props'
-      - 'Directory.Packages.props'
-      - 'global.json'
-      - '.editorconfig'
-      - '.github/workflows/build.yml'
-      - '.github/workflows/build/**'
   workflow_dispatch:
     inputs:
       blocks:
@@ -102,8 +89,9 @@ jobs:
         with:
           ghcr-token: ${{ secrets.GITHUB_TOKEN }}
       - uses: ./src/platform/actions/test
-      # Hands the tested image to the Deploy workflow: previews of pull requests and production builds of main.
-      - if: (github.event_name == 'pull_request' || github.event_name == 'push') && !inputs.target_branch
+      # Hands the tested image to the Deploy workflow: previews of pull requests (started by hand) and
+      # production builds of main.
+      - if: (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && !inputs.target_branch
         uses: ./src/platform/actions/package
 
   staff:

@@ -8,7 +8,7 @@ runs:
       shell: bash
       run: docker save herberger-platform:ci | gzip -1 > "$RUNNER_TEMP/platform-image.tar.gz"
 
-    # Previews only need the newest build of a pull request; production deploys builds of main by hand.
+    # Previews only need the newest build of a pull request's branch; production deploys builds of main by hand.
     - name: Upload the Platform image
       uses: actions/upload-artifact@v4
       with:

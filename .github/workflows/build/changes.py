@@ -78,8 +78,6 @@ def git_changed(event_name, event, default_branch, target_branch=""):
                         f"+refs/heads/{target_branch}:refs/remotes/origin/{target_branch}"], check=True)
         base = f"origin/{default_branch}"
         head = f"origin/{target_branch}"
-    elif event_name == "pull_request":
-        base = event["pull_request"]["base"]["sha"]
     elif event_name == "push" and event.get("before") and event["before"] != ZERO:
         base = event["before"]
     elif event_name == "push":
