@@ -66,6 +66,57 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
             new { reference = videoId.ToString("N") });
 
     [Fact]
+    public async Task An_older_intake_that_cannot_start_does_not_block_later_videos()
+    {
+        var clip = await GenerateClipAsync("mkv", "-c:v", "libx264", "-pix_fmt", "yuv420p");
+        PlatformDependencies dependencies;
+        SeededMember coach;
+        Guid older;
+        Guid later;
+        await using (var before = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
+            new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false" }))
+        {
+            dependencies = before.Dependencies;
+            (coach, var matchId) = await UploadSessionTests.CoachAndMatchAsync(before);
+            using var client = await ClientSession.SignInAsync(before, coach);
+            older = await UploadAsync("older.mkv");
+            before.Time.Advance(TimeSpan.FromSeconds(1));
+            later = await UploadAsync("later.mkv");
+            await Seed.ExecuteAsync(before, """
+                CREATE TABLE app.test_intake_failure (reference text PRIMARY KEY);
+                CREATE FUNCTION app.fail_test_intake() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF EXISTS (SELECT 1 FROM app.test_intake_failure WHERE reference = NEW."Reference") THEN
+                        RAISE EXCEPTION 'Injected media intake scheduling failure';
+                    END IF;
+                    RETURN NEW;
+                END;
+                $$;
+                CREATE TRIGGER fail_test_intake BEFORE INSERT ON wfc."Workflow" FOR EACH ROW
+                EXECUTE FUNCTION app.fail_test_intake();
+                INSERT INTO app.test_intake_failure (reference) VALUES (@reference);
+                """, new { reference = older.ToString("N") });
+
+            async Task<Guid> UploadAsync(string fileName)
+            {
+                using var response = await client.UploadVideoAsync(matchId, fileName, clip);
+                Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+                return (await ManagementSession.JsonAsync(response)).GetProperty("videoId").GetGuid();
+            }
+        }
+
+        await using var recovered = new PlatformFactory(dependencies);
+        using var resumed = await ClientSession.SignInAsync(recovered, coach);
+        Assert.Equal("accepted", (await WaitForInspectionAsync(resumed, later)).GetProperty("inspectionState").GetString());
+        Assert.Equal(0L, await CountIntakesAsync(recovered, older));
+        Assert.True(await Seed.QueryAsync<bool>(recovered, "SELECT intake_start_order > 0 FROM app.video WHERE id = @older", new { older }));
+        await Seed.ExecuteAsync(recovered, "DELETE FROM app.test_intake_failure;");
+        Assert.Equal("accepted", (await WaitForInspectionAsync(resumed, older)).GetProperty("inspectionState").GetString());
+        Assert.Equal(1L, await CountIntakesAsync(recovered, older));
+        Assert.Equal(1L, await CountIntakesAsync(recovered, later));
+    }
+
+    [Fact]
     public async Task Store_loss_after_upload_keeps_intake_pending_until_the_source_recovers()
     {
         var ct = TestContext.Current.CancellationToken;

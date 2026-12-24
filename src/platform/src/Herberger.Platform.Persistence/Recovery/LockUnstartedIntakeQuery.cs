@@ -16,4 +16,12 @@ public static class LockUnstartedIntakeQuery
             SELECT EXISTS (SELECT 1 FROM wfc."Workflow" WHERE "WorkflowDefinitionId" = @workflow AND "Reference" = @reference)
             """, new { workflow, reference = id.ToString("N") }, session.Transaction, cancellationToken: cancellationToken)).ConfigureAwait(false);
     }
+
+    public static Task RotateAsync(DbSession session, Guid id, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        return session.Connection.ExecuteAsync(new CommandDefinition(
+            "UPDATE app.video SET intake_start_order = nextval('app.intake_start_order') WHERE id = @id",
+            new { id }, session.Transaction, cancellationToken: cancellationToken));
+    }
 }

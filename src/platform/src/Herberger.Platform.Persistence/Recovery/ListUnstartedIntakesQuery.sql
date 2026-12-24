@@ -6,5 +6,5 @@ WHERE v.deleted_at IS NULL AND v.inspection_state = 'pending'
     SELECT 1 FROM wfc."Workflow" w
     WHERE w."WorkflowDefinitionId" = @workflow AND w."Reference" = replace(v.id::text, '-', '')
   )
-ORDER BY v.created_at, v.id
+ORDER BY v.intake_start_order, v.created_at, v.id
 LIMIT 100;
