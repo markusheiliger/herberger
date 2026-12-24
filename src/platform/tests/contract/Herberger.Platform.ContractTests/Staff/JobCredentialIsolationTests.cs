@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.Processing.Jobs;
+using Herberger.Platform.Storage;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Herberger.Platform.ContractTests.Staff;
@@ -113,6 +114,60 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
         Assert.Equal(HttpStatusCode.OK, repeated.StatusCode);
         Assert.Equal(stored, await repeated.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         Assert.Equal("succeeded", await Seed.QueryAsync<string>(factory, "SELECT state FROM app.job WHERE id = @jobA", new { jobA }));
+    }
+
+    [Fact]
+    public async Task Job_inputs_support_conditional_ranges_and_bodyless_head_responses()
+    {
+        await using var factory = await CreateAsync();
+        byte[] content = [1, 2, 3, 4];
+        var club = await StaffSeed.ClubAsync(factory, content);
+        var (_, jobId) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id);
+        var registration = await StaffSeed.ManagerAsync(factory, club.Administrator.Id);
+        using var manager = StaffSession.For(factory, registration.Secret);
+        var (_, credential) = await manager.ClaimAsync(jobId);
+        using var job = StaffSession.For(factory, credential);
+        var path = $"/job/inputs/{club.VideoId}";
+        var ct = TestContext.Current.CancellationToken;
+        using var initial = await job.GetAsync(path);
+        var etag = Assert.IsType<EntityTagHeaderValue>(initial.Headers.ETag);
+        var different = new EntityTagHeaderValue("\"not-the-current-etag\"");
+
+        foreach (var method in new[] { HttpMethod.Get, HttpMethod.Head })
+        {
+            using var changed = await SendAsync(method, headers =>
+            {
+                headers.Range = new RangeHeaderValue(0, 1);
+                headers.IfRange = new RangeConditionHeaderValue(different);
+            }, HttpStatusCode.OK);
+            Assert.Equal(content.LongLength, changed.Content.Headers.ContentLength);
+            Assert.Equal(method == HttpMethod.Get ? content : [], await changed.Content.ReadAsByteArrayAsync(ct));
+
+            using var notModified = await SendAsync(method, headers => headers.IfNoneMatch.Add(etag), HttpStatusCode.NotModified);
+            using var precondition = await SendAsync(method, headers => headers.IfMatch.Add(different), HttpStatusCode.PreconditionFailed);
+            using var unsatisfiable = await SendAsync(method, headers => headers.Range = new RangeHeaderValue(content.Length + 1, null),
+                HttpStatusCode.RequestedRangeNotSatisfiable);
+        }
+
+        var key = await Seed.QueryAsync<string>(factory, "SELECT playback_key FROM app.video WHERE id = @VideoId", new { club.VideoId });
+        await factory.Services.GetRequiredService<ObjectStore>().DeleteAsync(key, ct);
+        using var unavailable = await SendAsync(HttpMethod.Head, _ => { }, HttpStatusCode.ServiceUnavailable);
+        Assert.NotNull(unavailable.Headers.RetryAfter);
+
+        async Task<HttpResponseMessage> SendAsync(HttpMethod method, Action<HttpRequestHeaders> setup, HttpStatusCode expected)
+        {
+            using var request = new HttpRequestMessage(method, StaffSession.Prefix + path);
+            setup(request.Headers);
+            var response = await job.Client.SendAsync(request, ct);
+            Assert.Equal(expected, response.StatusCode);
+            await _contract.AssertMatchesAsync(response);
+            if (method == HttpMethod.Head)
+            {
+                Assert.Empty(await response.Content.ReadAsByteArrayAsync(ct));
+            }
+
+            return response;
+        }
     }
 
     [Fact]

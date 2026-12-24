@@ -41,6 +41,12 @@ public sealed class MediaReadForwarder(IHttpForwarder forwarder, ObjectStore obj
         {
             context.Response.Clear();
             context.Response.Headers.RetryAfter = "5";
+            if (HttpMethods.IsHead(context.Request.Method))
+            {
+                context.Response.ContentLength = 0;
+                return TypedResults.StatusCode(StatusCodes.Status503ServiceUnavailable);
+            }
+
             return ProblemMapping.Problem(ProblemTypes.DependencyUnavailable, "The media store is unavailable. Try again in a moment.");
         }
 

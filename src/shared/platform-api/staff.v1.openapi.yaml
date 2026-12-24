@@ -134,26 +134,27 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
   /job/inputs/{inputId}:
+    parameters:
+      - name: inputId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/InputRange"
+      - $ref: "#/components/parameters/InputIfRange"
+      - $ref: "#/components/parameters/InputIfMatch"
+      - $ref: "#/components/parameters/InputIfNoneMatch"
+      - $ref: "#/components/parameters/InputIfModifiedSince"
+      - $ref: "#/components/parameters/InputIfUnmodifiedSince"
     get:
       operationId: readJobInput
       summary: Stream one listed input; supports Range, If-Range, ETag and HEAD (research R6).
       security:
         - jobCredential: []
-      parameters:
-        - name: inputId
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-        - name: Range
-          in: header
-          required: false
-          schema:
-            type: string
       responses:
         "200":
-          description: The whole input, with its stored content type (video/mp4 or the detection results' type)
+          description: The whole input in its stored content type, including when If-Range does not match.
           content:
             "*/*":
               schema:
@@ -165,7 +166,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Binary"
         "304":
-          description: Not modified
+          description: Not modified (If-None-Match or If-Modified-Since); no body.
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "404":
@@ -181,27 +182,27 @@ paths:
       summary: The input's headers without its content.
       security:
         - jobCredential: []
-      parameters:
-        - name: inputId
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-        - name: Range
-          in: header
-          required: false
-          schema:
-            type: string
       responses:
         "200":
-          description: The whole input's headers
+          description: The whole input's headers, including when If-Range does not match.
         "206":
           description: The requested range's headers
+        "304":
+          description: Not modified (If-None-Match or If-Modified-Since); no body.
         "401":
-          $ref: "#/components/responses/Unauthenticated"
+          description: Credentials are missing, invalid, revoked or expired; no body.
         "404":
-          $ref: "#/components/responses/NotFound"
+          description: The input was not found for this job; no body.
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "416":
+          $ref: "#/components/responses/RangeNotSatisfiable"
+        "503":
+          description: The backing media store is unavailable; retry after the Retry-After interval. No body.
+          headers:
+            Retry-After:
+              schema:
+                type: string
   /job/progress:
     post:
       operationId: reportProgress
@@ -254,6 +255,41 @@ paths:
           $ref: "#/components/responses/DependencyUnavailable"
   /job/artifacts/uploads/{uploadId}:
     parameters:
+      InputRange:
+        name: Range
+        in: header
+        schema:
+          type: string
+      InputIfRange:
+        name: If-Range
+        in: header
+        description: ETag or HTTP date. If it does not match, ignore Range and return the whole input (200).
+        schema:
+          type: string
+      InputIfMatch:
+        name: If-Match
+        in: header
+        description: Return 412 if the input's ETag does not match.
+        schema:
+          type: string
+      InputIfNoneMatch:
+        name: If-None-Match
+        in: header
+        description: Return 304 if the input's ETag matches.
+        schema:
+          type: string
+      InputIfModifiedSince:
+        name: If-Modified-Since
+        in: header
+        description: HTTP date. Return 304 if the input has not been modified since then.
+        schema:
+          type: string
+      InputIfUnmodifiedSince:
+        name: If-Unmodified-Since
+        in: header
+        description: HTTP date. Return 412 if the input has been modified since then.
+        schema:
+          type: string
       - $ref: "#/components/parameters/UploadId"
     get:
       operationId: getArtifactUpload
@@ -743,9 +779,9 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
     PreconditionFailed:
-      description: "If-Range or If-Match didn't match"
+      description: If-Match or If-Unmodified-Since failed; no body.
     RangeNotSatisfiable:
-      description: The requested range is outside the content
+      description: The requested range is outside the content; no body.
     DependencyUnavailable:
       description: "dependency-unavailable: a backing service is unavailable; retry after the Retry-After interval"
       content:
