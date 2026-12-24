@@ -77,24 +77,30 @@ public sealed partial class AbandonedUploadCleanup(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        await readiness.WhenReadyAsync(stoppingToken).ConfigureAwait(false);
-        using var timer = new PeriodicTimer(Interval, time);
-        do
+        try
         {
-            try
+            await readiness.WhenReadyAsync(stoppingToken).ConfigureAwait(false);
+            using var timer = new PeriodicTimer(Interval, time);
+            do
             {
-                var aborted = await RunOnceAsync(stoppingToken).ConfigureAwait(false);
-                if (aborted > 0)
+                try
                 {
-                    LogAborted(logger, aborted);
+                    var aborted = await RunOnceAsync(stoppingToken).ConfigureAwait(false);
+                    if (aborted > 0)
+                    {
+                        LogAborted(logger, aborted);
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    LogFailed(logger, ex);
                 }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                LogFailed(logger, ex);
-            }
+            while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
         }
-        while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+        }
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Aborted {Count} abandoned upload sessions")]
