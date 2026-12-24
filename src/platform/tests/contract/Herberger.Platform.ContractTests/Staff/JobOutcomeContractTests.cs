@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using Herberger.Platform.ContractTests.Infrastructure;
 
 namespace Herberger.Platform.ContractTests.Staff;
@@ -19,14 +20,14 @@ public sealed class JobOutcomeContractTests(PostgresFixture postgres, RustFsFixt
         using var requested = await coach.SendAsync(HttpMethod.Post, $"/videos/{club.VideoId}/analyses");
         Assert.Equal(HttpStatusCode.Accepted, requested.StatusCode);
         var analysisId = (await ManagementSession.JsonAsync(requested)).GetProperty("analysisId").GetGuid();
-        var detection = await WaitForAsync(factory, analysisId, "SELECT id FROM app.job WHERE analysis_id = @analysisId AND kind = 'detection'");
+        var detection = await WaitForAsync(factory, analysisId, "SELECT (SELECT id FROM app.job WHERE analysis_id = @analysisId AND kind = 'detection')");
         var (attemptId, credential) = await manager.ClaimAsync(detection);
         using var job = StaffSession.For(factory, credential);
         var upload = await job.UploadArtifactAsync("detection-results", """{"players":[]}"""u8.ToArray());
 
         var first = await ReportAsync(job, HttpStatusCode.OK, new { result = "succeeded", artifactUploadIds = new[] { upload } });
-        var artifact = await WaitForAsync(factory, analysisId, "SELECT id FROM app.artifact WHERE analysis_id = @analysisId AND kind = 'detection-results'");
-        var render = await WaitForAsync(factory, analysisId, "SELECT id FROM app.job WHERE analysis_id = @analysisId AND kind = 'render'");
+        var artifact = await WaitForAsync(factory, analysisId, "SELECT (SELECT id FROM app.artifact WHERE analysis_id = @analysisId AND kind = 'detection-results')");
+        var render = await WaitForAsync(factory, analysisId, "SELECT (SELECT id FROM app.job WHERE analysis_id = @analysisId AND kind = 'render')");
         factory.Time.Advance(TimeSpan.FromSeconds(1));
         var repeated = await ReportAsync(job, HttpStatusCode.OK, new { result = "failed", resourceNeedsUnmet = true });
 
@@ -65,7 +66,7 @@ public sealed class JobOutcomeContractTests(PostgresFixture postgres, RustFsFixt
 
     private Task<PlatformFactory> CreateAsync() => PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
 
-    private static async Task<System.Text.Json.JsonElement> ReportAsync(StaffSession job, HttpStatusCode expected, object body)
+    private static async Task<JsonElement> ReportAsync(StaffSession job, HttpStatusCode expected, object body)
     {
         using var response = await job.SendAsync(HttpMethod.Post, "/job/outcome", body);
         Assert.Equal(expected, response.StatusCode);
