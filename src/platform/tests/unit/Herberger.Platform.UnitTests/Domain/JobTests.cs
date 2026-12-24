@@ -70,14 +70,21 @@ public sealed class JobTests
         Assert.Equal(JobSettlement.Unchanged, claimed.EndAttempt(AttemptResult.Failed, "late"));
     }
 
-    [Fact]
-    public void Ending_an_attempt_of_a_job_that_is_not_claimed_changes_nothing()
+    [Theory]
+    [InlineData(JobState.Available)]
+    [InlineData(JobState.Succeeded)]
+    [InlineData(JobState.Failed)]
+    [InlineData(JobState.Withdrawn)]
+    public void Ending_an_attempt_of_a_job_that_is_not_claimed_changes_nothing(JobState state)
     {
-        var job = NewJob();
+        var job = Job.Restore(Guid.NewGuid(), Guid.NewGuid(), JobKind.Detection, new ResourceNeeds(1, 1024, false), state, 1, null);
 
-        Assert.Equal(JobSettlement.Unchanged, job.EndAttempt(AttemptResult.Failed, "stale"));
-        Assert.Equal(JobState.Available, job.State);
-        Assert.Equal(0, job.AttemptCount);
+        foreach (var result in Enum.GetValues<AttemptResult>())
+        {
+            Assert.Equal(JobSettlement.Unchanged, job.EndAttempt(result, "stale"));
+            Assert.Equal(state, job.State);
+            Assert.Equal(1, job.AttemptCount);
+        }
     }
 
     [Fact]
