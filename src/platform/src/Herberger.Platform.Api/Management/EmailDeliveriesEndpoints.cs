@@ -1,5 +1,6 @@
 using Herberger.Platform.Api.Http;
 using Herberger.Platform.Api.Problems;
+using Herberger.Platform.Api.Routing;
 using Herberger.Platform.Persistence.Email;
 using Herberger.Platform.Persistence.Sql;
 
@@ -14,8 +15,18 @@ public static class EmailDeliveriesEndpoints
     {
         ArgumentNullException.ThrowIfNull(group);
         group.MapGet("/email-deliveries", ListAsync).Produces<PageResponse<EmailDeliveryResponse>>();
+        group.MapGet("/email-deliveries/{id:guid}", GetAsync).Produces<EmailDeliveryResponse>();
         group.MapPost("/email-deliveries/{id:guid}/retry", RetryAsync).Produces(StatusCodes.Status202Accepted);
         return group;
+    }
+
+    private static async Task<IResult> GetAsync(Guid id, PlatformDatabase database, CancellationToken cancellationToken)
+    {
+        var delivery = await database.ReadAsync(s => new GetEmailDeliveryQuery(id).ExecuteAsync(s, cancellationToken), cancellationToken)
+            .ConfigureAwait(false);
+        return delivery is null
+            ? ProblemMapping.Problem(ProblemTypes.NotFound, "This email delivery doesn't exist. Reload the list to see the current state.")
+            : TypedResults.Ok(EmailDeliveryResponse.From(delivery));
     }
 
     private static async Task<IResult> ListAsync(
@@ -42,7 +53,7 @@ public static class EmailDeliveriesEndpoints
         return !found
             ? ProblemMapping.Problem(ProblemTypes.NotFound, "This email delivery doesn't exist. Reload the list to see the current state.")
             : retried
-                ? TypedResults.Accepted((string?)null)
+                ? TypedResults.Accepted(new Uri($"{ApiRoutes.Management}/email-deliveries/{id}", UriKind.Relative))
                 : ProblemMapping.Problem(ProblemTypes.Conflict, "Only failed deliveries can be retried. This one is queued or already sent.");
     }
 }

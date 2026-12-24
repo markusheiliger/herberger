@@ -100,7 +100,7 @@ export function usePagedList<T>(path: string): PagedList<T> {
     error: state.error,
     hasMore: state.cursor !== null,
     loadMore,
-    reload: () => setState(firstPage(path)),
+    reload: () => setState((current) => (current.path === path ? firstPage(path) : current)),
     replace: (item, key) =>
       setState((current) => ({
         ...current,

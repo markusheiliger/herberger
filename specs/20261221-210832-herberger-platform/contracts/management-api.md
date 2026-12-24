@@ -31,7 +31,7 @@ scenario 4).
 | Staff Managers | `GET /staff-managers`; `POST /staff-managers` `{ displayName, contactEmail }` → `201` with `{ id, secret: "hm_…" }` (the secret is shown once); `POST /staff-managers/{id}/revoke`; `GET /staff-managers/{id}/attempts` | Revoking ends every open attempt and queues the revocation email to `contactEmail` (FR-038a). |
 | Analyses | `GET /analyses?stage=` ; `GET /analyses/{id}` | Club-wide workflow status (FR-011, FR-033) |
 | Media | `GET /videos?matchId=`; `DELETE /videos/{id}`; `DELETE /artifacts/{id}`; `GET /media-deletions/{id}` | Deleting requires `If-Match` and hides the media immediately. `202` with a status URL acknowledges queued removal without waiting for storage. The UI asks for confirmation first and checks queued deletions until removal is confirmed (FR-026). |
-| Email | `GET /email-deliveries?status=failed`; `POST /email-deliveries/{id}/retry` | Delivery failures are shown here only (FR-038a). |
+| Email | `GET /email-deliveries?status=failed`; `POST /email-deliveries/{id}/retry`; `GET /email-deliveries/{id}` | The failed filter shows only failed deliveries. A retry returns `202` with the delivery's status URL; the UI checks it until the email is sent or fails again (FR-038a). |
 | Audit | `GET /access-denials` | FR-005 |
 | Settings | `GET /me`; `PATCH /me/notification-settings` | FR-038b |
 

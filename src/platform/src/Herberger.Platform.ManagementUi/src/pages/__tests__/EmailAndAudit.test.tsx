@@ -16,19 +16,33 @@ const failed = {
   createdAt: '2026-01-01T10:00:00Z',
 };
 
-test('failed deliveries are listed by default and can be retried', async () => {
+test.each(['sent', 'failed'])('retry leaves the failed filter while queued and reports %s', async (outcome) => {
+  const failedList = { path: '/email-deliveries', body: page([failed]) };
+  const current = { ...failed, status: 'queued', attemptCount: 0 };
   const calls = fakeApi([
     { path: '/me', body: administrator },
-    { path: '/email-deliveries', body: page([failed]) },
+    failedList,
     { method: 'POST', path: `/email-deliveries/${failed.id}/retry`, status: 202 },
+    { path: `/email-deliveries/${failed.id}`, body: current },
   ]);
   const user = userEvent.setup();
   renderApp('/email-deliveries');
   expect(await screen.findByRole('cell', { name: 'Relay refused the connection.' })).toBeInTheDocument();
   expect(calls[1]?.path).toContain('status=failed');
+  failedList.body = page([]);
   await user.click(screen.getByRole('button', { name: 'Retry email to new@example.org' }));
-  expect(await screen.findByRole('status')).toHaveTextContent('The email to new@example.org is queued again.');
-  expect(screen.getByRole('cell', { name: 'Queued' })).toBeInTheDocument();
+  expect(await screen.findByText('The email to new@example.org is queued for another attempt.')).toBeVisible();
+  expect(await screen.findByText('No email has failed. Nothing needs your attention.')).toBeVisible();
+  expect(screen.queryByRole('cell', { name: 'Queued' })).not.toBeInTheDocument();
+
+  current.status = outcome;
+  if (outcome === 'failed') {
+    failedList.body = page([failed]);
+    expect(await screen.findByText(/email to new@example.org failed again/, {}, { timeout: 3000 })).toBeVisible();
+    expect(await screen.findByRole('button', { name: 'Retry email to new@example.org' })).toBeVisible();
+  } else {
+    expect(await screen.findByText('The email to new@example.org was sent.', {}, { timeout: 3000 })).toBeVisible();
+  }
 });
 
 test('no failed deliveries means nothing to do', async () => {

@@ -1,6 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { api } from '../api/client';
+import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
 import { useNotify } from './Notices';
+import { usePollStatus } from './usePollStatus';
 
 export interface MediaDeletion {
   id: string;
@@ -19,33 +19,12 @@ const QueueContext = createContext<(deletion: QueuedDeletion) => void>(() => {
 
 function DeletionProgress({ deletion, finish }: { deletion: QueuedDeletion; finish: (id: string) => void }) {
   const notify = useNotify();
-  const [confirmedQueued, setConfirmedQueued] = useState(true);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
-      try {
-        const { data } = await api<MediaDeletion>(`/media-deletions/${deletion.id}`, { signal: controller.signal });
-        if (controller.signal.aborted) return;
-        if (data.complete) {
-          notify('success', deletion.success);
-          finish(deletion.id);
-          return;
-        }
-        setConfirmedQueued(true);
-      } catch {
-        if (controller.signal.aborted) return;
-        setConfirmedQueued(false);
-      }
-      timer = setTimeout(() => void poll(), 2000);
-    };
-    timer = setTimeout(() => void poll(), 2000);
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [deletion, finish, notify]);
+  const confirmedQueued = usePollStatus<MediaDeletion>(`/media-deletions/${deletion.id}`, (data) => {
+    if (!data.complete) return false;
+    notify('success', deletion.success);
+    finish(deletion.id);
+    return true;
+  });
 
   return (
     <p aria-live="polite">

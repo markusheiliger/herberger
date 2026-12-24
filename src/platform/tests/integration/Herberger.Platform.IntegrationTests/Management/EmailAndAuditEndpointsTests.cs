@@ -1,6 +1,8 @@
 using System.Net;
 using Herberger.Platform.ContractTests.Infrastructure;
+using Herberger.Platform.Email;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Herberger.Platform.IntegrationTests.Management;
 
@@ -10,15 +12,18 @@ public sealed class EmailAndAuditEndpointsTests(PostgresFixture postgres, RustFs
 {
     private static readonly ResponseSchemaValidator _contract = ResponseSchemaValidator.Management;
 
-    [Fact]
-    public async Task Failed_deliveries_are_listed_and_can_be_retried()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Retried_deliveries_report_queued_then_the_actual_relay_outcome(bool relayRecovers)
     {
-        await using var factory = await CreateAsync();
+        await using var smtp = new SmtpCaptureServer(rejectMessages: true);
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, smtp.Port);
         using var session = await AdministratorAsync(factory);
         var failedId = Guid.NewGuid();
         await Seed.ExecuteAsync(factory, """
             INSERT INTO app.email_delivery (id, template, recipient, model, status, attempt_count, last_error, created_at)
-            VALUES (@failedId, 'job-failed', 'coach@example.org', '{}', 'failed', 4, 'The mail relay could not be reached.', now()),
+            VALUES (@failedId, 'invitation', 'coach@example.org', '{"displayName":"Alex Coach","token":"test-token"}', 'failed', 4, 'The mail relay could not be reached.', now()),
                    (gen_random_uuid(), 'invitation', 'other@example.org', '{}', 'sent', 1, NULL, now())
             """, new { failedId });
 
@@ -31,11 +36,55 @@ public sealed class EmailAndAuditEndpointsTests(PostgresFixture postgres, RustFs
         var retried = await session.SendAsync(HttpMethod.Post, $"/email-deliveries/{failedId}/retry");
         await _contract.AssertMatchesAsync(retried);
         Assert.Equal(HttpStatusCode.Accepted, retried.StatusCode);
-        Assert.Equal(("queued", 0), await Seed.QueryAsync<(string, int)>(factory, "SELECT status, attempt_count FROM app.email_delivery WHERE id = @failedId", new { failedId }));
+        Assert.Equal($"{ManagementSession.Prefix}/email-deliveries/{failedId}", retried.Headers.Location?.OriginalString);
+        await AssertStateAsync("queued", 0);
+        await AssertFailedCountAsync(0);
 
         var again = await session.SendAsync(HttpMethod.Post, $"/email-deliveries/{failedId}/retry");
         await _contract.AssertMatchesAsync(again);
         Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+
+        var dispatcher = factory.Services.GetRequiredService<EmailDispatcher>();
+        var ct = TestContext.Current.CancellationToken;
+        Assert.Equal(1, await dispatcher.DispatchDueAsync(ct));
+        await AssertStateAsync("queued", 1);
+        if (relayRecovers)
+        {
+            smtp.AllowMessages();
+            factory.Time.Advance(TimeSpan.FromMinutes(1));
+            Assert.Equal(1, await dispatcher.DispatchDueAsync(ct));
+            await AssertStateAsync("sent", 2);
+            await AssertFailedCountAsync(0);
+            Assert.Single(smtp.Messages);
+        }
+        else
+        {
+            foreach (var minutes in new[] { 1, 5, 15 })
+            {
+                factory.Time.Advance(TimeSpan.FromMinutes(minutes));
+                Assert.Equal(1, await dispatcher.DispatchDueAsync(ct));
+            }
+
+            await AssertStateAsync("failed", 4);
+            await AssertFailedCountAsync(1);
+            Assert.Empty(smtp.Messages);
+        }
+
+        async Task AssertStateAsync(string state, int attempts)
+        {
+            using var response = await session.GetAsync($"/email-deliveries/{failedId}");
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            await _contract.AssertMatchesAsync(response);
+            var delivery = await ManagementSession.JsonAsync(response);
+            Assert.Equal(state, delivery.GetProperty("status").GetString());
+            Assert.Equal(attempts, delivery.GetProperty("attemptCount").GetInt32());
+        }
+
+        async Task AssertFailedCountAsync(int count)
+        {
+            using var response = await session.GetAsync("/email-deliveries?status=failed");
+            Assert.Equal(count, (await ManagementSession.JsonAsync(response)).GetProperty("items").GetArrayLength());
+        }
     }
 
     [Fact]

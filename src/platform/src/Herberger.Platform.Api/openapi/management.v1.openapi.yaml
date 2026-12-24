@@ -403,6 +403,27 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+  /email-deliveries/{id}:
+    get:
+      operationId: getEmailDelivery
+      summary: Read the current delivery status, including after a retry.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Current delivery status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EmailDelivery"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
   /email-deliveries/{id}/retry:
     post:
       operationId: retryEmailDelivery
@@ -411,7 +432,12 @@ paths:
         - $ref: "#/components/parameters/Id"
       responses:
         "202":
-          description: Queued
+          description: Queued. Poll the delivery resource for the outcome.
+          headers:
+            Location:
+              schema:
+                type: string
+              description: The delivery's status URL.
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":

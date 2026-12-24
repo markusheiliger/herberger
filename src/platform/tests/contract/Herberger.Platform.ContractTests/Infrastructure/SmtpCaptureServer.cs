@@ -35,6 +35,8 @@ public sealed class SmtpCaptureServer : IAsyncDisposable
 
     public IReadOnlyCollection<MimeMessage> Messages => _store.Messages;
 
+    public void AllowMessages() => _store.AllowMessages();
+
     /// <summary>A port with nothing listening on it.</summary>
     public static int UnreachablePort() => FreePort();
 
@@ -63,13 +65,16 @@ public sealed class SmtpCaptureServer : IAsyncDisposable
     private sealed class CaptureStore(bool rejectMessages) : MessageStore
     {
         private readonly ConcurrentQueue<MimeMessage> _messages = new();
+        private volatile bool _rejectMessages = rejectMessages;
 
         public IReadOnlyCollection<MimeMessage> Messages => _messages.ToArray();
+
+        public void AllowMessages() => _rejectMessages = false;
 
         public override async Task<SmtpResponse> SaveAsync(
             ISessionContext context, IMessageTransaction transaction, ReadOnlySequence<byte> buffer, CancellationToken cancellationToken)
         {
-            if (rejectMessages)
+            if (_rejectMessages)
             {
                 return new SmtpResponse(SmtpReplyCode.TransactionFailed, "Test relay rejected the message.");
             }

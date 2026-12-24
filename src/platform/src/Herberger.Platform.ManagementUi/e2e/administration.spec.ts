@@ -258,8 +258,12 @@ test('video and results deletion and failed email retry can be operated by keybo
     videoDeleted = true;
     await route.fulfill({ status: 202, json: videoDeletion });
   });
+  let emailStatus = 'failed';
   await page.route('**/api/management/v1/email-deliveries?*', (route) =>
-    route.fulfill({ json: { items: [email], nextCursor: null } }),
+    route.fulfill({ json: { items: emailStatus === 'failed' ? [email] : [], nextCursor: null } }),
+  );
+  await page.route(`**/api/management/v1/email-deliveries/${email.id}`, (route) =>
+    route.fulfill({ json: { ...email, status: emailStatus } }),
   );
   let retryAttempts = 0;
   await page.route(`**/api/management/v1/email-deliveries/${email.id}/retry`, async (route) => {
@@ -271,7 +275,8 @@ test('video and results deletion and failed email retry can be operated by keybo
         json: { title: 'Unavailable', status: 503, detail: 'Email retry is unavailable. Try again.' },
       });
     } else {
-      await route.fulfill({ status: 204 });
+      emailStatus = 'queued';
+      await route.fulfill({ status: 202 });
     }
   });
 
@@ -296,8 +301,10 @@ test('video and results deletion and failed email retry can be operated by keybo
   await expect(page.getByRole('alert')).toHaveText('Email retry is unavailable. Try again.');
   await expectAccessible(page);
   await keyboardPress(page, retry);
-  await expectFeedback(page, `The email to ${email.recipient} is queued again.`);
+  await expect(page.getByText(`The email to ${email.recipient} is queued for another attempt.`)).toBeVisible();
   await expect(retry).toHaveCount(0);
+  emailStatus = 'sent';
+  await expectFeedback(page, `The email to ${email.recipient} was sent.`);
 });
 
 test('every page has no WCAG 2.2 AA violations', async ({ page }) => {
