@@ -110,9 +110,35 @@ public sealed class MemberTests
     public void Administrator_can_lose_access_while_another_active_administrator_exists()
     {
         var administrator = Active(isAdministrator: true);
+        var stamp = administrator.SecurityStamp;
 
         Assert.True(administrator.SetAdministratorAccess(false, activeAdministratorCount: 2).IsSuccess);
         Assert.False(administrator.IsAdministrator);
+        Assert.NotEqual(stamp, administrator.SecurityStamp);
+    }
+
+    [Fact]
+    public void Active_member_changes_password_and_gets_a_new_stamp()
+    {
+        var member = Active();
+        var stamp = member.SecurityStamp;
+
+        Assert.True(member.ChangePassword("replacement hash").IsSuccess);
+        Assert.Equal("replacement hash", member.PasswordHash);
+        Assert.NotEqual(stamp, member.SecurityStamp);
+        Assert.Equal(MemberStatus.Active, member.Status);
+    }
+
+    [Fact]
+    public void Invited_and_revoked_members_cannot_change_password()
+    {
+        foreach (var member in new[] { Invited(), Revoked() })
+        {
+            var before = (member.Status, member.PasswordHash, member.SecurityStamp);
+
+            Assert.Equal(ErrorCodes.Conflict, member.ChangePassword("replacement hash").Error?.Code);
+            Assert.Equal(before, (member.Status, member.PasswordHash, member.SecurityStamp));
+        }
     }
 
     [Fact]
