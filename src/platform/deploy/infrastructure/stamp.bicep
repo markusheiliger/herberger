@@ -1,6 +1,6 @@
 // One Herberger Platform stamp's resources in its resource group: an Ubuntu VM that runs the
 // stamp's Docker Compose project (../workload), a static public IP with an Azure DNS name, and a
-// network that only lets HTTP and HTTPS in. The Custom Script extension installs or updates the
+// network that only lets HTTPS in. The Custom Script extension installs or updates the
 // workload on every deployment: it writes the Compose files, operator.env and secrets, and runs
 // ../workload/install.sh, which downloads the tested Platform image. Deployed by main.bicep.
 
@@ -42,19 +42,6 @@ resource nsg 'Microsoft.Network/networkSecurityGroups@2023-11-01' = {
   location: location
   properties: {
     securityRules: [
-      {
-        name: 'allow-http'
-        properties: {
-          priority: 100
-          direction: 'Inbound'
-          access: 'Allow'
-          protocol: 'Tcp'
-          sourceAddressPrefix: 'Internet'
-          sourcePortRange: '*'
-          destinationAddressPrefix: '*'
-          destinationPortRange: '80'
-        }
-      }
       {
         name: 'allow-https'
         properties: {
@@ -201,18 +188,20 @@ var files = union({
   Caddyfile: loadTextContent('../workload/Caddyfile')
   'install.sh': loadTextContent('../workload/install.sh')
   'operator.env': join(map(items(operatorEnv), entry => '${entry.key}=\'${entry.value}\''), '\n')
-  smtp_password: smtpPassword
+  'secrets/smtp_password': smtpPassword
 }, preview ? {
   'compose.preview.yaml': loadTextContent('../workload/compose.preview.yaml')
-  mail_password: mailPassword
+  'secrets/mail_password': mailPassword
 } : {})
 
 var script = join(flatten([
   [
     '#!/bin/bash'
     'set -euo pipefail'
+    'umask 077'
     'bundle="$(mktemp -d)"'
     'trap \'rm -rf "$bundle"\' EXIT'
+    'mkdir "$bundle/secrets"'
   ]
   map(items(files), file => 'echo \'${base64(file.value)}\' | base64 -d | tr -d \'\\r\' > "$bundle/${file.key}"')
   [

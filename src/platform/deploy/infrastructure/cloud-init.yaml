@@ -3,7 +3,10 @@
 # Azure can't change this on an existing VM; changes only reach newly created stamps.
 package_update: true
 packages:
+  - curl
   - docker.io
   - docker-compose-v2
+  - openssl
+  - python3
 runcmd:
   - systemctl enable --now docker

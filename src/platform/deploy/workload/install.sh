@@ -2,8 +2,8 @@
 # Installs or updates this VM's Herberger stamp. The Custom Script extension in stamp.bicep runs
 # it as root on every deployment, from a folder with the files stamp.bicep wrote:
 #   HERBERGER_IMAGE_TOKEN=<token> install.sh <image-artifact-url>
-# The folder holds the Compose files, the Caddyfile, operator.env and smtp_password, plus
-# compose.preview.yaml and mail_password for previews. The image artifact is a zip with
+# The folder holds the Compose files, the Caddyfile, operator.env and secrets/smtp_password, plus
+# compose.preview.yaml and secrets/mail_password for previews. The image artifact is a zip with
 # platform-image.tar.gz. Generated secrets stay on the VM and are created only once.
 set -euo pipefail
 
@@ -29,7 +29,7 @@ secret() {
 secret postgres_password 24
 secret s3_access_key 10
 secret s3_secret_key 20
-cp "$bundle/smtp_password" "$stamp/secrets/smtp_password"
+cp "$bundle/secrets/smtp_password" "$stamp/secrets/smtp_password"
 chmod 644 "$stamp"/secrets/*
 
 set -a
@@ -49,8 +49,9 @@ docker tag herberger-platform:ci "$HERBERGER_PLATFORM_IMAGE"
 files=(-f compose.yaml -f compose.caddy.yaml)
 if [ -f "$stamp/compose.preview.yaml" ]; then
   files+=(-f compose.preview.yaml)
-  if [ -s "$bundle/mail_password" ]; then
-    hash="$(docker run --rm caddy:2 caddy hash-password --plaintext "$(cat "$bundle/mail_password")")"
+  if [ -s "$bundle/secrets/mail_password" ]; then
+    hash="$(docker run --rm --mount "type=bind,source=$bundle/secrets/mail_password,target=/run/secrets/mail_password,readonly" \
+      --entrypoint /bin/sh caddy:2 -c 'caddy hash-password --plaintext "$(cat /run/secrets/mail_password)"')"
     cat > "$stamp/caddy-routes/mail.caddy" <<EOF
 handle /mail/* {
 	basic_auth {

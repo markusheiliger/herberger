@@ -11,15 +11,20 @@ Back to the [Platform deployment](../README.md).
 | File | Purpose |
 |---|---|
 | `main.bicep` | Subscription scope: the stamp's resource group, tagged `herberger-stamp`, `herberger-kind` and, for previews, `herberger-pr` |
-| `stamp.bicep` | The resource group's content: Ubuntu VM, static public IP with its Azure DNS name (`herberger-<name>-<suffix>.<region>.cloudapp.azure.com`), network security group (only ports 80 and 443 open; no SSH) and the Custom Script extension that installs the [workload](../workload/README.md) on every deployment |
+| `stamp.bicep` | The resource group's content: VM, static public IP with its Azure DNS name (`herberger-<name>-<suffix>.<region>.cloudapp.azure.com`), network security group (only HTTPS on port 443 from the internet; no SSH) and the Custom Script extension that installs the [workload](../workload/README.md) on every deployment |
 | `cloud-init.yaml` | Installs Docker and Docker Compose when the VM is created |
 
-The extension writes the workload's Compose files, Caddyfile and `install.sh`, an `operator.env`
-built from the stamp's settings, and the SMTP password into a temporary folder on the VM and runs
-`install.sh`. The VM downloads the tested Platform image from the build artifact with the
+The extension copies the workload's `compose.yaml` unchanged and adds the Caddy override for
+automatic HTTPS on port 443. It writes `operator.env` from the stamp's settings and stages
+passwords as key-per-file secrets in a private temporary directory on the VM. `install.sh`
+installs the SMTP file, generates the database and storage credentials on the VM, and starts the
+stamp. The VM downloads the tested Platform image from the build artifact with the
 deploying job's token, which expires with the job. Secrets and the token travel only in the
 extension's encrypted protected settings. The deployment needs only Contributor on the
 subscription; it creates no role assignments.
+
+The VM image and size selected by the template are deployment settings, not claims of support
+for a host operating system, CPU architecture or GPU.
 
 ## Limits
 
