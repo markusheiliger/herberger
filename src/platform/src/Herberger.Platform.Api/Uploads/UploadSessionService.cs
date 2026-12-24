@@ -70,14 +70,15 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         }
 
         var size = request.SizeBytes!.Value;
-        var partSize = ChoosePartSize(size);
-        if (size > maxSizeBytes || partSize > MaxPartSize)
+        var effectiveLimit = Math.Min(maxSizeBytes, MaxPartSize * MaxParts);
+        if (size > effectiveLimit)
         {
             return (null, ProblemMapping.Problem(
                 ProblemTypes.TooLarge,
-                $"The file is larger than the limit of {maxSizeBytes / (1024.0 * 1024 * 1024):0.#} GiB. Split it into smaller files."));
+                $"The file is larger than the limit of {effectiveLimit / (1024.0 * 1024 * 1024):0.#} GiB. Split it into smaller files."));
         }
 
+        var partSize = ChoosePartSize(size);
         var id = Ids.New(time);
         var key = purpose == UploadPurpose.Video ? $"media/{id:N}/source" : $"artifacts/{id:N}/content";
         var contentType = request.ContentType!.Trim();
@@ -159,9 +160,8 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
             return new UploadCompletion(null, Closed(session));
         }
 
-        var missing = Enumerable.Range(1, session.PartCount)
-            .Where(n => !parts.Any(p => p.PartNumber == n && p.SizeBytes == session.ExpectedPartSize(n)))
-            .ToArray();
+        var received = parts.Where(p => p.SizeBytes == session.ExpectedPartSize(p.PartNumber)).Select(p => p.PartNumber).ToHashSet();
+        var missing = Enumerable.Range(1, session.PartCount).Where(n => !received.Contains(n)).Take(11).ToArray();
         if (missing.Length > 0)
         {
             var listed = string.Join(", ", missing.Take(10)) + (missing.Length > 10 ? ", …" : string.Empty);
