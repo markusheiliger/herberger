@@ -49,6 +49,7 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
         using var rangeRequest = new HttpRequestMessage(HttpMethod.Get, $"{StaffSession.Prefix}/job/inputs/{club.VideoId}");
         rangeRequest.Headers.Range = new RangeHeaderValue(100, 199);
         var range = await a.Client.SendAsync(rangeRequest, TestContext.Current.CancellationToken);
+        await _contract.AssertMatchesAsync(range);
         Assert.Equal(HttpStatusCode.PartialContent, range.StatusCode);
         Assert.Equal(content[100..200], await range.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
 
