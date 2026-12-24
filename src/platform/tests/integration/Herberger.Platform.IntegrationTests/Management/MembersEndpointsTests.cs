@@ -1,10 +1,8 @@
 using System.Net;
 using System.Text.Json;
 using Herberger.Platform.ContractTests.Infrastructure;
+using Herberger.Platform.Email.Dispatch;
 using Herberger.Platform.IntegrationTests.Infrastructure;
-using Herberger.Platform.Persistence.Paging;
-using Herberger.Platform.Persistence.Sql;
-using Herberger.Platform.Persistence.Teams;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Herberger.Platform.IntegrationTests.Management;
@@ -20,7 +18,8 @@ public sealed class MembersEndpointsTests(PostgresFixture postgres, RustFsFixtur
     [InlineData(true)]
     public async Task Invitation_is_queued_and_activation_grants_exactly_the_requested_access(bool isAdministrator)
     {
-        await using var factory = await CreateAsync();
+        await using var smtp = new SmtpCaptureServer();
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, smtp.Port);
         var administrator = await Seed.MemberAsync(factory, "Ada Admin", isAdministrator: true);
         using var session = await ManagementSession.SignInAsync(factory, administrator);
         var email = $"new.{Guid.NewGuid():N}@example.org";
@@ -31,8 +30,15 @@ public sealed class MembersEndpointsTests(PostgresFixture postgres, RustFsFixtur
         Assert.Equal("invited", (await ManagementSession.JsonAsync(invited)).GetProperty("status").GetString());
 
         var token = await InvitationTokenAsync(factory, email);
+        Assert.NotNull(token);
+        Assert.Equal(1, await factory.Services.GetRequiredService<EmailDispatcher>().DispatchDueAsync(TestContext.Current.CancellationToken));
+        var message = Assert.Single(smtp.Messages);
+        Assert.Equal(email, Assert.Single(message.To.Mailboxes).Address);
+        Assert.Contains($"/invitations/{token}", message.TextBody, StringComparison.Ordinal);
+
         using var anonymous = ManagementSession.Anonymous(factory);
         var activated = await anonymous.SendAsync(HttpMethod.Post, $"/auth/invitations/{token}/activate", new { password = ManagementSession.DefaultPassword });
+        await _contract.AssertMatchesAsync(activated);
         Assert.Equal(HttpStatusCode.NoContent, activated.StatusCode);
 
         var reused = await anonymous.SendAsync(HttpMethod.Post, $"/auth/invitations/{token}/activate", new { password = ManagementSession.DefaultPassword });
@@ -87,7 +93,10 @@ public sealed class MembersEndpointsTests(PostgresFixture postgres, RustFsFixtur
 
         var next = await otherSession.GetAsync("/members");
         Assert.Equal(HttpStatusCode.Unauthorized, next.StatusCode);
-        var signIn = await ManagementSession.Anonymous(factory).SendAsync(HttpMethod.Post, "/auth/sign-in", new { email = other.Email, password = other.Password });
+        await _contract.AssertMatchesAsync(next);
+        Assert.False((await ManagementSession.JsonAsync(next)).TryGetProperty("items", out _));
+        using var anonymous = ManagementSession.Anonymous(factory);
+        var signIn = await anonymous.SendAsync(HttpMethod.Post, "/auth/sign-in", new { email = other.Email, password = other.Password });
         Assert.Equal(HttpStatusCode.Unauthorized, signIn.StatusCode);
     }
 
@@ -223,6 +232,8 @@ public sealed class MembersEndpointsTests(PostgresFixture postgres, RustFsFixtur
 
         Assert.Equal(HttpStatusCode.Accepted, unknown.StatusCode);
         Assert.Equal(HttpStatusCode.Accepted, known.StatusCode);
+        await _contract.AssertMatchesAsync(unknown);
+        await _contract.AssertMatchesAsync(known);
         Assert.Equal(1, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.email_delivery WHERE template = 'recovery'"));
 
         var token = await Seed.QueryAsync<string>(factory, "SELECT model->>'token' FROM app.email_delivery WHERE template = 'recovery'");
@@ -255,16 +266,19 @@ public sealed class MembersEndpointsTests(PostgresFixture postgres, RustFsFixtur
         var administrator = await Seed.MemberAsync(factory, "Ada Admin", true);
         using var session = await ManagementSession.SignInAsync(factory, administrator);
         var assigned = await ManagementSession.JsonAsync(await session.SendAsync(HttpMethod.Post, "/teams", new { name = "Under 12" }));
-        await session.SendAsync(HttpMethod.Post, "/teams", new { name = "Under 14" });
-        await session.SendAsync(
-            HttpMethod.Put, $"/teams/{assigned.GetProperty("id").GetGuid()}/coaches", new { memberIds = new[] { administrator.Id } }, assigned.GetProperty("version").GetInt32());
+        var other = await ManagementSession.JsonAsync(await session.SendAsync(HttpMethod.Post, "/teams", new { name = "Under 14" }));
+        var assignedId = assigned.GetProperty("id").GetGuid();
+        var otherId = other.GetProperty("id").GetGuid();
+        var assignment = await session.SendAsync(
+            HttpMethod.Put, $"/teams/{assignedId}/coaches", new { memberIds = new[] { administrator.Id } }, assigned.GetProperty("version").GetInt32());
+        Assert.Equal(HttpStatusCode.OK, assignment.StatusCode);
 
-        // Client endpoints arrive with User Story 3 (T077); they use this query for team scope.
-        var teams = await factory.Services.GetRequiredService<PlatformDatabase>().ReadAsync(
-            s => new ListTeamsQuery(administrator.Id, new PageRequest(50, null)).ExecuteAsync(s, TestContext.Current.CancellationToken),
-            TestContext.Current.CancellationToken);
+        using var client = await ClientSession.SignInAsync(factory, administrator);
+        var teams = await ManagementSession.JsonAsync(await client.GetAsync("/teams"));
 
-        Assert.Equal(["Under 12"], teams.Items.Select(t => t.Name));
+        Assert.Equal(assignedId, Assert.Single(teams.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/teams/{assignedId}/matches")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/teams/{otherId}/matches")).StatusCode);
     }
 
     private Task<PlatformFactory> CreateAsync() => PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
