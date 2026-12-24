@@ -57,10 +57,13 @@ test('an invalid next page preserves existing rows and retries the same cursor',
 });
 
 test.each(['filter', 'reload'])('load more is not duplicated and cannot overwrite a %s', async (change) => {
-  const pending = Promise.withResolvers<void>();
+  let release: () => void = () => undefined;
+  const delay = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const routes: FakeRoute[] = [
     { path: /^\/items\?limit=50$/, body: page(['First'], 'next') },
-    { path: /cursor=next/, body: page(['Stale']), delay: pending.promise },
+    { path: /cursor=next/, body: page(['Stale']), delay },
   ];
   const calls = fakeApi(routes);
   const { rerender } = render(<List />);
@@ -80,7 +83,7 @@ test.each(['filter', 'reload'])('load more is not duplicated and cannot overwrit
     fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
   }
   expect(await screen.findByText('Current')).toBeInTheDocument();
-  await act(async () => pending.resolve());
+  await act(async () => release());
   expect(screen.getByText('Current')).toBeInTheDocument();
   expect(screen.queryByText('Stale')).not.toBeInTheDocument();
 });
