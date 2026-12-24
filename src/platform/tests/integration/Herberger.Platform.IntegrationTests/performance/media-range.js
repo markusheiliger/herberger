@@ -46,12 +46,15 @@ export function setup() {
   const memberId = jsonRequest('POST', `${management}/auth/sign-in`, { email, password }, 200, 'Management sign-in').json('id');
   requireStatus(http.get(`${management}/me`), 200, 'Get Management antiforgery token');
   const csrf = { 'X-XSRF-TOKEN': http.cookieJar().cookiesForURL(`${management}/teams`)['XSRF-TOKEN'][0] };
-  const teamId = jsonRequest('POST', `${management}/teams`, {
+  const team = jsonRequest('POST', `${management}/teams`, {
     name: `Performance team ${Date.now()}`,
-  }, 201, 'Create team', csrf).json('id');
+  }, 201, 'Create team', csrf);
+  const teamId = team.json('id');
+  const etag = team.headers.Etag;
+  if (!etag) throw new Error('Create team: response did not include an ETag.');
   jsonRequest('PUT', `${management}/teams/${teamId}/coaches`, {
     memberIds: [memberId],
-  }, 200, 'Assign coach', csrf);
+  }, 200, 'Assign coach', { ...csrf, 'If-Match': etag });
 
   const accessToken = jsonRequest('POST', `${client}/auth/token`, { email, password }, 200, 'Client sign-in').json('accessToken');
   const auth = { Authorization: `Bearer ${accessToken}` };
@@ -59,11 +62,12 @@ export function setup() {
     title: 'Performance match',
   }, 201, 'Create match', auth).json('id');
   const uploads = `${client}/matches/${matchId}/videos/uploads`;
-  const { uploadId, partSize, partCount } = jsonRequest('POST', uploads, {
+  const { uploadId, partSizeBytes, partCount } = jsonRequest('POST', uploads, {
     fileName: 'performance.mp4', sizeBytes: clip.byteLength, contentType: 'video/mp4',
   }, 201, 'Start video upload', auth).json();
   for (let part = 0; part < partCount; part++) {
-    requireStatus(http.put(`${uploads}/${uploadId}/parts/${part + 1}`, clip.slice(part * partSize, (part + 1) * partSize), {
+    const start = part * partSizeBytes;
+    requireStatus(http.put(`${uploads}/${uploadId}/parts/${part + 1}`, clip.slice(start, start + partSizeBytes), {
       headers: { ...auth, 'Content-Type': 'application/octet-stream' },
     }), 204, 'Upload video part');
   }
