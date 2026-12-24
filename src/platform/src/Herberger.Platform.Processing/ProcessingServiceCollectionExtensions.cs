@@ -44,6 +44,7 @@ public static class ProcessingServiceCollectionExtensions
         services.AddTransient<SettleJobStep>();
         services.AddSingleton<AnalysisRequests>();
         services.AddSingleton<JobCoordinator>();
+        services.AddSingleton<AttemptEndPublisher>();
         services.AddHostedService<ClaimExpiryService>();
         return services;
     }

@@ -8,9 +8,12 @@ using Herberger.Platform.Email.Outbox;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Persistence.Club;
 using Herberger.Platform.Persistence.Sql;
+using Herberger.Platform.Processing.Jobs;
 using Herberger.Platform.Processing.Recovery;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using WorkflowCore.Interface;
 using WorkflowCore.Models;
 
 namespace Herberger.Platform.IntegrationTests.Processing;
@@ -25,6 +28,45 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
 {
     private static readonly byte[] _detections = Encoding.UTF8.GetBytes("""{"players":[]}""");
     private static readonly byte[] _overlay = [0, 0, 0, 24, 102, 116, 121, 112];
+
+    [Fact]
+    public async Task A_lost_completion_and_a_failed_retry_are_recovered_while_the_host_runs()
+    {
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
+            configureServices: services => services.AddSingleton<AttemptEndPublisher>(sp => new FlakyPublisher(
+                sp.GetRequiredService<IWorkflowHost>(), sp.GetRequiredService<ILogger<AttemptEndPublisher>>())));
+        using var club = await AnalysisDriver.ClubAsync(factory);
+        var analysisId = await club.RequestAsync();
+        var detection = await club.WaitForJobAsync(analysisId, "detection");
+        var publisher = Assert.IsType<FlakyPublisher>(factory.Services.GetRequiredService<AttemptEndPublisher>());
+        publisher.FailFor(detection);
+        var (_, credential) = await club.Manager.ClaimAsync(detection);
+        await AnalysisDriver.SucceedAsync(factory, credential, "detection-results", _detections);
+
+        var render = await club.WaitForJobAsync(analysisId, "render");
+        Assert.True(publisher.Attempts >= 3);
+        (_, credential) = await club.Manager.ClaimAsync(render);
+        await AnalysisDriver.SucceedAsync(factory, credential, "overlay-video", _overlay);
+        await club.WaitForStageAsync(analysisId, "completed");
+        Assert.Equal(1L, await RenderJobsAsync(factory, analysisId));
+        Assert.Equal(2L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.artifact WHERE analysis_id = @analysisId",
+            new { analysisId }));
+    }
+
+    private sealed class FlakyPublisher(IWorkflowHost host, ILogger<AttemptEndPublisher> logger) : AttemptEndPublisher(host, logger)
+    {
+        private Guid _job;
+        private int _attempts;
+
+        public int Attempts => Volatile.Read(ref _attempts);
+
+        public void FailFor(Guid job) => _job = job;
+
+        protected override Task PublishAsync(Guid jobId, AttemptEndedData outcome) =>
+            jobId == _job && Interlocked.Increment(ref _attempts) <= 2
+                ? Task.FromException(new IOException("Injected transient Workflow Core publish failure."))
+                : base.PublishAsync(jobId, outcome);
+    }
 
     [Fact]
     public async Task Repeated_shutdown_of_a_running_workflow_host_succeeds()

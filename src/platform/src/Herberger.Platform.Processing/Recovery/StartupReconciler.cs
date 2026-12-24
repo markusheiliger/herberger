@@ -24,6 +24,7 @@ public sealed partial class StartupReconciler(
     PlatformDatabase database,
     AnalysisRequests analyses,
     MediaIntake intake,
+    AttemptEndPublisher publisher,
     IConfiguration configuration,
     ILogger<StartupReconciler> logger) : BackgroundService
 {
@@ -44,10 +45,24 @@ public sealed partial class StartupReconciler(
         try
         {
             LogStarted(logger);
-            await ReconcileOnStartupAsync(stoppingToken).ConfigureAwait(false);
+            var startupReconciled = false;
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
             do
             {
+                if (!startupReconciled)
+                {
+                    startupReconciled = await ReconcileOnStartupAsync(stoppingToken).ConfigureAwait(false);
+                }
+
+                try
+                {
+                    await AnnounceJobEndsAsync(stoppingToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    LogReconcileFailed(logger, ex);
+                }
+
                 try
                 {
                     await intake.SchedulePendingAsync(stoppingToken).ConfigureAwait(false);
@@ -59,6 +74,9 @@ public sealed partial class StartupReconciler(
             }
             while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
         }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+        }
         finally
         {
             // Concurrent StopAsync callers wait on this execution task; Workflow Core must stop only once.
@@ -66,53 +84,47 @@ public sealed partial class StartupReconciler(
         }
     }
 
-    private async Task ReconcileOnStartupAsync(CancellationToken stoppingToken)
+    private async Task<bool> ReconcileOnStartupAsync(CancellationToken stoppingToken)
     {
         try
         {
-            var (started, announced) = await ReconcileAsync(stoppingToken).ConfigureAwait(false);
-            LogReconciled(logger, started, announced);
+            var unstarted = await database.ReadAsync(s => ListUnstartedAnalysesQuery.ExecuteAsync(s, stoppingToken), stoppingToken)
+                .ConfigureAwait(false);
+            foreach (var analysis in unstarted)
+            {
+                await analyses.StartAsync(analysis.Id, analysis.ExistingInstanceId, stoppingToken).ConfigureAwait(false);
+            }
+
+            LogReconciled(logger, unstarted.Count);
+            return true;
         }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-        {
-        }
-#pragma warning disable CA1031 // Persisted workflows still resume; only the repair is skipped until the next start.
-        catch (Exception ex)
+#pragma warning disable CA1031 // Persisted workflows still resume; retry the repair on the next pass.
+        catch (Exception ex) when (ex is not OperationCanceledException)
 #pragma warning restore CA1031
         {
             LogReconcileFailed(logger, ex);
+            return false;
         }
     }
 
-    /// <summary>Starts missing workflows and announces unconsumed job ends. Returns how many of each.</summary>
-    public async Task<(int Started, int Announced)> ReconcileAsync(CancellationToken cancellationToken)
+    private async Task AnnounceJobEndsAsync(CancellationToken cancellationToken)
     {
-        var unstarted = await database.ReadAsync(s => ListUnstartedAnalysesQuery.ExecuteAsync(s, cancellationToken), cancellationToken)
-            .ConfigureAwait(false);
-        foreach (var analysis in unstarted)
-        {
-            await analyses.StartAsync(analysis.Id, analysis.ExistingInstanceId, cancellationToken).ConfigureAwait(false);
-        }
-
         var ended = await database.ReadAsync(s => ListUnconsumedJobEndsQuery.ExecuteAsync(s, cancellationToken), cancellationToken)
             .ConfigureAwait(false);
         foreach (var jobId in ended)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            await host.PublishEvent(JobCoordinator.AttemptEndedEvent, jobId.ToString("N"), new AttemptEndedData(Guid.Empty, "reconciled"))
+            await publisher.TryPublishAsync(jobId, new AttemptEndedData(Guid.Empty, "reconciled"), cancellationToken)
                 .ConfigureAwait(false);
         }
-
-        return (unstarted.Count, ended.Count);
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "The workflow engine started")]
     private static partial void LogStarted(ILogger logger);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Startup reconciliation started {Started} missing workflows and announced {Announced} job ends")]
-    private static partial void LogReconciled(ILogger logger, int started, int announced);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Startup reconciliation started {Started} missing workflows")]
+    private static partial void LogReconciled(ILogger logger, int started);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Startup reconciliation failed; persisted workflows still resume")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Workflow reconciliation failed; it will retry")]
     private static partial void LogReconcileFailed(ILogger logger, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Scheduling pending intake failed; it will retry")]

@@ -7,8 +7,6 @@ using Herberger.Platform.Email.Outbox;
 using Herberger.Platform.Persistence.Analyses;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Staff;
-using Microsoft.Extensions.Logging;
-using WorkflowCore.Interface;
 
 namespace Herberger.Platform.Processing.Jobs;
 
@@ -32,12 +30,11 @@ public sealed record AttemptEndedData(Guid AttemptId, string Result);
 /// (FR-030, FR-038a). After the commit, a Workflow Core <see cref="AttemptEndedEvent"/> keyed by the job is published
 /// (research R7).
 /// </summary>
-public sealed partial class JobCoordinator(
+public sealed class JobCoordinator(
     PlatformDatabase database,
     EmailOutbox outbox,
-    IWorkflowHost workflows,
-    TimeProvider time,
-    ILogger<JobCoordinator> logger)
+    AttemptEndPublisher publisher,
+    TimeProvider time)
 {
     public const string AttemptEndedEvent = "job-attempt-ended";
 
@@ -246,28 +243,14 @@ public sealed partial class JobCoordinator(
 
     /// <summary>
     /// Publishes one event per ended attempt. The outcome is already stored, so a failure here only delays the
-    /// workflow; the startup reconciler republishes events that were never consumed.
+    /// workflow; normal reconciliation republishes terminal outcomes that were never consumed.
     /// </summary>
     private async Task PublishAsync(IReadOnlyList<EndedAttempt> ended, AttemptResult result)
     {
         foreach (var attempt in ended)
         {
-            try
-            {
-                await workflows.PublishEvent(
-                    AttemptEndedEvent,
-                    attempt.JobId.ToString("N"),
-                    new AttemptEndedData(attempt.AttemptId, EnumText.ToText(result))).ConfigureAwait(false);
-            }
-#pragma warning disable CA1031 // The stored outcome stays authoritative; see the summary.
-            catch (Exception ex)
-#pragma warning restore CA1031
-            {
-                LogPublishFailed(logger, ex, attempt.JobId);
-            }
+            await publisher.TryPublishAsync(attempt.JobId, new AttemptEndedData(attempt.AttemptId, EnumText.ToText(result)),
+                CancellationToken.None).ConfigureAwait(false);
         }
     }
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Publishing the attempt-ended event for job {JobId} failed.")]
-    private static partial void LogPublishFailed(ILogger logger, Exception exception, Guid jobId);
 }
