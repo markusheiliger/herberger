@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import type { ManagedAnalysis } from '../api/types';
 import { DataTable } from '../components/DataTable';
 import { PageTitle } from '../components/PageTitle';
