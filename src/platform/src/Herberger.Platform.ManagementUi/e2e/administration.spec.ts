@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
+import type { EmailDelivery, ManagedAnalysis, ManagedVideo } from '../src/api/types';
 import { administrator, coach } from './environment';
 
 /** Presses Tab until the target has focus, proving it is reachable with the keyboard alone. */
@@ -37,6 +38,19 @@ async function expectAccessible(page: Page): Promise<void> {
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
     .analyze();
   expect(results.violations, results.violations.map((v) => `${v.id}: ${v.help}`).join('\n')).toEqual([]);
+}
+
+async function expectFeedback(page: Page, message: string): Promise<void> {
+  await expect(page.getByRole('status')).toHaveText(message);
+  await expectAccessible(page);
+}
+
+async function confirmByKeyboard(page: Page, title: string, button = title): Promise<void> {
+  const dialog = page.getByRole('dialog', { name: title });
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await expectAccessible(page);
+  await keyboardPress(page, dialog.getByRole('button', { name: button }));
+  await expect(dialog).toBeHidden();
 }
 
 test('an administrator signs in, invites, assigns, archives and revokes using only the keyboard', async ({ page }) => {
@@ -78,11 +92,22 @@ test('an administrator signs in, invites, assigns, archives and revokes using on
   await expect(page.getByRole('status')).toHaveText(`The coaches of ${teamName} are saved.`);
   await expect(page.getByRole('row', { name: new RegExp(teamName) })).toContainText(coach.displayName);
 
-  await keyboardPress(page, page.getByRole('button', { name: `Archive team ${teamName}` }));
+  await keyboardPress(page, page.getByRole('button', { name: `Rename ${teamName}` }));
+  const rename = page.getByRole('dialog', { name: `Rename ${teamName}` });
+  await expect(rename).toBeVisible();
+  await expectAccessible(page);
+  const newName = `${teamName} A`;
+  await tabTo(page, rename.getByLabel('New team name'));
+  await page.keyboard.press('End');
+  await page.keyboard.type(' A');
+  await keyboardPress(page, rename.getByRole('button', { name: 'Save name' }));
+  await expectFeedback(page, `The team is now called ${newName}.`);
+
+  await keyboardPress(page, page.getByRole('button', { name: `Archive team ${newName}` }));
   const archive = page.getByRole('dialog', { name: 'Archive team' });
   await expect(archive.getByRole('button', { name: 'Cancel' })).toBeFocused();
   await keyboardPress(page, archive.getByRole('button', { name: 'Archive team' }));
-  await expect(page.getByRole('status')).toHaveText(`${teamName} is archived.`);
+  await expect(page.getByRole('status')).toHaveText(`${newName} is archived.`);
 
   await keyboardPress(page, page.getByRole('link', { name: 'Members' }));
   await keyboardPress(page, page.getByRole('button', { name: `Revoke access for ${memberName}` }));
@@ -90,6 +115,160 @@ test('an administrator signs in, invites, assigns, archives and revokes using on
   await expect(revoke.getByRole('button', { name: 'Cancel' })).toBeFocused();
   await keyboardPress(page, revoke.getByRole('button', { name: 'Revoke access' }));
   await expect(page.getByRole('status')).toHaveText(`${memberName}’s access is revoked.`);
+  await keyboardPress(page, page.getByRole('button', { name: `Invite again ${memberName}` }));
+  await expectFeedback(page, `A new invitation to ${memberName} is on its way.`);
+});
+
+test('administrator access and notification preferences can be changed by keyboard', async ({ page }) => {
+  await signIn(page, administrator.email, administrator.password);
+  await keyboardPress(page, page.getByRole('button', { name: `Grant administrator access for ${coach.displayName}` }));
+  await expectFeedback(page, `${coach.displayName} now has administrator access.`);
+  await keyboardPress(page, page.getByRole('button', { name: `Remove administrator access for ${coach.displayName}` }));
+  await expectFeedback(page, `${coach.displayName} no longer has administrator access.`);
+
+  await keyboardPress(page, page.getByRole('link', { name: 'Settings' }));
+  const notifications = page.getByRole('checkbox', { name: 'Send me notification emails' });
+  const originallyEnabled = await notifications.isChecked();
+  for (const enabled of [!originallyEnabled, originallyEnabled]) {
+    await tabTo(page, notifications);
+    await page.keyboard.press('Space');
+    await keyboardPress(page, page.getByRole('button', { name: 'Save settings' }));
+    await expect(notifications).toBeChecked({ checked: enabled });
+    await expectFeedback(
+      page,
+      enabled ? 'You will receive notification emails.' : 'You will no longer receive notification emails.',
+    );
+  }
+});
+
+test('a Staff Manager can be registered, inspected and revoked by keyboard', async ({ page }) => {
+  await signIn(page, administrator.email, administrator.password);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await keyboardPress(page, page.getByRole('link', { name: 'Staff Managers' }));
+  const suffix = randomUUID().slice(0, 8);
+  const manager = `Garage ${suffix}`;
+  await keyboardFill(page, page.getByLabel('Name', { exact: true }), manager);
+  await keyboardFill(page, page.getByLabel('Contact email'), `garage.${suffix}@e2e.example.org`);
+  await keyboardPress(page, page.getByRole('button', { name: 'Register Staff Manager' }));
+  const secret = page.getByRole('dialog', { name: `Secret for ${manager}` });
+  await expect(secret.getByRole('button', { name: 'Copy secret' })).toBeFocused();
+  await expectAccessible(page);
+  await keyboardPress(page, secret.getByRole('button', { name: 'Copy secret' }));
+  await expect(secret.getByText('Copied.', { exact: true })).toBeVisible();
+  await expectAccessible(page);
+  await keyboardPress(page, secret.getByRole('button', { name: 'I have stored the secret' }));
+  await expectFeedback(page, `${manager} is registered. Copy its secret now.`);
+
+  await keyboardPress(page, page.getByRole('button', { name: `Show jobs of ${manager}` }));
+  const jobs = page.getByRole('dialog', { name: `Jobs of ${manager}` });
+  await expect(jobs).toBeVisible();
+  await expectAccessible(page);
+  await page.keyboard.press('Escape');
+  await expect(jobs).toBeHidden();
+
+  await keyboardPress(page, page.getByRole('button', { name: `Revoke ${manager}` }));
+  await confirmByKeyboard(page, 'Revoke Staff Manager', 'Revoke');
+  await expectFeedback(page, `${manager} is revoked. Its running jobs were stopped and its contact was emailed.`);
+});
+
+test('video and results deletion and failed email retry can be operated by keyboard', async ({ page }) => {
+  await signIn(page, administrator.email, administrator.password);
+  // Use deterministic rows for states that otherwise depend on Staff processing and a failing mail relay.
+  const createdAt = '2026-01-01T12:00:00Z';
+  const video: ManagedVideo = {
+    id: randomUUID(),
+    matchId: randomUUID(),
+    matchTitle: 'Home game',
+    teamName: 'U17',
+    originalFileName: 'match.mp4',
+    inspectionState: 'accepted',
+    sizeBytes: 12000,
+    createdAt,
+    version: 3,
+  };
+  const artifact = { id: randomUUID(), kind: 'overlay-video', sizeBytes: 10000, createdAt, version: 2 };
+  const analysis: ManagedAnalysis = {
+    id: randomUUID(),
+    videoId: video.id,
+    videoFileName: video.originalFileName,
+    matchId: video.matchId,
+    matchTitle: video.matchTitle,
+    teamName: video.teamName,
+    requestedByName: coach.displayName,
+    stage: 'completed',
+    stageChangedAt: createdAt,
+    createdAt,
+    artifacts: [artifact],
+  };
+  const email: EmailDelivery = {
+    id: randomUUID(),
+    recipient: 'unreachable@e2e.example.org',
+    template: 'invitation',
+    status: 'failed',
+    attemptCount: 3,
+    lastError: 'The email relay is unavailable.',
+    createdAt,
+  };
+  let videoDeleted = false;
+  let artifactDeleted = false;
+  await page.route('**/api/management/v1/videos?*', (route) =>
+    route.fulfill({ json: { items: videoDeleted ? [] : [video], nextCursor: null } }),
+  );
+  await page.route('**/api/management/v1/analyses?*', (route) =>
+    route.fulfill({
+      json: {
+        items: videoDeleted ? [] : [{ ...analysis, artifacts: artifactDeleted ? [] : [artifact] }],
+        nextCursor: null,
+      },
+    }),
+  );
+  await page.route(`**/api/management/v1/artifacts/${artifact.id}`, async (route) => {
+    expect(route.request().method()).toBe('DELETE');
+    expect(route.request().headers()['if-match']).toBe(`"${artifact.version}"`);
+    artifactDeleted = true;
+    await route.fulfill({ status: 204 });
+  });
+  await page.route(`**/api/management/v1/videos/${video.id}`, async (route) => {
+    expect(route.request().method()).toBe('DELETE');
+    expect(route.request().headers()['if-match']).toBe(`"${video.version}"`);
+    videoDeleted = true;
+    await route.fulfill({ status: 204 });
+  });
+  await page.route('**/api/management/v1/email-deliveries?*', (route) =>
+    route.fulfill({ json: { items: [email], nextCursor: null } }),
+  );
+  let retryAttempts = 0;
+  await page.route(`**/api/management/v1/email-deliveries/${email.id}/retry`, async (route) => {
+    expect(route.request().method()).toBe('POST');
+    if (++retryAttempts === 1) {
+      await route.fulfill({
+        status: 503,
+        contentType: 'application/problem+json',
+        json: { title: 'Unavailable', status: 503, detail: 'Email retry is unavailable. Try again.' },
+      });
+    } else {
+      await route.fulfill({ status: 204 });
+    }
+  });
+
+  await keyboardPress(page, page.getByRole('link', { name: 'Media' }));
+  await keyboardPress(page, page.getByRole('button', { name: 'Delete overlay video of match.mp4' }));
+  await confirmByKeyboard(page, 'Delete results');
+  await expectFeedback(page, 'Deleted the overlay video of match.mp4.');
+  await expect(page.getByRole('button', { name: 'Delete overlay video of match.mp4' })).toHaveCount(0);
+  await keyboardPress(page, page.getByRole('button', { name: 'Delete video match.mp4 of Home game' }));
+  await confirmByKeyboard(page, 'Delete video');
+  await expectFeedback(page, 'match.mp4 is deleted.');
+  await expect(page.getByRole('button', { name: 'Delete video match.mp4 of Home game' })).toHaveCount(0);
+
+  await keyboardPress(page, page.getByRole('link', { name: 'Email deliveries' }));
+  const retry = page.getByRole('button', { name: `Retry email to ${email.recipient}` });
+  await keyboardPress(page, retry);
+  await expect(page.getByRole('alert')).toHaveText('Email retry is unavailable. Try again.');
+  await expectAccessible(page);
+  await keyboardPress(page, retry);
+  await expectFeedback(page, `The email to ${email.recipient} is queued again.`);
+  await expect(retry).toHaveCount(0);
 });
 
 test('every page has no WCAG 2.2 AA violations', async ({ page }) => {
