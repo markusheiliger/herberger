@@ -1,5 +1,6 @@
 using Herberger.Platform.Api.Http;
 using Herberger.Platform.Api.Problems;
+using Herberger.Platform.Api.Routing;
 using Herberger.Platform.Persistence.Analyses;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Uploads;
@@ -8,6 +9,8 @@ using Herberger.Platform.Processing.Media;
 using Herberger.Platform.Processing.Workflows;
 
 namespace Herberger.Platform.Api.Management;
+
+public sealed record MediaDeletionResponse(Guid Id, bool Complete);
 
 /// <summary>A video as administrators see it, with its match and team.</summary>
 public sealed record ManagedVideoResponse(
@@ -28,8 +31,11 @@ public static class MediaEndpoints
     {
         ArgumentNullException.ThrowIfNull(group);
         group.MapGet("/videos", ListAsync).Produces<PageResponse<ManagedVideoResponse>>();
-        group.MapDelete("/videos/{id:guid}", DeleteAsync).Produces(StatusCodes.Status204NoContent);
-        group.MapDelete("/artifacts/{id:guid}", DeleteArtifactAsync).Produces(StatusCodes.Status204NoContent);
+        group.MapDelete("/videos/{id:guid}", DeleteAsync).Produces(StatusCodes.Status204NoContent)
+            .Produces<MediaDeletionResponse>(StatusCodes.Status202Accepted);
+        group.MapDelete("/artifacts/{id:guid}", DeleteArtifactAsync).Produces(StatusCodes.Status204NoContent)
+            .Produces<MediaDeletionResponse>(StatusCodes.Status202Accepted);
+        group.MapGet("/media-deletions/{id:guid}", GetDeletionAsync).Produces<MediaDeletionResponse>();
         return group;
     }
 
@@ -66,6 +72,7 @@ public static class MediaEndpoints
         }
 
         var now = time.GetUtcNow();
+        var deletionId = Guid.NewGuid();
         IReadOnlyList<Guid> withdrawn = [];
         string[] keys = [];
         var (exists, deleted) = await database.WriteAsync(
@@ -84,7 +91,7 @@ public static class MediaEndpoints
                     var artifactKeys = await new DeleteVideoArtifactsCommand(id, now).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
                     var uploadKeys = await new ListUnregisteredArtifactKeysQuery(id, null).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
                     keys = [row.SourceKey, row.PlaybackKey ?? MediaIntakeWorkflow.PlaybackKey(id), .. artifactKeys, .. uploadKeys];
-                    await PendingMediaCleanup.EnqueueAsync(s, keys, cancellationToken).ConfigureAwait(false);
+                    await PendingMediaCleanup.TrackDeletionAsync(s, deletionId, keys, cancellationToken).ConfigureAwait(false);
                 }
 
                 return (true, row);
@@ -101,9 +108,7 @@ public static class MediaEndpoints
             return ETags.Stale();
         }
 
-        await cleanup.RemoveAsync(keys, cancellationToken).ConfigureAwait(false);
-
-        return TypedResults.NoContent();
+        return await FinishDeletionAsync(deletionId, keys, cleanup, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Deletes an artifact and its stored object; an analysis still running is withdrawn (FR-026).</summary>
@@ -116,6 +121,7 @@ public static class MediaEndpoints
             return problem!;
         }
 
+        var deletionId = Guid.NewGuid();
         IReadOnlyList<Guid> withdrawn = [];
         var (exists, deleted) = await database.WriteAsync(
             async s =>
@@ -130,7 +136,7 @@ public static class MediaEndpoints
                 {
                     withdrawn = await AnalysisRequests.WithdrawAsync(s, WithdrawAnalysisCommand.ForAnalysis(row.AnalysisId, time.GetUtcNow()), cancellationToken)
                         .ConfigureAwait(false);
-                    await PendingMediaCleanup.EnqueueAsync(s, [row.ObjectKey], cancellationToken).ConfigureAwait(false);
+                    await PendingMediaCleanup.TrackDeletionAsync(s, deletionId, [row.ObjectKey], cancellationToken).ConfigureAwait(false);
                 }
 
                 return (true, row);
@@ -147,7 +153,19 @@ public static class MediaEndpoints
             return ETags.Stale();
         }
 
-        await cleanup.RemoveAsync([deleted.ObjectKey], cancellationToken).ConfigureAwait(false);
-        return TypedResults.NoContent();
+        return await FinishDeletionAsync(deletionId, [deleted.ObjectKey], cleanup, cancellationToken).ConfigureAwait(false);
     }
+
+    private static async Task<IResult> FinishDeletionAsync(Guid id, string[] keys, MediaCleanup cleanup, CancellationToken cancellationToken)
+    {
+        await cleanup.RemoveAsync(keys, cancellationToken).ConfigureAwait(false);
+        return await cleanup.IsCompleteAsync(id, cancellationToken).ConfigureAwait(false) == true
+            ? TypedResults.NoContent()
+            : TypedResults.Accepted(new Uri($"{ApiRoutes.Management}/media-deletions/{id}", UriKind.Relative), new MediaDeletionResponse(id, false));
+    }
+
+    private static async Task<IResult> GetDeletionAsync(Guid id, MediaCleanup cleanup, CancellationToken cancellationToken) =>
+        await cleanup.IsCompleteAsync(id, cancellationToken).ConfigureAwait(false) is { } complete
+            ? TypedResults.Ok(new MediaDeletionResponse(id, complete))
+            : ProblemMapping.Problem(ProblemTypes.NotFound, "This media deletion does not exist.");
 }

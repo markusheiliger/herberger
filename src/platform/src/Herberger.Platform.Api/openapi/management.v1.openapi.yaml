@@ -513,7 +513,9 @@ paths:
         - $ref: "#/components/parameters/IfMatch"
       responses:
         "204":
-          description: Deleted
+          description: Hidden and all associated objects confirmed removed from storage.
+        "202":
+          $ref: "#/components/responses/MediaDeletionQueued"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -621,7 +623,9 @@ paths:
         - $ref: "#/components/parameters/IfMatch"
       responses:
         "204":
-          description: Deleted
+          description: Hidden and the artifact object confirmed removed from storage.
+        "202":
+          $ref: "#/components/responses/MediaDeletionQueued"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -632,6 +636,27 @@ paths:
           $ref: "#/components/responses/Conflict"
         "428":
           $ref: "#/components/responses/PreconditionRequired"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
+  /media-deletions/{id}:
+    get:
+      operationId: getMediaDeletion
+      summary: Check whether the queued storage removal has finished.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Current removal status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MediaDeletion"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "503":
           $ref: "#/components/responses/DependencyUnavailable"
   /analyses:
@@ -691,6 +716,15 @@ components:
       name: __Host-herberger
       description: The administrator's session cookie. Unsafe methods also need the X-XSRF-TOKEN header.
   schemas:
+    MediaDeletion:
+      type: object
+      required: [id, complete]
+      properties:
+        id:
+          type: string
+          format: uuid
+        complete:
+          type: boolean
     ManagedArtifact:
       type: object
       required: [id, kind, sizeBytes, createdAt, version]
@@ -1190,6 +1224,17 @@ components:
       schema:
         type: string
   responses:
+    MediaDeletionQueued:
+      description: Media is hidden immediately; removal from storage is queued for retry.
+      headers:
+        Location:
+          description: URL of the removal status.
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/MediaDeletion"
     ValidationFailed:
       description: "validation-failed or unsupported-version"
       content:

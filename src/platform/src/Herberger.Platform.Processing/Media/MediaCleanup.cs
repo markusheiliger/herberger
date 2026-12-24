@@ -22,6 +22,9 @@ public sealed partial class MediaCleanup(
             {
                 await store.DeleteAsync(key, cancellationToken).ConfigureAwait(false);
             }
+
+            public Task<bool?> IsCompleteAsync(Guid id, CancellationToken cancellationToken) =>
+                database.ReadAsync(s => PendingMediaCleanup.IsDeletionCompleteAsync(s, id, cancellationToken), cancellationToken);
             catch (Exception ex) when (ex is AmazonServiceException or HttpRequestException or IOException or TimeoutException)
             {
                 succeeded = false;

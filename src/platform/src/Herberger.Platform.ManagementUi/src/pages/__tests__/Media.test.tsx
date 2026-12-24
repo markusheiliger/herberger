@@ -75,3 +75,29 @@ test('a stale video shows the conflict and reloads the list', async () => {
     expect(calls.filter((c) => c.method === 'GET' && c.path.startsWith('/videos'))).toHaveLength(2),
   );
 });
+
+test('a queued video deletion hides the row but waits for storage confirmation', async () => {
+  const deletion = { id: 'deletion-id', complete: false };
+  const routes = [
+    { path: '/me', body: administrator },
+    { path: '/analyses', body: page([]) },
+    { path: '/videos', body: page([video]) },
+    { method: 'DELETE', path: `/videos/${video.id}`, status: 202, body: deletion },
+    { path: `/media-deletions/${deletion.id}`, body: deletion },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/media');
+  await user.click(await screen.findByRole('button', { name: 'Delete video game.mkv of Home game' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Delete video', hidden: true });
+  await user.click(within(dialog).getByRole('button', { name: 'Delete video', hidden: true }));
+
+  expect(await screen.findByText('game.mkv is hidden. Storage removal is queued.')).toBeInTheDocument();
+  expect(screen.queryByRole('cell', { name: 'game.mkv' })).not.toBeInTheDocument();
+  await vi.waitFor(() => expect(calls.some((call) => call.path === `/media-deletions/${deletion.id}`)).toBe(true), {
+    timeout: 3000,
+  });
+  expect(screen.getByRole('status')).not.toHaveTextContent('game.mkv is deleted.');
+  deletion.complete = true;
+  await screen.findByText('game.mkv is deleted.', {}, { timeout: 3000 });
+});

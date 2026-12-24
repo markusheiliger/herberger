@@ -129,6 +129,75 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         Assert.NotNull(await factory.Services.GetRequiredService<ObjectStore>().GetInfoAsync(video.PlaybackKey, TestContext.Current.CancellationToken));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Deletion_stays_queued_during_store_loss_and_is_confirmed_after_recovery(bool artifact)
+    {
+        await using var relay = new TcpRelay(objectStore.Endpoint);
+        var settings = new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false" };
+        PlatformDependencies dependencies;
+        SeededMember admin;
+        string statusPath;
+        string[] keys;
+        var ct = TestContext.Current.CancellationToken;
+        await using (var before = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
+            new Dictionary<string, string?>(settings) { ["Herberger:ObjectStore:Endpoint"] = relay.Endpoint.ToString() }))
+        {
+            dependencies = before.Dependencies;
+            var (coach, matchId) = await CoachAndMatchAsync(before);
+            admin = await Seed.MemberAsync(before, "Ada Admin", true);
+            var video = await MediaSeed.AcceptedVideoAsync(before, matchId, coach.Id, [1, 2, 3]);
+            var store = await MediaSeed.StoreAsync(before);
+            var (_, artifactId, overlayKey) = await CompletedAnalysisAsync(before, store, video.Id, coach.Id, admin.Id);
+            var path = artifact ? $"/artifacts/{artifactId}" : $"/videos/{video.Id}";
+            keys = artifact ? [overlayKey] : [overlayKey, video.SourceKey, video.PlaybackKey];
+            using var management = await ManagementSession.SignInAsync(before, admin);
+            using var client = await ClientSession.SignInAsync(before, coach);
+            foreach (var key in keys)
+            {
+                Assert.NotNull(await store.GetInfoAsync(key, ct));
+            }
+
+            await relay.StopAsync();
+            using var queued = await management.SendAsync(HttpMethod.Delete, path, ifMatch: 1);
+            Assert.Equal(HttpStatusCode.Accepted, queued.StatusCode);
+            await _contract.AssertMatchesAsync(queued);
+            var deletion = await ManagementSession.JsonAsync(queued);
+            Assert.False(deletion.GetProperty("complete").GetBoolean());
+            statusPath = $"/media-deletions/{deletion.GetProperty("id").GetGuid()}";
+            using var pending = await management.GetAsync(statusPath);
+            await _contract.AssertMatchesAsync(pending);
+            Assert.False((await ManagementSession.JsonAsync(pending)).GetProperty("complete").GetBoolean());
+            using var hidden = await client.GetAsync(path);
+            Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+            Assert.Equal(keys.Length, await Seed.QueryAsync<int>(before, "SELECT count(*)::int FROM app.media_cleanup"));
+        }
+
+        await using var after = new PlatformFactory(dependencies, settings);
+        using var recovered = await ManagementSession.SignInAsync(after, admin);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        while (true)
+        {
+            using var status = await recovered.GetAsync(statusPath);
+            Assert.Equal(HttpStatusCode.OK, status.StatusCode);
+            await _contract.AssertMatchesAsync(status);
+            if ((await ManagementSession.JsonAsync(status)).GetProperty("complete").GetBoolean())
+            {
+                break;
+            }
+
+            await Task.Delay(100, timeout.Token);
+        }
+
+        var recoveredStore = await MediaSeed.StoreAsync(after);
+        foreach (var key in keys)
+        {
+            Assert.Null(await recoveredStore.GetInfoAsync(key, ct));
+        }
+    }
+
     [Fact]
     public async Task Archiving_a_match_hides_its_media_without_deleting_it()
     {
