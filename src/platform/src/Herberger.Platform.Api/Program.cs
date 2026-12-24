@@ -49,7 +49,7 @@ internal static class PlatformHost
     public static WebApplication Build(string[] args, bool forInitialize = false)
     {
         var builder = WebApplication.CreateBuilder(args);
-        builder.Configuration.AddPlatformSecrets();
+        builder.Configuration.AddPlatformSecrets(builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing"));
         builder.AddServiceDefaults();
         ConfigureServices(builder);
         var herberger = builder.Configuration.GetSection(HerbergerOptions.Section).Get<HerbergerOptions>() ?? new HerbergerOptions();

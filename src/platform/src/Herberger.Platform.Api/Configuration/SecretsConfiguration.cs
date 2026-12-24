@@ -7,7 +7,7 @@ public sealed class PlatformStartupException(string message) : Exception(message
 
 /// <summary>
 /// Compose secrets mounted as files under <c>/run/secrets</c>, read with the key-per-file provider (research R9).
-/// Secrets are never read from environment variables.
+/// Deployed stamps only accept secrets from files; local orchestration and tests may supply settings.
 /// </summary>
 public static class SecretsConfiguration
 {
@@ -25,11 +25,30 @@ public static class SecretsConfiguration
     /// <summary>Secrets the Platform and <c>initialize</c> cannot run without.</summary>
     public static readonly IReadOnlyList<string> Required = [PostgresPassword, S3AccessKey, S3SecretKey];
 
-    public static IConfigurationBuilder AddPlatformSecrets(this IConfigurationBuilder builder, string? directory = null)
+    public static IConfigurationBuilder AddPlatformSecrets(
+        this IConfigurationBuilder builder, bool allowDevelopmentSettings, string? directory = null)
     {
         ArgumentNullException.ThrowIfNull(builder);
         var path = directory ?? Environment.GetEnvironmentVariable("HERBERGER_SECRETS_DIR") ?? DefaultDirectory;
-        return Directory.Exists(path) ? builder.AddKeyPerFile(path, optional: true) : builder;
+        if (allowDevelopmentSettings)
+        {
+            return builder.AddKeyPerFile(path, optional: true);
+        }
+
+        using var secrets = new ConfigurationManager();
+        secrets.AddKeyPerFile(path, optional: true);
+        return builder.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [PostgresPassword] = secrets[PostgresPassword],
+            [S3AccessKey] = secrets[S3AccessKey],
+            [S3SecretKey] = secrets[S3SecretKey],
+            [SmtpPassword] = secrets[SmtpPassword],
+            [TlsCertificatePassword] = secrets[TlsCertificatePassword],
+            [$"ConnectionStrings:{ConnectionStringName}"] = null,
+            ["Herberger:ObjectStore:AccessKey"] = null,
+            ["Herberger:ObjectStore:SecretKey"] = null,
+            ["Herberger:Smtp:Password"] = null,
+        });
     }
 
     /// <summary>Stops startup with a message naming the first missing secret, never showing any value.</summary>
