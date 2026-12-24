@@ -141,11 +141,19 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
     /// Completes the session and creates its record in the same transaction. Repeated completion returns the
     /// record created the first time. If the object store fails, nothing is recorded and the caller can retry.
     /// </summary>
-    public async Task<UploadCompletion> CompleteAsync(
+    public Task<UploadCompletion> CompleteAsync(
         Guid sessionId, Func<DbSession, UploadSessionRow, Guid, Task> createResult, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(createResult);
-        if (await GetAsync(sessionId, cancellationToken).ConfigureAwait(false) is not var (session, parts))
+        return database.WriteAsync(s => CompleteAsync(s, sessionId, createResult, cancellationToken), cancellationToken);
+    }
+
+    private async Task<UploadCompletion> CompleteAsync(
+        DbSession transaction, Guid sessionId, Func<DbSession, UploadSessionRow, Guid, Task> createResult, CancellationToken cancellationToken)
+    {
+        var query = new GetUploadSessionQuery(sessionId);
+        await query.LockAsync(transaction, cancellationToken).ConfigureAwait(false);
+        if (await query.ExecuteAsync(transaction, cancellationToken).ConfigureAwait(false) is not var (session, parts))
         {
             return new UploadCompletion(null, ProblemMapping.Problem(ProblemTypes.NotFound, "This upload doesn't exist. Start a new upload."));
         }
@@ -170,10 +178,12 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
                 $"Parts {listed} haven't arrived. Send them, then complete the upload again."));
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         try
         {
+            // Keep the session locked until finalization finishes, even if the caller disconnects.
             await objectStore.CompleteMultipartUploadAsync(
-                session.TargetKey, session.S3UploadId, parts.Select(p => new UploadedPart(p.PartNumber, p.Etag)), cancellationToken).ConfigureAwait(false);
+                session.TargetKey, session.S3UploadId, parts.Select(p => new UploadedPart(p.PartNumber, p.Etag)), CancellationToken.None).ConfigureAwait(false);
         }
         catch (AmazonS3Exception ex) when (ex.ErrorCode == "NoSuchUpload")
         {
@@ -185,27 +195,14 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         }
 
         var resultId = Ids.New(time);
-        var claimed = await database.WriteAsync(
-            async s =>
-            {
-                if (!await new CompleteUploadSessionCommand(session.Id, resultId, time.GetUtcNow()).ExecuteAsync(s, cancellationToken).ConfigureAwait(false))
-                {
-                    return false;
-                }
-
-                await createResult(s, session, resultId).ConfigureAwait(false);
-                return true;
-            },
-            cancellationToken).ConfigureAwait(false);
-        if (claimed)
+        if (!await new CompleteUploadSessionCommand(session.Id, resultId, time.GetUtcNow()).ExecuteAsync(transaction, cancellationToken)
+                .ConfigureAwait(false))
         {
-            return new UploadCompletion(resultId, null);
+            throw new InvalidOperationException($"Locked upload {session.Id} could not be completed.");
         }
 
-        var current = await GetAsync(sessionId, cancellationToken).ConfigureAwait(false);
-        return current?.Session is { Status: "completed", ResultId: { } existing }
-            ? new UploadCompletion(existing, null)
-            : new UploadCompletion(null, Closed(current?.Session ?? session));
+        await createResult(transaction, session, resultId).ConfigureAwait(false);
+        return new UploadCompletion(resultId, null);
     }
 
     /// <summary>Aborts an open session and removes its parts. Cancelling a cancelled session succeeds.</summary>
@@ -217,14 +214,19 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
             return Closed(session);
         }
 
-        await AbortAsync(session.Id, cancellationToken).ConfigureAwait(false);
+        if (!await AbortAsync(session.Id, null, cancellationToken).ConfigureAwait(false)
+            && (await GetAsync(session.Id, cancellationToken).ConfigureAwait(false))?.Session is { Status: "completed" } completed)
+        {
+            return Closed(completed);
+        }
+
         return null;
     }
 
-    public async Task<bool> AbortAsync(Guid sessionId, CancellationToken cancellationToken)
+    public async Task<bool> AbortAsync(Guid sessionId, DateTimeOffset? inactiveSince, CancellationToken cancellationToken)
     {
         var aborted = await database.WriteAsync(
-            s => new AbortUploadSessionCommand(sessionId, time.GetUtcNow()).ExecuteAsync(s, cancellationToken),
+            s => new AbortUploadSessionCommand(sessionId, time.GetUtcNow(), inactiveSince).ExecuteAsync(s, cancellationToken),
             cancellationToken).ConfigureAwait(false);
         if (aborted is null)
         {
@@ -232,6 +234,7 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         }
 
         await objectStore.AbortMultipartUploadAsync(aborted.TargetKey, aborted.S3UploadId, cancellationToken).ConfigureAwait(false);
+        await objectStore.DeleteAsync(aborted.TargetKey, cancellationToken).ConfigureAwait(false);
         return await database.WriteAsync(
             s => new ConfirmUploadCleanupCommand(sessionId).ExecuteAsync(s, cancellationToken),
             cancellationToken).ConfigureAwait(false);

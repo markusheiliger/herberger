@@ -7,7 +7,7 @@ namespace Herberger.Platform.Api.Uploads;
 
 /// <summary>
 /// Once the Platform is ready, and then every 15 minutes, aborts upload sessions inactive for 24 hours and removes
-/// their parts (research R5). The first pass runs at once, so sessions abandoned while the Platform was stopped go
+/// their parts and any uncommitted objects (research R5). The first pass runs at once, so sessions abandoned while the Platform was stopped go
 /// then.
 /// </summary>
 public sealed partial class AbandonedUploadCleanup(
@@ -31,7 +31,7 @@ public sealed partial class AbandonedUploadCleanup(
         {
             try
             {
-                if (await uploads.AbortAsync(id, cancellationToken).ConfigureAwait(false))
+                if (await uploads.AbortAsync(id, inactiveSince, cancellationToken).ConfigureAwait(false))
                 {
                     total++;
                 }
@@ -73,6 +73,6 @@ public sealed partial class AbandonedUploadCleanup(
     [LoggerMessage(Level = LogLevel.Warning, Message = "Cleaning up abandoned uploads failed; it runs again later")]
     private static partial void LogFailed(ILogger logger, Exception exception);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Removing multipart upload for session {SessionId} failed; it will retry")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Removing upload data for session {SessionId} failed; it will retry")]
     private static partial void LogSessionFailed(ILogger logger, Exception exception, Guid sessionId);
 }

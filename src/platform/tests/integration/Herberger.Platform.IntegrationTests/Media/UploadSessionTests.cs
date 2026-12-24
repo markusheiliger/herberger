@@ -60,8 +60,56 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Contains("Check the address", (await ManagementSession.JsonAsync(missing)).GetProperty("detail").GetString(), StringComparison.Ordinal);
 
         var sourceKey = await Seed.QueryAsync<string>(factory, "SELECT source_key FROM app.video WHERE id = @videoId", new { videoId });
+        await Seed.ExecuteAsync(factory, "UPDATE app.upload_session SET last_activity_at = @old WHERE id = @uploadId",
+            new { uploadId, old = PlatformFactory.Start.AddDays(-2) });
+        Assert.Equal(0, await factory.Services.GetRequiredService<AbandonedUploadCleanup>().RunOnceAsync(TestContext.Current.CancellationToken));
         var stored = await ReadObjectAsync(factory, sourceKey);
         Assert.Equal(first.Concat(second), stored);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cancel_or_expiry_removes_an_object_finalized_before_database_rollback(bool expire)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = await CreateAsync();
+        var (client, matchId) = await CoachWithMatchAsync(factory);
+        using var coach = client;
+        var route = $"/matches/{matchId}/videos/uploads";
+        using var created = await coach.SendAsync(HttpMethod.Post, route,
+            new { fileName = "rollback.mkv", sizeBytes = 4L, contentType = "video/x-matroska" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = (await ManagementSession.JsonAsync(created)).GetProperty("uploadId").GetGuid();
+        using var part = await coach.PutPartAsync(matchId, id, 1, [1, 2, 3, 4]);
+        Assert.Equal(HttpStatusCode.NoContent, part.StatusCode);
+
+        using var scope = factory.Services.CreateScope();
+        var uploads = scope.ServiceProvider.GetRequiredService<UploadSessionService>();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            uploads.CompleteAsync(id, (_, _, _) => throw new InvalidOperationException("Injected result write failure"), ct));
+        var key = await Seed.QueryAsync<string>(factory, "SELECT target_key FROM app.upload_session WHERE id = @id", new { id });
+        var store = factory.Services.GetRequiredService<ObjectStore>();
+        Assert.NotNull(await store.GetInfoAsync(key, ct));
+        Assert.Equal("open", (await uploads.GetAsync(id, ct))?.Session.Status);
+        Assert.Equal(0L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.video"));
+
+        if (expire)
+        {
+            await Seed.ExecuteAsync(factory, "UPDATE app.upload_session SET last_activity_at = @old WHERE id = @id",
+                new { id, old = PlatformFactory.Start.AddDays(-2) });
+            Assert.Equal(1, await factory.Services.GetRequiredService<AbandonedUploadCleanup>().RunOnceAsync(ct));
+        }
+        else
+        {
+            using var cancelled = await coach.SendAsync(HttpMethod.Delete, $"{route}/{id}");
+            Assert.Equal(HttpStatusCode.NoContent, cancelled.StatusCode);
+        }
+
+        Assert.Null(await store.GetInfoAsync(key, ct));
+        using var retry = await coach.SendAsync(HttpMethod.Post, $"{route}/{id}/complete");
+        Assert.Equal(HttpStatusCode.Conflict, retry.StatusCode);
+        Assert.Equal(0L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.video"));
     }
 
     [Fact]

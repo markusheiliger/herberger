@@ -3,7 +3,7 @@ using Herberger.Platform.Persistence.Sql;
 
 namespace Herberger.Platform.Persistence.Uploads;
 
-/// <summary>Acknowledges cleanup only after the bucket confirmed the multipart upload was removed.</summary>
+/// <summary>Acknowledges cleanup after the bucket has removed the upload and any finalized object.</summary>
 public sealed record ConfirmUploadCleanupCommand(Guid Id)
 {
     public async Task<bool> ExecuteAsync(DbSession session, CancellationToken cancellationToken)

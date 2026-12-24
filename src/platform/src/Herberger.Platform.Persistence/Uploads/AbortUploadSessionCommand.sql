@@ -1,7 +1,10 @@
 WITH aborted AS (
     UPDATE app.upload_session
     SET status = 'aborted', last_activity_at = @Now, multipart_cleanup_pending = true
-    WHERE id = @Id AND (status = 'open' OR (status = 'aborted' AND multipart_cleanup_pending))
+    WHERE id = @Id AND (
+        (status = 'open' AND (@InactiveSince::timestamptz IS NULL OR last_activity_at <= @InactiveSince))
+        OR (status = 'aborted' AND multipart_cleanup_pending)
+    )
     RETURNING *
 ),
 removed AS (
