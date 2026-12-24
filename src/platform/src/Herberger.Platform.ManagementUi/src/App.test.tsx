@@ -1,6 +1,7 @@
 import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
-import { administrator, fakeApi, page } from './test/fakeApi';
+import { administrator, fakeApi, page, type FakeRoute } from './test/fakeApi';
 import { renderApp } from './test/renderApp';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -9,6 +10,44 @@ test('a signed-out visitor is sent to sign-in', async () => {
   fakeApi([{ path: '/me', status: 401, body: { title: 'Sign in', status: 401 } }]);
   renderApp('/members');
   expect(await screen.findByRole('heading', { level: 1, name: 'Sign in' })).toBeInTheDocument();
+});
+
+test('a temporary session load failure offers retry without redirecting to sign-in', async () => {
+  const routes: FakeRoute[] = [{ path: '/me', status: 503 }];
+  fakeApi(routes);
+  renderApp('/members');
+  expect(await screen.findByText(/couldn’t check your session/)).toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: 'Sign in' })).not.toBeInTheDocument();
+
+  routes.push({ path: '/me', body: administrator }, { path: '/members', body: page([]) });
+  await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByRole('heading', { name: 'Members' })).toBeInTheDocument();
+});
+
+test.each([200, 403])('a failed sign-out for a session with status %i can be retried', async (status) => {
+  const user = userEvent.setup();
+  let finish = () => {};
+  const response = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const routes: FakeRoute[] = [
+    { path: '/me', status, body: status === 200 ? administrator : { title: 'No permission', status } },
+    { path: '/members', body: page([]) },
+    { path: '/auth/sign-out', method: 'POST', status: 503, delay: response },
+  ];
+  fakeApi(routes);
+  renderApp('/members');
+  const heading = status === 200 ? 'Members' : 'No permission';
+  await screen.findByRole('heading', { name: heading });
+  await user.click(screen.getByRole('button', { name: 'Sign out' }));
+  expect(screen.getByRole('button', { name: 'Signing out…' })).toHaveAttribute('aria-disabled', 'true');
+  finish();
+  expect(await screen.findByText(/try signing out again/)).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: heading })).toBeInTheDocument();
+
+  routes.push({ path: '/auth/sign-out', method: 'POST', status: 204 });
+  await user.click(screen.getByRole('button', { name: 'Sign out' }));
+  expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
 });
 
 test('the skip link is the first focusable element and the menu offers administration only', async () => {

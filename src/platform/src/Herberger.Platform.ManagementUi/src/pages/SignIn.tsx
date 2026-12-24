@@ -3,6 +3,7 @@ import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { api } from '../api/client';
 import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
+import { SessionUnavailable } from '../components/SessionFeedback';
 import { TextField } from '../components/TextField';
 import { useAction } from '../components/useAction';
 import { useSession } from '../session';
@@ -18,6 +19,14 @@ export function SignIn() {
 
   if (state.kind === 'signed-in') {
     return <Navigate to={returnTo} replace />;
+  }
+
+  if (state.kind === 'loading') {
+    return <p aria-live="polite">Loading…</p>;
+  }
+
+  if (state.kind === 'unavailable') {
+    return <SessionUnavailable />;
   }
 
   const submit = async (event: FormEvent) => {

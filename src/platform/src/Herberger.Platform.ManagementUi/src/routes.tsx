@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router';
 import { PageTitle } from './components/PageTitle';
+import { SessionUnavailable } from './components/SessionFeedback';
 import { AccessDenials } from './pages/AccessDenials';
 import { Analyses } from './pages/Analyses';
 import { ActivateInvitation } from './pages/ActivateInvitation';
@@ -102,6 +103,8 @@ function RequireAdministrator({ children }: { children: ReactNode }) {
   switch (state.kind) {
     case 'loading':
       return <p aria-live="polite">Loading…</p>;
+    case 'unavailable':
+      return <SessionUnavailable />;
     case 'signed-out':
       return <Navigate to="/sign-in" replace state={{ returnTo: location.pathname }} />;
     case 'no-permission':

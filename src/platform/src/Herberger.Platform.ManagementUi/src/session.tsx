@@ -4,6 +4,7 @@ import type { Me } from './api/types';
 
 export type SessionState =
   | { kind: 'loading' }
+  | { kind: 'unavailable' }
   | { kind: 'signed-out' }
   | { kind: 'no-permission'; contact: string | undefined }
   | { kind: 'signed-in'; me: Me };
@@ -22,9 +23,15 @@ async function loadSession(): Promise<SessionState> {
     const { data } = await api<Me>('/me');
     return { kind: 'signed-in', me: data };
   } catch (caught) {
-    return caught instanceof ApiError && caught.status === 403
-      ? { kind: 'no-permission', contact: caught.problem.contact }
-      : { kind: 'signed-out' };
+    if (caught instanceof ApiError) {
+      if (caught.status === 403) {
+        return { kind: 'no-permission', contact: caught.problem.contact };
+      }
+      if (caught.status === 401) {
+        return { kind: 'signed-out' };
+      }
+    }
+    return { kind: 'unavailable' };
   }
 }
 
@@ -32,14 +39,14 @@ async function loadSession(): Promise<SessionState> {
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<SessionState>({ kind: 'loading' });
 
-  const refresh = useCallback(async () => setState(await loadSession()), []);
+  const refresh = useCallback(async () => {
+    setState({ kind: 'loading' });
+    setState(await loadSession());
+  }, []);
 
   const signOut = useCallback(async () => {
-    try {
-      await api('/auth/sign-out', { method: 'POST' });
-    } finally {
-      setState({ kind: 'signed-out' });
-    }
+    await api('/auth/sign-out', { method: 'POST' });
+    setState({ kind: 'signed-out' });
   }, []);
 
   const update = useCallback((me: Me) => setState({ kind: 'signed-in', me }), []);

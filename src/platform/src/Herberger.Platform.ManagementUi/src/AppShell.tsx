@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router';
 import { appName } from './components/PageTitle';
+import { SignOutButton } from './components/SessionFeedback';
 import { useSession } from './session';
 
 const sections = [
@@ -19,7 +20,7 @@ const sections = [
  * After navigation, focus moves to the new page's heading so screen-reader and keyboard users start there.
  */
 export function AppShell({ children }: { children: ReactNode }) {
-  const { state, signOut } = useSession();
+  const { state } = useSession();
   const location = useLocation();
 
   useEffect(() => {
@@ -45,10 +46,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               </ul>
             </nav>
             <p className="signed-in-as">
-              Signed in as {state.me.displayName}{' '}
-              <button type="button" onClick={() => void signOut()}>
-                Sign out
-              </button>
+              Signed in as {state.me.displayName} <SignOutButton />
             </p>
           </>
         ) : null}
