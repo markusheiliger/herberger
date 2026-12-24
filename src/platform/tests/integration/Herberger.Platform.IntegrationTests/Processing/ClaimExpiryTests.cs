@@ -43,7 +43,12 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
         using var job = StaffSession.For(factory, credential);
 
         factory.Time.Advance(TimeSpan.FromMinutes(4));
-        var progress = await job.SendAsync(HttpMethod.Post, "/job/progress", new { percent = 10 });
+        var progress = await job.SendAsync(HttpMethod.Post, "/job/progress", new
+        {
+            percent = 10,
+            lastProgressAt = PlatformFactory.Start.AddYears(1),
+            claimExpiresAt = PlatformFactory.Start.AddYears(1),
+        });
         Assert.Equal(PlatformFactory.Start.AddMinutes(9), (await ManagementSession.JsonAsync(progress)).GetProperty("claimExpiresAt").GetDateTimeOffset());
         factory.Time.Advance(TimeSpan.FromMinutes(4));
         Assert.Equal(0, await ExpireAsync(factory));
