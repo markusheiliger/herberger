@@ -744,6 +744,8 @@ components:
           format: date-time
         artifacts:
           type: array
+          maxItems: 2
+          description: At most one detection-results artifact and one overlay-video artifact.
           items:
             $ref: "#/components/schemas/ManagedArtifact"
     ManagedAnalysisPage:

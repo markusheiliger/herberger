@@ -351,7 +351,7 @@ paths:
       operationId: reportOutcome
       summary: Report the final outcome. Idempotent; a repeated report returns the stored outcome (FR-031).
       description: >-
-        The first successful report requires at least one completed detection-results upload for detection
+        The first successful report requires exactly one completed detection-results upload for detection
         or overlay-video upload for rendering. An omitted, null or empty artifactUploadIds returns 400 for
         that report. A failed report or resourceNeedsUnmet: true does not require an upload.
         Report only completed uploads from this attempt that match the job's artifact kind, or the request returns
@@ -494,6 +494,8 @@ components:
           format: date-time
         inputs:
           type: array
+          maxItems: 2
+          description: The source video and, for rendering, the detection-results artifact.
           items:
             $ref: "#/components/schemas/JobInput"
         resourceNeeds:
@@ -543,7 +545,8 @@ components:
           enum: [succeeded, failed]
         artifactUploadIds:
           type: [array, "null"]
-          description: Non-empty on an initial successful report unless resourceNeedsUnmet is true; optional otherwise.
+          maxItems: 1
+          description: Exactly one on an initial successful report unless resourceNeedsUnmet is true; optional otherwise.
           items:
             type: string
             format: uuid
@@ -561,6 +564,7 @@ components:
           enum: [succeeded, failed]
         artifactUploadIds:
           type: array
+          description: At most one for newly recorded outcomes. Replays of older outcomes preserve their original list.
           items:
             type: string
             format: uuid

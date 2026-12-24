@@ -202,7 +202,12 @@ public static class JobEndpoints
             return Management.FieldErrors.ForField("result", "Report succeeded or failed.");
         }
 
-        var uploadIds = request.ArtifactUploadIds?.Distinct().ToList() ?? [];
+        if (request.ArtifactUploadIds is { Count: > 1 })
+        {
+            return Management.FieldErrors.ForField("artifactUploadIds", "Report at most one artifact upload.");
+        }
+
+        var uploadIds = request.ArtifactUploadIds ?? [];
         var unmet = request.ResourceNeedsUnmet ?? false;
         var result = JobAttempt.ResultOf(request.Result == "succeeded", unmet);
         var expectedKind = Job.ArtifactKindOf(EnumText.Parse<JobKind>(attempt.JobKind));

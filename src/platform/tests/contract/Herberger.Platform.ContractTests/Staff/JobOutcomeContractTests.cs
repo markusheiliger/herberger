@@ -25,16 +25,28 @@ public sealed class JobOutcomeContractTests(PostgresFixture postgres, RustFsFixt
         using var job = StaffSession.For(factory, credential);
         var upload = await job.UploadArtifactAsync("detection-results", """{"players":[]}"""u8.ToArray());
 
+        var oversized = new { result = "succeeded", artifactUploadIds = new[] { upload, upload } };
+        var invalid = await ReportAsync(job, HttpStatusCode.BadRequest, oversized);
+        Assert.True(invalid.GetProperty("errors").TryGetProperty("artifactUploadIds", out _));
+
         var first = await ReportAsync(job, HttpStatusCode.OK, new { result = "succeeded", artifactUploadIds = new[] { upload } });
         var artifact = await WaitForAsync(factory, analysisId, "SELECT (SELECT id FROM app.artifact WHERE analysis_id = @analysisId AND kind = 'detection-results')");
         var render = await WaitForAsync(factory, analysisId, "SELECT (SELECT id FROM app.job WHERE analysis_id = @analysisId AND kind = 'render')");
         factory.Time.Advance(TimeSpan.FromSeconds(1));
-        var repeated = await ReportAsync(job, HttpStatusCode.OK, new { result = "failed", resourceNeedsUnmet = true });
+        var repeated = await ReportAsync(job, HttpStatusCode.OK, oversized);
 
         Assert.Equal(first.GetRawText(), repeated.GetRawText());
         Assert.Equal(attemptId, await Seed.QueryAsync<Guid>(factory, "SELECT job_attempt_id FROM app.artifact WHERE id = @artifact", new { artifact }));
         Assert.Equal(new[] { artifact }, await Seed.QueryAsync<Guid[]>(factory, "SELECT array_agg(id) FROM app.artifact WHERE analysis_id = @analysisId", new { analysisId }));
         Assert.Equal(new[] { render }, await Seed.QueryAsync<Guid[]>(factory, "SELECT array_agg(id) FROM app.job WHERE analysis_id = @analysisId AND kind = 'render'", new { analysisId }));
+
+        var (_, renderCredential) = await manager.ClaimAsync(render);
+        using var renderJob = StaffSession.For(factory, renderCredential);
+        using var descriptor = await renderJob.GetAsync("/job");
+        Assert.Equal(HttpStatusCode.OK, descriptor.StatusCode);
+        await _contract.AssertMatchesAsync(descriptor);
+        var inputs = (await ManagementSession.JsonAsync(descriptor)).GetProperty("inputs").EnumerateArray();
+        Assert.Equal(new[] { club.VideoId, artifact }.Order(), inputs.Select(i => i.GetProperty("inputId").GetGuid()).Order());
     }
 
     [Fact]
