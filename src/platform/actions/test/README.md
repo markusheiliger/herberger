@@ -16,13 +16,20 @@ bash src/platform/actions/test/performance.sh
 ```
 
 The integration suite covers local orchestration, restart recovery and the Compose smoke test.
-Playwright covers browser behavior, accessibility and UI timings. The Linux performance step uses
-the `herberger-platform:ci` image from Build Platform, Docker Compose with cgroup v2, FFmpeg, k6,
-OpenSSL and jq. It starts an isolated stamp with generated secrets, waits for `/health/ready` and
-activates its first administrator via an invitation captured by a disposable Mailpit relay.
-It runs both k6 scripts and samples the Platform container's cgroup memory (including file cache)
-once per second. Any failed threshold or a sample over 1 GiB fails the step. The temporary stamp,
-its volumes and the generated files are removed even on failure. See
+Playwright covers browser behavior, accessibility and UI timings.
+
+To run just the Compose performance step, run `bash src/platform/actions/test/performance.sh`
+from the repository root. On Linux, it requires the local `herberger-platform:ci` image from
+[Build Platform](../build/README.md), Docker Compose with cgroup v2, Node.js LTS, k6, FFmpeg with
+`libx264`, curl, OpenSSL and jq. The script starts an isolated stamp with generated secrets,
+waits for `/health/ready` and activates its first administrator through Mailpit.
+
+k6 uploads and waits for an accepted video, then checks authenticated range reads for a
+500 ms first-byte budget. The Node.js/FFmpeg probe uses that same video to require a decoded
+frame within 2 seconds both at playback start and after seeking to 7 seconds. The step also
+runs the k6 Management API checks and samples the Platform container's cgroup memory (including
+file cache) once per second. A failed check or a memory sample over 1 GiB fails the step.
+The temporary stamp, its volumes and generated files are removed even on failure. See
 [quickstart §6](../../../../specs/20261221-210832-herberger-platform/quickstart.md#6-performance-check-principle-ix).
 
 Back to the [Platform CI actions](../README.md).

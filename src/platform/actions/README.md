@@ -17,8 +17,10 @@ Back to the [Platform README](../README.md).
 
 Together, `prepare`, `build` and `test` own the automated checks in the
 [Platform quickstart, sections 1–6](../../../specs/20261221-210832-herberger-platform/quickstart.md):
-format and build, the .NET and browser suites, and the performance checks. The Compose/k6
-performance run is not wired into `test` yet (T123); use the quickstart to run k6 directly.
+format and build, the .NET and browser suites, and the Compose performance checks. The
+[`test` action](test/README.md) runs the k6 range and Management API checks and the FFmpeg
+first-frame check against a temporary stamp. From the repository root, run
+`bash src/platform/actions/test/performance.sh` with the image and prerequisites listed there.
 
 Pipelines only invoke these actions for Platform setup, build and test. Keep Platform-specific
 toolchain, build and test steps in this block, not in pipeline definitions.
