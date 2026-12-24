@@ -16,7 +16,7 @@ public sealed class HerbergerOptions
 
     public MediaLimits Media { get; set; } = new();
 
-    /// <summary>The resource needs declared on new jobs, per kind (FR-028a), bound from <c>Herberger:Jobs</c>.</summary>
+    /// <summary>Detection and render defaults for CpuCores, MemoryMib and RequiresGpu, bound from <c>Herberger:Jobs</c> (FR-028a).</summary>
     public JobResourceDefaults Jobs { get; set; } = new();
 
     public ReverseProxyOptions ReverseProxy { get; set; } = new();

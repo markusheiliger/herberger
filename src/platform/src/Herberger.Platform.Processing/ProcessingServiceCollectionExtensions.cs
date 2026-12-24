@@ -22,7 +22,12 @@ public static class ProcessingServiceCollectionExtensions
         services.AddOptions<MediaLimits>().Bind(configuration.GetSection("Herberger:Media"))
             .Validate(o => o.MaxConcurrentProcesses is >= 1 and <= 2, "Herberger:Media:MaxConcurrentProcesses must be 1 or 2.")
             .ValidateOnStart();
-        services.AddOptions<JobResourceDefaults>().Bind(configuration.GetSection("Herberger:Jobs"));
+        services.AddOptions<JobResourceDefaults>().Bind(configuration.GetSection("Herberger:Jobs"))
+            .Validate(o => ResourceNeeds.Validate(o.Detection.CpuCores, o.Detection.MemoryMib) is null,
+                "Herberger:Jobs:Detection requires positive CpuCores and MemoryMib.")
+            .Validate(o => ResourceNeeds.Validate(o.Render.CpuCores, o.Render.MemoryMib) is null,
+                "Herberger:Jobs:Render requires positive CpuCores and MemoryMib.")
+            .ValidateOnStart();
         services.AddSingleton<FfmpegSupervisor>();
         services.AddSingleton<MediaInspector>();
         services.AddSingleton<MediaPreparer>();
