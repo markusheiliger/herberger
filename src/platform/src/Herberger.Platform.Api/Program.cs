@@ -142,7 +142,7 @@ internal static class PlatformHost
 
         app.MapDefaultEndpoints();
         app.MapReadiness();
-        app.MapOpenApi("/openapi/{documentName}.json");
+        app.MapPlatformOpenApi();
         var management = app.MapManagementApi();
         management.MapManagementAuth();
         management.MapGroup(string.Empty)

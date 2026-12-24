@@ -10,8 +10,9 @@ public static class ApiRoutes
 {
     public const string Management = "/api/management/v1";
     public const string Client = "/api/client/v1";
-    public const string StaffManager = "/api/staff/v1/manager";
-    public const string StaffJob = "/api/staff/v1/job";
+    public const string Staff = "/api/staff/v1";
+    public const string StaffManager = Staff + "/manager";
+    public const string StaffJob = Staff + "/job";
 
     public const string ManagementDocument = "management";
     public const string ClientDocument = "client";

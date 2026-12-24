@@ -8,7 +8,7 @@
     <InternalsVisibleTo Include="Herberger.Platform.UnitTests" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <PackageReference Include="YamlDotNet" />
     <PackageReference Include="Yarp.ReverseProxy" />
   </ItemGroup>
   <ItemGroup>
@@ -20,6 +20,7 @@
     <ProjectReference Include="..\Herberger.Platform.ServiceDefaults\Herberger.Platform.ServiceDefaults.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="openapi/*.yaml" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="openapi/management.v1.openapi.yaml;../../../shared/platform-api/client.v1.openapi.yaml;../../../shared/platform-api/staff.v1.openapi.yaml"
+                      LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>
