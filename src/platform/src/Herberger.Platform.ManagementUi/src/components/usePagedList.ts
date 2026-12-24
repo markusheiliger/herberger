@@ -14,20 +14,32 @@ export interface PagedList<T> {
 }
 
 interface ListState<T> {
-  source: string;
+  path: string;
   items: T[];
   cursor: string | null;
-  loading: boolean;
+  request: { cursor: string | null } | null;
   error: ApiError | null;
 }
 
-type Loaded<T> = { page: Page<T> } | { error: ApiError | null };
+type Loaded<T> = { page: Page<T> } | { error: ApiError };
+
+const unreadablePage = new ApiError({
+  type: 'about:blank',
+  title: 'The list could not be read.',
+  status: 0,
+  detail: 'The list could not be read. Try again, and tell the club’s administrators if it keeps happening.',
+});
 
 async function load<T>(path: string, cursor: string | null): Promise<Loaded<T>> {
   try {
-    return { page: (await api<Page<T>>(pagePath(path, cursor))).data };
+    const { data } = await api<Page<T> | null | undefined>(pagePath(path, cursor));
+    return data != null &&
+      Array.isArray(data.items) &&
+      (data.nextCursor === null || typeof data.nextCursor === 'string')
+      ? { page: data }
+      : { error: unreadablePage };
   } catch (caught) {
-    return { error: caught instanceof ApiError ? caught : null };
+    return { error: caught instanceof ApiError ? caught : unreadablePage };
   }
 }
 
@@ -37,47 +49,58 @@ function applied<T>(state: ListState<T>, loaded: Loaded<T>, append: boolean): Li
         ...state,
         items: append ? [...state.items, ...loaded.page.items] : loaded.page.items,
         cursor: loaded.page.nextCursor,
-        loading: false,
+        request: null,
         error: null,
       }
-    : { ...state, loading: false, error: loaded.error };
+    : { ...state, request: null, error: loaded.error };
+}
+
+function firstPage<T>(path: string): ListState<T> {
+  return { path, items: [], cursor: null, request: { cursor: null }, error: null };
 }
 
 /** Loads a list page by page with "Load more" (docs/ux-conventions.md § Lists). */
 export function usePagedList<T>(path: string): PagedList<T> {
-  const [generation, setGeneration] = useState(0);
-  const source = `${path}#${generation}`;
-  const [state, setState] = useState<ListState<T>>({ source, items: [], cursor: null, loading: true, error: null });
+  const [state, setState] = useState(() => firstPage<T>(path));
 
-  // A new path or a reload starts over; resetting during render avoids showing the previous list's items.
-  if (state.source !== source) {
-    setState({ source, items: [], cursor: null, loading: true, error: null });
+  // Reset before rendering so a changed filter never shows the previous list's items.
+  if (state.path !== path) {
+    setState(firstPage(path));
   }
 
+  const { request } = state;
   useEffect(() => {
+    if (request === null) {
+      return;
+    }
     let cancelled = false;
-    void load<T>(path, null).then((loaded) => {
+    void load<T>(path, request.cursor).then((loaded) => {
       if (!cancelled) {
-        setState((current) => applied(current, loaded, false));
+        setState((current) =>
+          current.request === request ? applied(current, loaded, request.cursor !== null) : current,
+        );
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [path, generation]);
+  }, [path, request]);
 
   const loadMore = useCallback(() => {
-    setState((current) => ({ ...current, loading: true, error: null }));
-    void load<T>(path, state.cursor).then((loaded) => setState((current) => applied(current, loaded, true)));
-  }, [path, state.cursor]);
+    setState((current) =>
+      current.path === path && current.request === null && current.cursor !== null
+        ? { ...current, request: { cursor: current.cursor }, error: null }
+        : current,
+    );
+  }, [path]);
 
   return {
     items: state.items,
-    loading: state.loading,
+    loading: request !== null,
     error: state.error,
     hasMore: state.cursor !== null,
     loadMore,
-    reload: () => setGeneration((g) => g + 1),
+    reload: () => setState(firstPage(path)),
     replace: (item, key) =>
       setState((current) => ({
         ...current,

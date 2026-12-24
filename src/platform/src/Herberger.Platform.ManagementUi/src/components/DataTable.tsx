@@ -19,7 +19,7 @@ export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTabl
   if (list.error !== null && list.items.length === 0) {
     return (
       <div className="list-error">
-        <p>{list.error.message}</p>
+        <p role="alert">{list.error.message}</p>
         <button type="button" onClick={list.reload}>
           Try again
         </button>
@@ -57,9 +57,10 @@ export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTabl
       <p aria-live="polite" className="list-status">
         {list.loading ? 'Loading…' : ''}
       </p>
+      {list.error !== null ? <p role="alert">{list.error.message}</p> : null}
       {list.hasMore ? (
-        <button type="button" onClick={list.loadMore} aria-busy={list.loading}>
-          {list.loading ? 'Loading…' : 'Load more'}
+        <button type="button" onClick={list.loadMore} disabled={list.loading}>
+          {list.loading ? 'Loading…' : list.error !== null ? 'Try again' : 'Load more'}
         </button>
       ) : null}
     </div>
