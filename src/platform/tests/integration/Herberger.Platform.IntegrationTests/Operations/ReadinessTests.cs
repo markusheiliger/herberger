@@ -1,8 +1,11 @@
 using System.Net;
 using System.Text.Json;
+using Herberger.Platform.Api.Initialization;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Persistence.Migrations;
+using Herberger.Platform.Persistence.Hosting;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
 namespace Herberger.Platform.IntegrationTests.Operations;
@@ -37,8 +40,30 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
     {
         await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(), migrate: false);
         new MigrationRunner(factory.Dependencies.ConnectionString).MigrateUp(202612210001);
+        await new InitializationState(factory.Dependencies.InitializationStatePath)
+            .WriteAsync(InitializationState.Succeeded, TestContext.Current.CancellationToken);
 
         await AssertNotReadyAsync(factory, "initialization-failed", "migrations");
+    }
+
+    [Fact]
+    public async Task Current_schema_does_not_hide_an_incomplete_or_failed_initialization_attempt()
+    {
+        await using var seeded = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
+        var state = new InitializationState(seeded.Dependencies.InitializationStatePath);
+        await state.WriteAsync(InitializationState.InProgress, TestContext.Current.CancellationToken);
+
+        await using var serving = new PlatformFactory(seeded.Dependencies);
+        await AssertNotReadyAsync(serving, "initializing", "migrations");
+
+        await using var initializing = new PlatformFactory(seeded.Dependencies, new Dictionary<string, string?>
+        {
+            ["Herberger:ObjectStore:Endpoint"] = $"http://127.0.0.1:{SmtpCaptureServer.UnreachablePort()}",
+        });
+        Assert.Equal(InitializeCommand.ObjectStoreStep, (await initializing.InitializeAsync()).FailedStep);
+
+        await AssertNotReadyAsync(serving, "initialization-failed", "object-store");
+        Assert.False(serving.Services.GetRequiredService<PlatformReadiness>().IsReady);
     }
 
     [Fact]

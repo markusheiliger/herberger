@@ -1,3 +1,4 @@
+using Herberger.Platform.Api.Initialization;
 using Herberger.Platform.Api.Readiness;
 using Herberger.Platform.Persistence.Migrations;
 using Microsoft.AspNetCore.Hosting;
@@ -27,6 +28,8 @@ public sealed class ContractTestFactory : WebApplicationFactory<Program>
 
     private sealed class AlwaysReady : IReadinessProbe
     {
+        public Task<string> GetInitializationStateAsync(CancellationToken cancellationToken) => Task.FromResult(InitializationState.Succeeded);
+
         public Task<long?> GetAppliedVersionAsync(CancellationToken cancellationToken) => Task.FromResult<long?>(MigrationRunner.LatestVersion);
 
         public Task<bool> IsClubInitializedAsync(CancellationToken cancellationToken) => Task.FromResult(true);

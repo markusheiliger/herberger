@@ -11,7 +11,10 @@ x-platform: &platform
     context: ../../../..
     dockerfile: src/platform/src/Herberger.Platform.Api/Dockerfile
   networks: [internal]
+  volumes:
+    - initialization-state:/app/initialization
   environment: &platform-environment
+    HERBERGER_INITIALIZATION_STATE: /app/initialization/result
     Herberger__Club__Name: ${HERBERGER_CLUB_NAME:-}
     Herberger__Club__FirstAdministratorEmail: ${HERBERGER_FIRST_ADMINISTRATOR_EMAIL:-}
     Herberger__PublicBaseUrl: ${HERBERGER_PUBLIC_BASE_URL:?Set HERBERGER_PUBLIC_BASE_URL in operator.env}
@@ -109,6 +112,7 @@ networks:
   egress: {}
 
 volumes:
+  initialization-state:
   postgres-data:
   rustfs-data:
 

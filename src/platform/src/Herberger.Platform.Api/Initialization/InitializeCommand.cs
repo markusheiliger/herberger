@@ -34,6 +34,8 @@ public static partial class InitializeCommand
     /// <summary>Runs initialization as a process: builds the host, runs every step and returns the exit code.</summary>
     public static async Task<int> RunAsync(string[] args)
     {
+        var state = InitializationState.ForStamp();
+        await state.WriteAsync(InitializationState.InProgress, CancellationToken.None).ConfigureAwait(false);
         WebApplication app;
         try
         {
@@ -41,13 +43,14 @@ public static partial class InitializeCommand
         }
         catch (Exception ex) when (ex is PlatformStartupException or OptionsValidationException)
         {
+            await state.WriteAsync(ConfigurationStep, CancellationToken.None).ConfigureAwait(false);
             await Console.Error.WriteLineAsync($"Initialization failed at step '{ConfigurationStep}': {ex.Message}").ConfigureAwait(false);
             return 1;
         }
 
         await using (app.ConfigureAwait(false))
         {
-            var result = await RunStepsAsync(app.Services, CancellationToken.None).ConfigureAwait(false);
+            var result = await RunRecordedStepsAsync(app.Services, state, CancellationToken.None).ConfigureAwait(false);
             if (result.ExitCode != 0)
             {
                 await Console.Error.WriteLineAsync($"Initialization failed at step '{result.FailedStep}': {result.Message}").ConfigureAwait(false);
@@ -60,6 +63,21 @@ public static partial class InitializeCommand
     public static async Task<InitializeResult> RunStepsAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(services);
+        var state = services.GetRequiredService<InitializationState>();
+        await state.WriteAsync(InitializationState.InProgress, cancellationToken).ConfigureAwait(false);
+        return await RunRecordedStepsAsync(services, state, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<InitializeResult> RunRecordedStepsAsync(
+        IServiceProvider services, InitializationState state, CancellationToken cancellationToken)
+    {
+        var result = await RunCoreAsync(services, cancellationToken).ConfigureAwait(false);
+        await state.WriteAsync(result.FailedStep ?? InitializationState.Succeeded, cancellationToken).ConfigureAwait(false);
+        return result;
+    }
+
+    private static async Task<InitializeResult> RunCoreAsync(IServiceProvider services, CancellationToken cancellationToken)
+    {
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(InitializeCommand).FullName!);
         HerbergerOptions options;
         try

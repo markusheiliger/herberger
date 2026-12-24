@@ -3,6 +3,7 @@ using Herberger.Platform.Api.Authorization;
 using Herberger.Platform.Api.Client;
 using Herberger.Platform.Api.Configuration;
 using Herberger.Platform.Api.Hosting;
+using Herberger.Platform.Api.Initialization;
 using Herberger.Platform.Api.Management;
 using Herberger.Platform.Api.Media;
 using Herberger.Platform.Api.Problems;
@@ -130,6 +131,7 @@ internal static class PlatformHost
         services.AddHostedService<AccessDenialPurgeService>();
 
         services.AddSingleton<MemberTokenService>();
+        services.AddSingleton(InitializationState.ForStamp());
         services.TryAddSingleton<IReadinessProbe, DependencyReadinessProbe>();
         services.AddSingleton<ReadinessGate>();
 

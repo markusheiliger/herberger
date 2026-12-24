@@ -1,3 +1,4 @@
+using Herberger.Platform.Api.Initialization;
 using Herberger.Platform.Persistence.Club;
 using Herberger.Platform.Persistence.Migrations;
 using Herberger.Platform.Persistence.Sql;
@@ -13,7 +14,7 @@ using Npgsql;
 namespace Herberger.Platform.ContractTests.Infrastructure;
 
 /// <summary>Where a test's Platform finds its dependencies.</summary>
-public sealed record PlatformDependencies(string ConnectionString, Uri ObjectStoreEndpoint, string Bucket, int SmtpPort);
+public sealed record PlatformDependencies(string ConnectionString, Uri ObjectStoreEndpoint, string Bucket, int SmtpPort, string InitializationStatePath);
 
 /// <summary>
 /// The real Platform against real PostgreSQL and RustFS, with a <see cref="FakeTimeProvider"/>, test secrets
@@ -41,6 +42,7 @@ public sealed class PlatformFactory(PlatformDependencies dependencies, IReadOnly
         ArgumentNullException.ThrowIfNull(objectStore);
         var connectionString = await postgres.CreateDatabaseAsync();
         var bucket = RustFsFixture.NewBucketName();
+        var statePath = postgres.NewInitializationStatePath();
         if (migrate)
         {
             var cancellationToken = TestContext.Current.CancellationToken;
@@ -58,10 +60,11 @@ public sealed class PlatformFactory(PlatformDependencies dependencies, IReadOnly
                 SecretKey = RustFsFixture.SecretKey,
             }), new FakeTimeProvider(Start));
             await store.EnsurePrivateBucketAsync(cancellationToken);
+            await new InitializationState(statePath).WriteAsync(InitializationState.Succeeded, cancellationToken);
         }
 
         return new PlatformFactory(
-            new PlatformDependencies(connectionString, objectStore.Endpoint, bucket, smtpPort),
+            new PlatformDependencies(connectionString, objectStore.Endpoint, bucket, smtpPort, statePath),
             settings);
     }
 
@@ -104,6 +107,10 @@ public sealed class PlatformFactory(PlatformDependencies dependencies, IReadOnly
             builder.UseSetting(key, value);
         }
 
-        builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(Time));
+        builder.ConfigureTestServices(services =>
+        {
+            services.AddSingleton<TimeProvider>(Time);
+            services.AddSingleton(new InitializationState(dependencies.InitializationStatePath));
+        });
     }
 }

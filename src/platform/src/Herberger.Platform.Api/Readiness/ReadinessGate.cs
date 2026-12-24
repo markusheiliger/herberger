@@ -1,3 +1,4 @@
+using Herberger.Platform.Api.Initialization;
 using Herberger.Platform.Persistence.Club;
 using Herberger.Platform.Persistence.Migrations;
 using Herberger.Platform.Persistence.Sql;
@@ -20,6 +21,8 @@ public sealed record ReadinessReport(string Status, string? Check)
 /// <summary>The checks readiness is built from; tests can replace them.</summary>
 public interface IReadinessProbe
 {
+    Task<string> GetInitializationStateAsync(CancellationToken cancellationToken);
+
     /// <summary>The applied migration version; null when initialization has never run.</summary>
     Task<long?> GetAppliedVersionAsync(CancellationToken cancellationToken);
 
@@ -28,8 +31,11 @@ public interface IReadinessProbe
     Task<bool> IsObjectStoreAvailableAsync(CancellationToken cancellationToken);
 }
 
-public sealed class DependencyReadinessProbe(PlatformDatabase database, ObjectStore objectStore) : IReadinessProbe
+public sealed class DependencyReadinessProbe(InitializationState initialization, PlatformDatabase database, ObjectStore objectStore) : IReadinessProbe
 {
+    public Task<string> GetInitializationStateAsync(CancellationToken cancellationToken) =>
+        initialization.ReadAsync(cancellationToken);
+
     public Task<long?> GetAppliedVersionAsync(CancellationToken cancellationToken) =>
         MigrationRunner.GetAppliedVersionAsync(database.DataSource, cancellationToken);
 
@@ -55,6 +61,15 @@ public sealed class ReadinessGate(IReadinessProbe probe) : IDisposable
     /// <summary>Runs every check now.</summary>
     public async Task<ReadinessReport> CheckAsync(CancellationToken cancellationToken)
     {
+        var initialization = await probe.GetInitializationStateAsync(cancellationToken).ConfigureAwait(false);
+        if (initialization != InitializationState.Succeeded)
+        {
+            _startupComplete = false;
+            return Remember(initialization == InitializationState.InProgress
+                ? new ReadinessReport(ReadinessReport.Initializing, "migrations")
+                : new ReadinessReport(ReadinessReport.InitializationFailed, initialization));
+        }
+
         try
         {
             var version = await probe.GetAppliedVersionAsync(cancellationToken).ConfigureAwait(false);

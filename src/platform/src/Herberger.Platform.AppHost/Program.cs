@@ -4,6 +4,7 @@ using Herberger.Platform.AppHost;
 // server. Staff and the Client are never orchestrated here; they reach the Platform only through its published
 // interfaces (FR-040). Nothing here is a production deployment definition or a support claim.
 var builder = DistributedApplication.CreateBuilder(args);
+var initializationState = Path.Combine(builder.AppHostDirectory, "obj", "initialization.state");
 
 // Development secrets are generated once and kept in the AppHost's user secrets.
 var postgresPassword = builder.AddParameter("postgres-password", new GenerateParameterDefault { MinLength = 24, Special = false }, secret: true, persist: true);
@@ -24,12 +25,14 @@ var rustfs = builder.AddContainer("rustfs", "rustfs/rustfs", "latest")
 var initialize = builder.AddDotnetProject("initialize", PlatformProject)
     .WithArgs("initialize")
     .WithPlatformConfiguration(database, rustfs, s3AccessKey, s3SecretKey)
+    .WithEnvironment("HERBERGER_INITIALIZATION_STATE", initializationState)
     .WaitFor(database)
     .WaitFor(rustfs);
 
 var platform = builder.AddDotnetProject("platform", PlatformProject)
     .WithHttpEndpoint(name: "http")
     .WithPlatformConfiguration(database, rustfs, s3AccessKey, s3SecretKey)
+    .WithEnvironment("HERBERGER_INITIALIZATION_STATE", initializationState)
     .WithHttpHealthCheck("/health/ready", endpointName: "http")
     .WaitForCompletion(initialize);
 

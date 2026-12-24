@@ -81,6 +81,7 @@ export default async function globalSetup(): Promise<void> {
     ...process.env,
     ASPNETCORE_ENVIRONMENT: 'Production',
     HERBERGER_SECRETS_DIR: secrets,
+    HERBERGER_INITIALIZATION_STATE: path.join(secrets, 'initialization.state'),
     Herberger__Https__Port: String(e2ePort),
     Herberger__PublicBaseUrl: baseURL,
     Herberger__Club__Name: 'E2E Club',

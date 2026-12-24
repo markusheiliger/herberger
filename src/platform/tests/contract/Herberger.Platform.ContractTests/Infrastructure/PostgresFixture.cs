@@ -6,11 +6,19 @@ namespace Herberger.Platform.ContractTests.Infrastructure;
 /// <summary>A real PostgreSQL server in a container, shared by a test collection (FR-044).</summary>
 public sealed class PostgresFixture : IAsyncLifetime
 {
+    private readonly System.Collections.Concurrent.ConcurrentBag<string> _stateFiles = [];
     private readonly PostgreSqlContainer _container = new PostgreSqlBuilder("postgres:17-alpine")
         .WithCommand("-c", "max_connections=300")
         .Build();
 
     public string ConnectionString => _container.GetConnectionString();
+
+    public string NewInitializationStatePath()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"herberger-{Guid.NewGuid():N}.state");
+        _stateFiles.Add(path);
+        return path;
+    }
 
     /// <summary>Creates an empty database so a test can start from a fresh schema.</summary>
     public async Task<string> CreateDatabaseAsync()
@@ -28,5 +36,12 @@ public sealed class PostgresFixture : IAsyncLifetime
 
     public async ValueTask InitializeAsync() => await _container.StartAsync();
 
-    public async ValueTask DisposeAsync() => await _container.DisposeAsync();
+    public async ValueTask DisposeAsync()
+    {
+        await _container.DisposeAsync();
+        foreach (var path in _stateFiles)
+        {
+            File.Delete(path);
+        }
+    }
 }
