@@ -22,7 +22,7 @@ CONFIG = {
 
 
 def run(**changes):
-    value = {"id": 7, "path": resolve.BUILD, "conclusion": "success", "event": "pull_request",
+    value = {"id": 7, "path": resolve.BUILD, "conclusion": "success", "event": "workflow_dispatch",
              "head_branch": "feature", "head_sha": "a" * 40, "head_repository": {"full_name": REPO}}
     value.update(changes)
     return value
@@ -42,6 +42,12 @@ class DecideTests(unittest.TestCase):
     def test_outdated_or_closed_pull_request_deploys_nothing(self):
         self.assertIn("reason", resolve.decide("workflow_run", run(), REPO, "main", [pull(42, "b" * 40)], CONFIG))
         self.assertIn("reason", resolve.decide("workflow_run", run(), REPO, "main", [], CONFIG))
+
+    def test_builds_not_started_by_hand_deploy_no_preview(self):
+        for event in ("pull_request", "workflow_call", "push"):
+            with self.subTest(event=event):
+                self.assertIn("reason", resolve.decide("workflow_run", run(event=event), REPO, "main",
+                                                       [pull(42, "a" * 40)], CONFIG))
 
     def test_untrusted_or_failed_runs_deploy_nothing(self):
         pulls = [pull(42, "a" * 40)]

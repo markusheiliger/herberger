@@ -4,12 +4,13 @@ run-name: >-
   github.event_name == 'schedule' && 'Sweep previews' ||
   github.event_name == 'pull_request_target' && format('{0} - remove preview', github.event.pull_request.head.ref) ||
   github.event_name == 'workflow_dispatch' && format('{0} - production from run {1} to {2}', github.ref_name, inputs.run, inputs.stamp || 'all stamps') ||
-  github.event.workflow_run.event == 'pull_request' && format('{0} - preview', github.event.workflow_run.head_branch) ||
+  github.event.workflow_run.event == 'workflow_dispatch' && format('{0} - preview', github.event.workflow_run.head_branch) ||
   format('{0} - build', github.event.workflow_run.head_branch) }}
 
 # Deploys tested builds in full to Azure stamps. A stamp is one club's Docker Compose project on its
 # own VM (src/platform/deploy). resolve takes the target from the Build run, never
-# from the code it built: a pull request's build becomes the preview stamp pr-<number> in TEST; a
+# from the code it built: a Build started by hand on a pull request's branch becomes the preview
+# stamp pr-<number> in TEST; a
 # push build of main becomes every production stamp in PROD, only when started here by hand with
 # its run ID. Each building block that runs in Azure owns its deploy sequence as the composite
 # action src/<block>/actions/deploy, called by the block's job (today only platform). Jobs that log

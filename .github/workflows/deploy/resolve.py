@@ -3,8 +3,9 @@
 The target follows from the run GitHub reports, never from the code it built:
 
   started by      Build run                        target       stamps                 environment
-  workflow_run    pull_request from this repo, PR still     preview      pr-<number>            TEST
-                  open and the run built its newest commit
+  workflow_run    workflow_dispatch on a branch of this     preview      pr-<number>            TEST
+                  repo whose pull request is open and the
+                  run built its newest commit
   workflow_dispatch  push to the default branch            production   every production stamp PROD
                   (RUN_ID input)                                         (or STAMP only)
 
@@ -103,7 +104,7 @@ def decide(event_name, run, repository, default_branch, open_pulls, config, only
             return {"reason": f"production only deploys push builds of {default_branch}"}
         return {"target": "production", "environment": "PROD", "sha": sha, "pr": "",
                 "stamps": production_stamps(config, only)}
-    if event_name == "workflow_run" and run.get("event") == "pull_request":
+    if event_name == "workflow_run" and run.get("event") == "workflow_dispatch":
         pulls = [pull for pull in open_pulls if pull["head"]["sha"] == sha]
         if not pulls:
             return {"reason": "the pull request is closed or has newer commits"}
@@ -144,7 +145,7 @@ def main():
             raise ValueError(f"Invalid run ID {run_id!r}.")
         run = gh(f"repos/{repository}/actions/runs/{run_id}")
         pulls = []
-        if run.get("event") == "pull_request" and run.get("head_repository", {}).get("full_name") == repository:
+        if run.get("event") == "workflow_dispatch" and run.get("head_repository", {}).get("full_name") == repository:
             owner = repository.split("/")[0]
             pulls = gh(f"repos/{repository}/pulls?state=open&head={owner}:{run['head_branch']}")
         config = json.loads(STAMPS.read_text(encoding="utf-8"))
