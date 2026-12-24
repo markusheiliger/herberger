@@ -63,11 +63,7 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
             SmtpCaptureServer.UnreachablePort(),
             new Dictionary<string, string?> { ["Herberger:ObjectStore:Endpoint"] = $"http://127.0.0.1:{SmtpCaptureServer.UnreachablePort()}" });
 
-        using var client = factory.CreateClient();
-        var (status, body) = await GetReadyAsync(client);
-
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, status);
-        Assert.Equal(("dependency-unavailable", "object-store"), body);
+        await AssertNotReadyAsync(factory, "dependency-unavailable", "object-store");
     }
 
     [Fact]
@@ -96,10 +92,15 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
         var live = await client.GetAsync("/health/live", TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.OK, live.StatusCode);
 
-        foreach (var path in new[] { "/", "/members", "/api/client/v1/teams", "/api/management/v1/members", "/api/staff/v1/manager/jobs/available" })
+        foreach (var path in new[]
+        {
+            "/", "/members", "/api/client/v1/teams", "/api/management/v1/members",
+            "/api/staff/v1/manager/jobs/available", "/api/staff/v1/job/artifacts",
+        })
         {
             var response = await client.GetAsync(path, TestContext.Current.CancellationToken);
             Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+            Assert.NotNull(response.Headers.RetryAfter);
             Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
             using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
             Assert.Equal("https://herberger.app/problems/not-ready", problem.RootElement.GetProperty("type").GetString());
