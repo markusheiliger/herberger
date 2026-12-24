@@ -128,11 +128,11 @@ public sealed class SettleJobStep(PlatformDatabase database, EmailOutbox outbox,
         switch (EnumText.Parse<JobState>(job.State))
         {
             case JobState.Succeeded:
-                await CreateArtifactsAsync(session, job.AnalysisId, kind, cancellationToken).ConfigureAwait(false);
                 if (kind == JobKind.Detection)
                 {
                     if (await AdvanceAsync(session, AnalysisStage.Rendering, null, now, cancellationToken).ConfigureAwait(false))
                     {
+                        await CreateArtifactsAsync(session, job.AnalysisId, kind, cancellationToken).ConfigureAwait(false);
                         Data.JobId = await JobFactory.CreateAsync(session, job.AnalysisId, JobKind.Render, resources.Value, time, cancellationToken)
                             .ConfigureAwait(false) ?? throw new InvalidOperationException("The render job could not be created after advancing the analysis.");
                     }
@@ -145,6 +145,7 @@ public sealed class SettleJobStep(PlatformDatabase database, EmailOutbox outbox,
                 {
                     if (await AdvanceAsync(session, AnalysisStage.Completed, null, now, cancellationToken).ConfigureAwait(false))
                     {
+                        await CreateArtifactsAsync(session, job.AnalysisId, kind, cancellationToken).ConfigureAwait(false);
                         await NotifyAsync(session, EmailTemplate.AnalysisCompleted, null, cancellationToken).ConfigureAwait(false);
                     }
 
