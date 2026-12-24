@@ -1,6 +1,6 @@
 using System.Net;
 using Herberger.Platform.ContractTests.Infrastructure;
-using Herberger.Platform.Email;
+using Herberger.Platform.Email.Dispatch;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 
