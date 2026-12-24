@@ -247,8 +247,25 @@ public sealed class MembersEndpointsTests(PostgresFixture postgres, RustFsFixtur
 
         var reset = await anonymous.SendAsync(HttpMethod.Post, $"/auth/recovery/{token}", new { password = "a brand new long password" });
         Assert.Equal(HttpStatusCode.NoContent, reset.StatusCode);
+        await _contract.AssertMatchesAsync(reset);
         var signIn = await anonymous.SendAsync(HttpMethod.Post, "/auth/sign-in", new { email = coach.Email, password = "a brand new long password" });
         Assert.Equal(HttpStatusCode.OK, signIn.StatusCode);
+        await _contract.AssertMatchesAsync(signIn);
+    }
+
+    [Fact]
+    public async Task Sign_out_clears_the_management_session()
+    {
+        await using var factory = await CreateAsync();
+        var administrator = await Seed.MemberAsync(factory, "Ada Admin", true);
+        using var session = await ManagementSession.SignInAsync(factory, administrator);
+
+        using var signedOut = await session.SendAsync(HttpMethod.Post, "/auth/sign-out");
+        Assert.Equal(HttpStatusCode.NoContent, signedOut.StatusCode);
+        await _contract.AssertMatchesAsync(signedOut);
+        using var me = await session.GetAsync("/me");
+        Assert.Equal(HttpStatusCode.Unauthorized, me.StatusCode);
+        await _contract.AssertMatchesAsync(me);
     }
 
     [Fact]
