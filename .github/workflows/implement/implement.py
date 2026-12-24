@@ -256,6 +256,12 @@ def with_reason(message, reason, fallback):
     return f"{message}\n\n> {reason}" if reason else f"{message} {fallback}"
 
 
+def agent_finished(result, outcome, pushed):
+    """Whether an agent branch finished: it succeeded, or it pushed committed work and only a later
+    step of its job (for example a post step) failed."""
+    return result == "success" or (outcome == "committed" and bool(pushed))
+
+
 def after_test(test_result, analyze_result, analyze_outcome, analyze_pushed, fix_round, proof_round,
                analyze_reason=""):
     """Return (step, input changes, reason) for the test branch: step is `complete`, `next` or `fail`.
@@ -269,7 +275,7 @@ def after_test(test_result, analyze_result, analyze_outcome, analyze_pushed, fix
         return ("fail", {}, f"Build did not finish (`{test_result or 'not run'}`).")
     if fix_round >= MAX_FIX_ROUNDS:
         return ("fail", {}, f"Build still fails after {MAX_FIX_ROUNDS} rounds of fix tasks.")
-    if analyze_result != "success":
+    if not agent_finished(analyze_result, analyze_outcome, analyze_pushed):
         return ("fail", {}, "Build failed and its analysis did not finish. The analysis run explains why.")
     if analyze_outcome == "committed" and analyze_pushed:
         return ("next", {"fix_round": fix_round + 1, "proof_round": 0}, "")
@@ -287,7 +293,8 @@ def finish():
     validate_target()
     run = Run(from_env(agent="speckit-implement"))
     action, before = env("ACTION"), int(env("OPEN", "0"))
-    succeeded, reason = env("AGENT_RESULT") == "success", agent_reason("AGENT_REASON")
+    succeeded = agent_finished(env("AGENT_RESULT"), env("AGENT_OUTCOME"), env("PUSHED"))
+    reason = agent_reason("AGENT_REASON")
     try:
         if action == "skip":
             run.log("Nothing to do.")
