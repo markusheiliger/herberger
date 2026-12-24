@@ -142,13 +142,11 @@ public static class AuthEndpoints
                 var member = memberId is null
                     ? null
                     : await GetMemberForAuthQuery.ById(memberId.Value).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-                if (member is not { Status: MemberStatus.Active })
+                if (member is null || !member.ChangePassword(users.PasswordHasher.HashPassword(member, request.Password!)).IsSuccess)
                 {
                     return false;
                 }
 
-                member.PasswordHash = users.PasswordHasher.HashPassword(member, request.Password!);
-                member.SecurityStamp = Member.NewSecurityStamp();
                 member.AccessFailedCount = 0;
                 member.LockoutEnd = null;
                 if (!await new SaveMemberAuthCommand(member).ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
