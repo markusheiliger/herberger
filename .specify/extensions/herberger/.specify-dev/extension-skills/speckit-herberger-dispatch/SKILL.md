@@ -1,6 +1,6 @@
 ---
 name: speckit-herberger-dispatch
-description: 'Choose where /speckit-implement runs: locally (default) or on GitHub.'
+description: 'Choose where /speckit-implement runs: locally or on GitHub, asking when not given.'
 compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: Markus Heiliger
@@ -22,8 +22,23 @@ user knows what they are doing.
 $ARGUMENTS
 ```
 
-The input is the implement command's input. Recognize the word `github` or `local` (default:
-`local`) and ignore everything else.
+The input is the implement command's input. Recognize the word `github` or `local` and ignore
+everything else.
+
+## Choosing the mode
+
+1. If the input contains `github` or `local`, use that mode.
+2. Otherwise, if the run is unattended (for example in GitHub Actions, where the environment
+   variable `GITHUB_ACTIONS` is `true`), use `local`.
+3. Otherwise ask the user, before running any script: "Where should **<spec title>** be
+   implemented?", with these options:
+   - **Locally** (`local`, default): implement in this session.
+   - **On GitHub** (`github`): request implementation on GitHub; nothing is implemented here.
+   Use the answer as the mode. When the answer is `github`, first run
+   `python3 .specify/extensions/herberger/scripts/specs.py ready <feature directory>` (readiness
+   only checked `github_blockers` when the input named `github`): if its `github_blockers` is not
+   empty, list them, say that implementation on GitHub cannot push these tasks, and report outcome
+   `stop` without running the dispatch script.
 
 ## Rules
 
@@ -33,7 +48,7 @@ The input is the implement command's input. Recognize the word `github` or `loca
 
 ## Steps
 
-Run the script for the requested mode below. If its JSON reports `"runner": "github"`, this run
+Run the script for the chosen mode below. If its JSON reports `"runner": "github"`, this run
 already is the GitHub implementation: the script changed nothing, so report outcome `local`, which
 lets `/speckit-implement` continue in this session, and skip the rest of that mode.
 
