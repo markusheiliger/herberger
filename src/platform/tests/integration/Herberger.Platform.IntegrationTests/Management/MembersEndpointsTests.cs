@@ -221,10 +221,12 @@ public sealed class MembersEndpointsTests(PostgresFixture postgres, RustFsFixtur
     }
 
     [Fact]
-    public async Task Recovery_always_returns_202_and_only_known_members_get_an_email()
+    public async Task Recovery_always_returns_202_and_sends_email_even_when_notifications_are_off()
     {
-        await using var factory = await CreateAsync();
+        await using var smtp = new SmtpCaptureServer();
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, smtp.Port);
         var coach = await Seed.MemberAsync(factory, "Carl Coach", false);
+        await Seed.ExecuteAsync(factory, "UPDATE app.member SET notification_emails_enabled = false WHERE id = @Id", new { coach.Id });
         using var anonymous = ManagementSession.Anonymous(factory);
 
         var unknown = await anonymous.SendAsync(HttpMethod.Post, "/auth/recovery", new { email = "nobody@example.org" });
@@ -237,6 +239,12 @@ public sealed class MembersEndpointsTests(PostgresFixture postgres, RustFsFixtur
         Assert.Equal(1, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.email_delivery WHERE template = 'recovery'"));
 
         var token = await Seed.QueryAsync<string>(factory, "SELECT model->>'token' FROM app.email_delivery WHERE template = 'recovery'");
+        Assert.Equal(1, await factory.Services.GetRequiredService<EmailDispatcher>().DispatchDueAsync(TestContext.Current.CancellationToken));
+        var message = Assert.Single(smtp.Messages);
+        Assert.Equal(coach.Email, Assert.Single(message.To.Mailboxes).Address);
+        Assert.Contains($"/recovery/{token}", message.TextBody, StringComparison.Ordinal);
+        Assert.Contains($"/recovery/{token}", message.HtmlBody, StringComparison.Ordinal);
+
         var reset = await anonymous.SendAsync(HttpMethod.Post, $"/auth/recovery/{token}", new { password = "a brand new long password" });
         Assert.Equal(HttpStatusCode.NoContent, reset.StatusCode);
         var signIn = await anonymous.SendAsync(HttpMethod.Post, "/auth/sign-in", new { email = coach.Email, password = "a brand new long password" });
