@@ -13,5 +13,10 @@ export default defineConfig({
   use: {
     baseURL,
     ignoreHTTPSErrors: true,
+    // On Linux, Docker interface changes can abort Chromium's HTTP/2 requests to the local stamp.
+    launchOptions:
+      process.platform === 'linux' && process.env.HERBERGER_E2E_BASE_URL === undefined
+        ? { args: ['--disable-http2'] }
+        : undefined,
   },
 });
