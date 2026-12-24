@@ -1,5 +1,7 @@
 using Dapper;
 using Herberger.Platform.Persistence.Sql;
+using Herberger.Platform.Persistence.Uploads;
+using Herberger.Platform.Persistence.Videos;
 
 namespace Herberger.Platform.Persistence.Analyses;
 
@@ -29,7 +31,19 @@ public sealed record WithdrawAnalysisCommand(Guid? AnalysisId, Guid? VideoId, Gu
             cancellationToken: cancellationToken)).ConfigureAwait(false);
         var ids = analyses.AsList();
         // Use a fresh statement snapshot to include jobs committed while the analysis update waited for its lock.
-        return ids.Count == 0 ? [] : await new WithdrawAnalysisJobsCommand([.. ids], Now)
-            .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+
+        var analysisIds = ids.ToArray();
+        var jobs = await new WithdrawAnalysisJobsCommand(analysisIds, Now).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+        if (VideoId is null)
+        {
+            var keys = await new ListUnregisteredArtifactKeysQuery(null, analysisIds).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+            await PendingMediaCleanup.EnqueueAsync(session, [.. keys], cancellationToken).ConfigureAwait(false);
+        }
+
+        return jobs;
     }
 }

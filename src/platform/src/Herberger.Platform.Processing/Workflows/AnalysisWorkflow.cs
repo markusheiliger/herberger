@@ -120,7 +120,8 @@ public sealed class SettleJobStep(PlatformDatabase database, EmailOutbox outbox,
 
     private async Task<int> SettleAsync(DbSession session, CancellationToken cancellationToken)
     {
-        var job = await new GetJobForUpdateQuery(Data.JobId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+        // Terminal outcomes are stable; the guarded analysis update serializes settlement with withdrawal.
+        var job = await new GetJobQuery(Data.JobId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
         if (job is null)
         {
             Data.Finished = true;

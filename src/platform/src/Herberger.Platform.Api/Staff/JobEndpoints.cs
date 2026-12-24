@@ -168,7 +168,9 @@ public static class JobEndpoints
         }
 
         // The artifact record is created by the analysis workflow from the reported outcome.
-        var completion = await uploads.CompleteAsync(uploadId, (_, _, _) => Task.CompletedTask, cancellationToken).ConfigureAwait(false);
+        var target = new LockArtifactUploadTargetQuery(http.GetCurrentAttempt().Id);
+        var completion = await uploads.CompleteAsync(uploadId, (_, _, _) => Task.CompletedTask, cancellationToken,
+            s => target.ExecuteAsync(s, cancellationToken)).ConfigureAwait(false);
         if (completion.Problem is not null)
         {
             return completion.Problem;

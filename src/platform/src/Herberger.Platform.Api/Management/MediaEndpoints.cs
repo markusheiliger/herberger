@@ -2,6 +2,7 @@ using Herberger.Platform.Api.Http;
 using Herberger.Platform.Api.Problems;
 using Herberger.Platform.Persistence.Analyses;
 using Herberger.Platform.Persistence.Sql;
+using Herberger.Platform.Persistence.Uploads;
 using Herberger.Platform.Persistence.Videos;
 using Herberger.Platform.Processing.Media;
 using Herberger.Platform.Processing.Workflows;
@@ -69,7 +70,8 @@ public static class MediaEndpoints
                     withdrawn = await AnalysisRequests.WithdrawAsync(s, WithdrawAnalysisCommand.ForVideo(id, now), cancellationToken)
                         .ConfigureAwait(false);
                     var artifactKeys = await new DeleteVideoArtifactsCommand(id, now).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
-                    keys = [row.SourceKey, row.PlaybackKey ?? MediaIntakeWorkflow.PlaybackKey(id), .. artifactKeys];
+                    var uploadKeys = await new ListUnregisteredArtifactKeysQuery(id, null).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+                    keys = [row.SourceKey, row.PlaybackKey ?? MediaIntakeWorkflow.PlaybackKey(id), .. artifactKeys, .. uploadKeys];
                     await PendingMediaCleanup.EnqueueAsync(s, keys, cancellationToken).ConfigureAwait(false);
                 }
 

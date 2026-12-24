@@ -142,10 +142,20 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
     /// record created the first time. If the object store fails, nothing is recorded and the caller can retry.
     /// </summary>
     public Task<UploadCompletion> CompleteAsync(
-        Guid sessionId, Func<DbSession, UploadSessionRow, Guid, Task> createResult, CancellationToken cancellationToken)
+        Guid sessionId, Func<DbSession, UploadSessionRow, Guid, Task> createResult, CancellationToken cancellationToken,
+        Func<DbSession, Task<bool>>? lockTarget = null)
     {
         ArgumentNullException.ThrowIfNull(createResult);
-        return database.WriteAsync(s => CompleteAsync(s, sessionId, createResult, cancellationToken), cancellationToken);
+        return database.WriteAsync(async s =>
+        {
+            if (lockTarget is not null && !await lockTarget(s).ConfigureAwait(false))
+            {
+                return new UploadCompletion(null, ProblemMapping.Problem(
+                    ProblemTypes.Conflict, "This analysis is no longer accepting uploads."));
+            }
+
+            return await CompleteAsync(s, sessionId, createResult, cancellationToken).ConfigureAwait(false);
+        }, cancellationToken);
     }
 
     private async Task<UploadCompletion> CompleteAsync(

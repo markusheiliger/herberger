@@ -82,6 +82,33 @@ public sealed class AnalysisMediaDeletionTests(PostgresFixture postgres, RustFsF
         Assert.Null(await store.GetInfoAsync(MediaIntakeWorkflow.PlaybackKey(videoId), ct));
     }
 
+    [Fact]
+    public async Task Deleting_a_video_removes_completed_staff_uploads_before_artifact_settlement()
+    {
+        await using var factory = await AnalysisWorkflowTests.CreateAsync(postgres, objectStore);
+        using var club = await AnalysisDriver.ClubAsync(factory);
+        using var admin = await ManagementSession.SignInAsync(factory, club.Administrator);
+        var analysisId = await club.RequestAsync();
+        var detection = await club.WaitForJobAsync(analysisId, "detection");
+        var (_, credential) = await club.Manager.ClaimAsync(detection);
+        using var job = StaffSession.For(factory, credential);
+        var uploadId = await job.UploadArtifactAsync("detection-results", "{}"u8.ToArray());
+        var key = await Seed.QueryAsync<string>(factory, "SELECT target_key FROM app.upload_session WHERE id = @uploadId", new { uploadId });
+        var store = await MediaSeed.StoreAsync(factory);
+        var ct = TestContext.Current.CancellationToken;
+        Assert.NotNull(await store.GetInfoAsync(key, ct));
+        Assert.Equal(0L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.artifact WHERE analysis_id = @analysisId", new { analysisId }));
+
+        var version = await Seed.QueryAsync<int>(factory, "SELECT version FROM app.video WHERE id = @VideoId", new { club.VideoId });
+        using var deleted = await admin.SendAsync(HttpMethod.Delete, $"/videos/{club.VideoId}", ifMatch: version);
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        Assert.Null(await store.GetInfoAsync(key, ct));
+        await club.WaitForStageAsync(analysisId, "withdrawn");
+        using var outcome = await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded", artifactUploadIds = new[] { uploadId } });
+        Assert.Equal(HttpStatusCode.Unauthorized, outcome.StatusCode);
+        Assert.Equal(0L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.artifact WHERE analysis_id = @analysisId", new { analysisId }));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
