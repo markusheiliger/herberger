@@ -2,6 +2,7 @@ using Herberger.Platform.Api.Problems;
 using Herberger.Platform.Persistence.Hosting;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Uploads;
+using Herberger.Platform.Storage;
 
 namespace Herberger.Platform.Api.Uploads;
 
@@ -11,7 +12,7 @@ namespace Herberger.Platform.Api.Uploads;
 /// then.
 /// </summary>
 public sealed partial class AbandonedUploadCleanup(
-    IServiceScopeFactory scopes, PlatformDatabase database, PlatformReadiness readiness, TimeProvider time, ILogger<AbandonedUploadCleanup> logger)
+    IServiceScopeFactory scopes, PlatformDatabase database, ObjectStore store, PlatformReadiness readiness, TimeProvider time, ILogger<AbandonedUploadCleanup> logger)
     : BackgroundService
 {
     public static readonly TimeSpan InactivityLimit = TimeSpan.FromHours(24);
@@ -35,6 +36,27 @@ public sealed partial class AbandonedUploadCleanup(
                 {
                     total++;
                 }
+            }
+            catch (Exception ex) when (ex is Amazon.Runtime.AmazonServiceException || DependencyFailureHandler.IsDependencyFailure(ex))
+            {
+                LogSessionFailed(logger, ex, id);
+            }
+        }
+
+        var creations = await database.ReadAsync(s => UploadCreation.ListExpiredAsync(s, inactiveSince, cancellationToken), cancellationToken)
+            .ConfigureAwait(false);
+        foreach (var id in creations)
+        {
+            try
+            {
+                await database.WriteAsync(async s =>
+                {
+                    if (await UploadCreation.LockAsync(s, id, cancellationToken).ConfigureAwait(false) is { } key)
+                    {
+                        await store.AbortUntrackedMultipartUploadsAsync(key, cancellationToken).ConfigureAwait(false);
+                        await UploadCreation.DeleteAsync(s, id, cancellationToken).ConfigureAwait(false);
+                    }
+                }, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is Amazon.Runtime.AmazonServiceException || DependencyFailureHandler.IsDependencyFailure(ex))
             {

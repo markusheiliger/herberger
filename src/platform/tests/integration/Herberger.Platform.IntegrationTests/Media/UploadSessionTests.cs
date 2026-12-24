@@ -333,6 +333,80 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         ListPartsRequest PartsRequest() => new() { BucketName = dependencies.Bucket, Key = multipart.Key, UploadId = multipart.UploadId };
     }
 
+    [Fact]
+    public async Task Recovery_aborts_a_multipart_upload_whose_session_was_never_committed()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var settings = new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false" };
+        PlatformDependencies dependencies;
+        string orphanKey;
+        string activeKey;
+        string completedKey;
+        string bucket;
+        using var s3 = new AmazonS3Client(RustFsFixture.AccessKey, RustFsFixture.SecretKey, new AmazonS3Config
+        {
+            ServiceURL = objectStore.Endpoint.ToString(),
+            ForcePathStyle = true,
+            AuthenticationRegion = "us-east-1",
+        });
+        await using (var before = await CreateAsync())
+        {
+            dependencies = before.Dependencies;
+            bucket = dependencies.Bucket;
+            var (client, matchId) = await CoachWithMatchAsync(before);
+            using var coach = client;
+            var route = $"/matches/{matchId}/videos/uploads";
+            var request = new { fileName = "game.mkv", sizeBytes = 4L, contentType = "video/x-matroska" };
+            using var open = await coach.SendAsync(HttpMethod.Post, route, request);
+            var active = (await ManagementSession.JsonAsync(open)).GetProperty("uploadId").GetGuid();
+            activeKey = await Seed.QueryAsync<string>(before, "SELECT target_key FROM app.upload_session WHERE id = @active", new { active });
+            using var upload = await coach.SendAsync(HttpMethod.Post, route, request);
+            var completed = (await ManagementSession.JsonAsync(upload)).GetProperty("uploadId").GetGuid();
+            using var part = await coach.PutPartAsync(matchId, completed, 1, [1, 2, 3, 4]);
+            Assert.Equal(HttpStatusCode.NoContent, part.StatusCode);
+            using var completion = await coach.SendAsync(HttpMethod.Post, $"{route}/{completed}/complete");
+            Assert.Equal(HttpStatusCode.Accepted, completion.StatusCode);
+            completedKey = await Seed.QueryAsync<string>(before, "SELECT target_key FROM app.upload_session WHERE id = @completed", new { completed });
+
+            await Seed.ExecuteAsync(before, """
+                CREATE FUNCTION app.fail_upload_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN RAISE EXCEPTION 'Injected upload session write failure'; END;
+                $$;
+                CREATE TRIGGER fail_upload_insert BEFORE INSERT ON app.upload_session
+                FOR EACH ROW EXECUTE FUNCTION app.fail_upload_insert();
+                """);
+            using var interrupted = await coach.SendAsync(HttpMethod.Post, route, request);
+            Assert.Equal(HttpStatusCode.InternalServerError, interrupted.StatusCode);
+            orphanKey = await Seed.QueryAsync<string>(before, "SELECT object_key FROM app.upload_creation");
+            Assert.Single(await UploadsForAsync(orphanKey));
+            Assert.Equal(0L, await Seed.QueryAsync<long>(before,
+                "SELECT count(*) FROM app.upload_session WHERE target_key = @orphanKey", new { orphanKey }));
+            await before.Services.GetRequiredService<AbandonedUploadCleanup>().RunOnceAsync(ct);
+            Assert.Single(await UploadsForAsync(orphanKey));
+            await Seed.ExecuteAsync(before, "UPDATE app.upload_creation SET created_at = @old",
+                new { old = PlatformFactory.Start.AddDays(-2) });
+        }
+
+        await using var after = new PlatformFactory(dependencies, settings);
+        await after.Services.GetRequiredService<AbandonedUploadCleanup>().RunOnceAsync(ct);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        while (await Seed.QueryAsync<long>(after, "SELECT count(*) FROM app.upload_creation") != 0)
+        {
+            await Task.Delay(25, timeout.Token);
+        }
+
+        Assert.Empty(await UploadsForAsync(orphanKey));
+        Assert.Single(await UploadsForAsync(activeKey));
+        Assert.Equal(new byte[] { 1, 2, 3, 4 }, await ReadObjectAsync(after, completedKey));
+
+        async Task<IReadOnlyList<MultipartUpload>> UploadsForAsync(string key)
+        {
+            var response = await s3.ListMultipartUploadsAsync(new ListMultipartUploadsRequest { BucketName = bucket, Prefix = key }, ct);
+            return response.MultipartUploads ?? [];
+        }
+    }
+
     // Intake would inspect the uploaded bytes in the background; these tests are about the upload alone.
     private Task<PlatformFactory> CreateAsync(params (string Key, string Value)[] settings) =>
         PlatformFactory.CreateAsync(

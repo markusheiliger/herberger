@@ -178,6 +178,31 @@ public sealed class ObjectStore : IDisposable
                 new AbortMultipartUploadRequest { BucketName = Bucket, Key = key, UploadId = uploadId },
                 cancellationToken).ConfigureAwait(false);
         }
+
+        public async Task AbortUntrackedMultipartUploadsAsync(string key, CancellationToken cancellationToken)
+        {
+            var request = new ListMultipartUploadsRequest { BucketName = Bucket, Prefix = key };
+            do
+            {
+                var page = await _client.ListMultipartUploadsAsync(request, cancellationToken).ConfigureAwait(false);
+                foreach (var upload in page.MultipartUploads ?? [])
+                {
+                    if (string.Equals(upload.Key, key, StringComparison.Ordinal))
+                    {
+                        await AbortMultipartUploadAsync(key, upload.UploadId, cancellationToken).ConfigureAwait(false);
+                    }
+                }
+
+                if (page.IsTruncated != true)
+                {
+                    return;
+                }
+
+                request.KeyMarker = page.NextKeyMarker;
+                request.UploadIdMarker = page.NextUploadIdMarker;
+            }
+            while (true);
+        }
         catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.NotFound)
         {
         }

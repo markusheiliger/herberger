@@ -82,27 +82,39 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         var id = Ids.New(time);
         var key = purpose == UploadPurpose.Video ? $"media/{id:N}/source" : $"artifacts/{id:N}/content";
         var contentType = request.ContentType!.Trim();
-        var s3UploadId = await objectStore.CreateMultipartUploadAsync(key, contentType, cancellationToken).ConfigureAwait(false);
-        var session = new UploadSessionRow
+        var creation = new UploadCreation(id, key);
+        await database.WriteAsync(s => creation.InsertAsync(s, time.GetUtcNow(), cancellationToken), cancellationToken).ConfigureAwait(false);
+        return await database.WriteAsync<(UploadSessionRow?, IResult?)>(async s =>
         {
-            Id = id,
-            Purpose = EnumText.ToText(purpose),
-            OwnerMemberId = owner.MemberId,
-            OwnerJobAttemptId = owner.JobAttemptId,
-            MatchId = matchId,
-            FileName = request.FileName!.Trim(),
-            ContentType = contentType,
-            TargetKey = key,
-            S3UploadId = s3UploadId,
-            DeclaredSize = size,
-            PartSize = partSize,
-            PartCount = (int)((size + partSize - 1) / partSize),
-            Status = "open",
-            CreatedAt = time.GetUtcNow(),
-            LastActivityAt = time.GetUtcNow(),
-        };
-        await database.WriteAsync(s => new CreateUploadSessionCommand(session).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
-        return (session, null);
+            if (await UploadCreation.LockAsync(s, id, cancellationToken).ConfigureAwait(false) is null)
+            {
+                throw new InvalidOperationException($"Upload creation {id} is no longer reserved.");
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            var s3UploadId = await objectStore.CreateMultipartUploadAsync(key, contentType, CancellationToken.None).ConfigureAwait(false);
+            var session = new UploadSessionRow
+            {
+                Id = id,
+                Purpose = EnumText.ToText(purpose),
+                OwnerMemberId = owner.MemberId,
+                OwnerJobAttemptId = owner.JobAttemptId,
+                MatchId = matchId,
+                FileName = request.FileName!.Trim(),
+                ContentType = contentType,
+                TargetKey = key,
+                S3UploadId = s3UploadId,
+                DeclaredSize = size,
+                PartSize = partSize,
+                PartCount = (int)((size + partSize - 1) / partSize),
+                Status = "open",
+                CreatedAt = time.GetUtcNow(),
+                LastActivityAt = time.GetUtcNow(),
+            };
+            await new CreateUploadSessionCommand(session).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+            await UploadCreation.DeleteAsync(s, id, cancellationToken).ConfigureAwait(false);
+            return (session, null);
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<(UploadSessionRow Session, IReadOnlyList<UploadPartRow> Parts)?> GetAsync(Guid id, CancellationToken cancellationToken) =>
