@@ -49,7 +49,10 @@ export function Analyses() {
           { header: 'Team', cell: (a) => a.teamName },
           { header: 'Requested by', cell: (a) => a.requestedByName },
           { header: 'Stage', cell: (a) => stageLabel(a.stage) },
-          { header: 'Last change', cell: (a) => formatDateTime(a.stageChangedAt) },
+          {
+            header: 'Last change',
+            cell: (a) => <time dateTime={a.stageChangedAt}>{formatDateTime(a.stageChangedAt)}</time>,
+          },
           { header: 'Reason', cell: (a) => a.failureReason ?? '—' },
           {
             header: 'Results',

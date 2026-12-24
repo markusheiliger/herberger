@@ -654,9 +654,12 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
   /analyses/{id}:
     get:
       operationId: getAnalysis
+      summary: Read the analysis stage, when it changed, its failure reason if any, and its results.
       parameters:
         - $ref: "#/components/parameters/Id"
       responses:
@@ -672,6 +675,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
 components:
   securitySchemes:
     managementCookie:

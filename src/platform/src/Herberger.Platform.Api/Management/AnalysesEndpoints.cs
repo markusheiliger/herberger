@@ -1,5 +1,7 @@
 using Herberger.Platform.Api.Http;
 using Herberger.Platform.Api.Problems;
+using Herberger.Platform.Domain.Common;
+using Herberger.Platform.Domain.Processing;
 using Herberger.Platform.Persistence.Analyses;
 using Herberger.Platform.Persistence.Sql;
 
@@ -41,7 +43,7 @@ public sealed record ManagedAnalysisResponse(
 /// <summary>Club-wide processing status for administrators (contracts/management-api.md, FR-011, FR-033).</summary>
 public static class AnalysesEndpoints
 {
-    private static readonly string[] _stages = ["waiting", "detecting", "rendering", "completed", "failed", "withdrawn"];
+    private static readonly string[] _stages = [.. Enum.GetValues<AnalysisStage>().Select(EnumText.ToText)];
 
     public static RouteGroupBuilder MapAnalyses(this RouteGroupBuilder group)
     {
@@ -56,7 +58,7 @@ public static class AnalysesEndpoints
     {
         if (stage is not null && !_stages.Contains(stage, StringComparer.Ordinal))
         {
-            return FieldErrors.ForField("stage", "Use waiting, detecting, rendering, completed, failed or withdrawn.");
+            return FieldErrors.ForField("stage", $"Choose one of: {string.Join(", ", _stages)}.");
         }
 
         if (!paging.TryGetRequest(out var page, out var problem))
