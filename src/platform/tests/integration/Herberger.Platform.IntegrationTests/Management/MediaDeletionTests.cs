@@ -13,6 +13,43 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
     private static readonly ResponseSchemaValidator _contract = ResponseSchemaValidator.Management;
 
     [Fact]
+    public async Task Videos_can_be_filtered_by_match_across_keyset_pages()
+    {
+        await using var factory = await CreateAsync();
+        var (coach, matchId) = await CoachAndMatchAsync(factory);
+        var teamId = await Seed.QueryAsync<Guid>(factory, "SELECT team_id FROM app.match WHERE id = @matchId", new { matchId });
+        var otherMatch = await MediaSeed.MatchAsync(factory, teamId, coach.Id, "Away game");
+        var firstVideo = await MediaSeed.AcceptedVideoAsync(factory, matchId, coach.Id, [1]);
+        await MediaSeed.AcceptedVideoAsync(factory, otherMatch, coach.Id, [2]);
+        var lastVideo = await MediaSeed.AcceptedVideoAsync(factory, matchId, coach.Id, [3]);
+        using var admin = await ManagementSession.SignInAsync(factory, await Seed.MemberAsync(factory, "Ada Admin", true));
+        var route = $"/videos?matchId={matchId}&limit=1";
+
+        using var first = await admin.GetAsync(route);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        await _contract.AssertMatchesAsync(first);
+        var firstPage = await ManagementSession.JsonAsync(first);
+        var cursor = Assert.IsType<string>(firstPage.GetProperty("nextCursor").GetString());
+        using var second = await admin.GetAsync($"{route}&cursor={Uri.EscapeDataString(cursor)}");
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        await _contract.AssertMatchesAsync(second);
+        var secondPage = await ManagementSession.JsonAsync(second);
+        Assert.Null(secondPage.GetProperty("nextCursor").GetString());
+        var ids = new HashSet<Guid>();
+        foreach (var page in new[] { firstPage, secondPage })
+        {
+            var video = Assert.Single(page.GetProperty("items").EnumerateArray());
+            Assert.Equal(matchId, video.GetProperty("matchId").GetGuid());
+            ids.Add(video.GetProperty("id").GetGuid());
+        }
+
+        Assert.True(ids.SetEquals([firstVideo.Id, lastVideo.Id]));
+        using var invalid = await admin.GetAsync("/videos?matchId=invalid");
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        await _contract.AssertMatchesAsync(invalid);
+    }
+
+    [Fact]
     public async Task Administrator_deletes_a_video_and_its_stored_objects()
     {
         await using var factory = await CreateAsync();

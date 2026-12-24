@@ -3,6 +3,7 @@ FROM app.video v
 JOIN app.match m ON m.id = v.match_id
 JOIN app.team t ON t.id = m.team_id
 WHERE v.deleted_at IS NULL
+  AND (@MatchId::uuid IS NULL OR v.match_id = @MatchId)
   AND (@AfterCreatedAt::timestamptz IS NULL OR (v.created_at, v.id) > (@AfterCreatedAt, @AfterId::uuid))
 ORDER BY v.created_at, v.id
 LIMIT @Limit;

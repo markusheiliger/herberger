@@ -33,14 +33,26 @@ public static class MediaEndpoints
         return group;
     }
 
-    private static async Task<IResult> ListAsync([AsParameters] PageParameters paging, PlatformDatabase database, CancellationToken cancellationToken)
+    private static async Task<IResult> ListAsync(
+        [AsParameters] PageParameters paging, string? matchId, PlatformDatabase database, CancellationToken cancellationToken)
     {
         if (!paging.TryGetRequest(out var page, out var problem))
         {
             return problem!;
         }
 
-        var result = await database.ReadAsync(s => new ListVideosQuery(page).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        Guid? match = null;
+        if (matchId is not null)
+        {
+            if (!Guid.TryParse(matchId, out var id))
+            {
+                return FieldErrors.ForField("matchId", "Use a valid match ID.");
+            }
+
+            match = id;
+        }
+
+        var result = await database.ReadAsync(s => new ListVideosQuery(page, match).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
         return TypedResults.Ok(result.ToResponse(ManagedVideoResponse.From));
     }
 
