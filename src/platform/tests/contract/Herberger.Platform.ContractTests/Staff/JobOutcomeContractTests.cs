@@ -78,11 +78,14 @@ public sealed class JobOutcomeContractTests(PostgresFixture postgres, RustFsFixt
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
-        while (await Seed.QueryAsync<Guid?>(factory, sql, new { analysisId }) is not { } id)
+        while (true)
         {
+            if (await Seed.QueryAsync<Guid?>(factory, sql, new { analysisId }) is { } id)
+            {
+                return id;
+            }
+
             await Task.Delay(100, timeout.Token);
         }
-
-        return id;
     }
 }
