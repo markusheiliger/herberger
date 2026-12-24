@@ -3,7 +3,7 @@ using Herberger.Platform.Persistence.Sql;
 
 namespace Herberger.Platform.Persistence.Analyses;
 
-/// <summary>Withdraws every unfinished analysis of one analysis, video, match or team: their open jobs are withdrawn and open attempts end, which invalidates their job credentials. Returns the withdrawn jobs, whose workflows must be woken.</summary>
+/// <summary>Withdraws unfinished analyses and ends open attempts. Returns their jobs, including terminal jobs whose outcomes the workflow may not have consumed.</summary>
 public sealed record WithdrawAnalysisCommand(Guid? AnalysisId, Guid? VideoId, Guid? MatchId, Guid? TeamId, DateTimeOffset Now)
 {
     public static WithdrawAnalysisCommand ForAnalysis(Guid id, DateTimeOffset now) => new(id, null, null, null, now);
@@ -22,11 +22,14 @@ public sealed record WithdrawAnalysisCommand(Guid? AnalysisId, Guid? VideoId, Gu
             throw new InvalidOperationException("Withdraw exactly one analysis, video, match or team.");
         }
 
-        var jobs = await session.Connection.QueryAsync<Guid>(new CommandDefinition(
+        var analyses = await session.Connection.QueryAsync<Guid>(new CommandDefinition(
             SqlResource.For<WithdrawAnalysisCommand>(),
             new { AnalysisId, VideoId, MatchId, TeamId, Now },
             session.Transaction,
             cancellationToken: cancellationToken)).ConfigureAwait(false);
-        return jobs.AsList();
+        var ids = analyses.AsList();
+        // Use a fresh statement snapshot to include jobs committed while the analysis update waited for its lock.
+        return ids.Count == 0 ? [] : await new WithdrawAnalysisJobsCommand([.. ids], Now)
+            .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
     }
 }

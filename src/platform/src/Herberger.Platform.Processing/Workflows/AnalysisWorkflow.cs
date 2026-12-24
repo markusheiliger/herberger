@@ -85,7 +85,9 @@ public sealed class CreateDetectionJobStep(PlatformDatabase database, IOptions<J
                     return 0;
                 }
 
-                Data.JobId = await JobFactory.CreateAsync(s, Data.AnalysisId, JobKind.Detection, resources.Value, time, cancellationToken).ConfigureAwait(false);
+                var jobId = await JobFactory.CreateAsync(s, Data.AnalysisId, JobKind.Detection, resources.Value, time, cancellationToken).ConfigureAwait(false);
+                Data.Finished = jobId is null;
+                Data.JobId = jobId.GetValueOrDefault();
                 return 0;
             },
             cancellationToken).ConfigureAwait(false);
@@ -132,7 +134,7 @@ public sealed class SettleJobStep(PlatformDatabase database, EmailOutbox outbox,
                     if (await AdvanceAsync(session, AnalysisStage.Rendering, null, now, cancellationToken).ConfigureAwait(false))
                     {
                         Data.JobId = await JobFactory.CreateAsync(session, job.AnalysisId, JobKind.Render, resources.Value, time, cancellationToken)
-                            .ConfigureAwait(false);
+                            .ConfigureAwait(false) ?? throw new InvalidOperationException("The render job could not be created after advancing the analysis.");
                     }
                     else
                     {
@@ -230,7 +232,7 @@ public sealed class SettleJobStep(PlatformDatabase database, EmailOutbox outbox,
 internal static class JobFactory
 {
     /// <summary>Creates the analysis's job of this kind with the configured resource needs, or returns the existing one.</summary>
-    public static Task<Guid> CreateAsync(
+    public static Task<Guid?> CreateAsync(
         DbSession session, Guid analysisId, JobKind kind, JobResourceDefaults resources, TimeProvider time, CancellationToken cancellationToken)
     {
         var needs = resources.For(kind);
