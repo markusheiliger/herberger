@@ -34,7 +34,7 @@ provides:
       description: "Check that a spec is consistent, its dependencies are declared, and it is published as Ready."
     - name: "speckit.herberger.dispatch"
       file: "commands/dispatch.md"
-      description: "Choose where Implement runs: locally (default) or on GitHub."
+      description: "Choose where Implement runs: locally or on GitHub, asking when not given."
     - name: "speckit.herberger.complete"
       file: "commands/complete.md"
       description: "Mark a spec Implemented once every task is done and Converge finds no gaps."
