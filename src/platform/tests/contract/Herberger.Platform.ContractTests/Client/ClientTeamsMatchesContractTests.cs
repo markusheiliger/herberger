@@ -80,6 +80,54 @@ public sealed class ClientTeamsMatchesContractTests(PostgresFixture postgres, Ru
     }
 
     [Fact]
+    public async Task Team_match_and_video_lists_cap_pages_at_100_and_resume_without_duplicates()
+    {
+        await using var factory = await CreateAsync();
+        var coach = await Seed.MemberAsync(factory, "Carl Coach", false);
+        var teamId = await MediaSeed.TeamAsync(factory, "Under 12", coach.Id);
+        var matchId = await MediaSeed.MatchAsync(factory, teamId, coach.Id);
+        await Seed.ExecuteAsync(
+            factory,
+            """
+            WITH teams AS (
+                INSERT INTO app.team (id, name, created_at)
+                SELECT gen_random_uuid(), 'Team ' || n, @now FROM generate_series(1, 100) n
+                RETURNING id
+            )
+            INSERT INTO app.team_assignment (team_id, member_id, assigned_at)
+            SELECT id, @Id, @now FROM teams;
+
+            INSERT INTO app.match (id, team_id, title, created_by, created_at)
+            SELECT gen_random_uuid(), @teamId, 'Match ' || n, @Id, @now FROM generate_series(1, 100) n;
+
+            INSERT INTO app.video (id, match_id, uploaded_by, original_file_name, source_key, inspection_state, size_bytes, created_at)
+            SELECT gen_random_uuid(), @matchId, @Id, 'game.mkv', 'media/page-test/' || n, 'pending', 1, @now
+            FROM generate_series(1, 101) n;
+            """,
+            new { coach.Id, teamId, matchId, now = PlatformFactory.Start });
+        using var client = await ClientSession.SignInAsync(factory, coach);
+
+        foreach (var path in new[] { "/teams", $"/teams/{teamId}/matches", $"/matches/{matchId}/videos" })
+        {
+            using var first = await client.GetAsync($"{path}?limit=1000");
+            Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+            await _contract.AssertMatchesAsync(first);
+            var page = await ManagementSession.JsonAsync(first);
+            var items = page.GetProperty("items");
+            Assert.Equal(100, items.GetArrayLength());
+            var cursor = Assert.IsType<string>(page.GetProperty("nextCursor").GetString());
+
+            using var second = await client.GetAsync($"{path}?limit=1000&cursor={Uri.EscapeDataString(cursor)}");
+            Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+            await _contract.AssertMatchesAsync(second);
+            var lastPage = await ManagementSession.JsonAsync(second);
+            var lastItem = Assert.Single(lastPage.GetProperty("items").EnumerateArray());
+            Assert.DoesNotContain(items.EnumerateArray(), item => item.GetProperty("id").GetGuid() == lastItem.GetProperty("id").GetGuid());
+            Assert.Null(lastPage.GetProperty("nextCursor").GetString());
+        }
+    }
+
+    [Fact]
     public async Task Callers_outside_the_team_are_denied_on_every_endpoint()
     {
         await using var factory = await CreateAsync();
@@ -105,6 +153,19 @@ public sealed class ClientTeamsMatchesContractTests(PostgresFixture postgres, Ru
         using var revokedCoach = await ClientSession.SignInAsync(factory, revoked);
         await Seed.ExecuteAsync(factory, "UPDATE app.member SET status = 'revoked', revoked_at = now() WHERE id = @Id", new { revoked.Id });
         using var anonymous = ClientSession.Anonymous(factory);
+        var denialCount = await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.access_denial");
+        using (var response = await anonymous.GetAsync("/teams"))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            await _contract.AssertMatchesAsync(response);
+        }
+
+        using (var response = await revokedCoach.GetAsync("/teams"))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            await _contract.AssertMatchesAsync(response);
+        }
+
 
         foreach (var (caller, expected) in new[]
         {
@@ -127,7 +188,7 @@ public sealed class ClientTeamsMatchesContractTests(PostgresFixture postgres, Ru
             (await ManagementSession.JsonAsync(await outsiderCoach.GetAsync("/teams"))).GetProperty("items").EnumerateArray().Select(t => t.GetProperty("id").GetGuid()));
         Assert.Equal(1, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.match WHERE archived_at IS NULL"));
         Assert.Equal("Home game", await Seed.QueryAsync<string>(factory, "SELECT title FROM app.match WHERE id = @matchId", new { matchId }));
-        Assert.True(await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.access_denial") >= requests.Length * 4);
+        Assert.Equal(denialCount + (requests.Length * 4) + 2, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.access_denial"));
     }
 
     [Fact]

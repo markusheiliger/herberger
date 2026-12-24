@@ -107,6 +107,7 @@ public sealed class ClientVideosContractTests(PostgresFixture postgres, RustFsFi
         using var revokedCoach = await ClientSession.SignInAsync(factory, revoked);
         await Seed.ExecuteAsync(factory, "UPDATE app.member SET status = 'revoked', revoked_at = now() WHERE id = @Id", new { revoked.Id });
         using var anonymous = ClientSession.Anonymous(factory);
+        var denialCount = await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.access_denial");
 
         foreach (var (caller, expected) in new[]
         {
@@ -126,6 +127,8 @@ public sealed class ClientVideosContractTests(PostgresFixture postgres, RustFsFi
                 {
                     await _contract.AssertMatchesAsync(response);
                 }
+
+                Assert.Equal(++denialCount, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.access_denial"));
             }
         }
 
