@@ -20,6 +20,8 @@ public sealed class MediaIntakeData
 
     public MediaProperties? Properties { get; set; }
 
+    public int? VideoStreamIndex { get; set; }
+
     public string? RejectionReason { get; set; }
 }
 
@@ -70,7 +72,9 @@ public sealed class InspectVideoStep(PlatformDatabase database, ObjectStore obje
 
         var url = await objectStore.GetPresignedReadUrlAsync(video.SourceKey, ObjectStore.ProcessingReadLifetime).ConfigureAwait(false);
         // Let a source read exception reach Workflow Core's retry handler without recording a rejection.
-        Data.Properties = await inspector.InspectAsync(url, cancellationToken).ConfigureAwait(false);
+        var inspection = await inspector.InspectAsync(url, cancellationToken).ConfigureAwait(false);
+        Data.Properties = inspection?.Properties;
+        Data.VideoStreamIndex = inspection?.VideoStreamIndex;
         Data.RejectionReason = Data.Properties is null
             ? MediaAcceptance.UnreadableReason
             : MediaAcceptance.Evaluate(Data.Properties, limits.Value);
@@ -79,7 +83,7 @@ public sealed class InspectVideoStep(PlatformDatabase database, ObjectStore obje
 }
 
 /// <summary>Prepares the playback rendition of an acceptable video and records the outcome.</summary>
-public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore objectStore, MediaPreparer preparer) : StepBodyAsync
+public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore objectStore, MediaInspector inspector, MediaPreparer preparer) : StepBodyAsync
 {
     public const string PreparationFailedReason =
         "The video could not be prepared for playback. Import it through the Client so it can be converted, then upload it again.";
@@ -109,7 +113,18 @@ public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore obje
             sourceUrl = await objectStore.GetPresignedReadUrlAsync(video.SourceKey, ObjectStore.ProcessingReadLifetime).ConfigureAwait(false);
         }
 
-        var playback = sourceUrl is null ? null : await preparer.PrepareAsync(sourceUrl, cancellationToken).ConfigureAwait(false);
+        FileStream? playback = null;
+        if (sourceUrl is not null)
+        {
+            // Older persisted intakes did not store the index; re-probe their immutable source.
+            var index = Data.VideoStreamIndex
+                ?? (await inspector.InspectAsync(sourceUrl, cancellationToken).ConfigureAwait(false))?.VideoStreamIndex;
+            if (index is { } selected)
+            {
+                playback = await preparer.PrepareAsync(sourceUrl, selected, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
         try
         {
             reason ??= playback is null ? PreparationFailedReason : null;

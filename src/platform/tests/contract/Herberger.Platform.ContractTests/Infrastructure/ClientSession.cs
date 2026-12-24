@@ -69,10 +69,10 @@ public sealed class ClientSession : IDisposable
     }
 
     /// <summary>Uploads a whole small file (one part) and completes it; returns the completion response.</summary>
-    public async Task<HttpResponseMessage> UploadVideoAsync(Guid matchId, string fileName, byte[] content)
+    public async Task<HttpResponseMessage> UploadVideoAsync(Guid matchId, string fileName, byte[] content, string contentType = "video/x-matroska")
     {
         var created = await SendAsync(
-            HttpMethod.Post, $"/matches/{matchId}/videos/uploads", new { fileName, sizeBytes = content.LongLength, contentType = "video/x-matroska" });
+            HttpMethod.Post, $"/matches/{matchId}/videos/uploads", new { fileName, sizeBytes = content.LongLength, contentType });
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var uploadId = (await ManagementSession.JsonAsync(created)).GetProperty("uploadId").GetGuid();
         Assert.Equal(HttpStatusCode.NoContent, (await PutPartAsync(matchId, uploadId, 1, content)).StatusCode);

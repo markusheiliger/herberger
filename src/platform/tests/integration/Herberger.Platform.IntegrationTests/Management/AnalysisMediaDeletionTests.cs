@@ -185,9 +185,9 @@ public sealed class AnalysisMediaDeletionTests(PostgresFixture postgres, RustFsF
     private sealed class PausedPreparer(FfmpegSupervisor supervisor, TaskCompletionSource prepared, TaskCompletionSource resume)
         : MediaPreparer(supervisor)
     {
-        public override async Task<FileStream?> PrepareAsync(string sourceUrl, CancellationToken cancellationToken)
+        public override async Task<FileStream?> PrepareAsync(string sourceUrl, int videoStreamIndex, CancellationToken cancellationToken)
         {
-            var playback = await base.PrepareAsync(sourceUrl, cancellationToken);
+            var playback = await base.PrepareAsync(sourceUrl, videoStreamIndex, cancellationToken);
             if (playback is null)
             {
                 prepared.TrySetException(new InvalidOperationException("The test clip was not remuxed."));

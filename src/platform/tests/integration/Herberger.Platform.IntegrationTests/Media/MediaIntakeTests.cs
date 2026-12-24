@@ -1,6 +1,8 @@
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.Domain.Media;
 using Herberger.Platform.IntegrationTests.Infrastructure;
@@ -144,6 +146,95 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         var playback = await client.GetAsync($"/videos/{videoId}/playback");
         Assert.Equal(HttpStatusCode.OK, playback.StatusCode);
         Assert.Equal("video/mp4", playback.Content.Headers.ContentType?.MediaType);
+    }
+
+    [Fact]
+    public async Task Playback_contains_the_inspected_motion_video_when_cover_art_is_first()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = await CreateAsync();
+        var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
+        using var _ = client;
+        var supervisor = factory.Services.GetRequiredService<FfmpegSupervisor>();
+        var directory = Directory.CreateTempSubdirectory("herberger-cover-");
+        var coverPath = Path.Combine(directory.FullName, "cover.jpg");
+        var sourcePath = Path.Combine(directory.FullName, "source.mp4");
+        var playbackPath = Path.Combine(directory.FullName, "playback.mp4");
+        try
+        {
+            var artwork = await supervisor.RunAsync(FfmpegSupervisor.Ffmpeg,
+                ["-f", "lavfi", "-i", "color=red:s=64x64", "-frames:v", "1", coverPath], ct);
+            Assert.True(artwork.Succeeded, artwork.StandardError);
+            var source = await supervisor.RunAsync(FfmpegSupervisor.Ffmpeg,
+                ["-i", coverPath, "-f", "lavfi", "-i", "testsrc=size=320x240:rate=25", "-t", "2",
+                 "-map", "0:v", "-map", "1:v", "-c:v:0", "copy", "-disposition:v:0", "attached_pic",
+                 "-c:v:1", "libx264", "-pix_fmt:v:1", "yuv420p", sourcePath], ct);
+            Assert.True(source.Succeeded, source.StandardError);
+            var clip = CoverFirst(await File.ReadAllBytesAsync(sourcePath, ct));
+            await File.WriteAllBytesAsync(sourcePath, clip, ct);
+            var order = await supervisor.RunAsync(FfmpegSupervisor.Ffprobe,
+                ["-v", "error", "-show_entries", "stream=index:stream_disposition=attached_pic", "-of", "json", sourcePath], ct);
+            Assert.True(order.Succeeded, order.StandardError);
+            using var sourceInfo = JsonDocument.Parse(order.StandardOutput);
+            Assert.Equal(1, sourceInfo.RootElement.GetProperty("streams")[0].GetProperty("disposition").GetProperty("attached_pic").GetInt32());
+
+            using var completed = await client.UploadVideoAsync(matchId, "game.mp4", clip, "video/mp4");
+            Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
+            var videoId = (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid();
+            Assert.Equal("accepted", (await WaitForInspectionAsync(client, videoId)).GetProperty("inspectionState").GetString());
+
+            using var playback = await client.GetAsync($"/videos/{videoId}/playback");
+            Assert.Equal(HttpStatusCode.OK, playback.StatusCode);
+            await File.WriteAllBytesAsync(playbackPath, await playback.Content.ReadAsByteArrayAsync(ct), ct);
+            var probe = await supervisor.RunAsync(FfmpegSupervisor.Ffprobe,
+                ["-v", "error", "-count_frames", "-select_streams", "v", "-show_entries", "stream=codec_name,width,height,nb_read_frames",
+                 "-of", "json", playbackPath], ct);
+            Assert.True(probe.Succeeded, probe.StandardError);
+            using var playbackInfo = JsonDocument.Parse(probe.StandardOutput);
+            var motion = Assert.Single(playbackInfo.RootElement.GetProperty("streams").EnumerateArray());
+            Assert.Equal("h264", motion.GetProperty("codec_name").GetString());
+            Assert.Equal(320, motion.GetProperty("width").GetInt32());
+            Assert.Equal(240, motion.GetProperty("height").GetInt32());
+            Assert.Equal("50", motion.GetProperty("nb_read_frames").GetString());
+        }
+        finally
+        {
+            File.Delete(coverPath);
+            File.Delete(sourcePath);
+            File.Delete(playbackPath);
+            directory.Delete();
+        }
+    }
+
+    // FFmpeg writes MP4 cover metadata after the tracks. Moving it before them makes ffprobe enumerate the cover first
+    // without changing media data or chunk offsets.
+    private static byte[] CoverFirst(byte[] clip)
+    {
+        var moov = FindBox(clip, "moov"u8);
+        var contents = clip.AsSpan(moov + 8, BinaryPrimitives.ReadInt32BigEndian(clip.AsSpan(moov)) - 8);
+        var cover = FindBox(contents, "udta"u8);
+        var coverSize = BinaryPrimitives.ReadInt32BigEndian(contents[cover..]);
+        var reordered = (byte[])clip.Clone();
+        contents.Slice(cover, coverSize).CopyTo(reordered.AsSpan(moov + 8));
+        contents[..cover].CopyTo(reordered.AsSpan(moov + 8 + coverSize));
+        return reordered;
+    }
+
+    private static int FindBox(ReadOnlySpan<byte> boxes, ReadOnlySpan<byte> type)
+    {
+        for (var start = 0; start <= boxes.Length - 8;)
+        {
+            var length = BinaryPrimitives.ReadInt32BigEndian(boxes[start..]);
+            Assert.InRange(length, 8, boxes.Length - start);
+            if (boxes.Slice(start + 4, 4).SequenceEqual(type))
+            {
+                return start;
+            }
+
+            start += length;
+        }
+
+        throw new InvalidDataException($"Missing MP4 box {Encoding.ASCII.GetString(type)}.");
     }
 
     [Fact]

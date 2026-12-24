@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Herberger.Platform.Processing.Media;
 
 /// <summary>
@@ -8,7 +10,7 @@ public class MediaPreparer(FfmpegSupervisor supervisor)
     public const string PlaybackContentType = "video/mp4";
 
     /// <summary>Returns a stream that deletes the temporary rendition on disposal, or null if FFmpeg can't rewrap it.</summary>
-    public virtual async Task<FileStream?> PrepareAsync(string sourceUrl, CancellationToken cancellationToken)
+    public virtual async Task<FileStream?> PrepareAsync(string sourceUrl, int videoStreamIndex, CancellationToken cancellationToken)
     {
         var directory = Path.Combine(Path.GetTempPath(), "herberger-media");
         Directory.CreateDirectory(directory);
@@ -19,7 +21,7 @@ public class MediaPreparer(FfmpegSupervisor supervisor)
             var outcome = await supervisor.RunAsync(
                 FfmpegSupervisor.Ffmpeg,
                 ["-nostdin", "-v", "error", "-xerror", "-y", "-rw_timeout", MediaSourceRead.TimeoutMicroseconds, "-i", sourceUrl,
-                 "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
+                 "-map", "0:" + videoStreamIndex.ToString(CultureInfo.InvariantCulture), "-map", "0:a:0?", "-c", "copy",
                  "-movflags", "+faststart", "-f", "mp4", output],
                 cancellationToken).ConfigureAwait(false);
             MediaSourceRead.ThrowIfFailed(outcome);

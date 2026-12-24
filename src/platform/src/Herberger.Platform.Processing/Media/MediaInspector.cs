@@ -4,23 +4,27 @@ using Herberger.Platform.Domain.Media;
 
 namespace Herberger.Platform.Processing.Media;
 
+public sealed record MediaInspection(MediaProperties Properties, int? VideoStreamIndex);
+
 /// <summary>
 /// Reads a video's container, codecs, duration, resolution, frame rate and size with <c>ffprobe</c> (FR-024, research
 /// R10). Returns null when the file can't be read as media.
 /// </summary>
 public sealed class MediaInspector(FfmpegSupervisor supervisor)
 {
-    public async Task<MediaProperties?> InspectAsync(string sourceUrl, CancellationToken cancellationToken)
+    public async Task<MediaInspection?> InspectAsync(string sourceUrl, CancellationToken cancellationToken)
     {
         var outcome = await supervisor.RunAsync(
             FfmpegSupervisor.Ffprobe,
             ["-v", "error", "-rw_timeout", MediaSourceRead.TimeoutMicroseconds, "-print_format", "json", "-show_format", "-show_streams", sourceUrl],
             cancellationToken).ConfigureAwait(false);
         MediaSourceRead.ThrowIfFailed(outcome);
-        return outcome.Succeeded ? Parse(outcome.StandardOutput) : null;
+        return outcome.Succeeded ? ParseInspection(outcome.StandardOutput) : null;
     }
 
-    public static MediaProperties? Parse(string json)
+    public static MediaProperties? Parse(string json) => ParseInspection(json)?.Properties;
+
+    private static MediaInspection? ParseInspection(string json)
     {
         try
         {
@@ -50,7 +54,7 @@ public sealed class MediaInspector(FfmpegSupervisor supervisor)
             }
 
             var duration = Seconds(format, "duration") ?? (video is { } v ? Seconds(v, "duration") : null);
-            return new MediaProperties(
+            var properties = new MediaProperties(
                 container,
                 video is { } vs ? Text(vs, "codec_name") : null,
                 audio is { } a ? Text(a, "codec_name") : null,
@@ -59,6 +63,7 @@ public sealed class MediaInspector(FfmpegSupervisor supervisor)
                 video is { } h ? Integer(h, "height") : null,
                 video is { } f ? FrameRate(f) : null,
                 Text(format, "size") is { } size && long.TryParse(size, NumberStyles.None, CultureInfo.InvariantCulture, out var bytes) ? bytes : null);
+            return new MediaInspection(properties, video is { } streamInfo ? Integer(streamInfo, "index") : null);
         }
         catch (JsonException)
         {
