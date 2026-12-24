@@ -34,7 +34,8 @@ public sealed class AnalysisMediaDeletionTests(PostgresFixture postgres, RustFsF
             playbackKey = video.PlaybackKey;
             await relay.StopAsync();
             using var deleted = await admin.SendAsync(HttpMethod.Delete, $"/videos/{club.VideoId}", ifMatch: video.Version);
-            Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+            Assert.Equal(HttpStatusCode.Accepted, deleted.StatusCode);
+            await _contract.AssertMatchesAsync(deleted);
             Assert.Equal(HttpStatusCode.NotFound, (await club.Coach.GetAsync($"/videos/{club.VideoId}")).StatusCode);
             Assert.Equal(1, await Seed.QueryAsync<int>(before,
                 "SELECT count(*)::int FROM app.media_cleanup WHERE object_key = @playbackKey", new { playbackKey }));
