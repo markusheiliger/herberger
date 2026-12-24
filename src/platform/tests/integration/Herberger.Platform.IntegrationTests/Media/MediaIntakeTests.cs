@@ -75,6 +75,26 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
     }
 
     [Fact]
+    public async Task A_clip_above_the_resolution_limit_is_rejected_with_a_next_step()
+    {
+        await using var factory = await PlatformFactory.CreateAsync(
+            postgres, objectStore, SmtpCaptureServer.UnreachablePort(), new Dictionary<string, string?> { ["Herberger:Media:MaxWidth"] = "160" });
+        var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
+        using var _ = client;
+        var clip = await GenerateClipAsync("mkv", "-c:v", "libx264", "-pix_fmt", "yuv420p");
+
+        using var completed = await client.UploadVideoAsync(matchId, "wide.mkv", clip);
+        Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
+        var video = await WaitForInspectionAsync(client, (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid());
+
+        Assert.Equal("rejected", video.GetProperty("inspectionState").GetString());
+        Assert.Equal(320, video.GetProperty("width").GetInt32());
+        var reason = video.GetProperty("rejectionReason").GetString();
+        Assert.Contains("resolution is above", reason, StringComparison.Ordinal);
+        Assert.Contains("Import the video through the Client", reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_file_that_is_not_video_is_rejected()
     {
         await using var factory = await CreateAsync();
