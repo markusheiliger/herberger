@@ -79,10 +79,12 @@ public sealed class MediaReadForwarder(IHttpForwarder forwarder, ObjectStore obj
                 headers.Remove(name);
             }
 
+            headers.Remove("Location");
+            headers.Remove("Content-Location");
             headers.XContentTypeOptions = "nosniff";
-            if (proxyResponse is { StatusCode: >= HttpStatusCode.BadRequest })
+            if (proxyResponse is { StatusCode: >= HttpStatusCode.MultipleChoices and not HttpStatusCode.NotModified })
             {
-                // Store error bodies name the bucket and key, so they never reach the caller.
+                // Store redirect and error bodies can name the bucket and key.
                 headers.ContentLength = 0;
                 headers.Remove("Content-Type");
                 UpstreamFailed = proxyResponse.StatusCode is not (HttpStatusCode.PreconditionFailed or HttpStatusCode.RequestedRangeNotSatisfiable);
