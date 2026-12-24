@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Herberger.Platform.Api.Problems;
 using Herberger.Platform.Persistence.Hosting;
 using Herberger.Platform.Persistence.Sql;
@@ -18,7 +19,7 @@ public sealed partial class AbandonedUploadCleanup(
     public static readonly TimeSpan InactivityLimit = TimeSpan.FromHours(24);
     public static readonly TimeSpan Interval = TimeSpan.FromMinutes(15);
 
-    /// <summary>Aborts every abandoned session now; returns how many were aborted.</summary>
+    /// <summary>Processes one batch of each cleanup kind; returns how many abandoned sessions were cleaned up.</summary>
     public async Task<int> RunOnceAsync(CancellationToken cancellationToken)
     {
         using var scope = scopes.CreateScope();
@@ -37,9 +38,11 @@ public sealed partial class AbandonedUploadCleanup(
                     total++;
                 }
             }
-            catch (Exception ex) when (ex is Amazon.Runtime.AmazonServiceException || DependencyFailureHandler.IsDependencyFailure(ex))
+            catch (Exception ex) when (IsCleanupFailure(ex))
             {
-                LogSessionFailed(logger, ex, id);
+                LogItemFailed(logger, ex, id);
+                await database.WriteAsync(s => new RecordUploadCleanupFailureCommand(id).ExecuteAsync(s, cancellationToken),
+                    cancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -58,14 +61,19 @@ public sealed partial class AbandonedUploadCleanup(
                     }
                 }, cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is Amazon.Runtime.AmazonServiceException || DependencyFailureHandler.IsDependencyFailure(ex))
+            catch (Exception ex) when (IsCleanupFailure(ex))
             {
-                LogSessionFailed(logger, ex, id);
+                LogItemFailed(logger, ex, id);
+                await database.WriteAsync(s => UploadCreation.RecordCleanupFailureAsync(s, id, cancellationToken),
+                    cancellationToken).ConfigureAwait(false);
             }
         }
 
         return total;
     }
+
+    private static bool IsCleanupFailure(Exception ex) =>
+        ex is Amazon.Runtime.AmazonServiceException or DbException || DependencyFailureHandler.IsDependencyFailure(ex);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -95,6 +103,6 @@ public sealed partial class AbandonedUploadCleanup(
     [LoggerMessage(Level = LogLevel.Warning, Message = "Cleaning up abandoned uploads failed; it runs again later")]
     private static partial void LogFailed(ILogger logger, Exception exception);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Removing upload data for session {SessionId} failed; it will retry")]
-    private static partial void LogSessionFailed(ILogger logger, Exception exception, Guid sessionId);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Removing upload data for {UploadId} failed; it will retry")]
+    private static partial void LogItemFailed(ILogger logger, Exception exception, Guid uploadId);
 }

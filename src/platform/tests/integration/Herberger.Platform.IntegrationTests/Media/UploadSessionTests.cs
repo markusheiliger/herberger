@@ -334,6 +334,86 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
     }
 
     [Fact]
+    public async Task Full_failing_cleanup_batches_make_way_for_newer_work_and_remain_retryable()
+    {
+        await using var factory = await CreateAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var (coach, matchId) = await CoachAndMatchAsync(factory);
+        var cleanup = factory.Services.GetRequiredService<AbandonedUploadCleanup>();
+        await cleanup.StopAsync(ct);
+        using var client = await ClientSession.SignInAsync(factory, coach);
+        using var created = await client.SendAsync(HttpMethod.Post, $"/matches/{matchId}/videos/uploads",
+            new { fileName = "newer.mkv", sizeBytes = 4L, contentType = "video/x-matroska" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var uploadId = (await ManagementSession.JsonAsync(created)).GetProperty("uploadId").GetGuid();
+        using var part = await client.PutPartAsync(matchId, uploadId, 1, [1, 2, 3, 4]);
+        Assert.Equal(HttpStatusCode.NoContent, part.StatusCode);
+        var (targetKey, multipartId) = await Seed.QueryAsync<(string, string)>(factory,
+            "SELECT target_key, s3_upload_id FROM app.upload_session WHERE id = @uploadId", new { uploadId });
+        var store = factory.Services.GetRequiredService<ObjectStore>();
+        const string creationKey = "test/newer-upload";
+        var creationId = Guid.NewGuid();
+        var creationMultipart = await store.CreateMultipartUploadAsync(creationKey, "video/x-matroska", ct);
+        var older = PlatformFactory.Start.AddDays(-3);
+        var newer = PlatformFactory.Start.AddDays(-2);
+
+        await Seed.ExecuteAsync(factory, """
+            UPDATE app.upload_session SET last_activity_at = @newer WHERE id = @uploadId;
+            INSERT INTO app.upload_session (id, purpose, owner_member_id, match_id, file_name, content_type,
+                target_key, s3_upload_id, declared_size, part_size, part_count, status, created_at, last_activity_at)
+            SELECT gen_random_uuid(), 'video', @owner, @matchId, 'older.mkv', 'video/x-matroska',
+                'test/older-' || n, @multipartId, 4, 4, 1, 'open', @older, @older
+            FROM generate_series(1, 100) n;
+            INSERT INTO app.upload_creation (id, object_key, created_at)
+            SELECT gen_random_uuid(), 'test/older-creation-' || n, @older FROM generate_series(1, 100) n;
+            INSERT INTO app.upload_creation (id, object_key, created_at) VALUES (@creationId, @creationKey, @newer);
+            CREATE FUNCTION app.fail_old_upload_cleanup() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'Injected old upload cleanup failure'; END;
+            $$;
+            CREATE TRIGGER fail_old_cleanup BEFORE UPDATE OF status ON app.upload_session FOR EACH ROW
+                WHEN (OLD.file_name = 'older.mkv') EXECUTE FUNCTION app.fail_old_upload_cleanup();
+            CREATE TRIGGER fail_old_creation_cleanup BEFORE DELETE ON app.upload_creation FOR EACH ROW
+                WHEN (OLD.object_key LIKE 'test/older-creation-%') EXECUTE FUNCTION app.fail_old_upload_cleanup();
+            """, new { uploadId, owner = coach.Id, matchId, multipartId, creationId, creationKey, older, newer });
+
+        Assert.Equal(0, await cleanup.RunOnceAsync(ct));
+        Assert.Single(await store.ListMultipartPartsAsync(targetKey, multipartId, ct));
+        Assert.Equal(100L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.upload_session WHERE cleanup_failures = 1"));
+        Assert.Equal(100L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.upload_creation WHERE cleanup_failures = 1"));
+
+        Assert.Equal(1, await cleanup.RunOnceAsync(ct));
+        using var s3 = new AmazonS3Client(RustFsFixture.AccessKey, RustFsFixture.SecretKey, new AmazonS3Config
+        {
+            ServiceURL = objectStore.Endpoint.ToString(),
+            ForcePathStyle = true,
+            AuthenticationRegion = "us-east-1",
+        });
+        await AssertGoneAsync(targetKey, multipartId);
+        await AssertGoneAsync(creationKey, creationMultipart);
+        Assert.Equal(100L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.upload_session WHERE status = 'open'"));
+        Assert.Equal(100L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.upload_creation"));
+
+        await Seed.ExecuteAsync(factory, """
+            DROP TRIGGER fail_old_cleanup ON app.upload_session;
+            DROP TRIGGER fail_old_creation_cleanup ON app.upload_creation;
+            """);
+        Assert.Equal(100, await cleanup.RunOnceAsync(ct));
+        Assert.Equal(0L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.upload_session WHERE status = 'open' OR multipart_cleanup_pending"));
+        Assert.Equal(0L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.upload_creation"));
+
+        async Task AssertGoneAsync(string key, string s3UploadId)
+        {
+            var missing = await Assert.ThrowsAsync<AmazonS3Exception>(() => s3.ListPartsAsync(new ListPartsRequest
+            {
+                BucketName = factory.Dependencies.Bucket,
+                Key = key,
+                UploadId = s3UploadId,
+            }, ct));
+            Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        }
+    }
+
+    [Fact]
     public async Task Recovery_aborts_a_multipart_upload_whose_session_was_never_committed()
     {
         var ct = TestContext.Current.CancellationToken;
