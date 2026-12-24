@@ -40,6 +40,7 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         Assert.Equal(240, video.GetProperty("height").GetInt32());
         Assert.InRange(video.GetProperty("durationMs").GetInt64(), 1900, 2100);
         Assert.Equal(25, video.GetProperty("frameRate").GetDouble(), 0.01);
+        Assert.Equal(clip.LongLength, video.GetProperty("sizeBytes").GetInt64());
 
         var playbackKey = await Seed.QueryAsync<string>(factory, "SELECT playback_key FROM app.video WHERE id = @videoId", new { videoId });
         Assert.Equal($"media/{videoId:N}/playback.mp4", playbackKey);

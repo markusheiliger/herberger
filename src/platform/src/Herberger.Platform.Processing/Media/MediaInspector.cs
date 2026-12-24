@@ -5,7 +5,7 @@ using Herberger.Platform.Domain.Media;
 namespace Herberger.Platform.Processing.Media;
 
 /// <summary>
-/// Reads a video's container, codecs, duration, resolution and frame rate with <c>ffprobe</c> (FR-024, research
+/// Reads a video's container, codecs, duration, resolution, frame rate and size with <c>ffprobe</c> (FR-024, research
 /// R10). Returns null when the file can't be read as media.
 /// </summary>
 public sealed class MediaInspector(FfmpegSupervisor supervisor)
@@ -56,7 +56,8 @@ public sealed class MediaInspector(FfmpegSupervisor supervisor)
                 duration is { } d ? (long)Math.Round(d * 1000) : null,
                 video is { } w ? Integer(w, "width") : null,
                 video is { } h ? Integer(h, "height") : null,
-                video is { } f ? FrameRate(f) : null);
+                video is { } f ? FrameRate(f) : null,
+                Text(format, "size") is { } size && long.TryParse(size, NumberStyles.None, CultureInfo.InvariantCulture, out var bytes) ? bytes : null);
         }
         catch (JsonException)
         {
