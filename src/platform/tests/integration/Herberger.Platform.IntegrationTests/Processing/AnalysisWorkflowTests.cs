@@ -36,11 +36,15 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
         Assert.Equal("detecting", await club.StageAsync(analysisId));
         var detecting = await ManagementSession.JsonAsync(await club.Coach.GetAsync($"/analyses/{analysisId}"));
         Assert.Equal(factory.Time.GetUtcNow(), detecting.GetProperty("stageChangedAt").GetDateTimeOffset());
+        await AssertOutputRequiredAsync(factory, detection, detectionJob, "detection-results");
+        Assert.Equal("detecting", await club.StageAsync(analysisId));
         await AnalysisDriver.SucceedAsync(factory, detection, "detection-results", Encoding.UTF8.GetBytes("""{"players":[]}"""));
 
         var renderJob = await club.WaitForJobAsync(analysisId, "render");
         Assert.Equal("rendering", await club.StageAsync(analysisId));
         var (_, render) = await club.Manager.ClaimAsync(renderJob);
+        await AssertOutputRequiredAsync(factory, render, renderJob, "overlay-video");
+        Assert.Equal("rendering", await club.StageAsync(analysisId));
         await AnalysisDriver.SucceedAsync(factory, render, "overlay-video", [0, 0, 0, 24, 102, 116, 121, 112]);
 
         await club.WaitForStageAsync(analysisId, "completed");
@@ -49,6 +53,22 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
         var kinds = analysis.GetProperty("artifacts").EnumerateArray().Select(a => a.GetProperty("kind").GetString()).Order(StringComparer.Ordinal);
         Assert.Equal(["detection-results", "overlay-video"], kinds);
         await AnalysisDriver.WaitForAsync(async () => await AnalysisDriver.WorkflowStatusAsync(factory, analysisId) == WorkflowStatus.Complete);
+    }
+
+    private static async Task AssertOutputRequiredAsync(PlatformFactory factory, string credential, Guid jobId, string kind)
+    {
+        using var job = StaffSession.For(factory, credential);
+        using var omitted = await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded" });
+        using var empty = await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded", artifactUploadIds = Array.Empty<Guid>() });
+        foreach (var response in new[] { omitted, empty })
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            await ResponseSchemaValidator.Staff.AssertMatchesAsync(response);
+            var errors = (await ManagementSession.JsonAsync(response)).GetProperty("errors").GetProperty("artifactUploadIds");
+            Assert.Contains(kind, Assert.Single(errors.EnumerateArray()).GetString(), StringComparison.Ordinal);
+        }
+
+        Assert.Equal("claimed", await Seed.QueryAsync<string>(factory, "SELECT state FROM app.job WHERE id = @jobId", new { jobId }));
     }
 
     [Fact]

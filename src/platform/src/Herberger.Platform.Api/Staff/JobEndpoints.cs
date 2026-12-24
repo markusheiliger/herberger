@@ -203,7 +203,14 @@ public static class JobEndpoints
         }
 
         var uploadIds = request.ArtifactUploadIds?.Distinct().ToList() ?? [];
+        var unmet = request.ResourceNeedsUnmet ?? false;
+        var result = JobAttempt.ResultOf(request.Result == "succeeded", unmet);
         var expectedKind = Job.ArtifactKindOf(EnumText.Parse<JobKind>(attempt.JobKind));
+        if (result == AttemptResult.Succeeded && uploadIds.Count == 0)
+        {
+            return Management.FieldErrors.ForField("artifactUploadIds", $"Complete and report at least one {expectedKind} upload.");
+        }
+
         var expectedContentType = Job.ArtifactContentTypeOf(expectedKind);
         foreach (var uploadId in uploadIds)
         {
@@ -226,8 +233,6 @@ public static class JobEndpoints
             }
         }
 
-        var unmet = request.ResourceNeedsUnmet ?? false;
-        var result = JobAttempt.ResultOf(request.Result == "succeeded", unmet);
         var failureReason = result == AttemptResult.Succeeded ? null : JobAttempt.FailureReasonOf(unmet, request.FailureReason);
         var outcome = new OutcomeResponse(EnumText.ToText(result), uploadIds, failureReason, unmet, time.GetUtcNow());
         var stored = await coordinator.ReportOutcomeAsync(attempt.Id, result, failureReason, JsonSerializer.Serialize(outcome, _payloadJson), cancellationToken)

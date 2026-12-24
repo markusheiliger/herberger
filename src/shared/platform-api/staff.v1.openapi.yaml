@@ -351,8 +351,12 @@ paths:
       operationId: reportOutcome
       summary: Report the final outcome. Idempotent; a repeated report returns the stored outcome (FR-031).
       description: >-
+        The first successful report requires at least one completed detection-results upload for detection
+        or overlay-video upload for rendering. An omitted, null or empty artifactUploadIds returns 400 for
+        that report. A failed report or resourceNeedsUnmet: true does not require an upload.
         Report only completed uploads from this attempt that match the job's artifact kind, or the request returns
-        409. Revocation, expiry or withdrawal invalidates the credential, including for outcome replays.
+        409. Replays return the stored outcome regardless of the reported uploads. Revocation, expiry or withdrawal
+        invalidates the credential, including for outcome replays.
       security:
         - jobCredential: []
       requestBody:
@@ -539,6 +543,7 @@ components:
           enum: [succeeded, failed]
         artifactUploadIds:
           type: [array, "null"]
+          description: Non-empty on an initial successful report unless resourceNeedsUnmet is true; optional otherwise.
           items:
             type: string
             format: uuid
