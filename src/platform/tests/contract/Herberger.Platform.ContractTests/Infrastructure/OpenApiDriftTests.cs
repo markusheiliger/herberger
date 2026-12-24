@@ -4,8 +4,8 @@ namespace Herberger.Platform.ContractTests.Infrastructure;
 
 /// <summary>
 /// The OpenAPI document the Platform generates for each interface must match its committed, contract-first
-/// file (FR-041). The comparison covers every operation (path and method) and its success status codes;
-/// response bodies are checked against the committed schemas by <see cref="ResponseSchemaValidator"/>.
+/// file (FR-041). Response bodies are also checked against the committed schemas by
+/// <see cref="ResponseSchemaValidator"/>.
 /// </summary>
 public sealed class OpenApiDriftTests(ContractTestFactory factory) : IClassFixture<ContractTestFactory>
 {
@@ -40,6 +40,17 @@ public sealed class OpenApiDriftTests(ContractTestFactory factory) : IClassFixtu
             Documented but not implemented: {string.Join(", ", missing)}
             Implemented but not documented: {string.Join(", ", undocumented)}
             """);
+
+        var generatedPaths = generated["paths"]!.AsObject();
+        generated["paths"] = new JsonObject(generatedPaths.Select(p => KeyValuePair.Create(
+            StripPrefix(p.Key, prefix), p.Value?.DeepClone())));
+
+        var sections = committed.AsObject().Select(p => p.Key)
+            .Union(generated.AsObject().Select(p => p.Key), StringComparer.Ordinal);
+        var mismatches = sections.Where(key => committed.AsObject().ContainsKey(key) != generated.AsObject().ContainsKey(key)
+            || !JsonNode.DeepEquals(committed[key], generated[key])).Order(StringComparer.Ordinal).ToArray();
+        Assert.True(mismatches.Length == 0,
+            $"The generated {documentName} document differs from {Path.GetFileName(committedPath)} in: {string.Join(", ", mismatches)}.");
     }
 
     /// <summary>"METHOD /path STATUS" for every 2xx response, with the server prefix removed.</summary>
@@ -48,9 +59,7 @@ public sealed class OpenApiDriftTests(ContractTestFactory factory) : IClassFixtu
         var result = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (path, item) in document["paths"] as JsonObject ?? [])
         {
-            var relative = prefixToStrip.Length > 0 && path.StartsWith(prefixToStrip, StringComparison.Ordinal)
-                ? path[prefixToStrip.Length..]
-                : path;
+            var relative = StripPrefix(path, prefixToStrip);
             foreach (var (method, operation) in item as JsonObject ?? [])
             {
                 if (method is "parameters" or "summary" or "description" or "servers")
@@ -70,4 +79,7 @@ public sealed class OpenApiDriftTests(ContractTestFactory factory) : IClassFixtu
 
         return result;
     }
+
+    private static string StripPrefix(string path, string prefix) =>
+        prefix.Length > 0 && path.StartsWith(prefix + "/", StringComparison.Ordinal) ? path[prefix.Length..] : path;
 }
