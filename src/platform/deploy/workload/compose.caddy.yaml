@@ -1,7 +1,7 @@
 # Automatic HTTPS: Caddy obtains and renews a Let's Encrypt certificate for HERBERGER_PUBLIC_HOST,
 # terminates TLS and forwards to the Platform, which runs in trusted reverse-proxy mode and
-# publishes no port of its own. The host name must resolve to this host, and ports 80 and 443 must
-# reach it. Use it instead of compose.reverse-proxy.yaml:
+# publishes no port of its own. The host name must resolve to this host and port 443 must
+# reach it for the TLS-ALPN challenge. Use it instead of compose.reverse-proxy.yaml:
 #   docker compose -f compose.yaml -f compose.caddy.yaml --env-file operator.env up -d
 # Route files (*.caddy) in ./caddy-routes are added to the site before the Platform route.
 
@@ -17,7 +17,6 @@ services:
     restart: unless-stopped
     networks: [egress]
     ports:
-      - "80:80"
       - "443:443"
     environment:
       HERBERGER_PUBLIC_HOST: ${HERBERGER_PUBLIC_HOST:?Set HERBERGER_PUBLIC_HOST in operator.env}

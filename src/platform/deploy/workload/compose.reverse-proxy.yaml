@@ -1,5 +1,5 @@
 # Trusted reverse-proxy mode: the operator's proxy terminates TLS and forwards to the Platform
-# over the stamp's host port. Use with:
+# over the stamp's loopback-bound host port. Do not expose this trusted backend publicly. Use with:
 #   docker compose -f compose.yaml -f compose.reverse-proxy.yaml --env-file operator.env up -d
 # The TLS secrets are not needed in this mode.
 

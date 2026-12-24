@@ -1,6 +1,15 @@
+{
+	auto_https disable_redirects
+}
+
 # The site compose.caddy.yaml serves: automatic HTTPS for HERBERGER_PUBLIC_HOST in front of the
 # Platform. Route files in ./caddy-routes come first; everything else goes to the Platform.
 {$HERBERGER_PUBLIC_HOST} {
+	tls {
+		issuer acme {
+			disable_http_challenge
+		}
+	}
 	import /etc/caddy/routes/*.caddy
 	reverse_proxy platform:8080
 }
