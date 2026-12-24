@@ -22,4 +22,15 @@ public sealed class ResponseSchemaValidatorTests
 
         Assert.Contains(errors, e => e.Contains("not documented", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void Head_checks_status_and_body_without_requiring_problem_content()
+    {
+        var contract = ResponseSchemaValidator.Client;
+        const string path = "/api/client/v1/videos/00000000-0000-0000-0000-000000000000/playback";
+
+        Assert.Empty(contract.Check(HttpMethod.Head, path, 404, "application/problem+json", ""));
+        Assert.NotEmpty(contract.Check(HttpMethod.Head, path, 404, "application/problem+json", "{}"));
+        Assert.NotEmpty(contract.Check(HttpMethod.Head, path, 201, null, ""));
+    }
 }

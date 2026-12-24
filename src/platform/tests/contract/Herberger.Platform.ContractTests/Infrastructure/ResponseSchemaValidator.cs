@@ -60,14 +60,19 @@ public sealed class ResponseSchemaValidator
         var response = Resolve(responses[status.ToString(System.Globalization.CultureInfo.InvariantCulture)] ?? responses["default"]);
         if (response is null)
         {
-            return [$"{method} {template} does not _document status {status}."];
+            return [$"{method} {template} does not document status {status}."];
+        }
+
+        if (method == HttpMethod.Head)
+        {
+            return body.Length == 0 ? [] : [$"{method} {template} {status} must not include a body."];
         }
 
         var media = (contentType ?? string.Empty).Split(';')[0].Trim();
         var content = response["content"] as JsonObject;
         if (content is null || content.Count == 0)
         {
-            return string.IsNullOrEmpty(body) || media.Length == 0 ? [] : [$"{method} {template} {status} documents no body."];
+            return body.Length == 0 ? [] : [$"{method} {template} {status} documents no body."];
         }
 
         var matched = content.ContainsKey(media) ? media : content.ContainsKey(media.Split('/')[0] + "/*") ? media.Split('/')[0] + "/*" : "*/*";

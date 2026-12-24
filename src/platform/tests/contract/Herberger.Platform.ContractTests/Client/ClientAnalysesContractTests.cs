@@ -56,6 +56,10 @@ public sealed class ClientAnalysesContractTests(PostgresFixture postgres, RustFs
         await _contract.AssertMatchesAsync(detections);
         Assert.Equal("application/json", detections.Content.Headers.ContentType?.MediaType);
         Assert.Equal(_detections, await detections.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+        using var head = await coach.SendAsync(HttpMethod.Head, $"/artifacts/{detectionsId}");
+        await _contract.AssertMatchesAsync(head);
+        Assert.Equal(HttpStatusCode.OK, head.StatusCode);
+        Assert.Equal(_detections.LongLength, head.Content.Headers.ContentLength);
 
         using var range = new HttpRequestMessage(HttpMethod.Get, $"{ClientSession.Prefix}/artifacts/{overlayId}");
         range.Headers.Range = new RangeHeaderValue(4, 7);

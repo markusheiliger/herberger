@@ -49,13 +49,23 @@ public sealed class StaffSession : IDisposable
     public async Task<Guid> UploadArtifactAsync(string kind, byte[] content)
     {
         ArgumentNullException.ThrowIfNull(content);
-        var created = await SendAsync(
-            HttpMethod.Post, "/job/artifacts/uploads", new { fileName = "result.bin", sizeBytes = content.LongLength, contentType = kind == "detection-results" ? "application/json" : "video/mp4", kind });
-        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
-        var uploadId = (await ManagementSession.JsonAsync(created)).GetProperty("uploadId").GetGuid();
-        Assert.Equal(HttpStatusCode.NoContent, (await PutPartAsync(uploadId, 1, content)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, $"/job/artifacts/uploads/{uploadId}/complete")).StatusCode);
+        var uploadId = await CreateArtifactUploadAsync(kind, content.LongLength);
+        using var part = await PutPartAsync(uploadId, 1, content);
+        Assert.Equal(HttpStatusCode.NoContent, part.StatusCode);
+        await ResponseSchemaValidator.Staff.AssertMatchesAsync(part);
+        using var completed = await SendAsync(HttpMethod.Post, $"/job/artifacts/uploads/{uploadId}/complete");
+        Assert.Equal(HttpStatusCode.OK, completed.StatusCode);
+        await ResponseSchemaValidator.Staff.AssertMatchesAsync(completed);
         return uploadId;
+    }
+
+    public async Task<Guid> CreateArtifactUploadAsync(string kind, long sizeBytes)
+    {
+        using var created = await SendAsync(
+            HttpMethod.Post, "/job/artifacts/uploads", new { fileName = "result.bin", sizeBytes, contentType = kind == "detection-results" ? "application/json" : "video/mp4", kind });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        await ResponseSchemaValidator.Staff.AssertMatchesAsync(created);
+        return (await ManagementSession.JsonAsync(created)).GetProperty("uploadId").GetGuid();
     }
 
     public Task<HttpResponseMessage> PutPartAsync(Guid uploadId, int partNumber, byte[] content)

@@ -62,6 +62,10 @@ public sealed class ClientVideosContractTests(PostgresFixture postgres, RustFsFi
         var playback = await client.GetAsync($"/videos/{accepted.Id}/playback");
         await _contract.AssertMatchesAsync(playback);
         Assert.Equal(content, await playback.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+        using var head = await client.SendAsync(HttpMethod.Head, $"/videos/{accepted.Id}/playback");
+        await _contract.AssertMatchesAsync(head);
+        Assert.Equal(HttpStatusCode.OK, head.StatusCode);
+        Assert.Equal(content.LongLength, head.Content.Headers.ContentLength);
 
         var cancelled = await client.SendAsync(
             HttpMethod.Post, $"/matches/{matchId}/videos/uploads", new { fileName = "other.mkv", sizeBytes = 10L, contentType = "video/x-matroska" });

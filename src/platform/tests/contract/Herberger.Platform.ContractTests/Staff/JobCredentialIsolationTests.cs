@@ -46,6 +46,10 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
         var read = await a.GetAsync($"/job/inputs/{club.VideoId}");
         await _contract.AssertMatchesAsync(read);
         Assert.Equal(content, await read.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+        using var head = await a.SendAsync(HttpMethod.Head, $"/job/inputs/{club.VideoId}");
+        await _contract.AssertMatchesAsync(head);
+        Assert.Equal(HttpStatusCode.OK, head.StatusCode);
+        Assert.Equal(content.LongLength, head.Content.Headers.ContentLength);
         using var rangeRequest = new HttpRequestMessage(HttpMethod.Get, $"{StaffSession.Prefix}/job/inputs/{club.VideoId}");
         rangeRequest.Headers.Range = new RangeHeaderValue(100, 199);
         var range = await a.Client.SendAsync(rangeRequest, TestContext.Current.CancellationToken);
@@ -78,6 +82,10 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
             HttpMethod.Post, "/job/artifacts/uploads", new { fileName = "overlay.mp4", sizeBytes = 10, contentType = "video/mp4", kind = "overlay-video" });
         await _contract.AssertMatchesAsync(wrongKind);
         Assert.Equal(HttpStatusCode.BadRequest, wrongKind.StatusCode);
+        var cancelledId = await a.CreateArtifactUploadAsync("detection-results", 10);
+        using var cancelled = await a.SendAsync(HttpMethod.Delete, $"/job/artifacts/uploads/{cancelledId}");
+        await _contract.AssertMatchesAsync(cancelled);
+        Assert.Equal(HttpStatusCode.NoContent, cancelled.StatusCode);
         var uploadA = await a.UploadArtifactAsync("detection-results", [1, 2, 3, 4]);
         var uploadB = await b.UploadArtifactAsync("detection-results", [5, 6]);
         var progressA = await a.GetAsync($"/job/artifacts/uploads/{uploadA}");
