@@ -88,7 +88,7 @@ public static class VideosEndpoints
     }
 
     private static async Task<IResult> CompleteUploadAsync(
-        Guid matchId, Guid uploadId, HttpContext http, PlatformDatabase database, UploadSessionService uploads, MediaIntake intake, TimeProvider time,
+        Guid matchId, Guid uploadId, HttpContext http, PlatformDatabase database, UploadSessionService uploads, TimeProvider time,
         CancellationToken cancellationToken)
     {
         if (await OwnedUploadAsync(matchId, uploadId, http, database, uploads, cancellationToken).ConfigureAwait(false) is null)
@@ -97,12 +97,11 @@ public static class VideosEndpoints
         }
 
         var memberId = http.GetCurrentMember().Id;
-        var startIntake = false;
+        // The committed pending video is the durable intake request; scheduling is independent of this HTTP request.
         var completion = await uploads.CompleteAsync(
             uploadId,
             async (session, upload, videoId) =>
             {
-                startIntake = true;
                 var video = new Video
                 {
                     Id = videoId,
@@ -122,11 +121,6 @@ public static class VideosEndpoints
         }
 
         var videoId = completion.ResultId!.Value;
-        if (startIntake)
-        {
-            await intake.StartAsync(videoId).ConfigureAwait(false);
-        }
-
         var row = await database.ReadAsync(s => new GetVideoQuery(videoId, null).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
         return TypedResults.Accepted(
             $"{Routing.ApiRoutes.Client}/videos/{videoId}",

@@ -21,6 +21,46 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
     private static readonly TimeSpan _intakeTimeout = TimeSpan.FromSeconds(90);
 
     [Fact]
+    public async Task Committed_upload_resumes_intake_once_after_restart_and_completion_retry()
+    {
+        var clip = await GenerateClipAsync("mkv", "-c:v", "libx264", "-pix_fmt", "yuv420p");
+        PlatformDependencies dependencies;
+        SeededMember coach;
+        Guid videoId;
+        string completePath;
+        await using (var before = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
+            new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false" }))
+        {
+            dependencies = before.Dependencies;
+            (coach, var matchId) = await UploadSessionTests.CoachAndMatchAsync(before);
+            using var client = await ClientSession.SignInAsync(before, coach);
+            var uploads = $"/matches/{matchId}/videos/uploads";
+            using var created = await client.SendAsync(HttpMethod.Post, uploads,
+                new { fileName = "game.mkv", sizeBytes = clip.LongLength, contentType = "video/x-matroska" });
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+            var uploadId = (await ManagementSession.JsonAsync(created)).GetProperty("uploadId").GetGuid();
+            Assert.Equal(HttpStatusCode.NoContent, (await client.PutPartAsync(matchId, uploadId, 1, clip)).StatusCode);
+            completePath = $"{uploads}/{uploadId}/complete";
+            using var completed = await client.SendAsync(HttpMethod.Post, completePath);
+            Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
+            videoId = (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid();
+            Assert.Equal(0L, await CountIntakesAsync(before, videoId));
+        }
+
+        await using var after = new PlatformFactory(dependencies);
+        using var retry = await ClientSession.SignInAsync(after, coach);
+        using var replay = await retry.SendAsync(HttpMethod.Post, completePath);
+        Assert.Equal(HttpStatusCode.Accepted, replay.StatusCode);
+        Assert.Equal(videoId, (await ManagementSession.JsonAsync(replay)).GetProperty("videoId").GetGuid());
+        Assert.Equal("accepted", (await WaitForInspectionAsync(retry, videoId)).GetProperty("inspectionState").GetString());
+        Assert.Equal(1L, await CountIntakesAsync(after, videoId));
+    }
+
+    private static Task<long> CountIntakesAsync(PlatformFactory factory, Guid videoId) =>
+        Seed.QueryAsync<long>(factory, """SELECT count(*) FROM wfc."Workflow" WHERE "Reference" = @reference""",
+            new { reference = videoId.ToString("N") });
+
+    [Fact]
     public async Task H264_in_mkv_is_accepted_with_a_fast_start_mp4_and_recorded_properties()
     {
         await using var factory = await CreateAsync();

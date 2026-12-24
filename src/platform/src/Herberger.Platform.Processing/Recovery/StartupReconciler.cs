@@ -23,6 +23,7 @@ public sealed partial class StartupReconciler(
     PlatformReadiness readiness,
     PlatformDatabase database,
     AnalysisRequests analyses,
+    MediaIntake intake,
     IConfiguration configuration,
     ILogger<StartupReconciler> logger) : BackgroundService
 {
@@ -44,8 +45,19 @@ public sealed partial class StartupReconciler(
         {
             LogStarted(logger);
             await ReconcileOnStartupAsync(stoppingToken).ConfigureAwait(false);
-            await Task.Delay(Timeout.InfiniteTimeSpan, stoppingToken)
-                .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+            do
+            {
+                try
+                {
+                    await intake.SchedulePendingAsync(stoppingToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    LogIntakeFailed(logger, ex);
+                }
+            }
+            while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
         }
         finally
         {
@@ -102,4 +114,7 @@ public sealed partial class StartupReconciler(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Startup reconciliation failed; persisted workflows still resume")]
     private static partial void LogReconcileFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Scheduling pending intake failed; it will retry")]
+    private static partial void LogIntakeFailed(ILogger logger, Exception exception);
 }
