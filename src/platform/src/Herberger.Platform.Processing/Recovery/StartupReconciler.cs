@@ -12,7 +12,7 @@ namespace Herberger.Platform.Processing.Recovery;
 
 /// <summary>
 /// Once the Platform is ready, starts embedded Workflow Core, which resumes every persisted workflow, then repairs
-/// what a stop could have interrupted: analyses whose workflow was never recorded get one, and jobs that ended
+/// interrupted work at startup and during normal operation: analyses whose workflow was never recorded get one, and jobs that ended
 /// without their workflow hearing about it are announced again (FR-027, FR-031, User Story 6). Repeating an
 /// announcement is harmless because workflows re-read the job's stored state. With
 /// <c>Herberger:Workflows:Enabled=false</c> (hosts without a database, such as contract tests) workflows are
@@ -45,13 +45,16 @@ public sealed partial class StartupReconciler(
         try
         {
             LogStarted(logger);
-            var startupReconciled = false;
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
             do
             {
-                if (!startupReconciled)
+                try
                 {
-                    startupReconciled = await ReconcileOnStartupAsync(stoppingToken).ConfigureAwait(false);
+                    await analyses.SchedulePendingAsync(stoppingToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    LogReconcileFailed(logger, ex);
                 }
 
                 try
@@ -84,29 +87,6 @@ public sealed partial class StartupReconciler(
         }
     }
 
-    private async Task<bool> ReconcileOnStartupAsync(CancellationToken stoppingToken)
-    {
-        try
-        {
-            var unstarted = await database.ReadAsync(s => ListUnstartedAnalysesQuery.ExecuteAsync(s, stoppingToken), stoppingToken)
-                .ConfigureAwait(false);
-            foreach (var analysis in unstarted)
-            {
-                await analyses.StartAsync(analysis.Id, analysis.ExistingInstanceId, stoppingToken).ConfigureAwait(false);
-            }
-
-            LogReconciled(logger, unstarted.Count);
-            return true;
-        }
-#pragma warning disable CA1031 // Persisted workflows still resume; retry the repair on the next pass.
-        catch (Exception ex) when (ex is not OperationCanceledException)
-#pragma warning restore CA1031
-        {
-            LogReconcileFailed(logger, ex);
-            return false;
-        }
-    }
-
     private async Task AnnounceJobEndsAsync(CancellationToken cancellationToken)
     {
         var ended = await database.ReadAsync(s => ListUnconsumedJobEndsQuery.ExecuteAsync(s, cancellationToken), cancellationToken)
@@ -120,9 +100,6 @@ public sealed partial class StartupReconciler(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "The workflow engine started")]
     private static partial void LogStarted(ILogger logger);
-
-    [LoggerMessage(Level = LogLevel.Information, Message = "Startup reconciliation started {Started} missing workflows")]
-    private static partial void LogReconciled(ILogger logger, int started);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Workflow reconciliation failed; it will retry")]
     private static partial void LogReconcileFailed(ILogger logger, Exception exception);

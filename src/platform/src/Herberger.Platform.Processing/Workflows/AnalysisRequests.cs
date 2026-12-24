@@ -1,5 +1,6 @@
 using Herberger.Platform.Domain.Common;
 using Herberger.Platform.Persistence.Analyses;
+using Herberger.Platform.Persistence.Recovery;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Processing.Jobs;
 using Microsoft.Extensions.Logging;
@@ -25,22 +26,43 @@ public sealed partial class AnalysisRequests(PlatformDatabase database, IWorkflo
             return null;
         }
 
-        await StartAsync(id, null, cancellationToken).ConfigureAwait(false);
+        await TryStartAsync(id, cancellationToken).ConfigureAwait(false);
         return id;
     }
 
-    /// <summary>
-    /// Starts the workflow of an analysis that has none recorded yet, or records <paramref name="existingInstanceId"/>
-    /// when one was started before the Platform stopped. The startup reconciler repeats a start that didn't finish.
-    /// </summary>
-    public async Task StartAsync(Guid analysisId, string? existingInstanceId, CancellationToken cancellationToken)
+    public async Task SchedulePendingAsync(CancellationToken cancellationToken)
     {
-        var instanceId = existingInstanceId
-            ?? await host.StartWorkflow(AnalysisWorkflow.Name, 1, new AnalysisData { AnalysisId = analysisId }, analysisId.ToString("N"))
-                .ConfigureAwait(false);
-        await database.WriteAsync(
-            s => new RecordWorkflowInstanceCommand(analysisId, instanceId).ExecuteAsync(s, cancellationToken),
-            cancellationToken).ConfigureAwait(false);
+        var pending = await database.ReadAsync(s => ListUnstartedAnalysesQuery.ExecuteAsync(s, cancellationToken), cancellationToken)
+            .ConfigureAwait(false);
+        foreach (var id in pending)
+        {
+            await TryStartAsync(id, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task TryStartAsync(Guid id, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await database.WriteAsync(async s =>
+            {
+                var (pending, existing) = await ListUnstartedAnalysesQuery.LockAsync(s, id, AnalysisWorkflow.Name, cancellationToken)
+                    .ConfigureAwait(false);
+                if (pending)
+                {
+                    var instanceId = existing
+                        ?? await host.StartWorkflow(AnalysisWorkflow.Name, 1, new AnalysisData { AnalysisId = id }, id.ToString("N"))
+                            .ConfigureAwait(false);
+                    await new RecordWorkflowInstanceCommand(id, instanceId).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+                }
+            }, cancellationToken).ConfigureAwait(false);
+        }
+#pragma warning disable CA1031 // The request is committed; the reconciler retries pending starts.
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            LogStartFailed(logger, ex, id);
+        }
     }
 
     /// <summary>Withdraws analyses within the caller's transaction; pass the result to <see cref="WakeAsync"/> after commit.</summary>
@@ -72,4 +94,7 @@ public sealed partial class AnalysisRequests(PlatformDatabase database, IWorkflo
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Waking the workflow of withdrawn job {JobId} failed.")]
     private static partial void LogWakeFailed(ILogger logger, Exception exception, Guid jobId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Scheduling analysis {AnalysisId} failed; it will retry")]
+    private static partial void LogStartFailed(ILogger logger, Exception exception, Guid analysisId);
 }

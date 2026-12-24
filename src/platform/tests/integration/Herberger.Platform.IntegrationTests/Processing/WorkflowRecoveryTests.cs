@@ -29,6 +29,47 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
     private static readonly byte[] _detections = Encoding.UTF8.GetBytes("""{"players":[]}""");
     private static readonly byte[] _overlay = [0, 0, 0, 24, 102, 116, 121, 112];
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_failed_analysis_start_is_retried_without_another_request(bool failAfterStart)
+    {
+        await using var factory = await AnalysisWorkflowTests.CreateAsync(postgres, objectStore);
+        using var club = await AnalysisDriver.ClubAsync(factory);
+        await club.WaitForJobAsync(await club.RequestAsync(), "detection");
+
+        await Seed.ExecuteAsync(factory, """
+            CREATE SEQUENCE app.test_analysis_start_failure;
+            CREATE FUNCTION app.fail_analysis_start_once() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF nextval('app.test_analysis_start_failure') = 1 THEN
+                    RAISE EXCEPTION 'Injected transient analysis scheduling failure';
+                END IF;
+                RETURN NEW;
+            END;
+            $$;
+            """);
+        await Seed.ExecuteAsync(factory, failAfterStart
+            ? """
+              CREATE TRIGGER test_analysis_start_failure BEFORE UPDATE OF workflow_instance_id ON app.analysis
+              FOR EACH ROW EXECUTE FUNCTION app.fail_analysis_start_once();
+              """
+            : """
+              CREATE TRIGGER test_analysis_start_failure BEFORE INSERT ON wfc."Workflow"
+              FOR EACH ROW EXECUTE FUNCTION app.fail_analysis_start_once();
+              """);
+
+        var analysisId = await club.RequestAsync();
+        await club.WaitForJobAsync(analysisId, "detection");
+        await AnalysisDriver.WaitForAsync(async () => await Seed.QueryAsync<string?>(factory,
+            "SELECT workflow_instance_id FROM app.analysis WHERE id = @analysisId", new { analysisId }) is not null);
+        Assert.Equal(2L, await Seed.QueryAsync<long>(factory, "SELECT last_value FROM app.test_analysis_start_failure"));
+        Assert.Equal(1L, await Seed.QueryAsync<long>(factory, """SELECT count(*) FROM wfc."Workflow" WHERE "Reference" = @reference""",
+            new { reference = analysisId.ToString("N") }));
+        Assert.Equal(1L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.job WHERE analysis_id = @analysisId AND kind = 'detection'",
+            new { analysisId }));
+    }
+
     [Fact]
     public async Task A_lost_completion_and_a_failed_retry_are_recovered_while_the_host_runs()
     {
