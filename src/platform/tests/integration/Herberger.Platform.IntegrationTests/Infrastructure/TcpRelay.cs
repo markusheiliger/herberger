@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Threading.Channels;
 
 namespace Herberger.Platform.IntegrationTests.Infrastructure;
 
@@ -14,6 +15,7 @@ public sealed class TcpRelay : IAsyncDisposable
     private readonly CancellationTokenSource _stopping = new();
     private readonly List<TcpClient> _connections = [];
     private readonly Task _accepting;
+    private readonly Channel<long> _terminated = Channel.CreateUnbounded<long>();
     private long _downstreamBytes;
 
     public TcpRelay(Uri target)
@@ -28,6 +30,14 @@ public sealed class TcpRelay : IAsyncDisposable
 
     /// <summary>Bytes sent from the dependency back to the Platform.</summary>
     public long DownstreamBytes => Interlocked.Read(ref _downstreamBytes);
+
+    /// <summary>Waits for a connection that transferred at least the specified response bytes to close upstream.</summary>
+    public async Task WaitForUpstreamTerminationAsync(long minimumBytes, CancellationToken cancellationToken)
+    {
+        while (await _terminated.Reader.ReadAsync(cancellationToken) < minimumBytes)
+        {
+        }
+    }
 
     /// <summary>Closes every connection and refuses new ones, as if the dependency stopped.</summary>
     public async Task StopAsync()
@@ -79,11 +89,13 @@ public sealed class TcpRelay : IAsyncDisposable
 
     private async Task RelayAsync(TcpClient inbound, TcpClient outbound)
     {
+        Task<long>? up = null;
+        Task<long>? down = null;
         try
         {
             await outbound.ConnectAsync(_target.Host, _target.Port, _stopping.Token);
-            var up = PumpAsync(inbound.GetStream(), outbound.GetStream(), countDownstream: false);
-            var down = PumpAsync(outbound.GetStream(), inbound.GetStream(), countDownstream: true);
+            up = PumpAsync(inbound.GetStream(), outbound.GetStream(), countDownstream: false);
+            down = PumpAsync(outbound.GetStream(), inbound.GetStream(), countDownstream: true);
             await Task.WhenAny(up, down);
         }
         catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException or ObjectDisposedException)
@@ -93,12 +105,22 @@ public sealed class TcpRelay : IAsyncDisposable
         {
             inbound.Dispose();
             outbound.Dispose();
+            if (up is not null)
+            {
+                await up;
+            }
+
+            if (down is not null)
+            {
+                _terminated.Writer.TryWrite(await down);
+            }
         }
     }
 
-    private async Task PumpAsync(Stream from, Stream to, bool countDownstream)
+    private async Task<long> PumpAsync(Stream from, Stream to, bool countDownstream)
     {
         var buffer = new byte[64 * 1024];
+        long transferred = 0;
         try
         {
             int read;
@@ -108,11 +130,14 @@ public sealed class TcpRelay : IAsyncDisposable
                 if (countDownstream)
                 {
                     Interlocked.Add(ref _downstreamBytes, read);
+                    transferred += read;
                 }
             }
         }
         catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException or ObjectDisposedException)
         {
         }
+
+        return transferred;
     }
 }

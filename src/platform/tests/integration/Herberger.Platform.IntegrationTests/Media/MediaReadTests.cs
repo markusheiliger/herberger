@@ -108,10 +108,10 @@ public sealed class MediaReadTests(PostgresFixture postgres, RustFsFixture objec
             await cancel.CancelAsync();
         }
 
-        await Task.Delay(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        await relay.WaitForUpstreamTerminationAsync(1024 * 1024, timeout.Token);
         var transferred = relay.DownstreamBytes - before;
-        await Task.Delay(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken);
-        Assert.Equal(transferred, relay.DownstreamBytes - before);
         Assert.True(transferred < size / 4, $"The store sent {transferred:N0} of {size:N0} bytes after the reader went away.");
     }
 
