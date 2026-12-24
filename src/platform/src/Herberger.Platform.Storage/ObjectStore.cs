@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using Amazon.Runtime;
 using Amazon.S3;
@@ -165,7 +166,8 @@ public sealed class ObjectStore : IDisposable
                 return parts;
             }
 
-            request.PartNumberMarker = page.NextPartNumberMarker;
+            request.PartNumberMarker = page.NextPartNumberMarker?.ToString(CultureInfo.InvariantCulture)
+                ?? throw new InvalidDataException("The object store returned a truncated part list without a continuation marker.");
         }
         while (true);
     }
@@ -178,34 +180,34 @@ public sealed class ObjectStore : IDisposable
                 new AbortMultipartUploadRequest { BucketName = Bucket, Key = key, UploadId = uploadId },
                 cancellationToken).ConfigureAwait(false);
         }
-
-        public async Task AbortUntrackedMultipartUploadsAsync(string key, CancellationToken cancellationToken)
-        {
-            var request = new ListMultipartUploadsRequest { BucketName = Bucket, Prefix = key };
-            do
-            {
-                var page = await _client.ListMultipartUploadsAsync(request, cancellationToken).ConfigureAwait(false);
-                foreach (var upload in page.MultipartUploads ?? [])
-                {
-                    if (string.Equals(upload.Key, key, StringComparison.Ordinal))
-                    {
-                        await AbortMultipartUploadAsync(key, upload.UploadId, cancellationToken).ConfigureAwait(false);
-                    }
-                }
-
-                if (page.IsTruncated != true)
-                {
-                    return;
-                }
-
-                request.KeyMarker = page.NextKeyMarker;
-                request.UploadIdMarker = page.NextUploadIdMarker;
-            }
-            while (true);
-        }
         catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.NotFound)
         {
         }
+    }
+
+    public async Task AbortUntrackedMultipartUploadsAsync(string key, CancellationToken cancellationToken)
+    {
+        var request = new ListMultipartUploadsRequest { BucketName = Bucket, Prefix = key };
+        do
+        {
+            var page = await _client.ListMultipartUploadsAsync(request, cancellationToken).ConfigureAwait(false);
+            foreach (var upload in page.MultipartUploads ?? [])
+            {
+                if (string.Equals(upload.Key, key, StringComparison.Ordinal))
+                {
+                    await AbortMultipartUploadAsync(key, upload.UploadId, cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            if (page.IsTruncated != true)
+            {
+                return;
+            }
+
+            request.KeyMarker = page.NextKeyMarker;
+            request.UploadIdMarker = page.NextUploadIdMarker;
+        }
+        while (true);
     }
 
     /// <summary>Lifetime of presigned reads used by inspection and preparation, which read the file for longer.</summary>
