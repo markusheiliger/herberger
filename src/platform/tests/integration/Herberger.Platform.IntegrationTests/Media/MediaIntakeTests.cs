@@ -4,10 +4,13 @@ using System.Text;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.Domain.Media;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.IntegrationTests.Processing;
 using Herberger.Platform.Processing.Media;
+using Herberger.Platform.Processing.Workflows;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using WorkflowCore.Interface;
 
 namespace Herberger.Platform.IntegrationTests.Media;
 
@@ -59,6 +62,56 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
     private static Task<long> CountIntakesAsync(PlatformFactory factory, Guid videoId) =>
         Seed.QueryAsync<long>(factory, """SELECT count(*) FROM wfc."Workflow" WHERE "Reference" = @reference""",
             new { reference = videoId.ToString("N") });
+
+    [Fact]
+    public async Task Store_loss_after_upload_keeps_intake_pending_until_the_source_recovers()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var clip = await GenerateClipAsync("mkv", "-c:v", "libx264", "-pix_fmt", "yuv420p");
+        await using var relay = new TcpRelay(objectStore.Endpoint);
+        PlatformDependencies dependencies;
+        SeededMember coach;
+        Guid videoId;
+        await using (var before = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
+            new Dictionary<string, string?>
+            {
+                ["Herberger:Workflows:Enabled"] = "false",
+                ["Herberger:ObjectStore:Endpoint"] = relay.Endpoint.ToString(),
+            }))
+        {
+            dependencies = before.Dependencies;
+            (coach, var matchId) = await UploadSessionTests.CoachAndMatchAsync(before);
+            using var client = await ClientSession.SignInAsync(before, coach);
+            using var uploaded = await client.UploadVideoAsync(matchId, "game.mkv", clip);
+            Assert.Equal(HttpStatusCode.Accepted, uploaded.StatusCode);
+            videoId = (await ManagementSession.JsonAsync(uploaded)).GetProperty("videoId").GetGuid();
+            await relay.StopAsync();
+
+            var host = before.Services.GetRequiredService<IWorkflowHost>();
+            await host.StartAsync(ct);
+            try
+            {
+                await before.Services.GetRequiredService<MediaIntake>().SchedulePendingAsync(ct);
+                var instanceId = await Seed.QueryAsync<string>(before,
+                    """SELECT "InstanceId"::text FROM wfc."Workflow" WHERE "Reference" = @reference""", new { reference = videoId.ToString("N") });
+                var persistence = before.Services.GetRequiredService<IPersistenceProvider>();
+                await AnalysisDriver.WaitForAsync(async () =>
+                    (await persistence.GetWorkflowInstance(instanceId, ct)).ExecutionPointers
+                        .Any(pointer => pointer.SleepUntil > DateTime.UtcNow));
+                Assert.Equal("pending", await Seed.QueryAsync<string>(before,
+                    "SELECT inspection_state FROM app.video WHERE id = @videoId", new { videoId }));
+            }
+            finally
+            {
+                await host.StopAsync(CancellationToken.None);
+            }
+        }
+
+        await using var recovered = new PlatformFactory(dependencies);
+        using var resumed = await ClientSession.SignInAsync(recovered, coach);
+        Assert.Equal("accepted", (await WaitForInspectionAsync(resumed, videoId)).GetProperty("inspectionState").GetString());
+        Assert.Equal(1L, await CountIntakesAsync(recovered, videoId));
+    }
 
     [Fact]
     public async Task H264_in_mkv_is_accepted_with_a_fast_start_mp4_and_recorded_properties()

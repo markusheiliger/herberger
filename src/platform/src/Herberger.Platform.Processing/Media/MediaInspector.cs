@@ -14,8 +14,9 @@ public sealed class MediaInspector(FfmpegSupervisor supervisor)
     {
         var outcome = await supervisor.RunAsync(
             FfmpegSupervisor.Ffprobe,
-            ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", sourceUrl],
+            ["-v", "error", "-rw_timeout", MediaSourceRead.TimeoutMicroseconds, "-print_format", "json", "-show_format", "-show_streams", sourceUrl],
             cancellationToken).ConfigureAwait(false);
+        MediaSourceRead.ThrowIfFailed(outcome);
         return outcome.Succeeded ? Parse(outcome.StandardOutput) : null;
     }
 

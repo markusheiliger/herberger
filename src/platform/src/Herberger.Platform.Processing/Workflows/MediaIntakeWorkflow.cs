@@ -69,6 +69,7 @@ public sealed class InspectVideoStep(PlatformDatabase database, ObjectStore obje
         }
 
         var url = await objectStore.GetPresignedReadUrlAsync(video.SourceKey, ObjectStore.ProcessingReadLifetime).ConfigureAwait(false);
+        // Let a source read exception reach Workflow Core's retry handler without recording a rejection.
         Data.Properties = await inspector.InspectAsync(url, cancellationToken).ConfigureAwait(false);
         Data.RejectionReason = Data.Properties is null
             ? MediaAcceptance.UnreadableReason

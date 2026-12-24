@@ -18,9 +18,11 @@ public class MediaPreparer(FfmpegSupervisor supervisor)
         {
             var outcome = await supervisor.RunAsync(
                 FfmpegSupervisor.Ffmpeg,
-                ["-nostdin", "-v", "error", "-y", "-i", sourceUrl, "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
+                ["-nostdin", "-v", "error", "-xerror", "-y", "-rw_timeout", MediaSourceRead.TimeoutMicroseconds, "-i", sourceUrl,
+                 "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
                  "-movflags", "+faststart", "-f", "mp4", output],
                 cancellationToken).ConfigureAwait(false);
+            MediaSourceRead.ThrowIfFailed(outcome);
             if (!outcome.Succeeded)
             {
                 return null;
