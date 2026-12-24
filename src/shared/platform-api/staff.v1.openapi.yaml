@@ -255,41 +255,6 @@ paths:
           $ref: "#/components/responses/DependencyUnavailable"
   /job/artifacts/uploads/{uploadId}:
     parameters:
-      InputRange:
-        name: Range
-        in: header
-        schema:
-          type: string
-      InputIfRange:
-        name: If-Range
-        in: header
-        description: ETag or HTTP date. If it does not match, ignore Range and return the whole input (200).
-        schema:
-          type: string
-      InputIfMatch:
-        name: If-Match
-        in: header
-        description: Return 412 if the input's ETag does not match.
-        schema:
-          type: string
-      InputIfNoneMatch:
-        name: If-None-Match
-        in: header
-        description: Return 304 if the input's ETag matches.
-        schema:
-          type: string
-      InputIfModifiedSince:
-        name: If-Modified-Since
-        in: header
-        description: HTTP date. Return 304 if the input has not been modified since then.
-        schema:
-          type: string
-      InputIfUnmodifiedSince:
-        name: If-Unmodified-Since
-        in: header
-        description: HTTP date. Return 412 if the input has been modified since then.
-        schema:
-          type: string
       - $ref: "#/components/parameters/UploadId"
     get:
       operationId: getArtifactUpload
@@ -698,6 +663,41 @@ components:
           items:
             type: integer
   parameters:
+    InputRange:
+      name: Range
+      in: header
+      schema:
+        type: string
+    InputIfRange:
+      name: If-Range
+      in: header
+      description: ETag or HTTP date. If it does not match, ignore Range and return the whole input (200).
+      schema:
+        type: string
+    InputIfMatch:
+      name: If-Match
+      in: header
+      description: Return 412 if the input's ETag does not match.
+      schema:
+        type: string
+    InputIfNoneMatch:
+      name: If-None-Match
+      in: header
+      description: Return 304 if the input's ETag matches.
+      schema:
+        type: string
+    InputIfModifiedSince:
+      name: If-Modified-Since
+      in: header
+      description: HTTP date. Return 304 if the input has not been modified since then.
+      schema:
+        type: string
+    InputIfUnmodifiedSince:
+      name: If-Unmodified-Since
+      in: header
+      description: HTTP date. Return 412 if the input has been modified since then.
+      schema:
+        type: string
     UploadId:
       name: uploadId
       in: path
