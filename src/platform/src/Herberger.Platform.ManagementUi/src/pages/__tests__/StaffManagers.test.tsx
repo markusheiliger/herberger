@@ -16,43 +16,67 @@ const rig = {
   lastSeenAt: null,
 };
 
-test('registering shows the secret once with a copy button', async () => {
-  const calls = fakeApi([
-    { path: '/me', body: administrator },
-    { path: '/staff-managers', body: page([]) },
-    {
-      method: 'POST',
-      path: '/staff-managers',
-      status: 201,
-      body: { ...rig, id: '00000000-0000-0000-0000-0000000000s2', displayName: 'Attic rig', secret: 'hm_secret-value' },
-    },
-  ]);
-  // userEvent installs its own clipboard; replace it afterwards.
-  const user = userEvent.setup();
-  const writeText = vi.fn().mockResolvedValue(undefined);
-  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-  renderApp('/staff-managers');
+test.each([true, false])(
+  'registering shows the secret once and reports clipboard progress (success: %s)',
+  async (success) => {
+    const calls = fakeApi([
+      { path: '/me', body: administrator },
+      { path: '/staff-managers', body: page([]) },
+      {
+        method: 'POST',
+        path: '/staff-managers',
+        status: 201,
+        body: {
+          ...rig,
+          id: '00000000-0000-0000-0000-0000000000s2',
+          displayName: 'Attic rig',
+          secret: 'hm_secret-value',
+        },
+      },
+    ]);
+    // userEvent installs its own clipboard; replace it afterwards.
+    const user = userEvent.setup();
+    let finishCopy: (error?: Error) => void = () => {};
+    const clipboard = new Promise<void>((resolve, reject) => {
+      finishCopy = (error) => (error === undefined ? resolve() : reject(error));
+    });
+    const writeText = vi.fn().mockReturnValue(clipboard);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    renderApp('/staff-managers');
 
-  await user.type(await screen.findByLabelText(/^Name/), 'Attic rig');
-  await user.type(screen.getByLabelText(/^Contact email/), 'attic@example.net');
-  await user.click(screen.getByRole('button', { name: 'Register Staff Manager' }));
+    await user.type(await screen.findByLabelText(/^Name/), 'Attic rig');
+    await user.type(screen.getByLabelText(/^Contact email/), 'attic@example.net');
+    await user.click(screen.getByRole('button', { name: 'Register Staff Manager' }));
 
-  const dialog = await screen.findByRole('dialog', { name: 'Secret for Attic rig', hidden: true });
-  expect(within(dialog).getByDisplayValue('hm_secret-value')).toBeInTheDocument();
-  expect(dialog).toHaveTextContent('It is shown only once');
-  expect(calls.find((c) => c.method === 'POST')?.body).toEqual({
-    displayName: 'Attic rig',
-    contactEmail: 'attic@example.net',
-  });
+    const dialog = await screen.findByRole('dialog', { name: 'Secret for Attic rig', hidden: true });
+    expect(within(dialog).getByDisplayValue('hm_secret-value')).toBeInTheDocument();
+    expect(dialog).toHaveTextContent('It is shown only once');
+    expect(calls.find((c) => c.method === 'POST')?.body).toEqual({
+      displayName: 'Attic rig',
+      contactEmail: 'attic@example.net',
+    });
 
-  await user.click(within(dialog).getByRole('button', { name: 'Copy secret', hidden: true }));
-  expect(writeText).toHaveBeenCalledWith('hm_secret-value');
-  expect(within(dialog).getByText('Copied.')).toBeInTheDocument();
+    const copy = within(dialog).getByRole('button', { name: 'Copy secret', hidden: true });
+    await user.click(copy);
+    expect(writeText).toHaveBeenCalledWith('hm_secret-value');
+    expect(within(dialog).getByText('Copying secret…')).toBeInTheDocument();
+    expect(copy).toBeDisabled();
+    if (success) {
+      finishCopy();
+      expect(await within(dialog).findByText('Copied.')).toBeInTheDocument();
+    } else {
+      finishCopy(new Error('Clipboard denied'));
+      expect(
+        await within(dialog).findByText("Copying didn't work. Select the secret and copy it."),
+      ).toBeInTheDocument();
+    }
+    expect(copy).toBeEnabled();
 
-  await user.click(within(dialog).getByRole('button', { name: 'I have stored the secret', hidden: true }));
-  expect(screen.queryByDisplayValue('hm_secret-value')).not.toBeInTheDocument();
-  expect(await screen.findByRole('cell', { name: 'Attic rig' })).toBeInTheDocument();
-});
+    await user.click(within(dialog).getByRole('button', { name: 'I have stored the secret', hidden: true }));
+    expect(screen.queryByDisplayValue('hm_secret-value')).not.toBeInTheDocument();
+    expect(await screen.findByRole('cell', { name: 'Attic rig' })).toBeInTheDocument();
+  },
+);
 
 test('field errors appear next to their fields', async () => {
   fakeApi([

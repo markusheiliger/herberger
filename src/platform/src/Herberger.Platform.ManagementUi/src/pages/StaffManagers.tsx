@@ -154,8 +154,9 @@ function RegisterForm({ onRegistered }: { onRegistered: (registered: StaffManage
 
 /** The secret exists only in this response; the Platform keeps a hash (research R3). */
 function SecretDialog({ registered, onClose }: { registered: StaffManagerRegistered; onClose: () => void }) {
-  const [copied, setCopied] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const [copied, setCopied] = useState<'idle' | 'pending' | 'copied' | 'failed'>('idle');
   const copy = async () => {
+    setCopied('pending');
     try {
       await navigator.clipboard.writeText(registered.secret);
       setCopied('copied');
@@ -176,10 +177,12 @@ function SecretDialog({ registered, onClose }: { registered: StaffManagerRegiste
           ? 'Copied.'
           : copied === 'failed'
             ? "Copying didn't work. Select the secret and copy it."
-            : ''}
+            : copied === 'pending'
+              ? 'Copying secret…'
+              : ''}
       </p>
       <div className="dialog-actions">
-        <button type="button" data-initial-focus onClick={() => void copy()}>
+        <button type="button" data-initial-focus disabled={copied === 'pending'} onClick={() => void copy()}>
           Copy secret
         </button>
         <button type="button" onClick={onClose}>
