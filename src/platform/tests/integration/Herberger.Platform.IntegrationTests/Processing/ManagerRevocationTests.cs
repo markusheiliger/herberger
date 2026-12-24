@@ -1,7 +1,12 @@
 using System.Net;
 using System.Text.Json;
+using Herberger.Platform.Api.Authentication;
 using Herberger.Platform.ContractTests.Infrastructure;
+using Herberger.Platform.Email;
+using Herberger.Platform.Email.Templates;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.Processing.Jobs;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Herberger.Platform.IntegrationTests.Processing;
 
@@ -61,6 +66,9 @@ public sealed class ManagerRevocationTests(PostgresFixture postgres, RustFsFixtu
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await manager.GetAsync("/manager/me")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await otherManager.GetAsync("/manager/me")).StatusCode);
+        var claimAfterAuthentication = await factory.Services.GetRequiredService<JobCoordinator>()
+            .ClaimAsync(first, registration.Id, StaffCredentials.NewJobCredential().Hash, TestContext.Current.CancellationToken);
+        Assert.Equal(ClaimStatus.ManagerInactive, claimAfterAuthentication.Status);
         using var previouslyFinished = StaffSession.For(factory, credentialDone);
         Assert.Equal(HttpStatusCode.Unauthorized, (await previouslyFinished.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded" })).StatusCode);
 
@@ -73,6 +81,26 @@ public sealed class ManagerRevocationTests(PostgresFixture postgres, RustFsFixtu
         foreach (var clubData in new[] { "Under 12", "Derby day", "Carl", "Ada", club.VideoId.ToString(), first.ToString() })
         {
             Assert.DoesNotContain(clubData, email.Model, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public void Revocation_email_does_not_render_club_details()
+    {
+        var email = new TemplateRenderer().Render(
+            EmailTemplate.ManagerRevoked,
+            new Dictionary<string, string?>
+            {
+                ["managerName"] = "Garage rig",
+                ["clubName"] = "Private Club Name",
+                ["publicBaseUrl"] = "https://private.example.org",
+            });
+
+        foreach (var body in new[] { email.HtmlBody, email.TextBody })
+        {
+            Assert.Contains("Garage rig", body, StringComparison.Ordinal);
+            Assert.DoesNotContain("Private Club Name", body, StringComparison.Ordinal);
+            Assert.DoesNotContain("private.example.org", body, StringComparison.Ordinal);
         }
     }
 }
