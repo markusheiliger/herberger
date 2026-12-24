@@ -88,10 +88,13 @@ public sealed class EmailOutboxTests(PostgresFixture postgres, RustFsFixture obj
         Assert.Contains("&lt;script&gt;", message.HtmlBody, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task Unreachable_relay_retries_after_1_5_and_15_minutes_then_fails()
+    [Theory]
+    [InlineData(false, "The mail relay could not be reached.")]
+    [InlineData(true, "The mail relay rejected the message (554).")]
+    public async Task Failed_delivery_retries_after_1_5_and_15_minutes_then_stops(bool rejecting, string lastError)
     {
-        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
+        await using var smtp = rejecting ? new SmtpCaptureServer(rejectMessages: true) : null;
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, smtp?.Port ?? SmtpCaptureServer.UnreachablePort());
         var services = factory.Services;
         var ct = TestContext.Current.CancellationToken;
         var database = services.GetRequiredService<PlatformDatabase>();
@@ -102,9 +105,9 @@ public sealed class EmailOutboxTests(PostgresFixture postgres, RustFsFixture obj
             ct);
 
         Assert.Equal(1, await dispatcher.DispatchDueAsync(ct));
-        foreach (var delay in EmailDispatcher.RetryDelays)
+        foreach (var minutes in new[] { 1, 5, 15 })
         {
-            factory.Time.Advance(delay - TimeSpan.FromSeconds(1));
+            factory.Time.Advance(TimeSpan.FromMinutes(minutes) - TimeSpan.FromSeconds(1));
             Assert.Equal(0, await dispatcher.DispatchDueAsync(ct));
             factory.Time.Advance(TimeSpan.FromSeconds(1));
             Assert.Equal(1, await dispatcher.DispatchDueAsync(ct));
@@ -114,11 +117,15 @@ public sealed class EmailOutboxTests(PostgresFixture postgres, RustFsFixture obj
         var row = await connection.QuerySingleAsync<(string Status, int AttemptCount, string LastError)>(
             "SELECT status, attempt_count, last_error FROM app.email_delivery");
         Assert.Equal("failed", row.Status);
-        Assert.Equal(1 + EmailDispatcher.RetryDelays.Count, row.AttemptCount);
-        Assert.Equal("The mail relay could not be reached.", row.LastError);
+        Assert.Equal(4, row.AttemptCount);
+        Assert.Equal(lastError, row.LastError);
 
         factory.Time.Advance(TimeSpan.FromHours(1));
         Assert.Equal(0, await dispatcher.DispatchDueAsync(ct));
+        if (smtp is not null)
+        {
+            Assert.Empty(smtp.Messages);
+        }
     }
 
     private static async Task<long> CountAsync(PlatformDatabase database, string sql)
