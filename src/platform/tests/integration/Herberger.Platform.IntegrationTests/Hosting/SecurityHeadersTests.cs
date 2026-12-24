@@ -1,10 +1,8 @@
-using Herberger.Platform.Api.Hosting;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 
 namespace Herberger.Platform.IntegrationTests.Hosting;
 
-/// <summary>Every response carries the browser hardening headers; HSTS only over HTTPS (T113).</summary>
 [Collection(DependenciesCollection.Name)]
 public sealed class SecurityHeadersTests(PostgresFixture postgres, RustFsFixture objectStore)
 {
@@ -21,8 +19,13 @@ public sealed class SecurityHeadersTests(PostgresFixture postgres, RustFsFixture
 
         using var response = await client.GetAsync(path, TestContext.Current.CancellationToken);
 
-        Assert.Equal(SecurityHeaders.ContentSecurityPolicy, Single(response, "Content-Security-Policy"));
-        Assert.Contains("frame-ancestors 'none'", SecurityHeaders.ContentSecurityPolicy, StringComparison.Ordinal);
+        var policy = Single(response, "Content-Security-Policy").Split(';', StringSplitOptions.TrimEntries);
+        Assert.Contains("default-src 'self'", policy);
+        Assert.Contains("script-src 'self'", policy);
+        Assert.Contains("style-src 'self'", policy);
+        Assert.Contains("connect-src 'self'", policy);
+        Assert.Contains("base-uri 'none'", policy);
+        Assert.Contains("frame-ancestors 'none'", policy);
         Assert.Equal("nosniff", Single(response, "X-Content-Type-Options"));
         Assert.Equal("DENY", Single(response, "X-Frame-Options"));
         Assert.Equal("no-referrer", Single(response, "Referrer-Policy"));
