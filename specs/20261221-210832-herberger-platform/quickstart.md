@@ -105,9 +105,15 @@ acceptance check (§7.1).
 
 ## 6. Performance check (Principle IX)
 
-`src/platform/actions/test` starts a Compose stamp with test secrets, runs the k6 scripts against it, removes it, and runs the Playwright
-timing tests in the `e2e` suite. A missed threshold fails the run. To run the k6 scripts by hand
-against a running stamp:
+Run the Compose performance gate from the repository root:
+
+```bash
+bash src/platform/actions/test/performance.sh
+```
+
+It starts a Compose stamp with test secrets, runs k6 and the authenticated Client playback probe,
+and removes the stamp. A missed threshold fails the run. The Platform test action also runs the
+Playwright timing tests in the `e2e` suite. To run just the k6 scripts against a running stamp:
 
 ```powershell
 k6 run src/platform/tests/integration/Herberger.Platform.IntegrationTests/performance/management-ui.js
@@ -118,7 +124,9 @@ k6 run src/platform/tests/integration/Herberger.Platform.IntegrationTests/perfor
 - Management actions: visible acknowledgement within 100 ms and 95% complete within 1 second
   (Playwright timings, SC-006).
 - Management HTTP reads: 95% complete within 1 second (k6).
-- Media range reads: first byte within 500 ms (k6, SC-005).
+- Authenticated Client playback: a playable first frame on initial playback and after seeking,
+  each within 2 seconds (Node.js/FFmpeg probe, SC-005).
+- Media range reads: first byte within a separate 500 ms budget (k6, SC-005).
 - The Platform container stays under 1 GiB of memory (research R16).
 
 ## 7. Manual acceptance checks
