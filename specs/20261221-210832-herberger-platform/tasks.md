@@ -343,7 +343,7 @@ resource list (quickstart §3, `AppHostSmokeTests`).
 
 > Write this test first and confirm that it fails before implementation.
 
-- [ ] T119 [US7] Write `src/platform/tests/integration/Herberger.Platform.IntegrationTests/LocalDevelopment/AppHostSmokeTests.cs` with Aspire's testing host: all five resources start, `initialize` completes before the Platform, `/health/ready` reports `ready`, and no Staff or Client resource exists (User Story 7 scenarios 1 and 2, FR-040)
+- [X] T119 [US7] Write `src/platform/tests/integration/Herberger.Platform.IntegrationTests/LocalDevelopment/AppHostSmokeTests.cs` with Aspire's testing host: all five resources start, `initialize` completes before the Platform, `/health/ready` reports `ready`, and no Staff or Client resource exists (User Story 7 scenarios 1 and 2, FR-040)
 
 ### Implementation for User Story 7
 
