@@ -26,6 +26,8 @@ public sealed class InitializationTests(PostgresFixture postgres, RustFsFixture 
         Assert.Equal(MigrationRunner.LatestVersion, state.Version);
         Assert.Equal(("Test Club", 1L, 1L, 1L), (state.ClubName, state.Administrators, state.Tokens, state.QueuedInvitations));
         Assert.Equal("first.admin@example.org", state.InvitationRecipient);
+        Assert.Equal("invited", state.AdministratorStatus);
+        Assert.True(state.TokenBelongsToAdministrator);
         await AssertBucketIsPrivateAsync(factory);
     }
 
@@ -97,15 +99,25 @@ public sealed class InitializationTests(PostgresFixture postgres, RustFsFixture 
         var dataSource = factory.Services.GetRequiredService<PlatformDatabase>().DataSource;
         var version = await MigrationRunner.GetAppliedVersionAsync(dataSource, TestContext.Current.CancellationToken);
         await using var connection = await dataSource.OpenConnectionAsync();
-        var row = await connection.QuerySingleAsync<(string?, long, long, long, string?)>("""
+        var row = await connection.QuerySingleAsync<(string?, long, long, long, string?, string?, bool, string)>("""
             SELECT (SELECT name FROM app.club),
                    (SELECT count(*) FROM app.member WHERE is_administrator),
                    (SELECT count(*) FROM app.member_token WHERE purpose = 'invitation'),
                    (SELECT count(*) FROM app.email_delivery WHERE template = 'invitation' AND status = 'queued'),
-                   (SELECT recipient::text FROM app.email_delivery WHERE template = 'invitation' LIMIT 1)
+                   (SELECT recipient::text FROM app.email_delivery WHERE template = 'invitation' LIMIT 1),
+                   (SELECT status FROM app.member WHERE is_administrator LIMIT 1),
+                   EXISTS (SELECT 1 FROM app.member_token t JOIN app.member m ON m.id = t.member_id
+                           WHERE m.is_administrator AND t.purpose = 'invitation'),
+                   json_build_array(
+                       (SELECT json_agg(c ORDER BY c.id) FROM app.club c),
+                       (SELECT json_agg(m ORDER BY m.id) FROM app.member m),
+                       (SELECT json_agg(t ORDER BY t.id) FROM app.member_token t),
+                       (SELECT json_agg(e ORDER BY e.id) FROM app.email_delivery e))::text
             """);
-        return new StampState(version, row.Item1, row.Item2, row.Item3, row.Item4, row.Item5);
+        return new StampState(version, row.Item1, row.Item2, row.Item3, row.Item4, row.Item5, row.Item6, row.Item7, row.Item8);
     }
 
-    private sealed record StampState(long? Version, string? ClubName, long Administrators, long Tokens, long QueuedInvitations, string? InvitationRecipient);
+    private sealed record StampState(
+        long? Version, string? ClubName, long Administrators, long Tokens, long QueuedInvitations,
+        string? InvitationRecipient, string? AdministratorStatus, bool TokenBelongsToAdministrator, string Rows);
 }
