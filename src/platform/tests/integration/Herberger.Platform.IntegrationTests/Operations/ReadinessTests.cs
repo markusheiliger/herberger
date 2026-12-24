@@ -3,8 +3,8 @@ using System.Text.Json;
 using Herberger.Platform.Api.Initialization;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
-using Herberger.Platform.Persistence.Migrations;
 using Herberger.Platform.Persistence.Hosting;
+using Herberger.Platform.Persistence.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 

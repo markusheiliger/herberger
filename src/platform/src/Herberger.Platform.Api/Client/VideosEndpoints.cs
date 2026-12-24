@@ -10,7 +10,6 @@ using Herberger.Platform.Domain.Media;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Uploads;
 using Herberger.Platform.Persistence.Videos;
-using Herberger.Platform.Processing.Workflows;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 
