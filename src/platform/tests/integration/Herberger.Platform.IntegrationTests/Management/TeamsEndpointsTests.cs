@@ -16,22 +16,33 @@ public sealed class TeamsEndpointsTests(PostgresFixture postgres, RustFsFixture 
     {
         await using var factory = await CreateAsync();
         using var session = await AdministratorAsync(factory);
+        var coach = await Seed.MemberAsync(factory, "Carl Coach", false);
+        using var client = await ClientSession.SignInAsync(factory, coach);
 
         var created = await session.SendAsync(HttpMethod.Post, "/teams", new { name = "Under 12" });
         await _contract.AssertMatchesAsync(created);
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var team = await ManagementSession.JsonAsync(created);
         var id = team.GetProperty("id").GetGuid();
+        Assert.Empty(await ClientTeamNamesAsync(client));
 
-        var renamed = await session.SendAsync(HttpMethod.Patch, $"/teams/{id}", new { name = "Under 13" }, team.GetProperty("version").GetInt32());
+        var assigned = await session.SendAsync(
+            HttpMethod.Put, $"/teams/{id}/coaches", new { memberIds = new[] { coach.Id } }, team.GetProperty("version").GetInt32());
+        await _contract.AssertMatchesAsync(assigned);
+        var afterAssignment = await ManagementSession.JsonAsync(assigned);
+        Assert.Equal(["Under 12"], await ClientTeamNamesAsync(client));
+
+        var renamed = await session.SendAsync(HttpMethod.Patch, $"/teams/{id}", new { name = "Under 13" }, afterAssignment.GetProperty("version").GetInt32());
         await _contract.AssertMatchesAsync(renamed);
         var afterRename = await ManagementSession.JsonAsync(renamed);
         Assert.Equal("Under 13", afterRename.GetProperty("name").GetString());
         Assert.Equal($"\"{afterRename.GetProperty("version").GetInt32()}\"", renamed.Headers.ETag?.Tag);
+        Assert.Equal(["Under 13"], await ClientTeamNamesAsync(client));
 
         var archived = await session.SendAsync(HttpMethod.Post, $"/teams/{id}/archive", ifMatch: afterRename.GetProperty("version").GetInt32());
         await _contract.AssertMatchesAsync(archived);
         Assert.True((await ManagementSession.JsonAsync(archived)).GetProperty("archived").GetBoolean());
+        Assert.Empty(await ClientTeamNamesAsync(client));
 
         var list = await session.GetAsync("/teams");
         await _contract.AssertMatchesAsync(list);
@@ -151,6 +162,14 @@ public sealed class TeamsEndpointsTests(PostgresFixture postgres, RustFsFixture 
     }
 
     private Task<PlatformFactory> CreateAsync() => PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
+
+    private static async Task<string?[]> ClientTeamNamesAsync(ClientSession client)
+    {
+        using var response = await client.GetAsync("/teams");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await ManagementSession.JsonAsync(response)).GetProperty("items").EnumerateArray()
+            .Select(team => team.GetProperty("name").GetString()).ToArray();
+    }
 
     private static async Task<ManagementSession> AdministratorAsync(PlatformFactory factory) =>
         await ManagementSession.SignInAsync(factory, await Seed.MemberAsync(factory, "Ada Admin", true));
