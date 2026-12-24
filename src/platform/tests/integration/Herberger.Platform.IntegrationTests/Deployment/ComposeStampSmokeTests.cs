@@ -85,10 +85,10 @@ public sealed class ComposeStampSmokeTests
         Task<string> ContainerIdAsync(string service) => ComposeAsync(cancellationToken, "ps", "--all", "--quiet", service);
 
         async Task<string> InspectAsync(string container, string format) =>
-            RequireSuccess(await RunDockerAsync(directory.FullName, cancellationToken, ["inspect", "--format", format, container]));
+            RequireSuccess(await RunDockerAsync(directory.FullName, ["inspect", "--format", format, container], cancellationToken));
 
         Task<(int ExitCode, string Output)> Compose(CancellationToken token, params string[] args) =>
-            RunDockerAsync(directory.FullName, token, ["compose", "--project-name", project, "--env-file", "operator.env", .. args]);
+            RunDockerAsync(directory.FullName, ["compose", "--project-name", project, "--env-file", "operator.env", .. args], token);
 
         async Task<string> ComposeAsync(CancellationToken token, params string[] args) =>
             RequireSuccess(await Compose(token, args));
@@ -101,7 +101,7 @@ public sealed class ComposeStampSmokeTests
     }
 
     private static async Task<(int ExitCode, string Output)> RunDockerAsync(
-        string directory, CancellationToken cancellationToken, string[] arguments)
+        string directory, string[] arguments, CancellationToken cancellationToken)
     {
         var start = new ProcessStartInfo("docker")
         {
