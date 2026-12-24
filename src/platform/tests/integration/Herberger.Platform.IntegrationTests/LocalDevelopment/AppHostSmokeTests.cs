@@ -20,7 +20,9 @@ public sealed class AppHostSmokeTests
         WithoutVolumes(appHost);
 
         var names = appHost.Resources
-            .Where(resource => resource is not (ParameterResource or PostgresDatabaseResource))
+            .Where(resource => resource is not (ParameterResource or PostgresDatabaseResource)
+                && resource.Name != "management-ui-installer"
+                && !resource.Annotations.OfType<HiddenAnnotation>().Any())
             .Select(resource => resource.Name)
             .Order(StringComparer.Ordinal);
         Assert.Equal(["initialize", "management-ui", "platform", "postgres", "rustfs"], names);

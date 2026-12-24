@@ -30,18 +30,19 @@ var initialize = builder.AddDotnetProject("initialize", PlatformProject)
 var platform = builder.AddDotnetProject("platform", PlatformProject)
     .WithHttpEndpoint(name: "http")
     .WithPlatformConfiguration(database, rustfs, s3AccessKey, s3SecretKey)
-    .WithHttpHealthCheck("/health/ready")
+    .WithHttpHealthCheck("/health/ready", endpointName: "http")
     .WaitForCompletion(initialize);
 
 var managementUi = builder.AddViteApp("management-ui", "../Herberger.Platform.ManagementUi")
     .WithReference(platform)
-    .WaitFor(platform);
+    .WaitFor(platform)
+    .WithHttpHealthCheck("/health/ready", endpointName: "http");
 
 platform.WithEnvironment("Herberger__PublicBaseUrl", managementUi.GetEndpoint("http"));
 
 builder.Build().Run();
 
-/// <summary>The AppHost entry point; public so the integration suite can start it (T109).</summary>
+/// <summary>The AppHost entry point; public so the integration suite can start it.</summary>
 public static partial class Program
 {
     private const string PlatformProject = "../Herberger.Platform.Api/Herberger.Platform.Api.csproj";
