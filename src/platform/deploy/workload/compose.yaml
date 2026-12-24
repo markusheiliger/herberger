@@ -26,7 +26,7 @@ x-platform: &platform
     Herberger__Smtp__UserName: ${HERBERGER_SMTP_USERNAME:-}
     Herberger__Smtp__From: ${HERBERGER_SMTP_FROM:?Set HERBERGER_SMTP_FROM in operator.env}
     Herberger__Smtp__UseStartTls: ${HERBERGER_SMTP_USE_STARTTLS:-true}
-    Herberger__ReverseProxy__Trusted: ${HERBERGER_REVERSE_PROXY_TRUSTED:-false}
+    Herberger__ReverseProxy__Trusted: "false"
 
 services:
   init:
@@ -49,7 +49,14 @@ services:
       - "${HERBERGER_HTTPS_PORT:-443}:8443"
     secrets: [postgres_password, s3_access_key, s3_secret_key, smtp_password, tls_certificate, tls_certificate_password]
     healthcheck:
-      test: ["CMD-SHELL", "curl --fail --silent --insecure https://localhost:8443/health/ready || curl --fail --silent http://localhost:8080/health/ready"]
+      test:
+        - CMD-SHELL
+        - >-
+          if [ "$$Herberger__ReverseProxy__Trusted" = true ]; then
+            curl --fail --silent http://localhost:8080/health/ready;
+          else
+            curl --fail --silent --insecure https://localhost:8443/health/ready;
+          fi
       interval: 15s
       timeout: 5s
       retries: 5
@@ -74,7 +81,7 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready --username herberger --dbname herberger"]
+      test: ["CMD-SHELL", "pg_isready --host 127.0.0.1 --username herberger --dbname herberger"]
       interval: 5s
       timeout: 5s
       retries: 12

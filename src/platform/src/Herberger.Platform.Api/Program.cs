@@ -49,7 +49,15 @@ internal static class PlatformHost
     public static WebApplication Build(string[] args, bool forInitialize = false)
     {
         var builder = WebApplication.CreateBuilder(args);
-        builder.Configuration.AddPlatformSecrets(builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing"));
+        var allowDevelopmentSettings = builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing");
+        builder.Configuration.AddPlatformSecrets(allowDevelopmentSettings);
+        if (!forInitialize && !allowDevelopmentSettings
+            && !string.IsNullOrEmpty(builder.Configuration["Herberger:Smtp:UserName"])
+            && string.IsNullOrEmpty(builder.Configuration[SecretsConfiguration.SmtpPassword]))
+        {
+            throw new PlatformStartupException($"The secret '{SecretsConfiguration.SmtpPassword}' is required when the SMTP relay uses authentication.");
+        }
+
         builder.AddServiceDefaults();
         ConfigureServices(builder);
         var herberger = builder.Configuration.GetSection(HerbergerOptions.Section).Get<HerbergerOptions>() ?? new HerbergerOptions();
