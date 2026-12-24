@@ -51,6 +51,8 @@ TEST_PATHS = (re.compile(r"(?:^|[/._-])(?:tests?|__tests__)(?:[/._-]|$)", re.IGN
               re.compile(r"Tests?(?:/|\.)"), re.compile(r"\.spec\.[^/.]+$"))
 PROTECTED = ".github/workflows/"
 WORKFLOW_SOURCE = "workflow-source/"
+# A copy of the branch's block actions, run instead of the checkout the agent edits.
+ACTIONS_SOURCE = "actions-source/"
 BOT_NAME = "github-actions[bot]"
 BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
 
@@ -177,7 +179,7 @@ def commit_problems(spec, commits, files):
 
 
 def is_protected(path):
-    return path.startswith(PROTECTED) or path.startswith(WORKFLOW_SOURCE)
+    return path.startswith((PROTECTED, WORKFLOW_SOURCE, ACTIONS_SOURCE))
 
 
 def changed_paths(a, b):
@@ -349,7 +351,7 @@ def run():
     exclude = Path(git("rev-parse", "--git-path", "info/exclude"))
     exclude.parent.mkdir(parents=True, exist_ok=True)
     with exclude.open("a", encoding="utf-8") as handle:
-        handle.write(f"\n/{WORKFLOW_SOURCE}\n")
+        handle.write(f"\n/{WORKFLOW_SOURCE}\n/{ACTIONS_SOURCE}\n")
     git("config", "user.name", BOT_NAME)
     git("config", "user.email", BOT_EMAIL)
     base = git("rev-parse", "HEAD")

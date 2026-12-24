@@ -121,9 +121,10 @@ class AgentTests(unittest.TestCase):
         commits = [("a" * 40, "T121 Done", f"T121 Done\n\nT121 [US1] Do it\n\nSpec: {SPEC}\n"),
                    ("b" * 40, "Fix stuff", "Fix stuff\n\nSpec: other-spec\n"),
                    ("c" * 40, f"{SPEC}: T122 old style", f"{SPEC}: T122 old style\n")]
-        files = ["src/x.cs", ".github/workflows/build.yml", "workflow-source/agent.py"]
+        files = ["src/x.cs", ".github/workflows/build.yml", "workflow-source/agent.py",
+                 "actions-source/src/platform/actions/prepare/action.yml"]
         problems = agent.commit_problems(SPEC, commits, files)
-        self.assertEqual(4, len(problems))
+        self.assertEqual(5, len(problems))
         self.assertIn("bbbbbbb", problems[0])
         self.assertIn("ccccccc", problems[1])
         self.assertEqual([], agent.commit_problems(SPEC, commits[:1], files[:1]))

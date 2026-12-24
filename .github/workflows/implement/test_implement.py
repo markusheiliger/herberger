@@ -97,6 +97,15 @@ class DecideTests(unittest.TestCase):
             self.assertEqual("", implement.agent_reason("AGENT_REASON"))
         self.assertEqual("fail", after("cancelled", "skipped", "", "", 0, 0)[0])
 
+    def test_committed_and_pushed_work_counts_even_when_a_later_step_failed(self):
+        finished = implement.agent_finished
+        self.assertTrue(finished("success", "noop", ""))
+        self.assertTrue(finished("failure", "committed", "abc"))
+        self.assertFalse(finished("failure", "committed", ""))
+        self.assertFalse(finished("failure", "environment", "abc"))
+        self.assertEqual(("next", {"fix_round": 1, "proof_round": 0}, ""),
+                         implement.after_test("failure", "failure", "committed", "abc", 0, 0))
+
     def test_decide_skips_a_spec_whose_pull_request_was_closed_without_merging(self):
         class FakeGitHub:
             repository = "o/r"
