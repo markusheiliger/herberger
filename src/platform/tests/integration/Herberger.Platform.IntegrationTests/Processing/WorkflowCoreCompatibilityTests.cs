@@ -3,13 +3,14 @@ using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Processing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 using WorkflowCore.Interface;
 using WorkflowCore.Models;
 
 namespace Herberger.Platform.IntegrationTests.Processing;
 
 /// <summary>
-/// Research R7 risk: Workflow Core must persist to PostgreSQL in the <c>workflow</c> schema on .NET 10
+/// Research R7 risk: Workflow Core must persist to PostgreSQL in the <c>wfc</c> schema on .NET 10
 /// and resume a waiting workflow in a new host. If this fails, record an architecture change under
 /// constitution Principle V instead of choosing a replacement.
 /// </summary>
@@ -30,6 +31,13 @@ public sealed class WorkflowCoreCompatibilityTests(PostgresFixture postgres)
             workflowId = await host.StartWorkflow(nameof(CompatibilityWorkflow), new CompatibilityData { Key = key });
             await WaitUntilAsync(first, workflowId, data => data.BeforeRestart, cancellation);
             host.Stop();
+        }
+
+        await using (var database = NpgsqlDataSource.Create(connectionString))
+        await using (var command = database.CreateCommand(
+            "SELECT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'wfc')"))
+        {
+            Assert.True(await command.ExecuteScalarAsync(cancellation) is true);
         }
 
         await using var second = await StartHostAsync(connectionString);
