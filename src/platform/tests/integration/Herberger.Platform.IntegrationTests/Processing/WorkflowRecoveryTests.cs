@@ -3,6 +3,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Herberger.Platform.ContractTests.Infrastructure;
+using Herberger.Platform.Domain.Processing;
 using Herberger.Platform.Email;
 using Herberger.Platform.Email.Outbox;
 using Herberger.Platform.IntegrationTests.Infrastructure;
@@ -126,11 +127,12 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
     [Fact]
     public async Task Analyses_keep_their_stage_and_results_and_continue_after_a_restart()
     {
-        Guid waiting, claimed, completed, stale;
+        Guid waiting, claimed, completed, stale, failed, withdrawn;
         Guid claimedJob, staleJob, overlayId;
         string claimedCredential, managerSecret;
         PlatformDependencies dependencies;
         SeededMember coach;
+        TerminalAnalysis failedBefore, withdrawnBefore;
 
         await using (var before = await AnalysisWorkflowTests.CreateAsync(postgres, objectStore))
         {
@@ -158,6 +160,40 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
             await club.WaitForStageAsync(completed, "completed");
             overlayId = await Seed.QueryAsync<Guid>(
                 before, "SELECT id FROM app.artifact WHERE analysis_id = @completed AND kind = 'overlay-video'", new { completed });
+
+            before.Time.Advance(TimeSpan.FromSeconds(10));
+            failed = await club.RequestAsync();
+            await club.FailAsync(await club.WaitForJobAsync(failed, "detection"), 3);
+            await club.WaitForStageAsync(failed, "failed");
+            await AnalysisDriver.WaitForAsync(async () => await AnalysisDriver.WorkflowStatusAsync(before, failed) == WorkflowStatus.Complete);
+            failedBefore = await TerminalAsync(before, failed);
+            Assert.Equal("failed", failedBefore.Stage);
+            Assert.Equal(before.Time.GetUtcNow().UtcDateTime, failedBefore.StageChangedAt);
+            Assert.Equal(Analysis.DetectionFailedReason, failedBefore.FailureReason);
+            Assert.Equal("failed", failedBefore.JobState);
+            Assert.Equal(1L, failedBefore.Jobs);
+            Assert.Equal(3L, failedBefore.Attempts);
+            Assert.Equal(1L, failedBefore.Workflows);
+
+            // Archive a separate match so the existing active cases can still resume.
+            var archivedMatch = await MediaSeed.MatchAsync(before, club.TeamId, coach.Id, "Archived match");
+            var archivedVideo = await MediaSeed.AcceptedVideoAsync(before, archivedMatch, coach.Id, [1, 2, 3]);
+            using var requested = await club.Coach.SendAsync(HttpMethod.Post, $"/videos/{archivedVideo.Id}/analyses");
+            Assert.Equal(HttpStatusCode.Accepted, requested.StatusCode);
+            withdrawn = (await ManagementSession.JsonAsync(requested)).GetProperty("analysisId").GetGuid();
+            await club.Manager.ClaimAsync(await club.WaitForJobAsync(withdrawn, "detection"));
+            before.Time.Advance(TimeSpan.FromSeconds(10));
+            using var archived = await club.Coach.SendAsync(HttpMethod.Post, $"/matches/{archivedMatch}/archive");
+            Assert.True(archived.IsSuccessStatusCode, $"Archiving the match returned {archived.StatusCode}.");
+            await AnalysisDriver.WaitForAsync(async () => await AnalysisDriver.WorkflowStatusAsync(before, withdrawn) == WorkflowStatus.Complete);
+            withdrawnBefore = await TerminalAsync(before, withdrawn);
+            Assert.Equal("withdrawn", withdrawnBefore.Stage);
+            Assert.Equal(before.Time.GetUtcNow().UtcDateTime, withdrawnBefore.StageChangedAt);
+            Assert.Null(withdrawnBefore.FailureReason);
+            Assert.Equal("withdrawn", withdrawnBefore.JobState);
+            Assert.Equal(1L, withdrawnBefore.Jobs);
+            Assert.Equal(1L, withdrawnBefore.Attempts);
+            Assert.Equal(1L, withdrawnBefore.Workflows);
         }
 
         await using var after = Restart(dependencies);
@@ -189,6 +225,11 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
         await AnalysisDriver.WaitForAsync(async () =>
             await Seed.QueryAsync<string>(after, "SELECT state FROM app.job WHERE id = @staleJob", new { staleJob }) == "available");
         await AnalysisDriver.WaitForAsync(async () => await StageAsync(after, stale) == "waiting");
+
+        Assert.Equal(failedBefore, await TerminalAsync(after, failed));
+        Assert.Equal(withdrawnBefore, await TerminalAsync(after, withdrawn));
+        Assert.Equal(WorkflowStatus.Complete, await AnalysisDriver.WorkflowStatusAsync(after, failed));
+        Assert.Equal(WorkflowStatus.Complete, await AnalysisDriver.WorkflowStatusAsync(after, withdrawn));
     }
 
     [Fact]
@@ -321,6 +362,22 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
 
     private static Task<string> StageAsync(PlatformFactory factory, Guid analysisId) =>
         Seed.QueryAsync<string>(factory, "SELECT stage FROM app.analysis WHERE id = @analysisId", new { analysisId });
+
+    private sealed record TerminalAnalysis(string Stage, DateTime StageChangedAt, string? FailureReason,
+        string WorkflowId, string JobState, long Jobs, long Attempts, long Workflows);
+
+    private static Task<TerminalAnalysis> TerminalAsync(PlatformFactory factory, Guid analysisId) =>
+        Seed.QueryAsync<TerminalAnalysis>(factory,
+            """
+            SELECT a.stage, a.stage_changed_at AS "StageChangedAt", a.failure_reason AS "FailureReason",
+                   a.workflow_instance_id AS "WorkflowId", j.state AS "JobState",
+                   (SELECT count(*) FROM app.job WHERE analysis_id = a.id) AS "Jobs",
+                   (SELECT count(*) FROM app.job_attempt WHERE job_id = j.id) AS "Attempts",
+                   (SELECT count(*) FROM wfc."Workflow" WHERE "Reference" = @reference) AS "Workflows"
+            FROM app.analysis a JOIN app.job j ON j.analysis_id = a.id AND j.kind = 'detection'
+            WHERE a.id = @analysisId
+            """,
+            new { analysisId, reference = analysisId.ToString("N") });
 
     private static Task<long> RenderJobsAsync(PlatformFactory factory, Guid analysisId) =>
         Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.job WHERE analysis_id = @analysisId AND kind = 'render'", new { analysisId });
