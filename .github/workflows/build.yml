@@ -8,21 +8,14 @@ run-name: >-
 # a block's build changes without touching this file. The changes job fails when a block has no
 # job or is missing one of the actions.
 #
-# Runs by itself only for pushes to main. Other branches, such as a spec's pull request branch, are
-# built when started by hand (which also deploys the preview of the branch's open pull request) or
-# by another workflow, such as the implement workflow's test step.
+# Runs by itself only for pushes to main that change src/. Other branches, such as a spec's pull
+# request branch, are built when started by hand (which also deploys the preview of the branch's
+# open pull request) or by another workflow, such as the implement workflow's test step.
 on:
   push:
     branches: [main]
     paths:
       - 'src/**'
-      - 'docs/ux-conventions.md'
-      - 'Directory.Build.props'
-      - 'Directory.Packages.props'
-      - 'global.json'
-      - '.editorconfig'
-      - '.github/workflows/build.yml'
-      - '.github/workflows/build/**'
   workflow_dispatch:
     inputs:
       blocks:
