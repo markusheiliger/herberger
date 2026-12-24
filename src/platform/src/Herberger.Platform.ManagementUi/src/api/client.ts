@@ -45,6 +45,7 @@ export interface RequestOptions {
   body?: unknown;
   /** The record's version, sent as `If-Match`. */
   ifMatch?: number;
+  signal?: AbortSignal;
 }
 
 export function readCookie(name: string): string | undefined {
@@ -99,6 +100,7 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
       method,
       headers,
       credentials: 'same-origin',
+      signal: options.signal ?? null,
       body: options.body === undefined ? null : JSON.stringify(options.body),
     });
   } catch {

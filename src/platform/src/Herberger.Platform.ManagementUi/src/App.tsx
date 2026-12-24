@@ -1,5 +1,4 @@
 import { AppShell } from './AppShell';
-import { NoticeProvider } from './components/Notices';
 import { AppRoutes } from './routes';
 import { SessionProvider } from './session';
 
@@ -8,9 +7,7 @@ export function App() {
   return (
     <SessionProvider>
       <AppShell>
-        <NoticeProvider>
-          <AppRoutes />
-        </NoticeProvider>
+        <AppRoutes />
       </AppShell>
     </SessionProvider>
   );

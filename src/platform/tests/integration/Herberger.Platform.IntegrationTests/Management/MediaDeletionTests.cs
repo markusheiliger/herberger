@@ -1,6 +1,7 @@
 using System.Net;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.IntegrationTests.Processing;
 using Herberger.Platform.Storage;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -75,8 +76,9 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
 
         var deleted = await administrator.SendAsync(HttpMethod.Delete, $"/videos/{video.Id}", ifMatch: version);
         await _contract.AssertMatchesAsync(deleted);
-        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, deleted.StatusCode);
 
+        await AnalysisDriver.WaitForAsync(async () => await store.GetInfoAsync(video.PlaybackKey, TestContext.Current.CancellationToken) is null);
         Assert.Null(await store.GetInfoAsync(video.SourceKey, TestContext.Current.CancellationToken));
         Assert.Null(await store.GetInfoAsync(video.PlaybackKey, TestContext.Current.CancellationToken));
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/videos/{video.Id}")).StatusCode);
@@ -104,9 +106,9 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
 
         var version = Assert.Single((await ManagementSession.JsonAsync(await administrator.GetAsync("/videos"))).GetProperty("items").EnumerateArray())
             .GetProperty("version").GetInt32();
-        Assert.Equal(HttpStatusCode.NoContent, (await administrator.SendAsync(HttpMethod.Delete, $"/videos/{video.Id}", ifMatch: version)).StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, (await administrator.SendAsync(HttpMethod.Delete, $"/videos/{video.Id}", ifMatch: version)).StatusCode);
 
-        Assert.Null(await store.GetInfoAsync(overlayKey, TestContext.Current.CancellationToken));
+        await AnalysisDriver.WaitForAsync(async () => await store.GetInfoAsync(overlayKey, TestContext.Current.CancellationToken) is null);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/artifacts/{artifactId}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/analyses/{analysisId}")).StatusCode);
         Assert.Empty((await ManagementSession.JsonAsync(await client.GetAsync($"/matches/{matchId}/analyses"))).GetProperty("items").EnumerateArray());
@@ -159,8 +161,9 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
                 Assert.NotNull(await store.GetInfoAsync(key, ct));
             }
 
-            await relay.StopAsync();
-            using var queued = await management.SendAsync(HttpMethod.Delete, path, ifMatch: 1);
+            relay.StallRequests();
+            using var queued = await management.SendAsync(HttpMethod.Delete, path, ifMatch: 1)
+                .WaitAsync(TimeSpan.FromSeconds(5), ct);
             Assert.Equal(HttpStatusCode.Accepted, queued.StatusCode);
             await _contract.AssertMatchesAsync(queued);
             var deletion = await ManagementSession.JsonAsync(queued);
@@ -172,6 +175,7 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
             using var hidden = await client.GetAsync(path);
             Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
             Assert.Equal(keys.Length, await Seed.QueryAsync<int>(before, "SELECT count(*)::int FROM app.media_cleanup"));
+            await relay.StopAsync();
         }
 
         await using var after = new PlatformFactory(dependencies, settings);

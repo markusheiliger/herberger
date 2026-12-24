@@ -512,8 +512,6 @@ paths:
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"
       responses:
-        "204":
-          description: Hidden and all associated objects confirmed removed from storage.
         "202":
           $ref: "#/components/responses/MediaDeletionQueued"
         "401":
@@ -622,8 +620,6 @@ paths:
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"
       responses:
-        "204":
-          description: Hidden and the artifact object confirmed removed from storage.
         "202":
           $ref: "#/components/responses/MediaDeletionQueued"
         "401":

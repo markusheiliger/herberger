@@ -36,7 +36,7 @@ test('deleting a video needs confirmation and sends If-Match', async () => {
     { path: '/me', body: administrator },
     { path: '/analyses', body: page([]) },
     { path: '/videos', body: page([video]) },
-    { method: 'DELETE', path: `/videos/${video.id}`, status: 204 },
+    { method: 'DELETE', path: `/videos/${video.id}`, status: 202, body: { id: 'deletion-id', complete: false } },
   ]);
   const user = userEvent.setup();
   renderApp('/media');
@@ -47,7 +47,7 @@ test('deleting a video needs confirmation and sends If-Match', async () => {
 
   await user.click(within(dialog).getByRole('button', { name: 'Delete video', hidden: true }));
 
-  expect(await screen.findByRole('status')).toHaveTextContent('game.mkv is deleted.');
+  expect(await screen.findByText('game.mkv is hidden. Storage removal is queued.')).toBeInTheDocument();
   expect(screen.queryByRole('cell', { name: 'game.mkv' })).not.toBeInTheDocument();
   expect(calls.find((c) => c.method === 'DELETE')?.headers['If-Match']).toBe('"4"');
 });

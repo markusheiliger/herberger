@@ -228,6 +228,13 @@ test('video and results deletion and failed email retry can be operated by keybo
   };
   let videoDeleted = false;
   let artifactDeleted = false;
+  const artifactDeletion = { id: randomUUID(), complete: true };
+  const videoDeletion = { id: randomUUID(), complete: false };
+  for (const deletion of [artifactDeletion, videoDeletion]) {
+    await page.route(`**/api/management/v1/media-deletions/${deletion.id}`, (route) =>
+      route.fulfill({ json: deletion }),
+    );
+  }
   await page.route('**/api/management/v1/videos?*', (route) =>
     route.fulfill({ json: { items: videoDeleted ? [] : [video], nextCursor: null } }),
   );
@@ -243,13 +250,13 @@ test('video and results deletion and failed email retry can be operated by keybo
     expect(route.request().method()).toBe('DELETE');
     expect(route.request().headers()['if-match']).toBe(`"${artifact.version}"`);
     artifactDeleted = true;
-    await route.fulfill({ status: 204 });
+    await route.fulfill({ status: 202, json: { ...artifactDeletion, complete: false } });
   });
   await page.route(`**/api/management/v1/videos/${video.id}`, async (route) => {
     expect(route.request().method()).toBe('DELETE');
     expect(route.request().headers()['if-match']).toBe(`"${video.version}"`);
     videoDeleted = true;
-    await route.fulfill({ status: 204 });
+    await route.fulfill({ status: 202, json: videoDeletion });
   });
   await page.route('**/api/management/v1/email-deliveries?*', (route) =>
     route.fulfill({ json: { items: [email], nextCursor: null } }),
@@ -275,10 +282,15 @@ test('video and results deletion and failed email retry can be operated by keybo
   await expect(page.getByRole('button', { name: 'Delete overlay video of match.mp4' })).toHaveCount(0);
   await keyboardPress(page, page.getByRole('button', { name: 'Delete video match.mp4 of Home game' }));
   await confirmByKeyboard(page, 'Delete video');
-  await expectFeedback(page, 'match.mp4 is deleted.');
+  const queued = page.getByText('match.mp4 is hidden. Storage removal is queued.');
+  await expect(queued).toBeVisible();
   await expect(page.getByRole('button', { name: 'Delete video match.mp4 of Home game' })).toHaveCount(0);
 
   await keyboardPress(page, page.getByRole('link', { name: 'Email deliveries' }));
+  await expect(queued).toBeVisible();
+  videoDeletion.complete = true;
+  await expectFeedback(page, 'match.mp4 is deleted.');
+  await expect(queued).toHaveCount(0);
   const retry = page.getByRole('button', { name: `Retry email to ${email.recipient}` });
   await keyboardPress(page, retry);
   await expect(page.getByRole('alert')).toHaveText('Email retry is unavailable. Try again.');

@@ -17,6 +17,7 @@ public sealed class TcpRelay : IAsyncDisposable
     private readonly Task _accepting;
     private readonly Channel<long> _terminated = Channel.CreateUnbounded<long>();
     private long _downstreamBytes;
+    private volatile bool _stallRequests;
 
     public TcpRelay(Uri target)
     {
@@ -30,6 +31,9 @@ public sealed class TcpRelay : IAsyncDisposable
 
     /// <summary>Bytes sent from the dependency back to the Platform.</summary>
     public long DownstreamBytes => Interlocked.Read(ref _downstreamBytes);
+
+    /// <summary>Keep the connection open but withhold requests until the relay is stopped.</summary>
+    public void StallRequests() => _stallRequests = true;
 
     /// <summary>Waits for a connection that transferred at least the specified response bytes to close upstream.</summary>
     public async Task WaitForUpstreamTerminationAsync(long minimumBytes, CancellationToken cancellationToken)
@@ -126,6 +130,11 @@ public sealed class TcpRelay : IAsyncDisposable
             int read;
             while ((read = await from.ReadAsync(buffer, _stopping.Token)) > 0)
             {
+                if (!countDownstream && _stallRequests)
+                {
+                    await Task.Delay(Timeout.InfiniteTimeSpan, _stopping.Token);
+                }
+
                 await to.WriteAsync(buffer.AsMemory(0, read), _stopping.Token);
                 if (countDownstream)
                 {

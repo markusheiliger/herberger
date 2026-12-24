@@ -67,7 +67,7 @@ public sealed class AnalysisMediaDeletionTests(PostgresFixture postgres, RustFsF
             await prepared.Task.WaitAsync(TimeSpan.FromSeconds(45), ct);
             var version = await Seed.QueryAsync<int>(factory, "SELECT version FROM app.video WHERE id = @videoId", new { videoId });
             using var deleted = await admin.SendAsync(HttpMethod.Delete, $"/videos/{videoId}", ifMatch: version);
-            Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+            Assert.Equal(HttpStatusCode.Accepted, deleted.StatusCode);
         }
         finally
         {
@@ -102,8 +102,8 @@ public sealed class AnalysisMediaDeletionTests(PostgresFixture postgres, RustFsF
 
         var version = await Seed.QueryAsync<int>(factory, "SELECT version FROM app.video WHERE id = @VideoId", new { club.VideoId });
         using var deleted = await admin.SendAsync(HttpMethod.Delete, $"/videos/{club.VideoId}", ifMatch: version);
-        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
-        Assert.Null(await store.GetInfoAsync(key, ct));
+        Assert.Equal(HttpStatusCode.Accepted, deleted.StatusCode);
+        await AnalysisDriver.WaitForAsync(async () => await store.GetInfoAsync(key, ct) is null);
         await club.WaitForStageAsync(analysisId, "withdrawn");
         using var outcome = await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded", artifactUploadIds = new[] { uploadId } });
         Assert.Equal(HttpStatusCode.Unauthorized, outcome.StatusCode);
@@ -149,8 +149,8 @@ public sealed class AnalysisMediaDeletionTests(PostgresFixture postgres, RustFsF
         {
             var videoVersion = await Seed.QueryAsync<int>(factory, "SELECT version FROM app.video WHERE id = @VideoId", new { club.VideoId });
             var deleted = await admin.SendAsync(HttpMethod.Delete, $"/videos/{club.VideoId}", ifMatch: videoVersion);
-            Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
-            Assert.Null(await store.GetInfoAsync(detectionKey, ct));
+            Assert.Equal(HttpStatusCode.Accepted, deleted.StatusCode);
+            await AnalysisDriver.WaitForAsync(async () => await store.GetInfoAsync(detectionKey, ct) is null);
             Assert.Equal(HttpStatusCode.NotFound, (await club.Coach.GetAsync($"/artifacts/{detectionId}")).StatusCode);
             Assert.Equal(HttpStatusCode.NotFound, (await club.Coach.GetAsync($"/analyses/{analysisId}")).StatusCode);
             Assert.Empty((await ManagementSession.JsonAsync(await club.Coach.GetAsync($"/matches/{club.MatchId}/analyses")))
@@ -170,13 +170,13 @@ public sealed class AnalysisMediaDeletionTests(PostgresFixture postgres, RustFsF
 
             var deleted = await admin.SendAsync(HttpMethod.Delete, path, ifMatch: version);
             await _contract.AssertMatchesAsync(deleted);
-            Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+            Assert.Equal(HttpStatusCode.Accepted, deleted.StatusCode);
             Assert.NotNull(await store.GetInfoAsync(detectionKey, ct));
             var visible = await ManagementSession.JsonAsync(await club.Coach.GetAsync($"/analyses/{analysisId}"));
             Assert.Equal(detectionId, Assert.Single(visible.GetProperty("artifacts").EnumerateArray()).GetProperty("id").GetGuid());
         }
 
-        Assert.Null(await store.GetInfoAsync(overlayKey, ct));
+        await AnalysisDriver.WaitForAsync(async () => await store.GetInfoAsync(overlayKey, ct) is null);
         Assert.Equal(HttpStatusCode.NotFound, (await club.Coach.GetAsync($"/artifacts/{overlayId}")).StatusCode);
     }
 

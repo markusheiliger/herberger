@@ -1,5 +1,7 @@
 import { useEffect, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router';
+import { NoticeProvider } from './components/Notices';
+import { MediaDeletionProvider } from './components/MediaDeletionProgress';
 import { appName } from './components/PageTitle';
 import { SignOutButton } from './components/SessionFeedback';
 import { useSession } from './session';
@@ -52,7 +54,9 @@ export function AppShell({ children }: { children: ReactNode }) {
         ) : null}
       </header>
       <main id="main" tabIndex={-1}>
-        {children}
+        <NoticeProvider>
+          {state.kind === 'signed-in' ? <MediaDeletionProvider>{children}</MediaDeletionProvider> : children}
+        </NoticeProvider>
       </main>
     </>
   );
