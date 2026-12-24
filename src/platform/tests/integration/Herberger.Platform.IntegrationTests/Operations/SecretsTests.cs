@@ -69,6 +69,18 @@ public sealed class SecretsTests : IDisposable
         AssertNoSecretValues(run.Output);
     }
 
+    [Fact]
+    public async Task Direct_https_names_a_missing_certificate_password()
+    {
+        WriteSecrets(("postgres_password", PostgresPassword), ("s3_access_key", AccessKey), ("s3_secret_key", SecretKey));
+
+        var run = await RunPlatformAsync(trustedProxy: false);
+
+        Assert.Equal(1, run.ExitCode);
+        Assert.Contains("tls_certificate_password", run.Output, StringComparison.Ordinal);
+        AssertNoSecretValues(run.Output);
+    }
+
     public void Dispose() => Directory.Delete(_secrets, recursive: true);
 
     private void WriteSecrets(params (string Name, string Value)[] secrets)
@@ -87,7 +99,10 @@ public sealed class SecretsTests : IDisposable
         }
     }
 
-    private async Task<(int ExitCode, string Output)> RunPlatformAsync(params string[] args)
+    private Task<(int ExitCode, string Output)> RunPlatformAsync(params string[] args) =>
+        RunPlatformAsync(trustedProxy: true, args);
+
+    private async Task<(int ExitCode, string Output)> RunPlatformAsync(bool trustedProxy, params string[] args)
     {
         var start = new ProcessStartInfo("dotnet")
         {
@@ -112,7 +127,7 @@ public sealed class SecretsTests : IDisposable
         start.Environment["Herberger__ObjectStore__Endpoint"] = "http://127.0.0.1:1";
         start.Environment["Herberger__Smtp__Host"] = "127.0.0.1";
         start.Environment["Herberger__Smtp__From"] = "platform@example.org";
-        start.Environment["Herberger__ReverseProxy__Trusted"] = "true";
+        start.Environment["Herberger__ReverseProxy__Trusted"] = trustedProxy ? "true" : "false";
         start.Environment["Herberger__Email__DispatcherEnabled"] = "false";
 
         using var process = Process.Start(start)!;
