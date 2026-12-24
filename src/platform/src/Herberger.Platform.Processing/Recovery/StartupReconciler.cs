@@ -73,6 +73,7 @@ public sealed partial class StartupReconciler(
             .ConfigureAwait(false);
         foreach (var jobId in ended)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             await host.PublishEvent(JobCoordinator.AttemptEndedEvent, jobId.ToString("N"), new AttemptEndedData(Guid.Empty, "reconciled"))
                 .ConfigureAwait(false);
         }

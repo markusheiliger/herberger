@@ -74,7 +74,8 @@ public sealed class CreateDetectionJobStep(PlatformDatabase database, IOptions<J
     {
         ArgumentNullException.ThrowIfNull(context);
         var cancellationToken = context.CancellationToken;
-        Data.WaitFrom = DateTime.UtcNow;
+        // If job creation committed before the workflow checkpoint, its outcome event may already exist.
+        Data.WaitFrom = DateTime.UnixEpoch;
         await database.WriteAsync(
             async s =>
             {
@@ -108,9 +109,12 @@ public sealed class SettleJobStep(PlatformDatabase database, EmailOutbox outbox,
         ArgumentNullException.ThrowIfNull(context);
         var cancellationToken = context.CancellationToken;
 
-        // Events published from now on belong to the next wait; earlier ones were handled by reading the state.
-        Data.WaitFrom = DateTime.UtcNow;
+        var settledJobId = Data.JobId;
+        var settledFrom = DateTime.UtcNow;
         await database.WriteAsync(s => SettleAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        // Ignore older events when waiting again on the same job. A different job has its own event key
+        // and may already have an outcome if the previous settlement committed before a restart.
+        Data.WaitFrom = Data.JobId == settledJobId ? settledFrom : DateTime.UnixEpoch;
         return ExecutionResult.Next();
     }
 

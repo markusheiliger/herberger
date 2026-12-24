@@ -105,8 +105,8 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
             var jobId = await club.WaitForJobAsync(analysisId, "render");
             var (attemptId, renderCredential) = await club.Manager.ClaimAsync(jobId);
             credential = renderCredential;
-            using var job = StaffSession.For(before, credential);
-            uploadId = await job.UploadArtifactAsync("overlay-video", _overlay);
+            using var beforeJob = StaffSession.For(before, credential);
+            uploadId = await beforeJob.UploadArtifactAsync("overlay-video", _overlay);
 
             // The Platform stops after storing the outcome but before announcing it to the workflow.
             var now = PlatformFactory.Start;
