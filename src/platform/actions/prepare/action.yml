@@ -14,8 +14,28 @@ runs:
         cache: npm
         cache-dependency-path: src/platform/src/Herberger.Platform.ManagementUi/package-lock.json
 
+    - name: Compute FFmpeg package cache key
+      id: ffmpeg-key
+      shell: bash
+      run: python3 "$GITHUB_ACTION_PATH/install_ffmpeg.py" key
+
+    - name: Restore FFmpeg packages
+      id: ffmpeg-cache
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/ffmpeg-cache
+        key: ${{ steps.ffmpeg-key.outputs.key }}
+
     - name: Install FFmpeg (media integration tests)
-      uses: AnimMouse/setup-ffmpeg@v1
+      shell: bash
+      run: python3 "$GITHUB_ACTION_PATH/install_ffmpeg.py" install "$RUNNER_TEMP/ffmpeg-cache"
+
+    - name: Save FFmpeg packages
+      if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ runner.temp }}/ffmpeg-cache
+        key: ${{ steps.ffmpeg-key.outputs.key }}
 
     - name: Install k6 (performance tests)
       uses: grafana/setup-k6-action@v1
