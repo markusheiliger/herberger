@@ -12,7 +12,8 @@ namespace Herberger.Platform.Api.Authentication;
 /// Authenticates Staff Manager secrets and job credentials against PostgreSQL on every request, so revocation and
 /// the end of an attempt take effect immediately (research R3, FR-029). A job credential works only while its
 /// attempt is open and its claim hasn't expired; once the attempt ended with a reported outcome, it still works for
-/// a repeated <c>POST /job/outcome</c>, which returns the stored outcome (FR-031).
+/// a repeated <c>POST /job/outcome</c>, which returns the stored outcome (FR-031). Revocation or withdrawal
+/// invalidates the credential even for outcome replays.
 /// </summary>
 public sealed class StaffCredentialHandler(
     IOptionsMonitor<AuthenticationSchemeOptions> options,
