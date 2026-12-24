@@ -42,6 +42,17 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
     }
 
     [Fact]
+    public async Task Failed_club_setup_is_initialization_failed_even_with_current_schema_and_bucket()
+    {
+        await using var factory = await PlatformFactory.CreateAsync(
+            postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
+            new Dictionary<string, string?> { ["Herberger:Club:FirstAdministratorEmail"] = "" }, migrate: false);
+        Assert.Equal("club", (await factory.InitializeAsync()).FailedStep);
+
+        await AssertNotReadyAsync(factory, "initialization-failed", "club");
+    }
+
+    [Fact]
     public async Task Unreachable_database_is_dependency_unavailable()
     {
         var unreachable = new NpgsqlConnectionStringBuilder("Host=127.0.0.1;Username=x;Password=x;Database=x;Timeout=2")

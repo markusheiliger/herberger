@@ -1,4 +1,6 @@
+using Herberger.Platform.Persistence.Club;
 using Herberger.Platform.Persistence.Migrations;
+using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Storage;
 using Npgsql;
 
@@ -21,13 +23,18 @@ public interface IReadinessProbe
     /// <summary>The applied migration version; null when initialization has never run.</summary>
     Task<long?> GetAppliedVersionAsync(CancellationToken cancellationToken);
 
+    Task<bool> IsClubInitializedAsync(CancellationToken cancellationToken);
+
     Task<bool> IsObjectStoreAvailableAsync(CancellationToken cancellationToken);
 }
 
-public sealed class DependencyReadinessProbe(NpgsqlDataSource dataSource, ObjectStore objectStore) : IReadinessProbe
+public sealed class DependencyReadinessProbe(PlatformDatabase database, ObjectStore objectStore) : IReadinessProbe
 {
     public Task<long?> GetAppliedVersionAsync(CancellationToken cancellationToken) =>
-        MigrationRunner.GetAppliedVersionAsync(dataSource, cancellationToken);
+        MigrationRunner.GetAppliedVersionAsync(database.DataSource, cancellationToken);
+
+    public Task<bool> IsClubInitializedAsync(CancellationToken cancellationToken) =>
+        ClubExistsQuery.ExecuteAsync(database, cancellationToken);
 
     public Task<bool> IsObjectStoreAvailableAsync(CancellationToken cancellationToken) =>
         objectStore.IsAvailableAsync(cancellationToken);
@@ -41,62 +48,65 @@ public sealed class ReadinessGate(IReadinessProbe probe) : IDisposable
 {
     private static readonly TimeSpan _recheckInterval = TimeSpan.FromSeconds(1);
     private readonly SemaphoreSlim _checking = new(1, 1);
-    private volatile bool _schemaConfirmed;
+    private volatile bool _startupComplete;
     private long _lastCheckTicks;
     private ReadinessReport _last = new(ReadinessReport.Initializing, null);
-
-    /// <summary>Whether the schema has been confirmed once; it cannot go back, so later requests skip the check.</summary>
-    public bool SchemaConfirmed => _schemaConfirmed;
 
     /// <summary>Runs every check now.</summary>
     public async Task<ReadinessReport> CheckAsync(CancellationToken cancellationToken)
     {
-        long? version;
         try
         {
-            version = await probe.GetAppliedVersionAsync(cancellationToken).ConfigureAwait(false);
+            var version = await probe.GetAppliedVersionAsync(cancellationToken).ConfigureAwait(false);
+            if (version is null)
+            {
+                _startupComplete = false;
+                return Remember(new ReadinessReport(ReadinessReport.Initializing, "migrations"));
+            }
+
+            if (version != MigrationRunner.LatestVersion)
+            {
+                _startupComplete = false;
+                return Remember(new ReadinessReport(ReadinessReport.InitializationFailed, "migrations"));
+            }
+
+            if (!await probe.IsClubInitializedAsync(cancellationToken).ConfigureAwait(false))
+            {
+                _startupComplete = false;
+                return Remember(new ReadinessReport(ReadinessReport.InitializationFailed, "club"));
+            }
         }
         catch (Exception ex) when (ex is NpgsqlException or TimeoutException or System.Net.Sockets.SocketException)
         {
             return Remember(new ReadinessReport(ReadinessReport.DependencyUnavailable, "postgres"));
         }
 
-        if (version is null)
-        {
-            return Remember(new ReadinessReport(ReadinessReport.Initializing, "migrations"));
-        }
-
-        if (version != MigrationRunner.LatestVersion)
-        {
-            return Remember(new ReadinessReport(ReadinessReport.InitializationFailed, "migrations"));
-        }
-
-        _schemaConfirmed = true;
         if (!await probe.IsObjectStoreAvailableAsync(cancellationToken).ConfigureAwait(false))
         {
             return Remember(new ReadinessReport(ReadinessReport.DependencyUnavailable, "object-store"));
         }
 
+        _startupComplete = true;
         return Remember(new ReadinessReport(ReadinessReport.Ready, null));
     }
 
-    /// <summary>For ordinary requests: true once the schema is confirmed; otherwise re-checks at most once a second.</summary>
+    /// <summary>After startup, individual operations handle dependency outages without blocking unrelated requests.</summary>
     public async Task<bool> AllowsRequestsAsync(CancellationToken cancellationToken)
     {
-        if (_schemaConfirmed)
+        if (_startupComplete)
         {
             return true;
         }
 
         if (Environment.TickCount64 - Interlocked.Read(ref _lastCheckTicks) < _recheckInterval.TotalMilliseconds)
         {
-            return false;
+            return _startupComplete;
         }
 
         await _checking.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (!_schemaConfirmed && Environment.TickCount64 - Interlocked.Read(ref _lastCheckTicks) >= _recheckInterval.TotalMilliseconds)
+            if (!_startupComplete && Environment.TickCount64 - Interlocked.Read(ref _lastCheckTicks) >= _recheckInterval.TotalMilliseconds)
             {
                 await CheckAsync(cancellationToken).ConfigureAwait(false);
             }
@@ -106,7 +116,7 @@ public sealed class ReadinessGate(IReadinessProbe probe) : IDisposable
             _checking.Release();
         }
 
-        return _schemaConfirmed;
+        return _startupComplete;
     }
 
     public ReadinessReport Last => _last;

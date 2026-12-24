@@ -29,6 +29,8 @@ public sealed class ContractTestFactory : WebApplicationFactory<Program>
     {
         public Task<long?> GetAppliedVersionAsync(CancellationToken cancellationToken) => Task.FromResult<long?>(MigrationRunner.LatestVersion);
 
+        public Task<bool> IsClubInitializedAsync(CancellationToken cancellationToken) => Task.FromResult(true);
+
         public Task<bool> IsObjectStoreAvailableAsync(CancellationToken cancellationToken) => Task.FromResult(true);
     }
 }
