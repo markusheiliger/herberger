@@ -9,6 +9,8 @@ namespace Herberger.Platform.Storage;
 /// <summary>One stored part of a multipart upload.</summary>
 public sealed record UploadedPart(int PartNumber, string ETag);
 
+public sealed record StoredMultipartPart(int PartNumber, string ETag, long SizeBytes);
+
 /// <summary>Metadata of a stored object.</summary>
 public sealed record ObjectInfo(long SizeBytes, string? ContentType, string? ETag);
 
@@ -149,6 +151,24 @@ public sealed class ObjectStore : IDisposable
                 PartETags = parts.OrderBy(p => p.PartNumber).Select(p => new PartETag(p.PartNumber, p.ETag)).ToList(),
             },
             cancellationToken);
+
+    public async Task<IReadOnlyList<StoredMultipartPart>> ListMultipartPartsAsync(string key, string uploadId, CancellationToken cancellationToken)
+    {
+        var request = new ListPartsRequest { BucketName = Bucket, Key = key, UploadId = uploadId };
+        var parts = new List<StoredMultipartPart>();
+        do
+        {
+            var page = await _client.ListPartsAsync(request, cancellationToken).ConfigureAwait(false);
+            parts.AddRange((page.Parts ?? []).Select(p => new StoredMultipartPart(p.PartNumber!.Value, p.ETag, p.Size!.Value)));
+            if (page.IsTruncated != true)
+            {
+                return parts;
+            }
+
+            request.PartNumberMarker = page.NextPartNumberMarker;
+        }
+        while (true);
+    }
 
     public async Task AbortMultipartUploadAsync(string key, string uploadId, CancellationToken cancellationToken)
     {

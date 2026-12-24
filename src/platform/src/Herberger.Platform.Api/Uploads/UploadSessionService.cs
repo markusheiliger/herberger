@@ -129,12 +129,25 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
             return FieldErrors.ForField("body", $"Part {partNumber} must be exactly {expected} bytes. Send the part again.");
         }
 
-        var stored = await objectStore.UploadPartAsync(session.TargetKey, session.S3UploadId, partNumber, request.Body, expected, cancellationToken)
-            .ConfigureAwait(false);
-        var recorded = await database.WriteAsync(
-            s => new RecordUploadPartCommand(session.Id, partNumber, stored.ETag, expected, time.GetUtcNow()).ExecuteAsync(s, cancellationToken),
-            cancellationToken).ConfigureAwait(false);
-        return recorded ? null : Closed(session with { Status = "aborted" });
+        return await database.WriteAsync<IResult?>(async s =>
+        {
+            var status = await new GetUploadSessionQuery(session.Id).LockAsync(s, cancellationToken).ConfigureAwait(false);
+            if (status != "open")
+            {
+                return Closed(session with { Status = status ?? "aborted" });
+            }
+
+            var stored = await objectStore.UploadPartAsync(session.TargetKey, session.S3UploadId, partNumber, request.Body, expected, cancellationToken)
+                .ConfigureAwait(false);
+            // Once S3 has accepted the part, finish recording it even if the request is canceled.
+            if (!await new RecordUploadPartCommand(session.Id, partNumber, stored.ETag, expected, time.GetUtcNow())
+                    .ExecuteAsync(s, CancellationToken.None).ConfigureAwait(false))
+            {
+                throw new InvalidOperationException($"Locked upload {session.Id} could not record part {partNumber}.");
+            }
+
+            return null;
+        }, CancellationToken.None).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -178,22 +191,35 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
             return new UploadCompletion(null, Closed(session));
         }
 
-        var received = parts.Where(p => p.SizeBytes == session.ExpectedPartSize(p.PartNumber)).Select(p => p.PartNumber).ToHashSet();
-        var missing = Enumerable.Range(1, session.PartCount).Where(n => !received.Contains(n)).Take(11).ToArray();
-        if (missing.Length > 0)
-        {
-            var listed = string.Join(", ", missing.Take(10)) + (missing.Length > 10 ? ", …" : string.Empty);
-            return new UploadCompletion(null, ProblemMapping.Problem(
-                ProblemTypes.Conflict,
-                $"Parts {listed} haven't arrived. Send them, then complete the upload again."));
-        }
-
-        cancellationToken.ThrowIfCancellationRequested();
         try
         {
+            // S3 may have accepted a part before an interrupted request or database rollback.
+            var stored = await objectStore.ListMultipartPartsAsync(session.TargetKey, session.S3UploadId, cancellationToken).ConfigureAwait(false);
+            var valid = stored.Where(p => p.PartNumber >= 1 && p.PartNumber <= session.PartCount
+                && p.SizeBytes == session.ExpectedPartSize(p.PartNumber)).ToDictionary(p => p.PartNumber);
+            var recorded = parts.ToDictionary(p => p.PartNumber);
+            foreach (var part in valid.Values)
+            {
+                if (!recorded.TryGetValue(part.PartNumber, out var previous) || previous.Etag != part.ETag || previous.SizeBytes != part.SizeBytes)
+                {
+                    await new RecordUploadPartCommand(session.Id, part.PartNumber, part.ETag, part.SizeBytes, time.GetUtcNow())
+                        .ExecuteAsync(transaction, cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            var missing = Enumerable.Range(1, session.PartCount).Where(n => !valid.ContainsKey(n)).Take(11).ToArray();
+            if (missing.Length > 0)
+            {
+                var listed = string.Join(", ", missing.Take(10)) + (missing.Length > 10 ? ", …" : string.Empty);
+                return new UploadCompletion(null, ProblemMapping.Problem(
+                    ProblemTypes.Conflict,
+                    $"Parts {listed} haven't arrived. Send them, then complete the upload again."));
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
             // Keep the session locked until finalization finishes, even if the caller disconnects.
             await objectStore.CompleteMultipartUploadAsync(
-                session.TargetKey, session.S3UploadId, parts.Select(p => new UploadedPart(p.PartNumber, p.Etag)), CancellationToken.None).ConfigureAwait(false);
+                session.TargetKey, session.S3UploadId, valid.Values.Select(p => new UploadedPart(p.PartNumber, p.ETag)), CancellationToken.None).ConfigureAwait(false);
         }
         catch (AmazonS3Exception ex) when (ex.ErrorCode == "NoSuchUpload")
         {

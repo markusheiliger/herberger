@@ -4,6 +4,7 @@ using Amazon.S3.Model;
 using Herberger.Platform.Api.Uploads;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Storage;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -99,6 +100,92 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
             await Seed.ExecuteAsync(factory, "UPDATE app.upload_session SET last_activity_at = @old WHERE id = @id",
                 new { id, old = PlatformFactory.Start.AddDays(-2) });
             Assert.Equal(1, await factory.Services.GetRequiredService<AbandonedUploadCleanup>().RunOnceAsync(ct));
+        }
+
+        [Fact]
+        public async Task Overlapping_replacements_wait_for_the_upload_lock_and_record_the_stored_part()
+        {
+            var ct = TestContext.Current.CancellationToken;
+            await using var factory = await CreateAsync();
+            var (client, matchId) = await CoachWithMatchAsync(factory);
+            using var coach = client;
+            var route = $"/matches/{matchId}/videos/uploads";
+            using var created = await coach.SendAsync(HttpMethod.Post, route,
+                new { fileName = "overlap.mkv", sizeBytes = 4L, contentType = "video/x-matroska" });
+            var id = (await ManagementSession.JsonAsync(created)).GetProperty("uploadId").GetGuid();
+            var multipart = await Seed.QueryAsync<(string Key, string UploadId)>(factory,
+                "SELECT target_key, s3_upload_id FROM app.upload_session WHERE id = @id", new { id });
+            var store = factory.Services.GetRequiredService<ObjectStore>();
+            await using var connection = await factory.Services.GetRequiredService<PlatformDatabase>().DataSource.OpenConnectionAsync(ct);
+            await using var transaction = await connection.BeginTransactionAsync(ct);
+            await using var rowLock = connection.CreateCommand();
+            rowLock.Transaction = transaction;
+            rowLock.CommandText = "SELECT id FROM app.upload_session FOR UPDATE";
+            await rowLock.ExecuteScalarAsync(ct);
+
+            var first = coach.PutPartAsync(matchId, id, 1, [1, 2, 3, 4]);
+            await WaitForBlockedWritesAsync(1);
+            var replacement = new byte[] { 5, 6, 7, 8 };
+            var second = coach.PutPartAsync(matchId, id, 1, replacement);
+            await WaitForBlockedWritesAsync(2);
+            Assert.Empty(await store.ListMultipartPartsAsync(multipart.Key, multipart.UploadId, ct));
+            await transaction.CommitAsync(ct);
+            using var firstResult = await first;
+            using var secondResult = await second;
+            Assert.Equal(HttpStatusCode.NoContent, firstResult.StatusCode);
+            Assert.Equal(HttpStatusCode.NoContent, secondResult.StatusCode);
+            var stored = Assert.Single(await store.ListMultipartPartsAsync(multipart.Key, multipart.UploadId, ct));
+            var recorded = await Seed.QueryAsync<string>(factory,
+                "SELECT etag FROM app.upload_part WHERE upload_session_id = @id", new { id });
+            Assert.Equal(stored.ETag.Trim('"'), recorded.Trim('"'));
+
+            using var completed = await coach.SendAsync(HttpMethod.Post, $"{route}/{id}/complete");
+            Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
+            Assert.Equal(replacement, await ReadObjectAsync(factory, multipart.Key));
+
+            async Task WaitForBlockedWritesAsync(int count)
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(10));
+                while (await Seed.QueryAsync<int>(factory, """
+                    SELECT count(*)::int FROM pg_stat_activity
+                    WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%app.upload_session%'
+                    """) < count)
+                {
+                    await Task.Delay(25, timeout.Token);
+                }
+            }
+        }
+
+        [Fact]
+        public async Task Completion_recovers_a_replacement_accepted_before_its_database_write_failed()
+        {
+            await using var factory = await CreateAsync();
+            var (client, matchId) = await CoachWithMatchAsync(factory);
+            using var coach = client;
+            var route = $"/matches/{matchId}/videos/uploads";
+            using var created = await coach.SendAsync(HttpMethod.Post, route,
+                new { fileName = "interrupted.mkv", sizeBytes = 4L, contentType = "video/x-matroska" });
+            var id = (await ManagementSession.JsonAsync(created)).GetProperty("uploadId").GetGuid();
+            using var first = await coach.PutPartAsync(matchId, id, 1, [1, 2, 3, 4]);
+            Assert.Equal(HttpStatusCode.NoContent, first.StatusCode);
+            await Seed.ExecuteAsync(factory, """
+                CREATE FUNCTION app.fail_part_write() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN RAISE EXCEPTION 'Injected part write failure'; END;
+                $$;
+                CREATE TRIGGER fail_part_write BEFORE UPDATE ON app.upload_part
+                FOR EACH ROW EXECUTE FUNCTION app.fail_part_write();
+                """);
+
+            var replacement = new byte[] { 5, 6, 7, 8 };
+            using var failed = await coach.PutPartAsync(matchId, id, 1, replacement);
+            Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+            await Seed.ExecuteAsync(factory, "DROP TRIGGER fail_part_write ON app.upload_part");
+
+            using var completed = await coach.SendAsync(HttpMethod.Post, $"{route}/{id}/complete");
+            Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
+            var key = await Seed.QueryAsync<string>(factory, "SELECT target_key FROM app.upload_session WHERE id = @id", new { id });
+            Assert.Equal(replacement, await ReadObjectAsync(factory, key));
         }
         else
         {
