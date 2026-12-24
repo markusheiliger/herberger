@@ -6,9 +6,11 @@ Management Web UI, PostgreSQL persistence, private object storage, embedded Work
 processing coordination and email delivery. It runs as one Docker Compose stamp per club; Aspire
 orchestrates it for local development only.
 
-What is built is covered by the unit, contract, integration and Management Web UI suites under
-[tests](tests/README.md). Building and testing it doesn't qualify any host, CPU architecture or
-container engine: each release lists the combinations it tested
+The [test suites](tests/README.md) cover access rules, API contracts, club administration,
+media intake and playback, processing claims and restart recovery. The
+[test action](actions/test/README.md) also checks browser behavior and runs HTTP latency and
+memory budgets against a disposable Compose stamp. These checks don't qualify any host, CPU
+architecture or container engine by themselves: each release lists the combinations it tested
 ([release checklist](../../docs/platform-release-checklist.md)).
 
 Back to the [source overview](../README.md).
