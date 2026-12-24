@@ -1,5 +1,4 @@
-// SC-006 budget (research R16): 95% of Management Web UI actions complete within 1 s.
-// Each iteration loads the Web UI and the data behind its pages, as an administrator does.
+// Server-side Management read budget (research R16); Playwright measures browser actions.
 import http from 'k6/http';
 import { check, group } from 'k6';
 
@@ -9,17 +8,17 @@ const password = __ENV.HERBERGER_ADMIN_PASSWORD;
 
 export const options = {
   insecureSkipTLSVerify: __ENV.HERBERGER_INSECURE_TLS === 'true',
+  noCookiesReset: true,
   scenarios: {
     administrators: { executor: 'constant-vus', vus: Number(__ENV.VUS || 5), duration: __ENV.DURATION || '2m' },
   },
   thresholds: {
     'http_req_duration{action:management}': ['p(95)<1000'],
-    checks: ['rate>0.99'],
+    checks: ['rate==1'],
   },
 };
 
 const pages = [
-  '/',
   '/api/management/v1/me',
   '/api/management/v1/members?limit=50',
   '/api/management/v1/teams?limit=50',
@@ -36,17 +35,20 @@ export function setup() {
   }
 }
 
+let signedIn = false;
+
 export default function () {
-  const jar = http.cookieJar();
-  const signIn = http.post(`${base}/api/management/v1/auth/sign-in`, JSON.stringify({ email, password }), {
-    headers: { 'Content-Type': 'application/json' },
-    tags: { action: 'management' },
-  });
-  check(signIn, { 'signed in': (r) => r.status === 200 });
+  if (!signedIn) {
+    const signIn = http.post(`${base}/api/management/v1/auth/sign-in`, JSON.stringify({ email, password }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+    signedIn = check(signIn, { 'signed in': (r) => r.status === 200 });
+    if (!signedIn) return;
+  }
 
   group('pages', () => {
     for (const path of pages) {
-      const response = http.get(`${base}${path}`, { jar, tags: { action: 'management' } });
+      const response = http.get(`${base}${path}`, { tags: { action: 'management' } });
       check(response, { [`${path} succeeds`]: (r) => r.status === 200 });
     }
   });
