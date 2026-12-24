@@ -87,7 +87,7 @@ curl --fail --silent --show-error --insecure -H 'Content-Type: application/json'
 
 export HERBERGER_VIDEO_FILE="$stamp/video.mp4"
 ffmpeg -v error -f lavfi -i testsrc2=size=640x360:rate=25 -t 10 \
-  -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$HERBERGER_VIDEO_FILE"
+  -c:v libx264 -g 50 -pix_fmt yuv420p -movflags +faststart "$HERBERGER_VIDEO_FILE"
 
 platform=$("${compose[@]}" ps --quiet platform)
 sample_memory() {
@@ -112,6 +112,15 @@ sample_memory &
 monitor=$!
 performance=src/platform/tests/integration/Herberger.Platform.IntegrationTests/performance
 status=0
-k6 run "$performance/media-range.js" || status=1
+: > "$stamp/media-range.log"
+k6 run --log-format raw --log-output "file=$stamp/media-range.log" "$performance/media-range.js" || status=1
+playback=$(sed -n 's/^HERBERGER_ACCEPTED_PLAYBACK=//p' "$stamp/media-range.log")
+if [[ -z "$playback" ]]; then
+  cat "$stamp/media-range.log" >&2
+  echo 'No accepted Client video was available for the first-frame check.' >&2
+  status=1
+else
+  NODE_TLS_REJECT_UNAUTHORIZED=0 node "$performance/playback-first-frame.mjs" "$playback" || status=1
+fi
 k6 run "$performance/management-ui.js" || status=1
 exit "$status"

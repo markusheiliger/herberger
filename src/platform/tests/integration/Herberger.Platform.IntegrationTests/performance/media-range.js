@@ -92,6 +92,7 @@ export function setup() {
     throw new Error('Playback did not return a valid size.');
   }
 
+  console.log(`HERBERGER_ACCEPTED_PLAYBACK=${playback}`);
   return { accessToken, playback, size };
 }
 
