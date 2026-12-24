@@ -42,13 +42,24 @@ public sealed class ProblemMappingTests
         Assert.Equal($"https://herberger.app/problems/{slug}", problem.Type);
     }
 
-    [Fact]
-    public void Every_problem_type_has_a_user_safe_title()
+    [Theory]
+    [InlineData(400, "Check the request")]
+    [InlineData(401, "Sign in")]
+    [InlineData(403, "Ask a club administrator")]
+    [InlineData(404, "Check the address")]
+    [InlineData(409, "Reload the current state")]
+    [InlineData(413, "Choose a smaller file")]
+    [InlineData(428, "include its current ETag")]
+    [InlineData(503, "Wait a moment")]
+    public void Framework_errors_explain_what_to_do_next(int status, string nextStep)
     {
-        Assert.All(ProblemTypes.All, t =>
-        {
-            Assert.False(string.IsNullOrWhiteSpace(t.Title));
-            Assert.StartsWith("https://herberger.app/problems/", t.Type, StringComparison.Ordinal);
-        });
+        var problem = new ProblemDetails { Status = status };
+
+        ProblemMapping.Customize(new ProblemDetailsContext { HttpContext = new DefaultHttpContext(), ProblemDetails = problem });
+
+        Assert.Equal(status, problem.Status);
+        Assert.False(string.IsNullOrWhiteSpace(problem.Title));
+        Assert.StartsWith("https://herberger.app/problems/", problem.Type, StringComparison.Ordinal);
+        Assert.Contains(nextStep, problem.Detail, StringComparison.Ordinal);
     }
 }

@@ -53,7 +53,7 @@ public static class ProblemMapping
             Type = type.Type,
             Title = type.Title,
             Status = type.Status,
-            Detail = detail,
+            Detail = detail ?? DefaultDetail(type.Status),
         };
         if (Activity.Current?.Id is { } traceId)
         {
@@ -84,9 +84,7 @@ public static class ProblemMapping
             };
             problem.Type = type.Type;
             problem.Title = type.Title;
-            problem.Detail = type == ProblemTypes.Unexpected
-                ? "Try again. If it keeps happening, tell the club's administrators and include the trace ID."
-                : null;
+            problem.Detail = DefaultDetail(problem.Status ?? type.Status);
         }
 
         problem.Instance = null;
@@ -94,4 +92,17 @@ public static class ProblemMapping
         problem.Extensions.Remove("requestId");
         problem.Extensions["traceId"] = Activity.Current?.Id ?? context.HttpContext.TraceIdentifier;
     }
+
+    private static string DefaultDetail(int status) => status switch
+    {
+        400 => "Check the request fields and try again.",
+        401 => "Sign in again or provide a valid credential.",
+        403 => "Ask a club administrator if you need access.",
+        404 => "Check the address and API version.",
+        409 => "Reload the current state before trying again.",
+        413 => "Choose a smaller file and try again.",
+        428 => "Reload the item and include its current ETag in If-Match.",
+        503 => "Wait a moment and try again.",
+        _ => "Try again. If it keeps happening, tell the club's administrators and include the trace ID.",
+    };
 }
