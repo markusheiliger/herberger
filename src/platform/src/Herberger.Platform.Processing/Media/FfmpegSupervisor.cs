@@ -32,7 +32,7 @@ public sealed partial class FfmpegSupervisor : IDisposable
     public FfmpegSupervisor(IOptions<MediaLimits> limits, ILogger<FfmpegSupervisor> logger)
     {
         ArgumentNullException.ThrowIfNull(limits);
-        _slots = new SemaphoreSlim(Math.Max(1, limits.Value.MaxConcurrentProcesses));
+        _slots = new SemaphoreSlim(limits.Value.MaxConcurrentProcesses);
         _timeout = TimeSpan.FromSeconds(limits.Value.ProcessTimeoutSeconds);
         _logger = logger;
     }

@@ -19,7 +19,9 @@ public static class ProcessingServiceCollectionExtensions
     public static IServiceCollection AddPlatformProcessing(this IServiceCollection services, IConfiguration configuration, string connectionString)
     {
         ArgumentNullException.ThrowIfNull(configuration);
-        services.AddOptions<MediaLimits>().Bind(configuration.GetSection("Herberger:Media"));
+        services.AddOptions<MediaLimits>().Bind(configuration.GetSection("Herberger:Media"))
+            .Validate(o => o.MaxConcurrentProcesses is >= 1 and <= 2, "Herberger:Media:MaxConcurrentProcesses must be 1 or 2.")
+            .ValidateOnStart();
         services.AddOptions<JobResourceDefaults>().Bind(configuration.GetSection("Herberger:Jobs"));
         services.AddSingleton<FfmpegSupervisor>();
         services.AddSingleton<MediaInspector>();
