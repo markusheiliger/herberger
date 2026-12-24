@@ -488,6 +488,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
   /matches/{matchId}/analyses:
     parameters:
       - $ref: "#/components/parameters/MatchId"
@@ -511,6 +513,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
   /analyses/{analysisId}:
     parameters:
       - $ref: "#/components/parameters/AnalysisId"
@@ -529,6 +533,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
   /artifacts/{artifactId}:
     parameters:
       - $ref: "#/components/parameters/ArtifactId"
