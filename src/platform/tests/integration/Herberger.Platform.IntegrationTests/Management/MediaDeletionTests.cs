@@ -109,6 +109,40 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         Assert.NotNull(await factory.Services.GetRequiredService<ObjectStore>().GetInfoAsync(video.PlaybackKey, TestContext.Current.CancellationToken));
     }
 
+    [Fact]
+    public async Task Revoking_the_uploader_preserves_media_and_archiving_the_team_hides_it()
+    {
+        await using var factory = await CreateAsync();
+        var (uploader, matchId) = await CoachAndMatchAsync(factory);
+        var teamId = await Seed.QueryAsync<Guid>(factory, "SELECT team_id FROM app.match WHERE id = @matchId", new { matchId });
+        var coach = await Seed.MemberAsync(factory, "Other Coach", false);
+        await Seed.ExecuteAsync(
+            factory, "INSERT INTO app.team_assignment (team_id, member_id, assigned_at) VALUES (@teamId, @Id, @now)",
+            new { teamId, coach.Id, now = PlatformFactory.Start });
+        var administrator = await Seed.MemberAsync(factory, "Ada Admin", true);
+        var video = await MediaSeed.AcceptedVideoAsync(factory, matchId, uploader.Id, [1, 2, 3]);
+        using var admin = await ManagementSession.SignInAsync(factory, administrator);
+        using var client = await ClientSession.SignInAsync(factory, coach);
+        using var revokedClient = await ClientSession.SignInAsync(factory, uploader);
+
+        var memberVersion = await Seed.QueryAsync<int>(factory, "SELECT version FROM app.member WHERE id = @Id", new { uploader.Id });
+        using var revoke = await admin.SendAsync(HttpMethod.Post, $"/members/{uploader.Id}/revoke", ifMatch: memberVersion);
+        Assert.Equal(HttpStatusCode.OK, revoke.StatusCode);
+        await _contract.AssertMatchesAsync(revoke);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await revokedClient.GetAsync($"/videos/{video.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/videos/{video.Id}/playback")).StatusCode);
+
+        var teamVersion = await Seed.QueryAsync<int>(factory, "SELECT version FROM app.team WHERE id = @teamId", new { teamId });
+        using var archive = await admin.SendAsync(HttpMethod.Post, $"/teams/{teamId}/archive", ifMatch: teamVersion);
+        Assert.Equal(HttpStatusCode.OK, archive.StatusCode);
+        await _contract.AssertMatchesAsync(archive);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/videos/{video.Id}/playback")).StatusCode);
+        Assert.Equal(1, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.video WHERE id = @Id AND deleted_at IS NULL", new { video.Id }));
+        var store = factory.Services.GetRequiredService<ObjectStore>();
+        Assert.NotNull(await store.GetInfoAsync(video.SourceKey, TestContext.Current.CancellationToken));
+        Assert.NotNull(await store.GetInfoAsync(video.PlaybackKey, TestContext.Current.CancellationToken));
+    }
+
     /// <summary>A completed analysis of the video with a stored overlay video artifact.</summary>
     private static async Task<(Guid AnalysisId, Guid ArtifactId, string ObjectKey)> CompletedAnalysisAsync(
         PlatformFactory factory, ObjectStore store, Guid videoId, Guid coachId, Guid administratorId)
