@@ -109,15 +109,15 @@ public sealed class JobTests
         Assert.Equal(expected, JobAttempt.ResultOf(reportedSuccess, resourceNeedsUnmet));
         if (resourceNeedsUnmet)
         {
-            Assert.Equal(JobAttempt.ResourceNeedsUnmetReason, JobAttempt.FailureReasonOf(true, "whatever"));
+            Assert.Equal(JobAttempt.ResourceNeedsUnmetReason, JobAttempt.FailureReasonOf(true));
         }
     }
 
     [Fact]
-    public void Failure_reason_defaults_and_is_bounded()
+    public void Historical_untrusted_failure_reason_is_replaced()
     {
-        Assert.Equal(JobAttempt.DefaultFailureReason, JobAttempt.FailureReasonOf(false, "  "));
-        Assert.Equal(500, JobAttempt.FailureReasonOf(false, new string('x', 600)).Length);
+        Assert.Equal(JobAttempt.DefaultFailureReason, JobAttempt.PublicFailureReason("Internal failure at /private/model.py"));
+        Assert.Equal(JobAttempt.ResourceNeedsUnmetReason, JobAttempt.PublicFailureReason(JobAttempt.ResourceNeedsUnmetReason));
     }
 
     [Fact]

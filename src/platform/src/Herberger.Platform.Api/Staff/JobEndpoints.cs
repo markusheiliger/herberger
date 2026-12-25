@@ -233,7 +233,7 @@ public static class JobEndpoints
             }
         }
 
-        var failureReason = result == AttemptResult.Succeeded ? null : JobAttempt.FailureReasonOf(unmet, request.FailureReason);
+        var failureReason = result == AttemptResult.Succeeded ? null : JobAttempt.FailureReasonOf(unmet);
         var stored = await coordinator.ReportOutcomeAsync(attempt.Id, result, failureReason,
             now => JsonSerializer.Serialize(new OutcomeResponse(EnumText.ToText(result), uploadIds, failureReason, unmet, now), _payloadJson), cancellationToken)
             .ConfigureAwait(false);

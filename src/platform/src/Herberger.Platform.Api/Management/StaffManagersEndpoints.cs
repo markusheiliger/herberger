@@ -3,6 +3,7 @@ using Herberger.Platform.Api.Http;
 using Herberger.Platform.Api.Problems;
 using Herberger.Platform.Domain.Common;
 using Herberger.Platform.Domain.Members;
+using Herberger.Platform.Domain.Processing;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Staff;
 using Herberger.Platform.Processing.Jobs;
@@ -33,7 +34,8 @@ public sealed record ManagerAttemptResponse(
     public static ManagerAttemptResponse From(JobAttemptRow row)
     {
         ArgumentNullException.ThrowIfNull(row);
-        return new(row.Id, row.JobId, row.JobKind, row.AttemptNumber, row.ClaimedAt, row.LastProgressAt, row.ProgressPercent, row.EndedAt, row.Result, row.FailureReason);
+        return new(row.Id, row.JobId, row.JobKind, row.AttemptNumber, row.ClaimedAt, row.LastProgressAt, row.ProgressPercent, row.EndedAt,
+            row.Result, JobAttempt.PublicFailureReason(row.FailureReason));
     }
 }
 

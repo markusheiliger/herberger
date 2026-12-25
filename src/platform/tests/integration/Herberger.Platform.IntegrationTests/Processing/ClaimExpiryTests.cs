@@ -1,5 +1,7 @@
 using System.Net;
 using Herberger.Platform.ContractTests.Infrastructure;
+using Herberger.Platform.Domain.Processing;
+using Herberger.Platform.Email.Dispatch;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Processing.Jobs;
 using Microsoft.Extensions.DependencyInjection;
@@ -66,6 +68,61 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
         factory.Time.Advance(TimeSpan.FromMinutes(1));
         Assert.Equal(1, await ExpireAsync(factory));
         Assert.Equal("available", await StateAsync(factory, jobId));
+    }
+
+    [Fact]
+    public async Task Staff_diagnostics_are_not_exposed_in_management_history_or_job_failure_email()
+    {
+        const string diagnostic = "Synthetic private diagnostic in /internal/worker.py";
+        var ct = TestContext.Current.CancellationToken;
+        await using var smtp = new SmtpCaptureServer();
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, smtp.Port, _manualMaintenance);
+        var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
+        var (_, jobId) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id);
+        var registration = await StaffSeed.ManagerAsync(factory, club.Administrator.Id);
+        using var manager = StaffSession.For(factory, registration.Secret);
+        for (var i = 0; i < Job.MaxAttempts; i++)
+        {
+            var (attemptId, credential) = await manager.ClaimAsync(jobId);
+            using var job = StaffSession.For(factory, credential);
+            using var reported = await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "failed", failureReason = diagnostic });
+            Assert.Equal(HttpStatusCode.OK, reported.StatusCode);
+            Assert.Equal(JobAttempt.DefaultFailureReason, (await ManagementSession.JsonAsync(reported)).GetProperty("failureReason").GetString());
+            using var replay = await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "failed", resourceNeedsUnmet = true });
+            Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+            Assert.Equal(await reported.Content.ReadAsStringAsync(ct), await replay.Content.ReadAsStringAsync(ct));
+
+            // Include a reason recorded before the Platform stopped storing Staff diagnostics.
+            if (i == Job.MaxAttempts - 1)
+            {
+                await Seed.ExecuteAsync(factory, """
+                    UPDATE app.job_attempt SET failure_reason = @diagnostic WHERE id = @attemptId;
+                    UPDATE app.job SET failure_reason = @diagnostic WHERE id = @jobId;
+                    """, new { diagnostic, attemptId, jobId });
+            }
+        }
+
+        using var admin = await ManagementSession.SignInAsync(factory, club.Administrator);
+        using var history = await admin.GetAsync($"/staff-managers/{registration.Id}/attempts");
+        Assert.Equal(HttpStatusCode.OK, history.StatusCode);
+        Assert.DoesNotContain(diagnostic, await history.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+        var attempts = (await ManagementSession.JsonAsync(history)).GetProperty("items").EnumerateArray().ToArray();
+        Assert.Equal(Job.MaxAttempts, attempts.Length);
+        Assert.All(attempts, attempt => Assert.Equal(JobAttempt.DefaultFailureReason, attempt.GetProperty("failureReason").GetString()));
+
+        Assert.True(await factory.Services.GetRequiredService<JobCoordinator>().AnnounceJobFailuresAsync(ct));
+        Assert.Equal(JobAttempt.DefaultFailureReason, await Seed.QueryAsync<string>(
+            factory, "SELECT model ->> 'failureReason' FROM app.email_delivery WHERE template = 'job-failed'"));
+
+        await Seed.ExecuteAsync(factory, """
+            UPDATE app.email_delivery SET model = jsonb_set(model, '{failureReason}', to_jsonb(@diagnostic::text))
+            WHERE template = 'job-failed'
+            """, new { diagnostic });
+        Assert.Equal(1, await factory.Services.GetRequiredService<EmailDispatcher>().DispatchDueAsync(ct));
+        var mail = Assert.Single(smtp.Messages);
+        Assert.Contains("check the Staff Manager's logs", mail.TextBody, StringComparison.Ordinal);
+        Assert.DoesNotContain(diagnostic, mail.TextBody, StringComparison.Ordinal);
+        Assert.DoesNotContain(diagnostic, mail.HtmlBody, StringComparison.Ordinal);
     }
 
     [Fact]

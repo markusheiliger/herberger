@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Herberger.Platform.Domain.Common;
+using Herberger.Platform.Domain.Processing;
 using Herberger.Platform.Email.Outbox;
 using Herberger.Platform.Email.Templates;
 using Herberger.Platform.Persistence.Email;
@@ -98,7 +99,13 @@ public sealed partial class EmailDispatcher(
             var model = JsonSerializer.Deserialize<Dictionary<string, string?>>(email.Model) ?? [];
             model["clubName"] = options.Value.ClubName;
             model["publicBaseUrl"] = options.Value.PublicBaseUrl?.ToString().TrimEnd('/');
-            var rendered = renderer.Render(EnumText.Parse<EmailTemplate>(email.Template), model);
+            var template = EnumText.Parse<EmailTemplate>(email.Template);
+            if (template == EmailTemplate.JobFailed)
+            {
+                model["failureReason"] = JobAttempt.PublicFailureReason(model.GetValueOrDefault("failureReason")) ?? JobAttempt.DefaultFailureReason;
+            }
+
+            var rendered = renderer.Render(template, model);
             send.Token.ThrowIfCancellationRequested();
             var teardownError = await sender.SendAsync(email.Recipient, rendered, send.Token).ConfigureAwait(false);
             if (teardownError is not null)

@@ -288,7 +288,7 @@ public sealed partial class JobCoordinator(
                 ["jobKind"] = job.Kind,
                 ["analysisId"] = job.AnalysisId.ToString(),
                 ["attemptCount"] = job.AttemptCount.ToString(CultureInfo.InvariantCulture),
-                ["failureReason"] = job.FailureReason,
+                ["failureReason"] = JobAttempt.PublicFailureReason(job.FailureReason) ?? JobAttempt.DefaultFailureReason,
             };
             var recipients = await JobFailureNotifications.ListRecipientsAsync(session, pending, cancellationToken).ConfigureAwait(false);
             foreach (var recipient in recipients)
