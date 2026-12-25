@@ -354,6 +354,64 @@ test('a keyboard user can review a stale rename and retry a coach save without l
   await expect(coachesOpener).toBeFocused();
 });
 
+for (const failFirst of [false, true]) {
+  test(`coach assignment loading keeps keyboard focus in the editor (initial failure: ${failFirst})`, async ({
+    page,
+  }) => {
+    await signIn(page, administrator.email, administrator.password);
+    const team = { id: randomUUID(), name: 'Assignment focus team', archived: false, version: 2 };
+    const assignmentsPath = `**/api/management/v1/teams/${team.id}/coaches?**`;
+    const initial = Promise.withResolvers<void>();
+    const retry = Promise.withResolvers<void>();
+    let attempts = 0;
+    await page.route('**/api/management/v1/teams?**', (route) =>
+      route.fulfill({ json: { items: [team], nextCursor: null } }),
+    );
+    await page.route(`**/api/management/v1/teams/${team.id}`, (route) => route.fulfill({ json: team }));
+    await page.route(assignmentsPath, async (route) => {
+      const first = ++attempts === 1;
+      await (first ? initial.promise : retry.promise);
+      if (first && failFirst) {
+        await route.fulfill({ status: 503, json: { status: 503, detail: 'Assignments are unavailable.' } });
+      } else {
+        await route.fulfill({ json: { items: [], nextCursor: null } });
+      }
+    });
+    try {
+      await keyboardPress(page, page.getByRole('link', { name: 'Teams' }));
+      const opener = page.getByRole('button', { name: `Edit coaches of ${team.name}` });
+      await Promise.all([page.waitForRequest(assignmentsPath), keyboardPress(page, opener)]);
+      const editor = page.getByRole('dialog', { name: `Coaches of ${team.name}` });
+      const cancel = editor.getByRole('button', { name: 'Cancel' });
+      await expect(editor.getByRole('status')).toHaveText('Loading assigned coaches…');
+      await expect(cancel).toBeFocused();
+      initial.resolve();
+
+      if (failFirst) {
+        await expect(editor.getByRole('alert')).toContainText('The assigned coaches could not be loaded');
+        await expect(cancel).toBeFocused();
+        const retryButton = editor.getByRole('button', { name: 'Retry assignments' });
+        await page.keyboard.press('Shift+Tab');
+        await expect(retryButton).toBeFocused();
+        await Promise.all([page.waitForRequest(assignmentsPath), page.keyboard.press('Enter')]);
+        await expect(editor.getByRole('status')).toHaveText('Loading assigned coaches…');
+        await expect(cancel).toBeFocused();
+        retry.resolve();
+      }
+
+      await expect(editor.getByLabel(coach.displayName)).toBeVisible();
+      await expect(cancel).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(editor.getByRole('button', { name: 'Save coaches' })).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(opener).toBeFocused();
+    } finally {
+      initial.resolve();
+      retry.resolve();
+    }
+  });
+}
+
 test('closing Staff Manager dialogs returns keyboard focus to the action that opened them', async ({ page }) => {
   const name = `Runner ${randomUUID()}`;
   await signIn(page, administrator.email, administrator.password);

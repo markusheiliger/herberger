@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { boundedRequest } from '../api/boundedRequest';
 import { api, ApiError, pagePath, UnconfirmedMutation, type Page } from '../api/client';
 import { withRequestDeadline } from '../api/requestDeadline';
@@ -447,6 +447,12 @@ function CoachesDialog(props: TeamEditProps) {
   const [assignments, setAssignments] = useState<TeamCoach[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const restoreCancel = useRef(false);
+  useLayoutEffect(() => {
+    if (restoreCancel.current && document.activeElement === document.body) cancel.current?.focus();
+    restoreCancel.current = false;
+  }, [assignments]);
   useEffect(() => {
     const request = new AbortController();
     let cancelled = false;
@@ -455,7 +461,10 @@ function CoachesDialog(props: TeamEditProps) {
         team.id,
         async (path) => (await boundedRequest<Page<TeamCoach>>(path, request)).data,
       );
-      if (!cancelled) setAssignments(all);
+      if (!cancelled) {
+        restoreCancel.current = document.activeElement === cancel.current;
+        setAssignments(all);
+      }
     })().catch(() => {
       if (!cancelled) {
         setFailed(true);
@@ -470,7 +479,7 @@ function CoachesDialog(props: TeamEditProps) {
   return (
     <Dialog title={`Coaches of ${team.name}`} open onClose={edit.cancel} focusFallback={props.focusFallback}>
       {assignments !== null ? (
-        <CoachesForm team={team} edit={edit} assignments={assignments} />
+        <CoachesForm team={team} edit={edit} assignments={assignments} cancelRef={cancel} />
       ) : (
         <>
           {failed ? (
@@ -478,7 +487,8 @@ function CoachesDialog(props: TeamEditProps) {
               <p role="alert">The assigned coaches could not be loaded. Try again before editing them.</p>
               <button
                 type="button"
-                onClick={() => {
+                onClick={(event) => {
+                  if (document.activeElement === event.currentTarget) cancel.current?.focus();
                   setFailed(false);
                   setAttempt((value) => value + 1);
                 }}
@@ -490,7 +500,7 @@ function CoachesDialog(props: TeamEditProps) {
             <p role="status">Loading assigned coaches…</p>
           )}
           <div className="dialog-actions">
-            <button type="button" data-initial-focus onClick={edit.cancel}>
+            <button ref={cancel} type="button" data-initial-focus onClick={edit.cancel}>
               Cancel
             </button>
             <button type="button" disabled>
@@ -507,10 +517,12 @@ function CoachesForm({
   assignments,
   team,
   edit,
+  cancelRef,
 }: {
   assignments: TeamCoach[];
   team: Team;
   edit: ReturnType<typeof useTeamEdit>;
+  cancelRef: RefObject<HTMLButtonElement | null>;
 }) {
   const { action, current } = edit;
   const members = usePagedList<Member>('/members?eligibleForCoaching=true');
@@ -598,7 +610,7 @@ function CoachesForm({
         <p className="field-error">{action.error.fieldError('memberIds')}</p>
       )}
       <div className="dialog-actions">
-        <button type="button" disabled={edit.busy} onClick={edit.cancel}>
+        <button ref={cancelRef} type="button" disabled={edit.busy} onClick={edit.cancel}>
           Cancel
         </button>
         <PendingButton
