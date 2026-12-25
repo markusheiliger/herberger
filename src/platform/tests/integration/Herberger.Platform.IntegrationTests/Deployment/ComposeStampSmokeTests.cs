@@ -50,7 +50,7 @@ public sealed class ComposeStampSmokeTests
                 "-e", "PGOPTIONS=-c default_transaction_read_only=on", "init");
             Assert.NotEqual(0, failed.ExitCode);
             Assert.Contains("Initialization failed at step 'migrations'", failed.Output + failed.Error, StringComparison.Ordinal);
-            await AssertNotReadyAsync(stamp.FullName, cancellation, "initialization-failed", "migrations");
+            await AssertNotReadyAsync(stamp.FullName, "initialization-failed", "migrations", cancellation);
 
             await InitializeAndWaitAsync(stamp.FullName, cancellation);
             var ids = await ComposeAsync(stamp.FullName, cancellation, "ps", "--all", "--quiet");
@@ -75,34 +75,8 @@ public sealed class ComposeStampSmokeTests
             }
 
             AssertSucceeded(await ComposeAsync(stamp.FullName, cancellation, "up", "--no-build", "--force-recreate", "--no-deps", "-d", "platform"));
-            await AssertNotReadyAsync(stamp.FullName, cancellation, "initializing", "bootstrap");
+            await AssertNotReadyAsync(stamp.FullName, "initializing", "bootstrap", cancellation);
             await InitializeAndWaitAsync(stamp.FullName, cancellation);
-        }
-
-        private static async Task InitializeAndWaitAsync(string directory, CancellationToken cancellation)
-        {
-            AssertSucceeded(await ComposeAsync(directory, cancellation, "up", "--no-build", "-d", "init"));
-            AssertSucceeded(await ComposeAsync(directory, cancellation, "wait", "init"));
-            AssertSucceeded(await ComposeAsync(directory, cancellation, "up", "--no-build", "--wait", "--wait-timeout", "120", "platform"));
-        }
-
-        private static async Task AssertNotReadyAsync(string directory, CancellationToken cancellation, string status, string check)
-        {
-            var ready = await ComposeAsync(directory, cancellation, "exec", "-T", "platform", "curl",
-                "-ksS", "--retry", "10", "--retry-connrefused", "--retry-max-time", "30", "--max-time", "5",
-                "--write-out", "\n%{http_code}", "https://localhost:8443/health/ready");
-            AssertSucceeded(ready);
-            Assert.EndsWith("\n503", ready.Output, StringComparison.Ordinal);
-            using var report = JsonDocument.Parse(ready.Output[..ready.Output.LastIndexOf('\n')]);
-            Assert.Equal(status, report.RootElement.GetProperty("status").GetString());
-            Assert.Equal(check, report.RootElement.GetProperty("check").GetString());
-
-            var api = await ComposeAsync(directory, cancellation, "exec", "-T", "platform", "curl",
-                "-ksS", "--max-time", "5", "--write-out", "\n%{http_code}", "https://localhost:8443/api/client/v1/teams");
-            AssertSucceeded(api);
-            Assert.EndsWith("\n503", api.Output, StringComparison.Ordinal);
-            using var problem = JsonDocument.Parse(api.Output[..api.Output.LastIndexOf('\n')]);
-            Assert.Equal("https://herberger.app/problems/not-ready", problem.RootElement.GetProperty("type").GetString());
         }
         finally
         {
@@ -116,6 +90,32 @@ public sealed class ComposeStampSmokeTests
                 stamp.Delete(recursive: true);
             }
         }
+    }
+
+    private static async Task InitializeAndWaitAsync(string directory, CancellationToken cancellation)
+    {
+        AssertSucceeded(await ComposeAsync(directory, cancellation, "up", "--no-build", "-d", "init"));
+        AssertSucceeded(await ComposeAsync(directory, cancellation, "wait", "init"));
+        AssertSucceeded(await ComposeAsync(directory, cancellation, "up", "--no-build", "--wait", "--wait-timeout", "120", "platform"));
+    }
+
+    private static async Task AssertNotReadyAsync(string directory, string status, string check, CancellationToken cancellation)
+    {
+        var ready = await ComposeAsync(directory, cancellation, "exec", "-T", "platform", "curl",
+            "-ksS", "--retry", "10", "--retry-connrefused", "--retry-max-time", "30", "--max-time", "5",
+            "--write-out", "\n%{http_code}", "https://localhost:8443/health/ready");
+        AssertSucceeded(ready);
+        Assert.EndsWith("\n503", ready.Output, StringComparison.Ordinal);
+        using var report = JsonDocument.Parse(ready.Output[..ready.Output.LastIndexOf('\n')]);
+        Assert.Equal(status, report.RootElement.GetProperty("status").GetString());
+        Assert.Equal(check, report.RootElement.GetProperty("check").GetString());
+
+        var api = await ComposeAsync(directory, cancellation, "exec", "-T", "platform", "curl",
+            "-ksS", "--max-time", "5", "--write-out", "\n%{http_code}", "https://localhost:8443/api/client/v1/teams");
+        AssertSucceeded(api);
+        Assert.EndsWith("\n503", api.Output, StringComparison.Ordinal);
+        using var problem = JsonDocument.Parse(api.Output[..api.Output.LastIndexOf('\n')]);
+        Assert.Equal("https://herberger.app/problems/not-ready", problem.RootElement.GetProperty("type").GetString());
     }
 
     private static void PrepareStamp(string directory, bool withSmtpPassword)
