@@ -182,17 +182,17 @@ public sealed class AdministrationContractTests(PostgresFixture postgres, RustFs
             Assert.Equal("completed", completed.GetProperty("status").GetString());
         }
 
-        private static Task CompleteKnownFilesAsync(PlatformDatabase database, DateTimeOffset now, CancellationToken ct) =>
-            database.WriteAsync(async session =>
-            {
-                foreach (var key in await MediaCleanupQueue.TakeAsync(session, now, ct))
-                {
-                    await MediaCleanupQueue.CompleteAsync(session, key, ct);
-                }
-            }, ct);
-
         await SendAsync(admin, HttpMethod.Get, $"/media-deletions/{Guid.Empty}", HttpStatusCode.NotFound);
     }
+
+    private static Task CompleteKnownFilesAsync(PlatformDatabase database, DateTimeOffset now, CancellationToken ct) =>
+        database.WriteAsync(async session =>
+        {
+            foreach (var key in await MediaCleanupQueue.TakeAsync(session, now, ct))
+            {
+                await MediaCleanupQueue.CompleteAsync(session, key, ct);
+            }
+        }, ct);
 
     private Task<PlatformFactory> CreateAsync() => PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
 
