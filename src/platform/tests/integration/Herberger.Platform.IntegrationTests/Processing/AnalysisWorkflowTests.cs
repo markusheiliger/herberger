@@ -103,11 +103,11 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
         await AnalysisDriver.WaitForAsync(async () => await AnalysisDriver.WorkflowStatusAsync(factory, analysisId) == WorkflowStatus.Complete);
     }
 
-    internal static Task<PlatformFactory> CreateAsync(PostgresFixture postgres, RustFsFixture objectStore) =>
+    internal static Task<PlatformFactory> CreateAsync(PostgresFixture postgres, RustFsFixture objectStore, int? smtpPort = null) =>
         PlatformFactory.CreateAsync(
             postgres,
             objectStore,
-            SmtpCaptureServer.UnreachablePort(),
+            smtpPort ?? SmtpCaptureServer.UnreachablePort(),
             new Dictionary<string, string?> { ["Herberger:Jobs:ExpirySweepEnabled"] = "false" });
 }
 
