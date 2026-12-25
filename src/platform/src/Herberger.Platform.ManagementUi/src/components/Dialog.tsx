@@ -20,6 +20,7 @@ export function Dialog({ title, open, onClose, children, focusFallback, focusOpe
       return;
     }
     const opener = focusOpener?.current ?? document.activeElement;
+    const fallback = focusFallback?.current;
     dialog.showModal();
     dialog.querySelector<HTMLElement>('[data-initial-focus]')?.focus();
     return () => {
@@ -36,7 +37,7 @@ export function Dialog({ title, open, onClose, children, focusFallback, focusOpe
           opener.focus();
           if (opener === document.activeElement) return;
         }
-        focusFallback?.current?.focus();
+        if (fallback?.isConnected) fallback.focus();
       });
     };
   }, [open, focusFallback, focusOpener]);
