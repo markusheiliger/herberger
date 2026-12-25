@@ -1,6 +1,8 @@
 import { useEffect, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router';
 import { appName } from './components/PageTitle';
+import { PendingButton } from './components/PendingButton';
+import { useAction } from './components/useAction';
 import { useSession } from './session';
 
 const sections = [
@@ -20,6 +22,7 @@ const sections = [
  */
 export function AppShell({ children }: { children: ReactNode }) {
   const { state, signOut } = useSession();
+  const signOutAction = useAction();
   const location = useLocation();
 
   useEffect(() => {
@@ -46,9 +49,19 @@ export function AppShell({ children }: { children: ReactNode }) {
             </nav>
             <p className="signed-in-as">
               Signed in as {state.me.displayName}{' '}
-              <button type="button" onClick={() => void signOut()}>
+              <PendingButton
+                type="button"
+                pending={signOutAction.pending}
+                pendingLabel="Signing out…"
+                onClick={() =>
+                  void signOutAction.run(async () => {
+                    await signOut();
+                    return 'You are signed out.';
+                  })
+                }
+              >
                 Sign out
-              </button>
+              </PendingButton>
             </p>
           </>
         ) : null}

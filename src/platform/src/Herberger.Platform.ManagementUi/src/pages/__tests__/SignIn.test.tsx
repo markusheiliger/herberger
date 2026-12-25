@@ -58,3 +58,23 @@ test('a wrong password is announced as an error', async () => {
   await user.click(screen.getByRole('button', { name: 'Sign in' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('The email address or password is wrong');
 });
+
+test('a failed sign-out is announced without discarding the live session', async () => {
+  fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/members', body: page([]) },
+    {
+      method: 'POST',
+      path: '/auth/sign-out',
+      status: 503,
+      body: { title: 'Sign-out failed', status: 503, detail: 'Could not sign out. Try again.' },
+    },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/members');
+
+  await user.click(await screen.findByRole('button', { name: 'Sign out' }));
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not sign out. Try again.');
+  expect(screen.getByRole('navigation', { name: 'Administration' })).toBeInTheDocument();
+});

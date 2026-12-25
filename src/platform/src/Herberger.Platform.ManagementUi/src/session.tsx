@@ -35,11 +35,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(async () => setState(await loadSession()), []);
 
   const signOut = useCallback(async () => {
-    try {
-      await api('/auth/sign-out', { method: 'POST' });
-    } finally {
-      setState({ kind: 'signed-out' });
-    }
+    await api('/auth/sign-out', { method: 'POST' });
+    setState({ kind: 'signed-out' });
   }, []);
 
   const update = useCallback((me: Me) => setState({ kind: 'signed-in', me }), []);
