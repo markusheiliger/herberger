@@ -1,6 +1,7 @@
 import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
-import { administrator, fakeApi, page } from './test/fakeApi';
+import { administrator, fakeApi, page, type FakeRoute } from './test/fakeApi';
 import { renderApp } from './test/renderApp';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -53,4 +54,46 @@ test('an unknown address says what to do', async () => {
   fakeApi([{ path: '/me', body: administrator }]);
   renderApp('/matches');
   expect(await screen.findByRole('heading', { level: 1, name: 'Page not found' })).toBeInTheDocument();
+});
+
+test('a denied member sees pending, failed and successful sign-out feedback', async () => {
+  const pending = Promise.withResolvers<void>();
+  const routes: FakeRoute[] = [
+    { path: '/me', status: 403 },
+    { method: 'POST', path: '/auth/sign-out', status: 503, delay: pending.promise },
+  ];
+  fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await user.click(await screen.findByRole('button', { name: 'Sign out' }));
+  expect(screen.getByRole('button', { name: 'Signing out…' })).toHaveAttribute('aria-busy', 'true');
+  pending.resolve();
+  expect(await screen.findByText(/Something went wrong. Try again/)).toBeInTheDocument();
+  routes.push({ method: 'POST', path: '/auth/sign-out', status: 204 });
+  await user.click(screen.getByRole('button', { name: 'Sign out' }));
+  expect(await screen.findByText('You are signed out.')).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
+});
+
+test.each(['initial load', 'sign-in'])('a failed session check after %s can be retried', async (when) => {
+  const routes: FakeRoute[] = [
+    { path: '/me', status: when === 'sign-in' ? 401 : 503 },
+    { path: '/teams', body: page([]) },
+    { method: 'POST', path: '/auth/sign-in', status: 204 },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  if (when === 'sign-in') {
+    await screen.findByRole('heading', { name: 'Sign in' });
+    routes.push({ path: '/me', status: 503 });
+    await user.type(screen.getByLabelText('Email address'), 'ada@example.org');
+    await user.type(screen.getByLabelText('Password'), 'test password');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+  }
+  await screen.findByRole('heading', { name: 'Session unavailable' });
+  routes.push({ path: '/me', body: administrator });
+  await user.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByRole('heading', { name: 'Teams' })).toBeInTheDocument();
+  expect(calls.filter((call) => call.path === '/auth/sign-in')).toHaveLength(when === 'sign-in' ? 1 : 0);
 });

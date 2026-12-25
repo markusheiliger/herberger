@@ -1,10 +1,11 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError } from './api/client';
 import type { Me } from './api/types';
 
 export type SessionState =
   | { kind: 'loading' }
   | { kind: 'signed-out' }
+  | { kind: 'unavailable' }
   | { kind: 'no-permission'; contact: string | undefined }
   | { kind: 'signed-in'; me: Me };
 
@@ -22,36 +23,45 @@ async function loadSession(): Promise<SessionState> {
     const { data } = await api<Me>('/me');
     return { kind: 'signed-in', me: data };
   } catch (caught) {
-    return caught instanceof ApiError && caught.status === 403
-      ? { kind: 'no-permission', contact: caught.problem.contact }
-      : { kind: 'signed-out' };
+    if (caught instanceof ApiError) {
+      if (caught.status === 401) {
+        return { kind: 'signed-out' };
+      }
+      if (caught.status === 403) {
+        return { kind: 'no-permission', contact: caught.problem.contact };
+      }
+    }
+    return { kind: 'unavailable' };
   }
 }
 
 /** Who is signed in: an administrator, a member without administrator access, or nobody. */
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<SessionState>({ kind: 'loading' });
+  const version = useRef(0);
 
-  const refresh = useCallback(async () => setState(await loadSession()), []);
+  const refresh = useCallback(async () => {
+    const current = ++version.current;
+    const loaded = await loadSession();
+    if (current === version.current) {
+      setState(loaded);
+    }
+  }, []);
 
   const signOut = useCallback(async () => {
     await api('/auth/sign-out', { method: 'POST' });
+    ++version.current;
     setState({ kind: 'signed-out' });
   }, []);
 
   const update = useCallback((me: Me) => setState({ kind: 'signed-in', me }), []);
 
   useEffect(() => {
-    let cancelled = false;
-    void loadSession().then((loaded) => {
-      if (!cancelled) {
-        setState(loaded);
-      }
-    });
+    void refresh();
     return () => {
-      cancelled = true;
+      ++version.current;
     };
-  }, []);
+  }, [refresh]);
 
   const value = useMemo(() => ({ state, refresh, signOut, update }), [state, refresh, signOut, update]);
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
