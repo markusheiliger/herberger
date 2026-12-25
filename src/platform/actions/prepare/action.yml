@@ -5,21 +5,25 @@ runs:
   using: composite
   steps:
     - uses: actions/setup-dotnet@v4
+      if: env.HERBERGER_PLATFORM_PREPARED != 'true'
       with:
         global-json-file: global.json
 
     - uses: actions/setup-node@v4
+      if: env.HERBERGER_PLATFORM_PREPARED != 'true'
       with:
         node-version: 'lts/*'
         cache: npm
         cache-dependency-path: src/platform/src/Herberger.Platform.ManagementUi/package-lock.json
 
     - name: Compute FFmpeg package cache key
+      if: env.HERBERGER_PLATFORM_PREPARED != 'true'
       id: ffmpeg-key
       shell: bash
       run: python3 "$GITHUB_ACTION_PATH/install_ffmpeg.py" key
 
     - name: Restore FFmpeg packages
+      if: env.HERBERGER_PLATFORM_PREPARED != 'true'
       id: ffmpeg-cache
       uses: actions/cache/restore@v4
       with:
@@ -27,29 +31,38 @@ runs:
         key: ${{ steps.ffmpeg-key.outputs.key }}
 
     - name: Install FFmpeg (media integration tests)
+      if: env.HERBERGER_PLATFORM_PREPARED != 'true'
       shell: bash
       run: python3 "$GITHUB_ACTION_PATH/install_ffmpeg.py" install "$RUNNER_TEMP/ffmpeg-cache"
 
     - name: Save FFmpeg packages
-      if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+      if: env.HERBERGER_PLATFORM_PREPARED != 'true' && steps.ffmpeg-cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:
         path: ${{ runner.temp }}/ffmpeg-cache
         key: ${{ steps.ffmpeg-key.outputs.key }}
 
     - uses: grafana/setup-k6-action@v1
+      if: env.HERBERGER_PLATFORM_PREPARED != 'true'
 
     - name: Restore .NET packages
+      if: env.HERBERGER_PLATFORM_PREPARED != 'true'
       shell: bash
       working-directory: src/platform
       run: dotnet restore Herberger.Platform.slnx
 
     - name: Install Management Web UI packages
+      if: env.HERBERGER_PLATFORM_PREPARED != 'true'
       shell: bash
       working-directory: src/platform/src/Herberger.Platform.ManagementUi
       run: npm ci
 
     - name: Install Playwright Chromium and system dependencies
+      if: env.HERBERGER_PLATFORM_PREPARED != 'true'
       shell: bash
       working-directory: src/platform/src/Herberger.Platform.ManagementUi
       run: npx playwright install --with-deps chromium
+
+    - name: Record successful preparation for this job
+      shell: bash
+      run: echo 'HERBERGER_PLATFORM_PREPARED=true' >> "$GITHUB_ENV"

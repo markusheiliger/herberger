@@ -1,9 +1,9 @@
 # Build Platform
 
-From a repository-root checkout, call `uses: ./src/platform/actions/build` with Docker and the
-toolchains and dependencies from [prepare](../prepare/README.md) available. It stops at the
+From a repository-root checkout on a GitHub-hosted Ubuntu runner with Docker, call
+`uses: ./src/platform/actions/build`. It invokes [prepare](../prepare/README.md) and stops at the
 first failing check, then builds `herberger-platform:ci` and checks that the image runs as a
-non-root user and contains FFmpeg and `ffprobe`. On pushes to `main` it also publishes
+non-root user and contains FFmpeg and `ffprobe`. On pushes to `main` with `ghcr-token` supplied it also publishes
 `ghcr.io/markusheiliger/herberger-platform` with `main` and commit-SHA tags; supply the
 `ghcr-token` input with packages write permission for that invocation.
 

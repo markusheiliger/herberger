@@ -1,9 +1,11 @@
 name: Test Platform
-description: Run the Platform and Management Web UI test suites, including Compose performance checks. Run Build Platform first.
+description: Build the Platform and run the Platform and Management Web UI suites, including Compose performance checks.
 
 runs:
   using: composite
   steps:
+    - uses: ./src/platform/actions/build
+
     - name: Unit tests
       shell: bash
       working-directory: src/platform

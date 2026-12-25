@@ -1,14 +1,22 @@
 # Platform CI actions
 
 Each composite action can be called independently from a checkout at the repository root.
-Use `uses: ./src/platform/actions/<step>` after checkout and supply the prerequisites and inputs
-described on the step's page. A pipeline selects and orders these actions; it does not duplicate
-the Platform's toolchain, build, or test commands.
+On a fresh GitHub-hosted Ubuntu runner, checkout and invoke only the desired entry point:
+
+```yaml
+steps:
+  - uses: actions/checkout@v4
+  - uses: ./src/platform/actions/test
+```
+
+Replace `test` with `build` to build without running tests, or `prepare` to install dependencies
+only. Test calls build; build calls prepare. When a pipeline invokes all three, successful
+preparation and local build are reused within that job. Use one checkout per job.
 
 `prepare`, `build` and `test` are the entry points for the automated checks in
-[Platform quickstart §§1–6](../../../specs/20261221-210832-herberger-platform/quickstart.md).
-The Compose stamp performance run in §6 is wired into `test` by T123; until then, run those
-k6 checks as documented in the quickstart.
+[Platform quickstart §§1–6](../../../specs/20261221-210832-herberger-platform/quickstart.md),
+including the Compose stamp performance run in §6. The contract suite checks the action entry
+points for unconditional prerequisite steps so they do not require earlier pipeline steps.
 
 Back to the [Platform README](../README.md).
 

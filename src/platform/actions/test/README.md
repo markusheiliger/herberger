@@ -1,8 +1,8 @@
 # Test Platform
 
-From a repository-root checkout, call `uses: ./src/platform/actions/test` with no inputs.
-It requires the runtimes and Chromium from [prepare](../prepare/README.md), the compiled
-solution and Management Web UI from [build](../build/README.md), and a running Docker engine.
+From a repository-root checkout on a GitHub-hosted Ubuntu runner with Docker, call
+`uses: ./src/platform/actions/test` with no inputs. It invokes [build](../build/README.md)
+without publishing, so it can run without earlier actions or registry credentials.
 The integration suite includes local orchestration, restart recovery and Compose stamp smoke
 checks. The action stops on the first failed suite.
 
