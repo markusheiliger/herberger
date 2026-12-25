@@ -36,7 +36,10 @@ public sealed class ClientAnalysesContractTests(PostgresFixture postgres, RustFs
 
         var waiting = await coach.GetAsync($"/analyses/{analysisId}");
         await _contract.AssertMatchesAsync(waiting);
-        Assert.Equal("waiting", (await ManagementSession.JsonAsync(waiting)).GetProperty("stage").GetString());
+        var waitingBody = await ManagementSession.JsonAsync(waiting);
+        Assert.Equal("waiting", waitingBody.GetProperty("stage").GetString());
+        Assert.Equal(PlatformFactory.Start, waitingBody.GetProperty("stageChangedAt").GetDateTimeOffset());
+        Assert.False(waitingBody.TryGetProperty("failureReason", out _));
 
         var (completedId, detectionsId, overlayId) = await CompletedAnalysisAsync(factory, club.VideoId, club.Coach.Id, club.Administrator.Id);
         var list = await coach.GetAsync($"/matches/{club.MatchId}/analyses");
@@ -61,6 +64,29 @@ public sealed class ClientAnalysesContractTests(PostgresFixture postgres, RustFs
         Assert.Equal(HttpStatusCode.PartialContent, partial.StatusCode);
         Assert.Equal("video/mp4", partial.Content.Headers.ContentType?.MediaType);
         Assert.Equal(_overlay[4..8], await partial.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task Failed_status_contains_the_last_stage_change_and_a_safe_reason()
+    {
+        await using var factory = await CreateAsync();
+        var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
+        using var coach = await ClientSession.SignInAsync(factory, club.Coach);
+        var (analysisId, _) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id);
+        var changedAt = PlatformFactory.Start.AddMinutes(1);
+        const string reason = "Detection did not finish. Contact a club administrator.";
+        await Seed.ExecuteAsync(
+            factory,
+            "UPDATE app.analysis SET stage = 'failed', stage_changed_at = @changedAt, failure_reason = @reason WHERE id = @analysisId",
+            new { analysisId, changedAt, reason });
+
+        using var response = await coach.GetAsync($"/analyses/{analysisId}");
+        await _contract.AssertMatchesAsync(response);
+        var body = await ManagementSession.JsonAsync(response);
+        Assert.Equal("failed", body.GetProperty("stage").GetString());
+        Assert.Equal(changedAt, body.GetProperty("stageChangedAt").GetDateTimeOffset());
+        Assert.Equal(reason, body.GetProperty("failureReason").GetString());
+        Assert.Empty(body.GetProperty("artifacts").EnumerateArray());
     }
 
     [Fact]
