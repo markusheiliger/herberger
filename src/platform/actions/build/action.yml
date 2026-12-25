@@ -11,13 +11,11 @@ runs:
   steps:
     - name: Check formatting
       shell: bash
-      working-directory: src/platform
-      run: dotnet format Herberger.Platform.slnx --verify-no-changes --no-restore
+      run: dotnet format src/platform --verify-no-changes
 
     - name: Build
       shell: bash
-      working-directory: src/platform
-      run: dotnet build Herberger.Platform.slnx --no-restore -warnaserror
+      run: dotnet build src/platform -warnaserror
 
     - name: Lint and typecheck the Management Web UI
       shell: bash
