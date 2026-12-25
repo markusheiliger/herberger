@@ -7,7 +7,7 @@ however similar it is to one that is.
 
 ## Before the release
 
-- [ ] The quality gates and automated suites in the feature's `quickstart.md` (§1–2) pass on the
+- [ ] The quality gates and automated suites in the Platform [quickstart](../specs/20261221-210832-herberger-platform/quickstart.md) (§1–2) pass on the
       release commit.
 - [ ] The Compose stamp smoke test (`quickstart.md` §5) passes on every combination listed
       below, starting from an empty stamp and from the previous release's stamp.
@@ -23,9 +23,9 @@ however similar it is to one that is.
 
 List one row per combination you actually ran. Leave out anything you didn't run.
 
-| Host OS and version | CPU architecture | Container engine and version | Compose version | Object store | SMTP relay | Result |
-|---------------------|------------------|------------------------------|-----------------|--------------|------------|--------|
-| | | | | | | |
+| Host OS and version | CPU architecture | Container engine and version | Compose version | Object store and version | SMTP relay and version | TLS mode | Result and evidence |
+|---------------------|------------------|------------------------------|-----------------|--------------------------|------------------------|----------|---------------------|
+| | | | | | | | |
 
 ## Measured performance
 
@@ -35,20 +35,17 @@ List one row per combination you actually ran. Leave out anything you didn't run
 
 These are measurements on the listed hardware, not guarantees for other hardware.
 
-## Not qualified by this release
+## Separate qualification
 
-State each of these explicitly in the release notes. They are qualified separately, never
-implied by another result:
+Record a result and evidence for each of these on each listed combination, or state **not
+qualified**. Headless operation or a successful Compose smoke test is not evidence for any
+of them.
 
-- **GPU access**: the Platform doesn't use a GPU, and a Platform release doesn't qualify any
-  GPU, driver or GPU passthrough for Staff.
-- **Workload compatibility**: a Platform release doesn't qualify Staff Managers, Detector or
-  Render Containers, or the desktop Client on any combination. They are qualified in their own
-  releases.
-- **Unattended Docker availability**: a passing smoke test doesn't establish that the container
-  engine restarts the stamp unattended after a host reboot or an engine update, unless that
-  was tested and is listed above.
-- **Headless operation** doesn't establish any of the above.
-- **Replacement object stores**: the Platform uses a replaceable S3-compatible store. Only the
-  stores listed under **Tested combinations** were tested; RustFS is the default, not a claim
-  about the others.
+| Capability | Evidence required for a qualification claim |
+|------------|---------------------------------------------|
+| GPU access | GPU, driver and runtime passthrough verified. The Platform does not use a GPU; a Platform release does not qualify GPU access for Staff. |
+| Workload compatibility | Name the workload and version and link its compatibility results. Platform testing does not qualify the desktop Client, Staff Managers, Detector or Render Containers. |
+| Unattended Docker availability | Show that Docker and the stamp started after host reboot without a login or manual intervention. List engine updates separately if tested. |
+
+Only the object stores listed under **Tested combinations** were tested. RustFS is the default,
+not a claim about other S3-compatible stores.
