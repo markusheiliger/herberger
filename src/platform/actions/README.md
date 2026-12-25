@@ -1,9 +1,14 @@
 # Platform CI actions
 
-The composite actions that set up, build, test and deploy the Platform in CI.
-`.github/workflows/build-and-test.yml` runs `prepare`, `build`, `test` and `package` in this order
-in its `platform` job, and the implementation agent runs `prepare` before it works on the code.
-`.github/workflows/deploy.yml` runs `deploy` in its `platform` job.
+Each composite action can be called independently from a checkout at the repository root.
+Use `uses: ./src/platform/actions/<step>` after checkout and supply the prerequisites and inputs
+described on the step's page. A pipeline selects and orders these actions; it does not duplicate
+the Platform's toolchain, build, or test commands.
+
+`prepare`, `build` and `test` are the entry points for the automated checks in
+[Platform quickstart §§1–6](../../../specs/20261221-210832-herberger-platform/quickstart.md).
+The Compose stamp performance run in §6 is wired into `test` by T123; until then, run those
+k6 checks as documented in the quickstart.
 
 Back to the [Platform README](../README.md).
 
