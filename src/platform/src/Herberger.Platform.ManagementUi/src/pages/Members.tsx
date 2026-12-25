@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, api, pagePath, UnconfirmedMutation, type Page } from '../api/client';
 import { withRequestDeadline } from '../api/requestDeadline';
 import type { Member } from '../api/types';
@@ -73,6 +73,24 @@ export function Members() {
   const [unchecked, setUnchecked] = useState(new Map<string, UncheckedChange>());
   const [revoking, setRevoking] = useState<Member | null>(null);
   const listHeading = useRef<HTMLHeadingElement>(null);
+  const rowActions = useRef(new Map<string, HTMLElement>());
+  const focusReturn = useRef<{ id: string; control: Element } | null>(null);
+
+  const preserveFocus = (id: string) => {
+    const control = document.activeElement;
+    if (control !== null && rowActions.current.get(id)?.contains(control)) {
+      focusReturn.current = { id, control };
+    }
+  };
+
+  useLayoutEffect(() => {
+    const previous = focusReturn.current;
+    focusReturn.current = null;
+    if (previous !== null && !previous.control.isConnected && document.activeElement === document.body) {
+      const next = rowActions.current.get(previous.id)?.querySelector<HTMLButtonElement>('button:not(:disabled)');
+      (next ?? listHeading.current)?.focus();
+    }
+  });
 
   const run = async (id: string, operation: MemberChange | 'check', work: () => Promise<void>) => {
     if (running.current.has(id)) return;
@@ -96,6 +114,7 @@ export function Members() {
     try {
       latest = await checkMember(member);
     } catch {
+      preserveFocus(member.id);
       setUnchecked((current) => new Map(current).set(member.id, change));
       notify(
         'error',
@@ -103,6 +122,7 @@ export function Members() {
       );
       return false;
     }
+    preserveFocus(member.id);
     list.replace(latest, memberKey);
     setUnchecked((current) => {
       const next = new Map(current);
@@ -131,6 +151,7 @@ export function Members() {
           body: access ? { isAdministrator: !member.isAdministrator } : undefined,
           ifMatch: member.version,
         });
+        preserveFocus(member.id);
         list.replace(data, memberKey);
         notify('success', successMessage(member, operation));
       } catch (error) {
@@ -174,9 +195,19 @@ export function Members() {
               const unresolved = unchecked.get(m.id);
               if (unresolved !== undefined) {
                 return (
-                  <div className="row-actions">
+                  <div
+                    className="row-actions"
+                    ref={(element) => {
+                      if (element) rowActions.current.set(m.id, element);
+                      else rowActions.current.delete(m.id);
+                    }}
+                  >
                     <span>Change not confirmed.</span>
                     <PendingButton
+                      ref={(element) => {
+                        if (element) rowActions.current.set(m.id, element);
+                        else rowActions.current.delete(m.id);
+                      }}
                       type="button"
                       pending={operation === 'check'}
                       pendingLabel="Checking member…"
@@ -212,7 +243,13 @@ export function Members() {
               }
               const accessLabel = m.isAdministrator ? 'Remove administrator access' : 'Grant administrator access';
               return (
-                <div className="row-actions">
+                <div
+                  className="row-actions"
+                  ref={(element) => {
+                    if (element) rowActions.current.set(m.id, element);
+                    else rowActions.current.delete(m.id);
+                  }}
+                >
                   <PendingButton
                     type="button"
                     pending={operation === 'administrator'}

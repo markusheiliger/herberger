@@ -90,6 +90,11 @@ test('an administrator signs in, invites, assigns, revokes and archives using on
   await expect(page.getByRole('status')).toHaveText(`${memberName}’s access is revoked.`);
   await expect(page.getByRole('heading', { name: 'All members' })).toBeFocused();
   await tabTo(page, page.getByRole('button', { name: `Invite again ${memberName}` }));
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('status')).toHaveText(`A new invitation email for ${memberName} is queued.`);
+  await expect(page.getByRole('button', { name: `Grant administrator access for ${memberName}` })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: `Revoke access for ${memberName}` })).toBeFocused();
 
   await keyboardPress(page, page.getByRole('link', { name: 'Teams' }));
   const archiveOpener = page.getByRole('button', { name: `Archive team ${teamName}` });
@@ -102,6 +107,35 @@ test('an administrator signs in, invites, assigns, revokes and archives using on
   await keyboardPress(page, archive.getByRole('button', { name: 'Archive team' }));
   await expect(page.getByRole('status')).toHaveText(`${teamName} is archived.`);
   await expect(page.getByRole('heading', { name: 'All teams' })).toBeFocused();
+});
+
+test('an unconfirmed member action keeps keyboard continuation on its status check', async ({ page }) => {
+  await signIn(page, administrator.email, administrator.password);
+  const member = {
+    id: randomUUID(),
+    email: 'focus@example.org',
+    displayName: 'Focus Member',
+    status: 'active',
+    isAdministrator: false,
+    version: 1,
+  };
+  let checking = false;
+  await page.route('**/api/management/v1/members?**', (route) =>
+    checking
+      ? route.fulfill({ status: 503, json: { detail: 'Unavailable. Try again.' } })
+      : route.fulfill({ json: { items: [member], nextCursor: null } }),
+  );
+  await page.route(`**/api/management/v1/members/${member.id}`, (route) => {
+    checking = true;
+    return route.fulfill({ status: 502 });
+  });
+  await keyboardPress(page, page.getByRole('link', { name: 'Members' }));
+  await keyboardPress(page, page.getByRole('button', { name: 'Grant administrator access for Focus Member' }));
+  const check = page.getByRole('button', { name: 'Check current member: Focus Member' });
+  await expect(check).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('alert')).toContainText('Use Check current member to try again');
+  await expect(check).toBeFocused();
 });
 
 test('a submitted archive cannot be cancelled or submitted again while the response is pending', async ({ page }) => {

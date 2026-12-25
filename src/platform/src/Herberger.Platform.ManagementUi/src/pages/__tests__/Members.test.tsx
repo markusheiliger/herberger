@@ -139,6 +139,56 @@ test('inviting a revoked member again confirms the email was queued', async () =
   renderApp('/members');
   await user.click(await screen.findByRole('button', { name: 'Invite again Cole Coach' }));
   expect(await screen.findByRole('status')).toHaveTextContent('A new invitation email for Cole Coach is queued.');
+  expect(screen.getByRole('button', { name: 'Grant administrator access for Cole Coach' })).toHaveFocus();
+  await user.keyboard('{Tab}');
+  expect(screen.getByRole('button', { name: 'Revoke access for Cole Coach' })).toHaveFocus();
+});
+
+test.each([false, true])(
+  'an unconfirmed action restores its replacement only if focus stays on the row: %s',
+  async (moveAway) => {
+    const response = deferred();
+    const routes: FakeRoute[] = [
+      { path: '/me', body: administrator },
+      { path: '/members', body: page([coach]) },
+      { method: 'PATCH', path: `/members/${coach.id}`, failure: 'transport', delay: response.promise },
+    ];
+    fakeApi(routes);
+    const user = userEvent.setup();
+    renderApp('/members');
+    const grant = await screen.findByRole('button', { name: 'Grant administrator access for Cole Coach' });
+    grant.focus();
+    await user.keyboard('{Enter}');
+    const elsewhere = screen.getByRole('button', { name: 'Send invitation' });
+    if (moveAway) elsewhere.focus();
+    routes.push({ path: '/members', status: 503, body: { detail: 'Unavailable. Try again.' } });
+    response.resolve();
+    const check = await screen.findByRole('button', { name: 'Check current member: Cole Coach' });
+    expect(moveAway ? elsewhere : check).toHaveFocus();
+    expect(grant).not.toBeInTheDocument();
+  },
+);
+
+test('a delayed reinvitation does not steal focus after the user moves away', async () => {
+  const response = deferred();
+  fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/members', body: page([{ ...coach, status: 'revoked' }]) },
+    {
+      method: 'POST',
+      path: `/members/${coach.id}/reinvite`,
+      body: { ...coach, status: 'invited', version: 4 },
+      delay: response.promise,
+    },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/members');
+  await user.click(await screen.findByRole('button', { name: 'Invite again Cole Coach' }));
+  const elsewhere = screen.getByRole('button', { name: 'Send invitation' });
+  elsewhere.focus();
+  response.resolve();
+  await screen.findByRole('button', { name: 'Grant administrator access for Cole Coach' });
+  expect(elsewhere).toHaveFocus();
 });
 
 test('another row can finish without clearing a pending grant or unlocking its stale row', async () => {
