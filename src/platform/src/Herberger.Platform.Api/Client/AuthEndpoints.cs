@@ -62,11 +62,14 @@ public static class AuthEndpoints
         }
 
         var refreshToken = NewRefreshToken();
-        await database.WriteAsync(
-            s => new IssueRefreshTokenCommand(Ids.New(time), member.Id, MemberTokenService.Hash(refreshToken), time.GetUtcNow() + RefreshTokenLifetime, time.GetUtcNow())
+        var issued = await database.WriteAsync(
+            s => new IssueRefreshTokenCommand(
+                    Ids.New(time), member.Id, member.SecurityStamp, MemberTokenService.Hash(refreshToken), time.GetUtcNow() + RefreshTokenLifetime, time.GetUtcNow())
                 .ExecuteAsync(s, cancellationToken),
             cancellationToken).ConfigureAwait(false);
-        return TypedResults.Ok(IssueAccessToken(member, refreshToken, bearer, time));
+        return issued == 1
+            ? TypedResults.Ok(IssueAccessToken(member, refreshToken, bearer, time))
+            : ProblemMapping.Problem(ProblemTypes.Unauthenticated, SignInFailed);
     }
 
     private static async Task<IResult> RefreshAsync(
