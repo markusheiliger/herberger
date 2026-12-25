@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from 'react';
+import { Component, createRef, type ReactNode } from 'react';
 import { PageContinuation } from './PageContinuation';
 import type { PagedList } from './usePagedList';
 
@@ -13,74 +13,96 @@ interface DataTableProps<T> {
   list: PagedList<T>;
   rowKey: (item: T) => string;
   empty: string;
+  preserveRowFocus?: boolean;
 }
 
 /** An accessible table of one paged list, with "Load more" and an empty state that says what to do. */
-export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTableProps<T>) {
-  const firstNewRow = useRef<HTMLTableRowElement>(null);
-  const tableCaption = useRef<HTMLTableCaptionElement>(null);
-  const finalPage = list.appended !== null && !list.hasMore;
+export class DataTable<T> extends Component<DataTableProps<T>> {
+  private readonly firstNewRow = createRef<HTMLTableRowElement>();
+  private readonly tableCaption = createRef<HTMLTableCaptionElement>();
+  private readonly body = createRef<HTMLTableSectionElement>();
+  private readonly emptyState = createRef<HTMLParagraphElement>();
 
-  if (list.error !== null && !list.hasMore) {
+  getSnapshotBeforeUpdate(): Element | null {
+    const focused = document.activeElement;
+    return this.props.preserveRowFocus && this.body.current?.contains(focused) ? focused : null;
+  }
+
+  componentDidUpdate(_props: DataTableProps<T>, _state: unknown, focused: Element | null) {
+    if (focused !== null && !focused.isConnected && document.activeElement === document.body) {
+      (this.tableCaption.current ?? this.emptyState.current)?.focus();
+    }
+  }
+
+  render() {
+    const { caption, columns, list, rowKey, empty } = this.props;
+    const finalPage = list.appended !== null && !list.hasMore;
+
+    if (list.error !== null && !list.hasMore) {
+      return (
+        <div className="list-error">
+          <p role="alert">{list.error.message}</p>
+          <button type="button" onClick={list.reload}>
+            Try again
+          </button>
+        </div>
+      );
+    }
+
+    if (!list.loading && list.items.length === 0 && !list.hasMore && !finalPage) {
+      return (
+        <>
+          <p className="empty" ref={this.emptyState} tabIndex={-1}>
+            {empty}
+          </p>
+          {list.refreshError ? <RefreshError /> : null}
+        </>
+      );
+    }
+
     return (
-      <div className="list-error">
-        <p role="alert">{list.error.message}</p>
-        <button type="button" onClick={list.reload}>
-          Try again
-        </button>
+      <div className="table-wrap">
+        <table>
+          <caption ref={this.tableCaption} tabIndex={-1}>
+            {caption}
+          </caption>
+          <thead>
+            <tr>
+              {columns.map((column) => (
+                <th key={column.header} scope="col">
+                  {column.header}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody ref={this.body}>
+            {list.items.map((item, index) => {
+              const firstOnFinalPage =
+                finalPage && list.appended !== null && index === list.items.length - list.appended;
+              return (
+                <tr
+                  key={rowKey(item)}
+                  ref={firstOnFinalPage ? this.firstNewRow : undefined}
+                  tabIndex={firstOnFinalPage ? -1 : undefined}
+                >
+                  {columns.map((column) => (
+                    <td key={column.header}>{column.cell(item)}</td>
+                  ))}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        <PageContinuation
+          list={list}
+          focusAfterLastPage={() => (this.firstNewRow.current ?? this.tableCaption.current)?.focus()}
+        >
+          {list.refreshError ? <RefreshError /> : null}
+          {list.error !== null ? <p role="alert">{list.error.message}</p> : null}
+        </PageContinuation>
       </div>
     );
   }
-
-  if (!list.loading && list.items.length === 0 && !list.hasMore && !finalPage) {
-    return (
-      <>
-        <p className="empty" tabIndex={-1}>
-          {empty}
-        </p>
-        {list.refreshError ? <RefreshError /> : null}
-      </>
-    );
-  }
-
-  return (
-    <div className="table-wrap">
-      <table>
-        <caption ref={tableCaption} tabIndex={-1}>
-          {caption}
-        </caption>
-        <thead>
-          <tr>
-            {columns.map((column) => (
-              <th key={column.header} scope="col">
-                {column.header}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {list.items.map((item, index) => {
-            const firstOnFinalPage = finalPage && list.appended !== null && index === list.items.length - list.appended;
-            return (
-              <tr
-                key={rowKey(item)}
-                ref={firstOnFinalPage ? firstNewRow : undefined}
-                tabIndex={firstOnFinalPage ? -1 : undefined}
-              >
-                {columns.map((column) => (
-                  <td key={column.header}>{column.cell(item)}</td>
-                ))}
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-      <PageContinuation list={list} focusAfterLastPage={() => (firstNewRow.current ?? tableCaption.current)?.focus()}>
-        {list.refreshError ? <RefreshError /> : null}
-        {list.error !== null ? <p role="alert">{list.error.message}</p> : null}
-      </PageContinuation>
-    </div>
-  );
 }
 
 function RefreshError() {

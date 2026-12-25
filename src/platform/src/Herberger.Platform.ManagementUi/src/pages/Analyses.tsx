@@ -75,6 +75,7 @@ export function Analyses() {
       </div>
       <DataTable
         caption="Processing requests of the club"
+        preserveRowFocus
         list={{
           ...list,
           items: list.items.map((analysis) => ({

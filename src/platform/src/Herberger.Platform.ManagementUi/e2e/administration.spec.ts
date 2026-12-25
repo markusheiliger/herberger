@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import type { ManagedAnalysis } from '../src/api/types';
 import { administrator, coach } from './environment';
 
 /** Presses Tab until the target has focus, proving it is reachable with the keyboard alone. */
@@ -109,6 +110,60 @@ test('an administrator signs in, invites, assigns, revokes and archives using on
   await expect(page.getByRole('status')).toHaveText(`${teamName} is archived.`);
   await expect(page.getByRole('heading', { name: 'All teams' })).toBeFocused();
 });
+
+for (const focus of ['removed', 'surviving', 'filter', 'last row'] as const) {
+  test(`a live processing list refresh respects keyboard focus (${focus})`, async ({ page }) => {
+    await signIn(page, administrator.email, administrator.password);
+    const at = '2026-01-01T10:00:00Z';
+    const analysis = (file: string): ManagedAnalysis => ({
+      id: randomUUID(),
+      videoId: randomUUID(),
+      videoFileName: file,
+      matchId: randomUUID(),
+      matchTitle: 'Friendly',
+      teamName: 'U15',
+      requestedByName: 'Coach',
+      stage: 'completed',
+      stageChangedAt: at,
+      createdAt: at,
+      artifacts: [{ id: randomUUID(), kind: 'render', sizeBytes: 100, createdAt: at, version: 1 }],
+    });
+    const leaving = analysis('leaving.mp4');
+    const staying = analysis('staying.mp4');
+    const initial = focus === 'last row' ? [leaving] : [leaving, staying];
+    let refreshed = false;
+    await page.route('**/api/management/v1/analyses?**', (route) =>
+      route.fulfill({
+        json: { items: refreshed ? initial.filter((row) => row !== leaving) : initial, nextCursor: null },
+      }),
+    );
+    await page.clock.install();
+    await keyboardPress(page, page.getByRole('link', { name: 'Processing status' }));
+    const filter = page.getByRole('combobox', { name: 'Show' });
+    await tabTo(page, filter);
+    await filter.selectOption('completed');
+    const leavingAction = page.getByRole('row', { name: /leaving\.mp4/ }).getByRole('button');
+    const stayingAction = page.getByRole('row', { name: /staying\.mp4/ }).getByRole('button');
+    const target = focus === 'surviving' ? stayingAction : leavingAction;
+    await expect(target).toBeVisible();
+    await tabTo(page, target);
+    if (focus === 'filter') {
+      await page.keyboard.press('Shift+Tab');
+      await expect(filter).toBeFocused();
+    }
+
+    refreshed = true;
+    await page.clock.fastForward(1500);
+    await expect(leavingAction).toHaveCount(0);
+    const expected = {
+      removed: page.locator('caption').filter({ hasText: 'Processing requests of the club' }),
+      surviving: stayingAction,
+      filter,
+      'last row': page.getByText('Nothing is in this stage.'),
+    };
+    await expect(expected[focus]).toBeFocused();
+  });
+}
 
 test('an unconfirmed member action keeps keyboard continuation on its status check', async ({ page }) => {
   const member = {
