@@ -130,7 +130,8 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal(HttpStatusCode.OK, before.StatusCode);
 
         var action = archiveTeam ? $"/teams/{teamId}/archive" : $"/members/{coach.Id}/revoke";
-        using var changed = await administrator.SendAsync(HttpMethod.Post, action, ifMatch: 1);
+        var version = archiveTeam ? 1 : await MembersEndpointsTests.VersionAsync(factory, coach.Id);
+        using var changed = await administrator.SendAsync(HttpMethod.Post, action, ifMatch: version);
         Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
         await _contract.AssertMatchesAsync(changed);
 
