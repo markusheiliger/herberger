@@ -70,11 +70,10 @@ openssl pkcs12 -export -inkey "$stamp/key.pem" -in "$stamp/cert.pem" \
 chmod 0644 "$stamp/secrets/"*
 
 "${compose[@]}" up --no-build --wait --wait-timeout 120 postgres rustfs
-"${compose[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U herberger -d herberger \
-  -c "ALTER DATABASE herberger SET default_transaction_read_only = on"
-"${compose[@]}" up --no-build -d
-if "${compose[@]}" wait init; then
-  echo 'The first initialization unexpectedly succeeded against a read-only database.' >&2
+"${compose[@]}" up --no-build -d platform
+# Only the failing init process should open read-only connections; the Platform keeps its pool across the retry.
+if "${compose[@]}" run --rm --no-deps -e 'PGOPTIONS=-c default_transaction_read_only=on' init; then
+  echo 'The first initialization unexpectedly succeeded with read-only transactions.' >&2
   exit 1
 fi
 platform_address=$("${compose[@]}" port platform 8443)
@@ -94,8 +93,6 @@ for path in / /api/client/v1/teams /api/management/v1/members /api/staff/v1/mana
   test "$status" = 503
   jq -e '.type == "https://herberger.app/problems/not-ready"' "$stamp/problem.json"
 done
-"${compose[@]}" exec -T -e 'PGOPTIONS=-c default_transaction_read_only=off' postgres \
-  psql -v ON_ERROR_STOP=1 -U herberger -d herberger -c "ALTER DATABASE herberger RESET default_transaction_read_only"
 "${compose[@]}" run --rm --no-deps init
 "${compose[@]}" up --no-build --wait --wait-timeout 120 platform
 export HERBERGER_INSECURE_TLS=true
