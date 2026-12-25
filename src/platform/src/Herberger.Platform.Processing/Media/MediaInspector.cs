@@ -6,17 +6,17 @@ namespace Herberger.Platform.Processing.Media;
 
 /// <summary>
 /// Reads a video's container, codecs, duration, resolution and frame rate with <c>ffprobe</c> (FR-024, research
-/// R10). Returns null when the file can't be read as media.
+/// R10). Reports oversized output separately from files that can't be read as media.
 /// </summary>
 public sealed class MediaInspector(FfmpegSupervisor supervisor)
 {
-    public async Task<MediaProperties?> InspectAsync(string sourceUrl, CancellationToken cancellationToken)
+    public async Task<(MediaProperties? Properties, bool OutputLimitExceeded)> InspectAsync(string sourceUrl, CancellationToken cancellationToken)
     {
         var outcome = await supervisor.RunAsync(
             FfmpegSupervisor.Ffprobe,
             ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", sourceUrl],
             cancellationToken).ConfigureAwait(false);
-        return outcome.Succeeded ? Parse(outcome.StandardOutput) : null;
+        return (outcome.Succeeded && !outcome.StandardOutputTruncated ? Parse(outcome.StandardOutput) : null, outcome.StandardOutputTruncated);
     }
 
     public static MediaProperties? Parse(string json)

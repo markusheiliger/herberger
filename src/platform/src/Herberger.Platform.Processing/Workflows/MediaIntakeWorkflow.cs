@@ -55,6 +55,9 @@ public sealed class MediaIntakeWorkflow : IWorkflow<MediaIntakeData>
 public sealed class InspectVideoStep(PlatformDatabase database, ObjectStore objectStore, MediaInspector inspector, IOptions<MediaLimits> limits)
     : StepBodyAsync
 {
+    public const string MetadataTooLargeReason =
+        "The video contains too much metadata to inspect. Import it through the Client so it can be converted, then upload it again.";
+
     public MediaIntakeData Data { get; set; } = new();
 
     public override async Task<ExecutionResult> RunAsync(IStepExecutionContext context)
@@ -70,9 +73,10 @@ public sealed class InspectVideoStep(PlatformDatabase database, ObjectStore obje
         }
 
         var url = await objectStore.GetPresignedReadUrlAsync(video.SourceKey, ObjectStore.ProcessingReadLifetime).ConfigureAwait(false);
-        Data.Properties = await inspector.InspectAsync(url, cancellationToken).ConfigureAwait(false);
+        var inspection = await inspector.InspectAsync(url, cancellationToken).ConfigureAwait(false);
+        Data.Properties = inspection.Properties;
         Data.RejectionReason = Data.Properties is null
-            ? MediaAcceptance.UnreadableReason
+            ? (inspection.OutputLimitExceeded ? MetadataTooLargeReason : MediaAcceptance.UnreadableReason)
             : MediaAcceptance.Evaluate(Data.Properties, limits.Value);
         return ExecutionResult.Next();
     }

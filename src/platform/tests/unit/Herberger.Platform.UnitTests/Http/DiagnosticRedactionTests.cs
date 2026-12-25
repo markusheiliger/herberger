@@ -71,6 +71,22 @@ public sealed class DiagnosticRedactionTests
         AssertSafe(message);
     }
 
+    [Fact]
+    public async Task Ffmpeg_supervisor_drains_both_pipes_without_retaining_the_overflow()
+    {
+        using var supervisor = new FfmpegSupervisor(Options.Create(new MediaLimits { ProcessTimeoutSeconds = 10 }),
+            NullLogger<FfmpegSupervisor>.Instance);
+        var outcome = await supervisor.RunAsync("sh",
+            ["-c", "head -c 1048576 /dev/zero >&2 & head -c 1048576 /dev/zero; wait"],
+            TestContext.Current.CancellationToken);
+
+        Assert.True(outcome.Succeeded);
+        Assert.True(outcome.StandardOutputTruncated);
+        Assert.True(outcome.StandardErrorTruncated);
+        Assert.Equal(FfmpegSupervisor.MaxCapturedOutputLength, outcome.StandardOutput.Length);
+        Assert.Equal(FfmpegSupervisor.MaxCapturedErrorLength, outcome.StandardError.Length);
+    }
+
     private static void AssertSafe(string text)
     {
         Assert.DoesNotContain(Secret, text, StringComparison.Ordinal);

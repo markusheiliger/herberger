@@ -9,6 +9,10 @@ namespace Herberger.Platform.Processing.Media;
 /// <summary>The result of one FFmpeg or ffprobe run.</summary>
 public sealed record ProcessOutcome(int ExitCode, string StandardOutput, string StandardError, bool TimedOut)
 {
+    public bool StandardOutputTruncated { get; init; }
+
+    public bool StandardErrorTruncated { get; init; }
+
     public bool Succeeded => ExitCode == 0 && !TimedOut;
 }
 
@@ -21,8 +25,9 @@ public sealed partial class FfmpegSupervisor : IDisposable
 {
     public const string Ffmpeg = "ffmpeg";
     public const string Ffprobe = "ffprobe";
+    public const int MaxCapturedOutputLength = 256 * 1024;
+    public const int MaxCapturedErrorLength = 4000;
     private const int MaxConcurrentProcesses = 2;
-    private const int MaxCapturedErrorLength = 4000;
 
     private readonly SemaphoreSlim _slots;
     private readonly TimeSpan _timeout;
@@ -74,27 +79,42 @@ public sealed partial class FfmpegSupervisor : IDisposable
 
         using var process = new Process { StartInfo = start };
         process.Start();
-        var output = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
-        var error = process.StandardError.ReadToEndAsync(CancellationToken.None);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(_timeout);
+        var output = DrainAsync(process.StandardOutput, MaxCapturedOutputLength, timeout.Token);
+        var error = DrainAsync(process.StandardError, MaxCapturedErrorLength, timeout.Token);
         var timedOut = false;
         try
         {
-            await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+            await Task.WhenAll(process.WaitForExitAsync(timeout.Token), output, error).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
         {
-            process.Kill(entireProcessTree: true);
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+            }
+            catch (InvalidOperationException) when (process.HasExited)
+            {
+                // The process exited between the check and Kill.
+            }
+
             await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             timedOut = true;
         }
 
-        var stdout = await output.ConfigureAwait(false);
-        var stderr = Truncate(await error.ConfigureAwait(false));
-        var outcome = new ProcessOutcome(process.ExitCode, stdout, stderr, timedOut);
+        var stdout = output.IsCompletedSuccessfully ? await output.ConfigureAwait(false) : default;
+        var stderr = error.IsCompletedSuccessfully ? await error.ConfigureAwait(false) : default;
+        var outcome = new ProcessOutcome(process.ExitCode, stdout.Text ?? string.Empty, stderr.Text ?? string.Empty, timedOut)
+        {
+            StandardOutputTruncated = stdout.Truncated,
+            StandardErrorTruncated = stderr.Truncated,
+        };
         if (!outcome.Succeeded)
         {
             // Tool stderr can contain presigned input URLs and arbitrary text from untrusted media.
@@ -118,8 +138,21 @@ public sealed partial class FfmpegSupervisor : IDisposable
         while (Interlocked.CompareExchange(ref _maxObserved, running, observed) != observed);
     }
 
-    private static string Truncate(string text) =>
-        text.Length <= MaxCapturedErrorLength ? text : new StringBuilder(text, 0, MaxCapturedErrorLength, MaxCapturedErrorLength + 1).Append('…').ToString();
+    private static async Task<(string Text, bool Truncated)> DrainAsync(StreamReader reader, int limit, CancellationToken cancellationToken)
+    {
+        var captured = new StringBuilder();
+        var buffer = new char[4096];
+        var truncated = false;
+        int read;
+        while ((read = await reader.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false)) != 0)
+        {
+            var retain = Math.Min(read, limit - captured.Length);
+            captured.Append(buffer, 0, retain);
+            truncated |= retain < read;
+        }
+
+        return (captured.ToString(), truncated);
+    }
 
     public void Dispose() => _slots.Dispose();
 
