@@ -26,7 +26,7 @@ public sealed partial class StartupReconciler(
     IConfiguration configuration,
     ILogger<StartupReconciler> logger) : BackgroundService
 {
-    private bool _started;
+    private int _running;
 
     private bool Enabled => !string.Equals(configuration["Herberger:Workflows:Enabled"], "false", StringComparison.OrdinalIgnoreCase);
 
@@ -40,7 +40,7 @@ public sealed partial class StartupReconciler(
     {
         await readiness.WhenReadyAsync(stoppingToken).ConfigureAwait(false);
         await host.StartAsync(stoppingToken).ConfigureAwait(false);
-        _started = true;
+        Volatile.Write(ref _running, 1);
         LogStarted(logger);
 
         try
@@ -83,7 +83,10 @@ public sealed partial class StartupReconciler(
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
         await base.StopAsync(cancellationToken).ConfigureAwait(false);
-        if (!_started)
+
+        // The generic host can be stopped twice (by the app's own Run and by its owner); Workflow Core's
+        // lifecycle publisher throws when stopped again, so only the first stop reaches the workflow host.
+        if (Interlocked.Exchange(ref _running, 0) == 0)
         {
             return;
         }
