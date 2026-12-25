@@ -2,8 +2,13 @@ using System.Net;
 using Herberger.Platform.Api.Uploads;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.Persistence.Hosting;
+using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Storage;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace Herberger.Platform.IntegrationTests.Media;
 
@@ -132,6 +137,121 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal("https://herberger.app/problems/dependency-unavailable", await ManagementSession.ProblemTypeAsync(completed));
         Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.video"));
         Assert.Equal("open", await Seed.QueryAsync<string>(factory, "SELECT status FROM app.upload_session WHERE id = @uploadId", new { uploadId }));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Closed_uploads_recover_storage_cleanup_after_restart_without_deleting_committed_objects(bool staff)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        PlatformDependencies dependencies;
+        string orphanKey, committedKey;
+        Guid orphanId;
+        await using (var before = await CreateAsync(("Herberger:Uploads:CleanupEnabled", "false")))
+        {
+            dependencies = before.Dependencies;
+            using var relay = new UploadDriver(await CoachWithMatchAsync(before));
+            if (staff)
+            {
+                var club = await StaffSeed.ClubAsync(before, [1, 2, 3]);
+                var (_, jobId) = await StaffSeed.JobAsync(before, club.VideoId, club.Coach.Id);
+                using var manager = StaffSession.For(before, (await StaffSeed.ManagerAsync(before, club.Administrator.Id)).Secret);
+                var (_, credential) = await manager.ClaimAsync(jobId);
+                relay.UseStaff(StaffSession.For(before, credential));
+            }
+
+            orphanId = await relay.UploadAsync();
+            var committed = await relay.UploadAsync();
+            orphanKey = await KeyAsync(orphanId);
+            committedKey = await KeyAsync(committed);
+            var services = before.Services;
+            var store = services.GetRequiredService<ObjectStore>();
+            var uploads = services.GetRequiredService<UploadSessionService>();
+            using var cancelled = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            if (staff)
+            {
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => uploads.CompleteAsync(orphanId, async (_, _, _) =>
+                {
+                    await cancelled.CancelAsync();
+                    cancelled.Token.ThrowIfCancellationRequested();
+                }, cancelled.Token));
+            }
+            else
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(() => uploads.CompleteAsync(orphanId,
+                    (_, _, _) => throw new InvalidOperationException("Synthetic failure after completing in S3."), ct));
+            }
+
+            Assert.NotNull(await store.GetInfoAsync(orphanKey, ct));
+            Assert.Equal("open", await Seed.QueryAsync<string>(before, "SELECT status FROM app.upload_session WHERE id = @orphanId", new { orphanId }));
+            Assert.False(await Seed.QueryAsync<bool>(before,
+                "SELECT EXISTS (SELECT 1 FROM app.video WHERE source_key = @orphanKey UNION ALL SELECT 1 FROM app.artifact WHERE object_key = @orphanKey)",
+                new { orphanKey }));
+            using var completed = await relay.SendAsync(HttpMethod.Post, $"/{committed}/complete");
+            Assert.Equal(staff ? HttpStatusCode.OK : HttpStatusCode.Accepted, completed.StatusCode);
+            using var closed = await relay.SendAsync(HttpMethod.Delete, $"/{orphanId}");
+            Assert.Equal(HttpStatusCode.NoContent, closed.StatusCode);
+            using var cancelCompleted = await relay.SendAsync(HttpMethod.Delete, $"/{committed}");
+            Assert.Equal(HttpStatusCode.Conflict, cancelCompleted.StatusCode);
+
+            using var unavailable = new ObjectStore(Options.Create(new ObjectStoreOptions
+            {
+                Endpoint = dependencies.ObjectStoreEndpoint,
+                Bucket = dependencies.Bucket,
+                AccessKey = "synthetic-invalid-key",
+                SecretKey = "synthetic-invalid-secret",
+            }), before.Time);
+            var worker = new AbandonedUploadCleanup(services.GetRequiredService<PlatformDatabase>(), services.GetRequiredService<PlatformReadiness>(),
+                unavailable, before.Time, services.GetRequiredService<IConfiguration>(), NullLogger<AbandonedUploadCleanup>.Instance);
+            await worker.RunOnceAsync(ct);
+            Assert.True(await Seed.QueryAsync<bool>(before,
+                "SELECT status = 'aborted' AND cleanup_due_at > @now FROM app.upload_session WHERE id = @orphanId", new { orphanId, now = before.Time.GetUtcNow() }));
+            Assert.NotNull(await store.GetInfoAsync(orphanKey, ct));
+
+            Task<string> KeyAsync(Guid id) => Seed.QueryAsync<string>(before, "SELECT target_key FROM app.upload_session WHERE id = @id", new { id });
+        }
+
+        await using var after = new PlatformFactory(dependencies,
+            new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false", ["Herberger:Uploads:CleanupEnabled"] = "false" });
+        after.Time.Advance(TimeSpan.FromSeconds(31));
+        await after.Services.GetRequiredService<AbandonedUploadCleanup>().RunOnceAsync(ct);
+        var recoveredStore = after.Services.GetRequiredService<ObjectStore>();
+        Assert.Null(await recoveredStore.GetInfoAsync(orphanKey, ct));
+        Assert.NotNull(await recoveredStore.GetInfoAsync(committedKey, ct));
+        Assert.True(await Seed.QueryAsync<bool>(after,
+            "SELECT cleanup_due_at IS NULL AND result_id IS NULL FROM app.upload_session WHERE id = @orphanId", new { orphanId }));
+    }
+
+    private sealed class UploadDriver((ClientSession Client, Guid MatchId) video) : IDisposable
+    {
+        private StaffSession? _staff;
+
+        public void UseStaff(StaffSession staff) => _staff = staff;
+
+        public Task<HttpResponseMessage> SendAsync(HttpMethod method, string suffix, object? payload = null) =>
+            _staff is null ? video.Client.SendAsync(method, $"/matches/{video.MatchId}/videos/uploads{suffix}", payload)
+                : _staff.SendAsync(method, $"/job/artifacts/uploads{suffix}", payload);
+
+        public async Task<Guid> UploadAsync()
+        {
+            var request = _staff is null
+                ? (object)new { fileName = "test.mkv", sizeBytes = 2L, contentType = "video/x-matroska" }
+                : new { fileName = "test.json", sizeBytes = 2L, contentType = "application/json", kind = "detection-results" };
+            using var created = await SendAsync(HttpMethod.Post, "", request);
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+            var id = (await ManagementSession.JsonAsync(created)).GetProperty("uploadId").GetGuid();
+            using var part = _staff is null ? await video.Client.PutPartAsync(video.MatchId, id, 1, "{}"u8.ToArray())
+                : await _staff.PutPartAsync(id, 1, "{}"u8.ToArray());
+            Assert.Equal(HttpStatusCode.NoContent, part.StatusCode);
+            return id;
+        }
+
+        public void Dispose()
+        {
+            _staff?.Dispose();
+            video.Client.Dispose();
+        }
     }
 
     // Intake would inspect the uploaded bytes in the background; these tests are about the upload alone.

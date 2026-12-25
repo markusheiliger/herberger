@@ -1,47 +1,65 @@
 using Herberger.Platform.Persistence.Hosting;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Uploads;
+using Herberger.Platform.Storage;
 
 namespace Herberger.Platform.Api.Uploads;
 
 /// <summary>
-/// Once the Platform is ready, and then every 15 minutes, aborts upload sessions inactive for 24 hours and removes
-/// their parts (research R5). The first pass runs at once, so sessions abandoned while the Platform was stopped go
-/// then.
+/// Closes inactive sessions and retries removal of multipart uploads and any uncommitted objects after readiness.
 /// </summary>
 public sealed partial class AbandonedUploadCleanup(
-    IServiceScopeFactory scopes, PlatformDatabase database, PlatformReadiness readiness, TimeProvider time, ILogger<AbandonedUploadCleanup> logger)
+    PlatformDatabase database, PlatformReadiness readiness, ObjectStore objectStore, TimeProvider time,
+    IConfiguration configuration, ILogger<AbandonedUploadCleanup> logger)
     : BackgroundService
 {
     public static readonly TimeSpan InactivityLimit = TimeSpan.FromHours(24);
-    public static readonly TimeSpan Interval = TimeSpan.FromMinutes(15);
+    public static readonly TimeSpan Interval = TimeSpan.FromSeconds(5);
 
-    /// <summary>Aborts every abandoned session now; returns how many were aborted.</summary>
+    /// <summary>Closes one batch of abandoned sessions and processes one batch of due cleanup work.</summary>
     public async Task<int> RunOnceAsync(CancellationToken cancellationToken)
     {
-        using var scope = scopes.CreateScope();
-        var uploads = scope.ServiceProvider.GetRequiredService<UploadSessionService>();
-        var total = 0;
-        while (true)
+        var now = time.GetUtcNow();
+        var aborted = await database.WriteAsync(async session =>
         {
-            var ids = await database.ReadAsync(
-                s => new ListAbandonedUploadSessionsQuery(time.GetUtcNow() - InactivityLimit).ExecuteAsync(s, cancellationToken),
-                cancellationToken).ConfigureAwait(false);
+            var ids = await new ListAbandonedUploadSessionsQuery(now - InactivityLimit)
+                .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
             foreach (var id in ids)
             {
-                await uploads.AbortAsync(id, cancellationToken).ConfigureAwait(false);
+                await new AbortUploadSessionCommand(id, now).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
             }
 
-            total += ids.Count;
-            if (ids.Count < 100)
+            return ids.Count;
+        }, cancellationToken).ConfigureAwait(false);
+        await database.WriteAsync(async session =>
+        {
+            foreach (var upload in await UploadCleanupQueue.TakeAsync(session, now, cancellationToken).ConfigureAwait(false))
             {
-                return total;
+                DateTimeOffset? retryAt = null;
+                try
+                {
+                    await objectStore.AbortMultipartUploadAsync(upload.TargetKey, upload.S3UploadId, cancellationToken).ConfigureAwait(false);
+                    await objectStore.DeleteAsync(upload.TargetKey, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is Amazon.Runtime.AmazonServiceException or HttpRequestException or TimeoutException)
+                {
+                    retryAt = time.GetUtcNow().AddSeconds(30);
+                    LogUploadDeferred(logger, ex, upload.Id);
+                }
+
+                await UploadCleanupQueue.RescheduleAsync(session, upload.Id, retryAt, cancellationToken).ConfigureAwait(false);
             }
-        }
+        }, cancellationToken).ConfigureAwait(false);
+        return aborted;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (!configuration.GetValue("Herberger:Uploads:CleanupEnabled", true))
+        {
+            return;
+        }
+
         await readiness.WhenReadyAsync(stoppingToken).ConfigureAwait(false);
         using var timer = new PeriodicTimer(Interval, time);
         do
@@ -67,4 +85,7 @@ public sealed partial class AbandonedUploadCleanup(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Cleaning up abandoned uploads failed; it runs again later")]
     private static partial void LogFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Cleanup for closed upload {UploadId} failed and will be retried")]
+    private static partial void LogUploadDeferred(ILogger logger, Exception exception, Guid uploadId);
 }
