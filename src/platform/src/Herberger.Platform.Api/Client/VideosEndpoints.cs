@@ -129,10 +129,9 @@ public static class VideosEndpoints
             await intake.StartAsync(videoId).ConfigureAwait(false);
         }
 
-        var row = await database.ReadAsync(s => new GetVideoQuery(videoId, null).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
         return TypedResults.Accepted(
             $"{Routing.ApiRoutes.Client}/videos/{videoId}",
-            new VideoUploadCompletedResponse(videoId, row?.InspectionState ?? EnumText.ToText(InspectionState.Pending)));
+            new VideoUploadCompletedResponse(videoId, EnumText.ToText(InspectionState.Pending)));
     }
 
     private static async Task<IResult> CancelUploadAsync(

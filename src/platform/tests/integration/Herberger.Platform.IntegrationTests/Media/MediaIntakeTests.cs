@@ -41,6 +41,11 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         Assert.InRange(video.GetProperty("durationMs").GetInt64(), 1900, 2100);
         Assert.Equal(25, video.GetProperty("frameRate").GetDouble(), 0.01);
 
+        var uploadId = await Seed.QueryAsync<Guid>(factory, "SELECT id FROM app.upload_session WHERE result_id = @videoId", new { videoId });
+        using var repeated = await client.SendAsync(HttpMethod.Post, $"/matches/{matchId}/videos/uploads/{uploadId}/complete");
+        Assert.Equal(HttpStatusCode.Accepted, repeated.StatusCode);
+        Assert.Equal(await ManagementSession.JsonAsync(completed), await ManagementSession.JsonAsync(repeated), System.Text.Json.JsonElement.DeepEquals);
+
         var playbackKey = await Seed.QueryAsync<string>(factory, "SELECT playback_key FROM app.video WHERE id = @videoId", new { videoId });
         Assert.Equal($"media/{videoId:N}/playback.mp4", playbackKey);
         var rendition = await UploadSessionTests.ReadObjectAsync(factory, playbackKey);
