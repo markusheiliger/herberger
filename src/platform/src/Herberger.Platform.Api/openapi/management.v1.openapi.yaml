@@ -24,17 +24,6 @@ paths:
             schema:
               $ref: "#/components/schemas/SignInRequest"
       responses:
-        MediaDeletionAccepted:
-          description: Removed from coach access; physical deletion is queued.
-          headers:
-            Location:
-              description: Management URL for the cleanup progress.
-              schema:
-                type: string
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/MediaDeletion"
         "200":
           description: OK
           headers:
@@ -1296,6 +1285,18 @@ components:
       schema:
         type: string
   responses:
+    MediaDeletionAccepted:
+      description: Removed from coach access; physical deletion is queued.
+      headers:
+        Location:
+          required: true
+          description: Management URL for the cleanup progress.
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/MediaDeletion"
     ValidationFailed:
       description: "validation-failed or unsupported-version"
       content:

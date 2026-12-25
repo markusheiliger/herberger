@@ -5,6 +5,7 @@ using Herberger.Platform.Persistence.Recovery;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Videos;
 using Herberger.Platform.Processing.Workflows;
+using Microsoft.AspNetCore.Http.HttpResults;
 
 namespace Herberger.Platform.Api.Management;
 
@@ -72,7 +73,7 @@ public static class MediaEndpoints
             return problem!;
         }
 
-        var (exists, deletion) = await database.WriteAsync(
+        var (exists, deletion) = await database.WriteAsync<(bool Exists, MediaDeletionProgress? Deletion)>(
             async s =>
             {
                 if (await new GetVideoQuery(id, null).ExecuteAsync(s, cancellationToken).ConfigureAwait(false) is null)
@@ -117,7 +118,7 @@ public static class MediaEndpoints
             return problem!;
         }
 
-        var (exists, deletion) = await database.WriteAsync(
+        var (exists, deletion) = await database.WriteAsync<(bool Exists, MediaDeletionProgress? Deletion)>(
             async s =>
             {
                 if (await new GetArtifactQuery(id, null).ExecuteAsync(s, cancellationToken).ConfigureAwait(false) is null)
@@ -150,6 +151,6 @@ public static class MediaEndpoints
         return Accepted(deletion);
     }
 
-    private static IResult Accepted(MediaDeletionProgress progress) =>
+    private static Accepted<MediaDeletionResponse> Accepted(MediaDeletionProgress progress) =>
         TypedResults.Accepted($"/api/management/v1/media-deletions/{progress.Id}", MediaDeletionResponse.From(progress));
 }

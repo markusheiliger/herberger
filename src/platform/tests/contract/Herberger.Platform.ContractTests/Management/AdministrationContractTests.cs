@@ -125,9 +125,19 @@ public sealed class AdministrationContractTests(PostgresFixture postgres, RustFs
         {
             await SendAsync(admin, HttpMethod.Delete, path, HttpStatusCode.PreconditionRequired);
             await SendAsync(admin, HttpMethod.Delete, path, HttpStatusCode.Conflict, version: version + 1);
-            await SendAsync(admin, HttpMethod.Delete, path, HttpStatusCode.NoContent, version: version);
+            using var deleted = await admin.SendAsync(HttpMethod.Delete, path, ifMatch: version);
+            Assert.Equal(HttpStatusCode.Accepted, deleted.StatusCode);
+            await ResponseSchemaValidator.Management.AssertMatchesAsync(deleted);
+            var operation = await ManagementSession.JsonAsync(deleted);
+            var operationId = operation.GetProperty("id").GetGuid();
+            var progressPath = $"/media-deletions/{operationId}";
+            Assert.Equal(ManagementSession.Prefix + progressPath, deleted.Headers.Location?.OriginalString);
+            var progress = await SendAsync(admin, HttpMethod.Get, progressPath, HttpStatusCode.OK);
+            Assert.Equal(operationId, progress.GetProperty("id").GetGuid());
             await SendAsync(admin, HttpMethod.Delete, path, HttpStatusCode.NotFound, version: version);
         }
+
+        await SendAsync(admin, HttpMethod.Get, $"/media-deletions/{Guid.Empty}", HttpStatusCode.NotFound);
     }
 
     private Task<PlatformFactory> CreateAsync() => PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
