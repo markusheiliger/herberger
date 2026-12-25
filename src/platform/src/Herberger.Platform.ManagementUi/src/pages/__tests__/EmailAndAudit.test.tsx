@@ -62,19 +62,22 @@ test('access denials are listed with readable reasons', async () => {
   expect(screen.getByRole('cell', { name: 'Member' })).toBeInTheDocument();
 });
 
-test('turning off notification emails saves the setting', async () => {
+test.each([
+  { enabled: false, notice: 'You will no longer receive notification emails.' },
+  { enabled: true, notice: 'You will receive notification emails.' },
+])('saving notification emails as $enabled updates the setting', async ({ enabled, notice }) => {
   const calls = fakeApi([
-    { path: '/me', body: administrator },
+    { path: '/me', body: { ...administrator, notificationEmailsEnabled: !enabled } },
     {
       method: 'PATCH',
       path: '/me/notification-settings',
-      body: { ...administrator, notificationEmailsEnabled: false },
+      body: { ...administrator, notificationEmailsEnabled: enabled },
     },
   ]);
   const user = userEvent.setup();
   renderApp('/settings');
   await user.click(await screen.findByLabelText('Send me notification emails'));
   await user.click(screen.getByRole('button', { name: 'Save settings' }));
-  expect(await screen.findByRole('status')).toHaveTextContent('You will no longer receive notification emails.');
-  expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ enabled: false });
+  expect(await screen.findByRole('status')).toHaveTextContent(notice);
+  expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ enabled });
 });
