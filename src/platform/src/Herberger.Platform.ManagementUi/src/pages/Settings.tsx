@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { boundedRequest } from '../api/boundedRequest';
 import { api, UnconfirmedMutation } from '../api/client';
 import type { Me } from '../api/types';
@@ -20,12 +20,15 @@ export function Settings() {
   const action = useAction();
   const [enabled, setEnabled] = useState(me?.notificationEmailsEnabled ?? true);
   const [unconfirmed, setUnconfirmed] = useState<boolean | null>(null);
+  const [checkedPreference, setCheckedPreference] = useState<boolean | null>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);
 
   if (me === null) {
     return null;
   }
 
   const check = async (submitted: boolean) => {
+    setCheckedPreference(null);
     const { data } = await boundedRequest<Me>('/me', new AbortController()).catch(() => {
       throw new UnconfirmedMutation('The saved preference could not be checked. Check your connection and try again.');
     });
@@ -34,10 +37,23 @@ export function Settings() {
     }
     update(data);
     if (data.notificationEmailsEnabled !== submitted) {
-      throw new UnconfirmedMutation('The saved preference does not match your submission. Check again before saving.');
+      setCheckedPreference(data.notificationEmailsEnabled);
+      throw new UnconfirmedMutation(
+        'The saved preference does not match your submission. Check again or use the checked preference as the starting point for another save.',
+      );
     }
     setUnconfirmed(null);
     return savedMessage(data);
+  };
+
+  const acceptCheckedPreference = () => {
+    if (checkedPreference === null || action.pending) return;
+    saveButton.current?.focus();
+    setUnconfirmed(null);
+    setCheckedPreference(null);
+    void action.run(() =>
+      Promise.resolve('Using the checked preference as the starting point. Your draft is unchanged.'),
+    );
   };
 
   const submit = (event: FormEvent) => {
@@ -81,6 +97,7 @@ export function Settings() {
         </p>
         <p>Last confirmed preference: {me.notificationEmailsEnabled ? 'On' : 'Off'}.</p>
         <PendingButton
+          ref={saveButton}
           type="submit"
           pending={action.pending && unconfirmed === null}
           pendingLabel="Saving…"
@@ -99,6 +116,11 @@ export function Settings() {
             >
               Check saved preference
             </PendingButton>
+            {checkedPreference !== null && (
+              <button type="button" onClick={acceptCheckedPreference}>
+                Use checked preference ({checkedPreference ? 'On' : 'Off'})
+              </button>
+            )}
           </>
         )}
       </form>
