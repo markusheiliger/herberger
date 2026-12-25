@@ -17,6 +17,7 @@ cleanup() {
   if [[ -f $stamp/operator.env && -f $stamp/compose.performance.yaml ]]; then
     if (( status != 0 )); then
       "${compose[@]}" ps --all || echo 'Could not inspect the performance stamp.' >&2
+      "${compose[@]}" logs --no-color init platform || echo 'Could not read performance stamp logs.' >&2
     fi
     "${compose[@]}" down --volumes --remove-orphans || status=1
   fi
@@ -71,29 +72,39 @@ chmod 0644 "$stamp/secrets/"*
 
 "${compose[@]}" up --no-build --wait --wait-timeout 120 postgres rustfs
 "${compose[@]}" up --no-build -d platform
-# Only the failing init process should open read-only connections; the Platform keeps its pool across the retry.
-if "${compose[@]}" run --rm --no-deps -e 'PGOPTIONS=-c default_transaction_read_only=on' init; then
-  echo 'The first initialization unexpectedly succeeded with read-only transactions.' >&2
-  exit 1
-fi
 platform_address=$("${compose[@]}" port platform 8443)
 mail_address=$("${compose[@]}" port mailpit 8025)
 export HERBERGER_URL="https://$platform_address"
 ready_url="$HERBERGER_URL/health/ready"
-for (( attempt = 0; attempt < 60; attempt++ )); do
-  if status=$(curl -sS --cacert "$stamp/cert.pem" --max-time 5 -o "$stamp/ready.json" -w '%{http_code}' "$ready_url"); then
-    break
-  fi
-  sleep 1
-done
-test "$status" = 503
-jq -e '.status == "initialization-failed" and .check == "migrations"' "$stamp/ready.json"
+wait_for_readiness() {
+  local expected_status=$1 expected_body=$2 status deadline=$((SECONDS + 60))
+  while (( SECONDS < deadline )); do
+    if status=$(curl -sS --cacert "$stamp/cert.pem" --max-time 5 -o "$stamp/ready.json" -w '%{http_code}' "$ready_url") &&
+       [[ $status == "$expected_status" ]] && jq -e "$expected_body" "$stamp/ready.json" >/dev/null; then
+      return 0
+    fi
+    sleep 1
+  done
+  echo "Timed out waiting for readiness HTTP $expected_status ($expected_body), last HTTP status: $status." >&2
+  return 1
+}
+
+wait_for_readiness 503 '.status == "initializing" and .check == "bootstrap"'
+# Only the failing supervisor should open read-only connections.
+cat > "$stamp/compose.fault.yaml" <<'EOF'
+services:
+  init:
+    environment:
+      PGOPTIONS: "-c default_transaction_read_only=on"
+EOF
+"${compose[@]}" -f "$stamp/compose.fault.yaml" up --no-build --no-deps -d init
+wait_for_readiness 503 '.status == "initialization-failed" and .check == "migrations"'
 for path in / /api/client/v1/teams /api/management/v1/members /api/staff/v1/manager/jobs/available; do
   status=$(curl -sS --cacert "$stamp/cert.pem" --max-time 5 -o "$stamp/problem.json" -w '%{http_code}' "$HERBERGER_URL$path")
   test "$status" = 503
   jq -e '.type == "https://herberger.app/problems/not-ready"' "$stamp/problem.json"
 done
-"${compose[@]}" run --rm --no-deps init
+"${compose[@]}" up --no-build --force-recreate --no-deps -d init
 "${compose[@]}" up --no-build --wait --wait-timeout 120 platform
 export HERBERGER_INSECURE_TLS=true
 export HERBERGER_ADMIN_EMAIL=admin@example.test
