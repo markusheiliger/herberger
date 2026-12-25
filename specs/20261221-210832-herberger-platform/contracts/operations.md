@@ -13,8 +13,9 @@ host operating systems, CPU architectures or hardware (Principle IV; FR-045).
 | `postgres` | PostgreSQL | Club data and workflow state | Internal network only |
 | `rustfs` | RustFS | Private media and artifacts | Internal network only |
 
-- `platform` depends on `init` with `condition: service_completed_successfully`, and on
-  `postgres` and `rustfs` with `condition: service_healthy`.
+- `platform` starts after PostgreSQL and RustFS are healthy. `init` waits for Platform liveness,
+  then initializes for that Platform startup. The listener can diagnose failures before serving
+  ordinary requests; a prior startup's initialization result cannot make the Platform ready.
 - No other service exists: no UI container, workflow server, broker or cache.
 - **Automatic HTTPS (optional)**: the `compose.caddy.yaml` override adds a `caddy` service that
   obtains Let's Encrypt certificates for `HERBERGER_PUBLIC_HOST`, terminates TLS and forwards to

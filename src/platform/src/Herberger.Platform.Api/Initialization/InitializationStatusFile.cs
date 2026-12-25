@@ -5,25 +5,37 @@ namespace Herberger.Platform.Api.Initialization;
 internal static class InitializationStatusFile
 {
     private const string Running = "running";
+    private const string Succeeded = "succeeded";
+    private static string? _platformAttempt;
 
     private static string? Path => Environment.GetEnvironmentVariable("HERBERGER_INITIALIZATION_STATUS_FILE");
 
-    public static void Start() => Write(Running);
+    public static void StartPlatform()
+    {
+        if (Path is { Length: > 0 } path)
+        {
+            _platformAttempt = Guid.NewGuid().ToString("N");
+            Write(path + ".attempt", _platformAttempt);
+        }
+    }
 
-    public static void Finish(string? failedStep)
+    public static string? Start()
     {
         if (Path is not { Length: > 0 } path)
         {
-            return;
+            return null;
         }
 
-        if (failedStep is null)
+        var attempt = File.ReadAllText(path + ".attempt");
+        Finish(attempt, Running);
+        return attempt;
+    }
+
+    public static void Finish(string? attempt, string? failedStep)
+    {
+        if (attempt is not null && Path is { Length: > 0 } path)
         {
-            File.Delete(path);
-        }
-        else
-        {
-            Write(failedStep);
+            Write(path, $"{attempt}:{failedStep ?? Succeeded}");
         }
     }
 
@@ -36,8 +48,16 @@ internal static class InitializationStatusFile
 
         try
         {
-            return File.ReadAllText(path) switch
+            var status = File.ReadAllText(path);
+            var separator = status.IndexOf(':', StringComparison.Ordinal);
+            if (separator < 0 || _platformAttempt is null || status[..separator] != _platformAttempt)
             {
+                return new ReadinessReport(ReadinessReport.Initializing, "bootstrap");
+            }
+
+            return status[(separator + 1)..] switch
+            {
+                Succeeded => null,
                 Running => new ReadinessReport(ReadinessReport.Initializing, "bootstrap"),
                 (InitializeCommand.ConfigurationStep or InitializeCommand.MigrationsStep or
                     InitializeCommand.ObjectStoreStep or InitializeCommand.ClubStep) and var step =>
@@ -47,7 +67,7 @@ internal static class InitializationStatusFile
         }
         catch (FileNotFoundException)
         {
-            return null;
+            return new ReadinessReport(ReadinessReport.Initializing, "bootstrap");
         }
         catch (IOException)
         {
@@ -59,13 +79,10 @@ internal static class InitializationStatusFile
         }
     }
 
-    private static void Write(string state)
+    private static void Write(string path, string state)
     {
-        if (Path is { Length: > 0 } path)
-        {
-            var pending = path + ".tmp";
-            File.WriteAllText(pending, state);
-            File.Move(pending, path, overwrite: true);
-        }
+        var pending = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        File.WriteAllText(pending, state);
+        File.Move(pending, path, overwrite: true);
     }
 }

@@ -3,6 +3,7 @@ using Herberger.Platform.Api.Authorization;
 using Herberger.Platform.Api.Client;
 using Herberger.Platform.Api.Configuration;
 using Herberger.Platform.Api.Hosting;
+using Herberger.Platform.Api.Initialization;
 using Herberger.Platform.Api.Management;
 using Herberger.Platform.Api.Media;
 using Herberger.Platform.Api.Problems;
@@ -34,6 +35,7 @@ if (args is ["initialize", ..])
 
 try
 {
+    InitializationStatusFile.StartPlatform();
     var app = PlatformHost.Build(args);
     await app.RunAsync().ConfigureAwait(false);
     return 0;

@@ -32,15 +32,24 @@ x-platform: &platform
 services:
   init:
     <<: *platform
-    command: ["initialize"]
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        if [ "$${Herberger__ReverseProxy__Trusted}" = "true" ]; then
+          url=http://platform:8080/health/live
+        else
+          url=https://platform:8443/health/live
+        fi
+        curl --fail --silent --show-error --insecure --retry 30 --retry-all-errors \
+          --retry-delay 1 --retry-max-time 60 --max-time 2 "$$url" >/dev/null
+        exec dotnet Herberger.Platform.Api.dll initialize
     restart: "no"
     secrets: [postgres_password, s3_access_key, s3_secret_key]
     volumes: [init-status:/var/lib/herberger-init]
     depends_on:
-      postgres:
-        condition: service_healthy
-      rustfs:
-        condition: service_healthy
+      platform:
+        condition: service_started
+        restart: true
 
   platform:
     <<: *platform
@@ -51,7 +60,7 @@ services:
     ports:
       - "${HERBERGER_HTTPS_PORT:-443}:8443"
     secrets: [postgres_password, s3_access_key, s3_secret_key, smtp_password, tls_certificate, tls_certificate_password]
-    volumes: [init-status:/var/lib/herberger-init:ro]
+    volumes: [init-status:/var/lib/herberger-init]
     healthcheck:
       test:
         - CMD-SHELL

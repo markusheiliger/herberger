@@ -81,6 +81,8 @@ Linux images; whether a given host runs them is for the operator to verify.
 Running `init` again (`docker compose --env-file operator.env run --rm init`) on an
 up-to-date stamp changes nothing and exits `0`. When it fails, it exits non-zero and its log
 names the step that failed: `configuration`, `migrations`, `object-store` or `club`.
+If Docker automatically restarts the Platform without rerunning Compose, run `init` again;
+the new Platform process does not serve requests using a previous process's initialization result.
 
 ### Behind your own reverse proxy
 

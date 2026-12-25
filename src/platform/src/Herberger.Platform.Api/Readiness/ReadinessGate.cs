@@ -115,8 +115,9 @@ public sealed class ReadinessGate(IReadinessProbe probe) : IDisposable
             return Remember(new ReadinessReport(ReadinessReport.Initializing, "bootstrap"));
         }
 
-        _initialized = true;
-        return Remember(new ReadinessReport(ReadinessReport.Ready, null));
+        var report = InitializationStatusFile.Read() ?? new ReadinessReport(ReadinessReport.Ready, null);
+        _initialized = report.IsReady;
+        return Remember(report);
     }
 
     /// <summary>Once initialized, operations handle dependency failures; until then ordinary requests wait.</summary>
