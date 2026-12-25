@@ -33,11 +33,16 @@ public sealed class DenialResultHandler(AccessDenialRecorder recorder) : IAuthor
             reason = DenialReason.Unauthenticated;
         }
 
+        var result = await AuthorizationFailureAsync(context, reason, recorder).ConfigureAwait(false);
+        await result.ExecuteAsync(context).ConfigureAwait(false);
+    }
+
+    internal static async Task<IResult> AuthorizationFailureAsync(HttpContext context, DenialReason reason, AccessDenialRecorder recorder)
+    {
         await recorder.RecordAsync(context, reason).ConfigureAwait(false);
-        var result = reason == DenialReason.Forbidden
+        return reason == DenialReason.Forbidden
             ? await ForbiddenAsync(context).ConfigureAwait(false)
             : ProblemMapping.Problem(ProblemTypes.Unauthenticated, "Sign in again to continue.");
-        await result.ExecuteAsync(context).ConfigureAwait(false);
     }
 
     /// <summary>

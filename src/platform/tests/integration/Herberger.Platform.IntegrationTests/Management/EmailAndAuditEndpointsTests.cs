@@ -167,6 +167,75 @@ public sealed class EmailAndAuditEndpointsTests(PostgresFixture postgres, RustFs
     }
 
     [Fact]
+    public async Task Active_non_administrator_can_update_notification_emails_through_client()
+    {
+        await using var factory = await CreateAsync();
+        var coach = await Seed.MemberAsync(factory, "Casey Coach", false);
+        using var client = await ClientSession.SignInAsync(factory, coach);
+        using var response = await client.SendAsync(HttpMethod.Patch, "/me/notification-settings", new { notificationEmailsEnabled = false });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        await ResponseSchemaValidator.Client.AssertMatchesAsync(response);
+        Assert.False((await ManagementSession.JsonAsync(response)).GetProperty("notificationEmailsEnabled").GetBoolean());
+        Assert.False(await Seed.QueryAsync<bool>(factory, "SELECT notification_emails_enabled FROM app.member WHERE id = @Id", new { coach.Id }));
+    }
+
+    [Theory]
+    [InlineData("revoked", false, HttpStatusCode.Unauthorized, "revoked")]
+    [InlineData("rotated", false, HttpStatusCode.Unauthorized, "revoked")]
+    [InlineData("demoted", true, HttpStatusCode.Forbidden, "forbidden")]
+    [InlineData("demoted-and-rotated", true, HttpStatusCode.Unauthorized, "revoked")]
+    public async Task Notification_write_denies_access_lost_after_request_authorization(
+        string change, bool management, HttpStatusCode expectedStatus, string expectedReason)
+    {
+        const string path = "/me/notification-settings";
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = await CreateAsync();
+        var member = await Seed.MemberAsync(factory, "Member", management);
+        using var administrator = management ? await ManagementSession.SignInAsync(factory, member) : null;
+        using var client = management ? null : await ClientSession.SignInAsync(factory, member);
+        var database = factory.Services.GetRequiredService<PlatformDatabase>();
+        Task<HttpResponseMessage>? request = null;
+
+        await database.WriteAsync(async session =>
+        {
+            var stamp = Guid.NewGuid().ToString("N");
+            Assert.Equal(1, await session.Connection.ExecuteAsync(new CommandDefinition("""
+                UPDATE app.member
+                SET status = CASE WHEN @change = 'revoked' THEN 'revoked' ELSE status END,
+                    revoked_at = CASE WHEN @change = 'revoked' THEN now() ELSE revoked_at END,
+                    security_stamp = CASE WHEN @change IN ('rotated', 'demoted-and-rotated') THEN @stamp ELSE security_stamp END,
+                    is_administrator = is_administrator AND @change NOT IN ('demoted', 'demoted-and-rotated')
+                WHERE id = @Id
+                """, new { member.Id, change, stamp }, session.Transaction, cancellationToken: ct)));
+            request = management
+                ? administrator!.SendAsync(HttpMethod.Patch, path, new { enabled = false })
+                : client!.SendAsync(HttpMethod.Patch, path, new { notificationEmailsEnabled = false });
+
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            while (!await Seed.QueryAsync<bool>(factory, """
+                SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                    WHERE datname = current_database() AND wait_event_type = 'Lock'
+                      AND query LIKE '%UPDATE app.member%' AND query LIKE '%notification_emails_enabled%')
+                """))
+            {
+                Assert.False(request.IsCompleted, "The write must wait for the authorization change.");
+                await Task.Delay(TimeSpan.FromMilliseconds(20), timeout.Token);
+            }
+        }, ct);
+
+        using var denied = await request!;
+        Assert.Equal(expectedStatus, denied.StatusCode);
+        await (management ? _contract : ResponseSchemaValidator.Client).AssertMatchesAsync(denied);
+        Assert.True(await Seed.QueryAsync<bool>(factory, "SELECT notification_emails_enabled FROM app.member WHERE id = @Id", new { member.Id }));
+        var operation = $"PATCH {(management ? ManagementSession.Prefix : ClientSession.Prefix)}{path}";
+        Assert.Equal(expectedReason, await Seed.QueryAsync<string>(factory, """
+            SELECT reason FROM app.access_denial WHERE caller_id = @Id AND operation = @operation
+            """, new { member.Id, operation }));
+    }
+
+    [Fact]
     public async Task Missing_notification_setting_does_not_turn_emails_off()
     {
         await using var factory = await CreateAsync();
