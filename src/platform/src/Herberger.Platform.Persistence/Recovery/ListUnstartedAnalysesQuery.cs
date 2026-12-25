@@ -3,24 +3,18 @@ using Herberger.Platform.Persistence.Sql;
 
 namespace Herberger.Platform.Persistence.Recovery;
 
-/// <summary>Unfinished analyses without a recorded workflow, with the Workflow Core instance already started for them, if any (the Platform stopped between the two steps).</summary>
+/// <summary>One page of unfinished analyses without a recorded workflow.</summary>
 public static class ListUnstartedAnalysesQuery
 {
-    public static async Task<IReadOnlyList<UnstartedAnalysis>> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
+    public static async Task<IReadOnlyList<Guid>> ExecuteAsync(DbSession session, Guid after, int limit, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
-        var rows = await session.Connection.QueryAsync<UnstartedAnalysis>(new CommandDefinition(
+        var rows = await session.Connection.QueryAsync<Guid>(new CommandDefinition(
             SqlResource.For(typeof(ListUnstartedAnalysesQuery)),
-            null,
+            new { after, limit },
             session.Transaction,
             cancellationToken: cancellationToken)).ConfigureAwait(false);
         return rows.AsList();
     }
 
-    public sealed record UnstartedAnalysis
-    {
-        public Guid Id { get; init; }
-
-        public string? ExistingInstanceId { get; init; }
-    }
 }

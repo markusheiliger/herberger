@@ -73,16 +73,13 @@ public sealed class CreateDetectionJobStep(PlatformDatabase database, IOptions<J
     {
         ArgumentNullException.ThrowIfNull(context);
         var cancellationToken = context.CancellationToken;
-        Data.WaitFrom = DateTime.UtcNow;
-        await database.WriteAsync(
-            async s =>
-            {
-                var jobId = await JobFactory.CreateAsync(s, Data.AnalysisId, JobKind.Detection, resources.Value, time, cancellationToken).ConfigureAwait(false);
-                Data.Finished = jobId is null;
-                Data.JobId = jobId.GetValueOrDefault();
-                return 0;
-            },
+        var waitFrom = DateTime.UtcNow;
+        var jobId = await database.WriteAsync(
+            s => JobFactory.CreateAsync(s, Data.AnalysisId, JobKind.Detection, resources.Value, time, cancellationToken),
             cancellationToken).ConfigureAwait(false);
+        Data.WaitFrom = waitFrom;
+        Data.Finished = jobId is null;
+        Data.JobId = jobId.GetValueOrDefault();
         return ExecutionResult.Next();
     }
 }
@@ -100,19 +97,21 @@ public sealed class SettleJobStep(PlatformDatabase database, IEmailOutbox outbox
         ArgumentNullException.ThrowIfNull(context);
         var cancellationToken = context.CancellationToken;
 
-        // Events published from now on belong to the next wait; earlier ones were handled by reading the state.
-        Data.WaitFrom = DateTime.UtcNow;
-        await database.WriteAsync(s => SettleAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var waitFrom = DateTime.UtcNow;
+        var nextJob = await database.WriteAsync(s => SettleAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        // Never checkpoint a new job ID from a rolled-back transaction. A lost checkpoint replays the old job.
+        Data.WaitFrom = waitFrom;
+        Data.Finished = nextJob is null;
+        Data.JobId = nextJob.GetValueOrDefault();
         return ExecutionResult.Next();
     }
 
-    private async Task<int> SettleAsync(DbSession session, CancellationToken cancellationToken)
+    private async Task<Guid?> SettleAsync(DbSession session, CancellationToken cancellationToken)
     {
         var job = await new GetJobForUpdateQuery(Data.JobId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
         if (job is null)
         {
-            Data.Finished = true;
-            return 0;
+            return null;
         }
 
         var kind = EnumText.Parse<JobKind>(job.Kind);
@@ -123,23 +122,18 @@ public sealed class SettleJobStep(PlatformDatabase database, IEmailOutbox outbox
                 var next = kind == JobKind.Detection ? AnalysisStage.Rendering : AnalysisStage.Completed;
                 if (!await AdvanceAsync(session, next, null, now, cancellationToken).ConfigureAwait(false))
                 {
-                    Data.Finished = true;
-                    break;
+                    return null;
                 }
 
                 await CommitRequiredArtifactAsync(session, job.AnalysisId, kind, cancellationToken).ConfigureAwait(false);
                 if (kind == JobKind.Detection)
                 {
-                    Data.JobId = await JobFactory.CreateAsync(session, job.AnalysisId, JobKind.Render, resources.Value, time, cancellationToken)
+                    return await JobFactory.CreateAsync(session, job.AnalysisId, JobKind.Render, resources.Value, time, cancellationToken)
                         .ConfigureAwait(false) ?? throw new InvalidOperationException($"Analysis {job.AnalysisId} did not stay in the rendering stage.");
                 }
-                else
-                {
-                    await NotifyAsync(session, EmailTemplate.AnalysisCompleted, null, cancellationToken).ConfigureAwait(false);
-                    Data.Finished = true;
-                }
 
-                break;
+                await NotifyAsync(session, EmailTemplate.AnalysisCompleted, null, cancellationToken).ConfigureAwait(false);
+                return null;
 
             case JobState.Failed:
                 var reason = Analysis.FailureReasonFor(kind);
@@ -148,19 +142,15 @@ public sealed class SettleJobStep(PlatformDatabase database, IEmailOutbox outbox
                     await NotifyAsync(session, EmailTemplate.AnalysisFailed, reason, cancellationToken).ConfigureAwait(false);
                 }
 
-                Data.Finished = true;
-                break;
+                return null;
 
             case JobState.Withdrawn:
-                Data.Finished = true;
-                break;
+                return null;
 
             default:
                 // The attempt was retried; wait for the next one.
-                break;
+                return job.Id;
         }
-
-        return 0;
     }
 
     private Task<bool> AdvanceAsync(DbSession session, AnalysisStage stage, string? reason, DateTimeOffset now, CancellationToken cancellationToken) =>

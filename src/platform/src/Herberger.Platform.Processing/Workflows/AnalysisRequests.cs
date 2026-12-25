@@ -1,12 +1,14 @@
 using Herberger.Platform.Domain.Common;
 using Herberger.Platform.Persistence.Analyses;
+using Herberger.Platform.Persistence.Recovery;
 using Herberger.Platform.Persistence.Sql;
+using Microsoft.Extensions.Logging;
 using WorkflowCore.Interface;
 
 namespace Herberger.Platform.Processing.Workflows;
 
 /// <summary>Starts analysis workflows.</summary>
-public sealed class AnalysisRequests(PlatformDatabase database, IWorkflowHost host, TimeProvider time)
+public sealed partial class AnalysisRequests(PlatformDatabase database, IWorkflowHost host, TimeProvider time, ILogger<AnalysisRequests> logger)
 {
     /// <summary>Stores a waiting analysis of an accepted video. Returns null when the video can't be analysed.</summary>
     public async Task<Guid?> RequestAsync(Guid videoId, Guid requestedBy, CancellationToken cancellationToken)
@@ -20,21 +22,40 @@ public sealed class AnalysisRequests(PlatformDatabase database, IWorkflowHost ho
             return null;
         }
 
-        await StartAsync(id, null, cancellationToken).ConfigureAwait(false);
+        await TryStartAsync(id, cancellationToken).ConfigureAwait(false);
         return id;
     }
 
     /// <summary>
-    /// Starts the workflow of an analysis that has none recorded yet, or records <paramref name="existingInstanceId"/>
-    /// when one was started before the Platform stopped. The startup reconciler repeats a start that didn't finish.
+    /// Starts or finds the workflow for a committed analysis. A failed submission remains pending for reconciliation.
     /// </summary>
-    public async Task StartAsync(Guid analysisId, string? existingInstanceId, CancellationToken cancellationToken)
+    public async Task<bool> TryStartAsync(Guid analysisId, CancellationToken cancellationToken)
     {
-        var instanceId = existingInstanceId
-            ?? await host.StartWorkflow(AnalysisWorkflow.Name, 1, new AnalysisData { AnalysisId = analysisId }, analysisId.ToString("N"))
-                .ConfigureAwait(false);
-        await database.WriteAsync(
-            s => new RecordWorkflowInstanceCommand(analysisId, instanceId).ExecuteAsync(s, cancellationToken),
-            cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await database.WriteAsync(async session =>
+            {
+                if (!await AnalysisWorkflowSubmission.LockPendingAsync(session, analysisId, cancellationToken).ConfigureAwait(false))
+                {
+                    return false;
+                }
+
+                var reference = analysisId.ToString("N");
+                var instanceId = await AnalysisWorkflowSubmission.FindInstanceAsync(session, reference, cancellationToken).ConfigureAwait(false)
+                    ?? await host.StartWorkflow(AnalysisWorkflow.Name, 1, new AnalysisData { AnalysisId = analysisId }, reference).ConfigureAwait(false);
+                await new RecordWorkflowInstanceCommand(analysisId, instanceId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+                return true;
+            }, cancellationToken).ConfigureAwait(false);
+        }
+#pragma warning disable CA1031 // The request already committed; only workflow submission will be retried.
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            LogSubmissionFailed(logger, ex, analysisId);
+            return false;
+        }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not schedule analysis {AnalysisId}; it will be retried.")]
+    private static partial void LogSubmissionFailed(ILogger logger, Exception exception, Guid analysisId);
 }

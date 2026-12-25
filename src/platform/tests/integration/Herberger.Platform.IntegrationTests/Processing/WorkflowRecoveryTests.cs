@@ -8,7 +8,9 @@ using Herberger.Platform.Persistence.Email;
 using Herberger.Platform.Persistence.Migrations;
 using Herberger.Platform.Persistence.Recovery;
 using Herberger.Platform.Persistence.Sql;
+using Herberger.Platform.Processing.Workflows;
 using Microsoft.Extensions.DependencyInjection;
+using WorkflowCore.Models;
 
 namespace Herberger.Platform.IntegrationTests.Processing;
 
@@ -54,6 +56,71 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
             var batch = await before.Services.GetRequiredService<PlatformDatabase>().WriteAsync(
                 session => WithdrawalWakeups.TakeAsync(session, PlatformFactory.Start, ct), ct);
             Assert.Equal(50, batch.Count);
+        }
+
+        [Fact]
+        public async Task Transient_workflow_submission_and_publication_failures_recover_without_restarting()
+        {
+            await using var factory = await AnalysisWorkflowTests.CreateAsync(postgres, objectStore);
+            using var club = await AnalysisDriver.ClubAsync(factory);
+            await Seed.ExecuteAsync(factory, """
+                ALTER TABLE wfc."Workflow" ADD CONSTRAINT test_stop_submission CHECK ("WorkflowDefinitionId" <> 'analysis') NOT VALID
+                """);
+            var analysisId = await club.RequestAsync();
+            Assert.Null(await Seed.QueryAsync<string?>(factory, "SELECT workflow_instance_id FROM app.analysis WHERE id = @analysisId", new { analysisId }));
+            await Seed.ExecuteAsync(factory, """ALTER TABLE wfc."Workflow" DROP CONSTRAINT test_stop_submission""");
+
+            var detection = await club.WaitForJobAsync(analysisId, "detection");
+            Assert.Equal(1L, await Seed.QueryAsync<long>(factory, """
+                SELECT count(*) FROM wfc."Workflow" WHERE "Reference" = @reference
+                """, new { reference = analysisId.ToString("N") }));
+            var (_, credential) = await club.Manager.ClaimAsync(detection);
+            await BlockOutcomeEventsAsync(factory);
+            await AnalysisDriver.SucceedAsync(factory, credential, "detection-results", _detections);
+            Assert.Equal("detecting", await StageAsync(factory, analysisId));
+            Assert.Equal(0L, await RenderJobsAsync(factory, analysisId));
+
+            await AllowOutcomeEventsAsync(factory);
+            await club.WaitForJobAsync(analysisId, "render");
+            Assert.Equal(1L, await RenderJobsAsync(factory, analysisId));
+        }
+
+        [Fact]
+        public async Task Detection_to_render_handoff_replays_when_the_application_commits_before_the_workflow_checkpoint()
+        {
+            PlatformDependencies dependencies;
+            Guid analysisId, detection, render;
+            SeededMember coach;
+            await using (var before = await AnalysisWorkflowTests.CreateAsync(postgres, objectStore))
+            {
+                dependencies = before.Dependencies;
+                using var club = await AnalysisDriver.ClubAsync(before);
+                coach = club.CoachMember;
+                analysisId = await club.RequestAsync();
+                detection = await club.WaitForJobAsync(analysisId, "detection");
+                await AnalysisDriver.WaitForAsync(async () => await CheckpointJobAsync(before, analysisId) == detection);
+                var (_, credential) = await club.Manager.ClaimAsync(detection);
+                await BlockOutcomeEventsAsync(before);
+                await AnalysisDriver.SucceedAsync(before, credential, "detection-results", _detections);
+
+                var step = before.Services.GetRequiredService<SettleJobStep>();
+                step.Data = new AnalysisData { AnalysisId = analysisId, JobId = detection };
+                await step.RunAsync(new StepExecutionContext());
+                render = await club.WaitForJobAsync(analysisId, "render");
+                Assert.Equal(detection, await CheckpointJobAsync(before, analysisId));
+            }
+
+            await using var after = Restart(dependencies);
+            await AllowOutcomeEventsAsync(after);
+            await AnalysisDriver.WaitForAsync(async () => await CheckpointJobAsync(after, analysisId) == render);
+            Assert.Equal(1L, await RenderJobsAsync(after, analysisId));
+            Assert.Equal(1L, await Seed.QueryAsync<long>(after,
+                "SELECT count(*) FROM app.artifact WHERE analysis_id = @analysisId AND kind = 'detection-results'", new { analysisId }));
+            var managerRegistration = await StaffSeed.ManagerAsync(after, coach.Id);
+            using var manager = StaffSession.For(after, managerRegistration.Secret);
+            var (_, overlay) = await manager.ClaimAsync(render);
+            await AnalysisDriver.SucceedAsync(after, overlay, "overlay-video", [0, 0, 0, 24, 102, 116, 121, 112]);
+            await AnalysisDriver.WaitForAsync(async () => await StageAsync(after, analysisId) == "completed");
         }
 
         await using var after = Restart(dependencies);
@@ -299,4 +366,18 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
 
     private static Task<long> RenderJobsAsync(PlatformFactory factory, Guid analysisId) =>
         Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.job WHERE analysis_id = @analysisId AND kind = 'render'", new { analysisId });
+
+    private static Task<Guid?> CheckpointJobAsync(PlatformFactory factory, Guid analysisId) =>
+        Seed.QueryAsync<Guid?>(factory, """
+            SELECT (w."Data"::jsonb->>'JobId')::uuid
+            FROM app.analysis a LEFT JOIN wfc."Workflow" w ON w."InstanceId"::text = a.workflow_instance_id
+            WHERE a.id = @analysisId
+            """, new { analysisId });
+
+    private static Task BlockOutcomeEventsAsync(PlatformFactory factory) => Seed.ExecuteAsync(factory, """
+        ALTER TABLE wfc."Event" ADD CONSTRAINT test_stop_outcomes CHECK ("EventName" <> 'job-attempt-ended') NOT VALID
+        """);
+
+    private static Task AllowOutcomeEventsAsync(PlatformFactory factory) =>
+        Seed.ExecuteAsync(factory, """ALTER TABLE wfc."Event" DROP CONSTRAINT test_stop_outcomes""");
 }

@@ -11,7 +11,7 @@ using WorkflowCore.Interface;
 namespace Herberger.Platform.Processing.Recovery;
 
 /// <summary>
-/// Once the Platform is ready, starts embedded Workflow Core, which resumes every persisted workflow, then repairs
+/// Once the Platform is ready, starts embedded Workflow Core, which resumes every persisted workflow, then keeps repairing
 /// what a stop could have interrupted: analyses whose workflow was never recorded get one, and jobs that ended
 /// without their workflow hearing about it are announced again (FR-027, FR-031, User Story 6). Repeating an
 /// announcement is harmless because workflows re-read the job's stored state. With
@@ -26,7 +26,11 @@ public sealed partial class StartupReconciler(
     IConfiguration configuration,
     ILogger<StartupReconciler> logger) : BackgroundService
 {
+    private const int BatchSize = 50;
+    private static readonly TimeSpan _retryInterval = TimeSpan.FromSeconds(5);
     private int _running;
+    private Guid _afterAnalysis;
+    private Guid _afterJob;
 
     private bool Enabled => !string.Equals(configuration["Herberger:Workflows:Enabled"], "false", StringComparison.OrdinalIgnoreCase);
 
@@ -43,41 +47,67 @@ public sealed partial class StartupReconciler(
         Volatile.Write(ref _running, 1);
         LogStarted(logger);
 
-        try
+        using var timer = new PeriodicTimer(_retryInterval);
+        do
         {
-            var (started, announced) = await ReconcileAsync(stoppingToken).ConfigureAwait(false);
-            LogReconciled(logger, started, announced);
-        }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-        {
-        }
-#pragma warning disable CA1031 // Persisted workflows still resume; only the repair is skipped until the next start.
-        catch (Exception ex)
+            try
+            {
+                var (started, announced) = await ReconcileAsync(stoppingToken).ConfigureAwait(false);
+                if (started > 0 || announced > 0)
+                {
+                    LogReconciled(logger, started, announced);
+                }
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                return;
+            }
+#pragma warning disable CA1031 // The next tick retries durable reconciliation work.
+            catch (Exception ex)
 #pragma warning restore CA1031
-        {
-            LogReconcileFailed(logger, ex);
+            {
+                LogReconcileFailed(logger, ex);
+            }
         }
+        while (!stoppingToken.IsCancellationRequested && await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
     }
 
     /// <summary>Starts missing workflows and announces unconsumed job ends. Returns how many of each.</summary>
-    public async Task<(int Started, int Announced)> ReconcileAsync(CancellationToken cancellationToken)
+    private async Task<(int Started, int Announced)> ReconcileAsync(CancellationToken cancellationToken)
     {
-        var unstarted = await database.ReadAsync(s => ListUnstartedAnalysesQuery.ExecuteAsync(s, cancellationToken), cancellationToken)
+        var unstarted = await database.ReadAsync(s => ListUnstartedAnalysesQuery.ExecuteAsync(s, _afterAnalysis, BatchSize, cancellationToken), cancellationToken)
             .ConfigureAwait(false);
-        foreach (var analysis in unstarted)
+        var started = 0;
+        foreach (var analysisId in unstarted)
         {
-            await analyses.StartAsync(analysis.Id, analysis.ExistingInstanceId, cancellationToken).ConfigureAwait(false);
+            if (await analyses.TryStartAsync(analysisId, cancellationToken).ConfigureAwait(false))
+            {
+                started++;
+            }
         }
 
-        var ended = await database.ReadAsync(s => ListUnconsumedJobEndsQuery.ExecuteAsync(s, cancellationToken), cancellationToken)
+        _afterAnalysis = unstarted.Count == BatchSize ? unstarted[^1] : Guid.Empty;
+        var ended = await database.ReadAsync(s => ListUnconsumedJobEndsQuery.ExecuteAsync(s, _afterJob, BatchSize, cancellationToken), cancellationToken)
             .ConfigureAwait(false);
+        var announced = 0;
         foreach (var jobId in ended)
         {
-            await host.PublishEvent(JobCoordinator.AttemptEndedEvent, jobId.ToString("N"), new AttemptEndedData(Guid.Empty, "reconciled"))
-                .ConfigureAwait(false);
+            try
+            {
+                await host.PublishEvent(JobCoordinator.AttemptEndedEvent, jobId.ToString("N"), new AttemptEndedData(Guid.Empty, "reconciled"))
+                    .ConfigureAwait(false);
+                announced++;
+            }
+#pragma warning disable CA1031 // Retry the unconsumed event on the next pass without blocking the rest of this batch.
+            catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+            {
+                LogPublishFailed(logger, ex, jobId);
+            }
         }
 
-        return (unstarted.Count, ended.Count);
+        _afterJob = ended.Count == BatchSize ? ended[^1] : Guid.Empty;
+        return (started, announced);
     }
 
     public override async Task StopAsync(CancellationToken cancellationToken)
@@ -105,9 +135,12 @@ public sealed partial class StartupReconciler(
     [LoggerMessage(Level = LogLevel.Information, Message = "The workflow engine started")]
     private static partial void LogStarted(ILogger logger);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Startup reconciliation started {Started} missing workflows and announced {Announced} job ends")]
+    [LoggerMessage(Level = LogLevel.Information, Message = "Workflow reconciliation started {Started} missing workflows and announced {Announced} job ends")]
     private static partial void LogReconciled(ILogger logger, int started, int announced);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Startup reconciliation failed; persisted workflows still resume")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Workflow reconciliation failed; it will retry")]
     private static partial void LogReconcileFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not republish the outcome for job {JobId}; it will be retried")]
+    private static partial void LogPublishFailed(ILogger logger, Exception exception, Guid jobId);
 }

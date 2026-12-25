@@ -282,7 +282,7 @@ public sealed partial class JobCoordinator(
 
     /// <summary>
     /// Publishes one event per ended attempt. The outcome is already stored, so a failure here only delays the
-    /// workflow; the startup reconciler republishes events that were never consumed.
+    /// workflow; the reconciler republishes events that were never consumed.
     /// </summary>
     private async Task PublishAsync(IReadOnlyList<EndedAttempt> ended, AttemptResult result)
     {
