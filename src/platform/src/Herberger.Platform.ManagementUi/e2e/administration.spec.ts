@@ -97,6 +97,36 @@ test('an administrator signs in, invites, assigns, revokes and archives using on
   await expect(page.getByRole('status')).toHaveText(`${teamName} is archived.`);
 });
 
+test('keyboard paging announces each page and keeps the next row actions reachable', async ({ page }) => {
+  await signIn(page, administrator.email, administrator.password);
+  const pages = [
+    { name: 'First team', cursor: 'next' },
+    { name: 'Second team', cursor: 'last' },
+    { name: 'Final team', cursor: null },
+  ];
+  await page.route(
+    (url) => url.pathname === '/api/management/v1/teams',
+    async (route) => {
+      const cursor = new URL(route.request().url()).searchParams.get('cursor');
+      const data = pages[cursor === 'last' ? 2 : cursor === 'next' ? 1 : 0]!;
+      await route.fulfill({
+        json: { items: [{ id: data.name, name: data.name, archived: false, version: 1 }], nextCursor: data.cursor },
+      });
+    },
+  );
+  await keyboardPress(page, page.getByRole('link', { name: 'Teams' }));
+  const more = page.getByRole('button', { name: 'Load more' });
+  await keyboardPress(page, more);
+  await expect(page.getByText('1 more item loaded. 2 shown.')).toBeVisible();
+  await expect(more).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('1 more item loaded. 3 shown. No more items.')).toBeVisible();
+  await expect(more).toHaveCount(0);
+  await expect(page.getByRole('row', { name: /^Final team / })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Rename Final team' })).toBeFocused();
+});
+
 test('every page has no WCAG 2.2 AA violations', async ({ page }) => {
   for (const path of ['/sign-in', '/recovery', '/recovery/unknown-token', '/invitations/unknown-token']) {
     await page.goto(path);

@@ -73,4 +73,47 @@ test('a failed next page announces the error and can be retried without losing t
   expect(await screen.findByText('Second')).toBeInTheDocument();
   expect(screen.getByText('First')).toBeInTheDocument();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getByText('1 more item loaded. 2 shown. No more items.')).toHaveAttribute('aria-live', 'polite');
+});
+
+test('keyboard paging announces progress and moves focus only after the final page', async () => {
+  fakeApi([
+    { path: '/items', body: page(['First'], 'next') },
+    { path: /cursor=next$/, body: page(['Second'], 'last') },
+    { path: /cursor=last$/, body: page(['Third', 'Fourth']) },
+  ]);
+  const user = userEvent.setup();
+  render(<Table />);
+  const more = await screen.findByRole('button', { name: 'Load more' });
+  await user.tab();
+  await user.tab();
+  await user.tab();
+  expect(more).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(await screen.findByText('1 more item loaded. 2 shown.')).toHaveAttribute('aria-live', 'polite');
+  expect(more).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(await screen.findByText('2 more items loaded. 4 shown. No more items.')).toHaveAttribute(
+    'aria-live',
+    'polite',
+  );
+  expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
+  expect(screen.getByRole('row', { name: 'Third' })).toHaveFocus();
+});
+
+test('a final page does not steal focus if the user moved away while waiting', async () => {
+  const pending = deferred();
+  fakeApi([
+    { path: '/items', body: page(['First'], 'next') },
+    { path: /cursor=next$/, body: page(['Second']), delay: pending.promise },
+  ]);
+  const user = userEvent.setup();
+  render(<Table />);
+  await user.click(await screen.findByRole('button', { name: 'Load more' }));
+  await user.tab({ shift: true });
+  const other = screen.getByRole('button', { name: 'Request twice' });
+  expect(other).toHaveFocus();
+  await act(async () => pending.resolve());
+  expect(screen.getByRole('row', { name: 'Second' })).toBeInTheDocument();
+  expect(other).toHaveFocus();
 });

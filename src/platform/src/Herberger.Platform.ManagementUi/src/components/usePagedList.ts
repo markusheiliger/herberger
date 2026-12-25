@@ -6,6 +6,7 @@ export interface PagedList<T> {
   loading: boolean;
   error: ApiError | null;
   hasMore: boolean;
+  appended: number | null;
   loadMore: () => void;
   reload: () => void;
   replace: (item: T, key: (item: T) => string) => void;
@@ -19,6 +20,7 @@ interface ListState<T> {
   cursor: string | null;
   loading: boolean;
   error: ApiError | null;
+  appended: number | null;
 }
 
 type Loaded<T> = { page: Page<T> } | { error: ApiError };
@@ -44,6 +46,7 @@ function applied<T>(state: ListState<T>, loaded: Loaded<T>, append: boolean): Li
         cursor: loaded.page.nextCursor,
         loading: false,
         error: null,
+        appended: append ? loaded.page.items.length : null,
       }
     : { ...state, loading: false, error: loaded.error };
 }
@@ -52,12 +55,19 @@ function applied<T>(state: ListState<T>, loaded: Loaded<T>, append: boolean): Li
 export function usePagedList<T>(path: string): PagedList<T> {
   const [generation, setGeneration] = useState(0);
   const source = `${path}#${generation}`;
-  const [state, setState] = useState<ListState<T>>({ source, items: [], cursor: null, loading: true, error: null });
+  const [state, setState] = useState<ListState<T>>({
+    source,
+    items: [],
+    cursor: null,
+    loading: true,
+    error: null,
+    appended: null,
+  });
   const active = useRef<{ source: string; cursor: string | null; busy: boolean } | null>(null);
 
   // A new path or a reload starts over; resetting during render avoids showing the previous list's items.
   if (state.source !== source) {
-    setState({ source, items: [], cursor: null, loading: true, error: null });
+    setState({ source, items: [], cursor: null, loading: true, error: null, appended: null });
   }
 
   useEffect(() => {
@@ -89,7 +99,7 @@ export function usePagedList<T>(path: string): PagedList<T> {
       return;
     }
     request.busy = true;
-    setState((current) => ({ ...current, loading: true, error: null }));
+    setState((current) => ({ ...current, loading: true, error: null, appended: null }));
     void load<T>(path, request.cursor).then((loaded) => {
       if (active.current === request) {
         if ('page' in loaded) {
@@ -111,6 +121,7 @@ export function usePagedList<T>(path: string): PagedList<T> {
     loading: state.loading,
     error: state.error,
     hasMore: state.cursor !== null,
+    appended: state.appended,
     loadMore,
     reload,
     replace: (item, key) =>

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import type { PagedList } from './usePagedList';
 
 export interface Column<T> {
@@ -16,6 +16,17 @@ interface DataTableProps<T> {
 
 /** An accessible table of one paged list, with "Load more" and an empty state that says what to do. */
 export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTableProps<T>) {
+  const focusedLoad = useRef(false);
+  const firstNewRow = useRef<HTMLTableRowElement>(null);
+  const tableCaption = useRef<HTMLTableCaptionElement>(null);
+  const finalPage = list.appended !== null && !list.hasMore;
+  useLayoutEffect(() => {
+    if (finalPage && focusedLoad.current && document.activeElement === document.body) {
+      (firstNewRow.current ?? tableCaption.current)?.focus();
+    }
+    if (finalPage) focusedLoad.current = false;
+  }, [finalPage]);
+
   if (list.error !== null && !list.hasMore) {
     return (
       <div className="list-error">
@@ -27,14 +38,16 @@ export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTabl
     );
   }
 
-  if (!list.loading && list.items.length === 0 && !list.hasMore) {
+  if (!list.loading && list.items.length === 0 && !list.hasMore && !finalPage) {
     return <p className="empty">{empty}</p>;
   }
 
   return (
     <div className="table-wrap">
       <table>
-        <caption>{caption}</caption>
+        <caption ref={tableCaption} tabIndex={finalPage && list.appended === 0 ? -1 : undefined}>
+          {caption}
+        </caption>
         <thead>
           <tr>
             {columns.map((column) => (
@@ -45,21 +58,44 @@ export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTabl
           </tr>
         </thead>
         <tbody>
-          {list.items.map((item) => (
-            <tr key={rowKey(item)}>
-              {columns.map((column) => (
-                <td key={column.header}>{column.cell(item)}</td>
-              ))}
-            </tr>
-          ))}
+          {list.items.map((item, index) => {
+            const firstOnFinalPage = finalPage && list.appended !== null && index === list.items.length - list.appended;
+            return (
+              <tr
+                key={rowKey(item)}
+                ref={firstOnFinalPage ? firstNewRow : undefined}
+                tabIndex={firstOnFinalPage ? -1 : undefined}
+              >
+                {columns.map((column) => (
+                  <td key={column.header}>{column.cell(item)}</td>
+                ))}
+              </tr>
+            );
+          })}
         </tbody>
       </table>
       <p aria-live="polite" className="list-status">
-        {list.loading ? 'Loading…' : ''}
+        {list.loading
+          ? 'Loading…'
+          : list.appended !== null
+            ? `${list.appended} more ${list.appended === 1 ? 'item' : 'items'} loaded. ${list.items.length} shown.${finalPage ? ' No more items.' : ''}`
+            : ''}
       </p>
       {list.error !== null ? <p role="alert">{list.error.message}</p> : null}
       {list.hasMore ? (
-        <button type="button" onClick={list.loadMore} aria-busy={list.loading} aria-disabled={list.loading}>
+        <button
+          type="button"
+          onBlur={(event) => {
+            if (event.relatedTarget !== null && event.relatedTarget !== document.body) focusedLoad.current = false;
+          }}
+          onClick={(event) => {
+            if (list.loading) return;
+            focusedLoad.current = document.activeElement === event.currentTarget;
+            list.loadMore();
+          }}
+          aria-busy={list.loading}
+          aria-disabled={list.loading}
+        >
           {list.loading ? 'Loading…' : list.error !== null ? 'Retry loading more' : 'Load more'}
         </button>
       ) : null}
