@@ -159,26 +159,26 @@ public sealed class ObjectStore : IDisposable
                 new AbortMultipartUploadRequest { BucketName = Bucket, Key = key, UploadId = uploadId },
                 cancellationToken).ConfigureAwait(false);
         }
-
-        /// <summary>Aborts one page of multipart uploads for a unique, uncommitted creation key.</summary>
-        public async Task<bool> AbortMultipartCreationsAsync(string key, CancellationToken cancellationToken)
-        {
-            var page = await _client.ListMultipartUploadsAsync(
-                new ListMultipartUploadsRequest { BucketName = Bucket, Prefix = key, MaxUploads = 20 },
-                cancellationToken).ConfigureAwait(false);
-            foreach (var upload in page.MultipartUploads ?? [])
-            {
-                if (string.Equals(upload.Key, key, StringComparison.Ordinal))
-                {
-                    await AbortMultipartUploadAsync(key, upload.UploadId, cancellationToken).ConfigureAwait(false);
-                }
-            }
-
-            return page.IsTruncated != true;
-        }
         catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.NotFound)
         {
         }
+    }
+
+    /// <summary>Aborts one page of multipart uploads for a unique, uncommitted creation key.</summary>
+    public async Task<bool> AbortMultipartCreationsAsync(string key, CancellationToken cancellationToken)
+    {
+        var page = await _client.ListMultipartUploadsAsync(
+            new ListMultipartUploadsRequest { BucketName = Bucket, Prefix = key, MaxUploads = 20 },
+            cancellationToken).ConfigureAwait(false);
+        foreach (var upload in page.MultipartUploads ?? [])
+        {
+            if (string.Equals(upload.Key, key, StringComparison.Ordinal))
+            {
+                await AbortMultipartUploadAsync(key, upload.UploadId, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        return page.IsTruncated != true;
     }
 
     /// <summary>Lifetime of presigned reads used by inspection and preparation, which read the file for longer.</summary>
