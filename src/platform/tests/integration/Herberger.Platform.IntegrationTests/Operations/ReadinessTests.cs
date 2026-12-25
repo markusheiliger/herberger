@@ -42,6 +42,19 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
     }
 
     [Fact]
+    public async Task Successful_migrations_do_not_make_a_failed_bootstrap_ready()
+    {
+        await using var factory = await PlatformFactory.CreateAsync(
+            postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
+            new Dictionary<string, string?> { ["Herberger:Club:FirstAdministratorEmail"] = "" },
+            migrate: false);
+
+        Assert.Equal("club", (await factory.InitializeAsync()).FailedStep);
+
+        await AssertNotReadyAsync(factory, "initializing", "bootstrap");
+    }
+
+    [Fact]
     public async Task Unreachable_database_is_dependency_unavailable()
     {
         var unreachable = new NpgsqlConnectionStringBuilder("Host=127.0.0.1;Username=x;Password=x;Database=x;Timeout=2")
@@ -63,11 +76,7 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
             SmtpCaptureServer.UnreachablePort(),
             new Dictionary<string, string?> { ["Herberger:ObjectStore:Endpoint"] = $"http://127.0.0.1:{SmtpCaptureServer.UnreachablePort()}" });
 
-        using var client = factory.CreateClient();
-        var (status, body) = await GetReadyAsync(client);
-
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, status);
-        Assert.Equal(("dependency-unavailable", "object-store"), body);
+        await AssertNotReadyAsync(factory, "dependency-unavailable", "object-store");
     }
 
     [Fact]
@@ -93,14 +102,15 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
         Assert.Equal(HttpStatusCode.ServiceUnavailable, status);
         Assert.Equal((expectedStatus, expectedCheck), body);
 
-        var live = await client.GetAsync("/health/live", TestContext.Current.CancellationToken);
+        using var live = await client.GetAsync("/health/live", TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.OK, live.StatusCode);
 
         foreach (var path in new[] { "/", "/members", "/api/client/v1/teams", "/api/management/v1/members", "/api/staff/v1/manager/jobs/available" })
         {
-            var response = await client.GetAsync(path, TestContext.Current.CancellationToken);
+            using var response = await client.GetAsync(path, TestContext.Current.CancellationToken);
             Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
             Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+            Assert.NotNull(response.Headers.RetryAfter);
             using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
             Assert.Equal("https://herberger.app/problems/not-ready", problem.RootElement.GetProperty("type").GetString());
         }
