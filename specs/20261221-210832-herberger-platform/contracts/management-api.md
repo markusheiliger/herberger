@@ -35,7 +35,8 @@ scenario 4).
 | Audit | `GET /access-denials` | FR-005 |
 | Settings | `GET /me`; `PATCH /me/notification-settings` | FR-038b |
 
-Media deletion status includes the operation ID, `totalObjects` and `remainingObjects`. It is
+Media deletion status includes the operation ID, `totalObjects` and `remainingObjects`. These
+counts cover objects discovered so far and can increase while discovery is in progress. It is
 `pending` while cleanup runs, `retrying` after a storage error, and `completed` only after all
 objects are removed. The Platform retries automatically. If retrying persists, the UI directs
 the administrator to the Platform operator; retrying does not restore coach access.

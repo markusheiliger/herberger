@@ -173,6 +173,82 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal(0, (await ReadCleanupAsync(restartedAdmin, cleanupPath)).GetProperty("remainingObjects").GetInt32());
     }
 
+    [Fact]
+    public async Task Video_deletion_discovers_completed_uploads_in_batches_and_resumes_after_a_retry_and_restart()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        const int uploadCount = 30;
+        var keys = Enumerable.Range(1, uploadCount).Select(i => $"artifacts/staged-{i}").ToArray();
+        var config = new Dictionary<string, string?> { ["Herberger:Media:CleanupEnabled"] = "false" };
+        PlatformDependencies dependencies;
+        SeededMember administrator;
+        string cleanupPath;
+        string artifactKey;
+        await using (var before = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(), config))
+        {
+            dependencies = before.Dependencies;
+            var (coach, match) = await CoachAndMatchAsync(before);
+            administrator = await Seed.MemberAsync(before, "Ada Admin", true);
+            using var admin = await ManagementSession.SignInAsync(before, administrator);
+            var video = await MediaSeed.AcceptedVideoAsync(before, match, coach.Id, [1, 2, 3]);
+            var liveStore = await MediaSeed.StoreAsync(before);
+            var (analysisId, artifactId, overlayKey) = await CompletedAnalysisAsync(before, liveStore, video.Id, coach.Id, administrator.Id);
+            artifactKey = overlayKey;
+            foreach (var key in keys)
+            {
+                using var content = new MemoryStream([1, 2, 3]);
+                await liveStore.PutAsync(key, content, "video/mp4", ct);
+            }
+
+            await Seed.ExecuteAsync(before, """
+                INSERT INTO app.upload_session (id, purpose, owner_job_attempt_id, file_name, content_type, target_key,
+                    s3_upload_id, declared_size, part_size, part_count, status, created_at, last_activity_at)
+                SELECT gen_random_uuid(), 'artifact', ar.job_attempt_id, 'result.mp4', 'video/mp4', key,
+                    gen_random_uuid()::text, 3, 3, 1, 'completed', @now, @now
+                FROM app.artifact ar CROSS JOIN unnest(@keys) key WHERE ar.id = @artifactId;
+                """, new { artifactId, keys = keys.Append(overlayKey).ToArray(), now = PlatformFactory.Start });
+
+            using var deleted = await admin.SendAsync(HttpMethod.Delete, $"/videos/{video.Id}", ifMatch: 1);
+            Assert.Equal(HttpStatusCode.Accepted, deleted.StatusCode);
+            cleanupPath = $"/media-deletions/{(await ManagementSession.JsonAsync(deleted)).GetProperty("id").GetGuid()}";
+            using var client = await ClientSession.SignInAsync(before, coach);
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/analyses/{analysisId}")).StatusCode);
+            Assert.True(await Seed.QueryAsync<bool>(before,
+                "SELECT deleted_at IS NOT NULL FROM app.artifact WHERE id = @artifactId", new { artifactId }));
+
+            using var unavailable = new ObjectStore(Options.Create(new ObjectStoreOptions
+            {
+                Endpoint = dependencies.ObjectStoreEndpoint,
+                Bucket = dependencies.Bucket,
+                AccessKey = "synthetic-invalid-key",
+                SecretKey = "synthetic-invalid-secret",
+            }), before.Time);
+            var services = before.Services;
+            var worker = new MediaCleanupService(services.GetRequiredService<PlatformDatabase>(),
+                services.GetRequiredService<PlatformReadiness>(), unavailable, services.GetRequiredService<IConfiguration>(),
+                before.Time, NullLogger<MediaCleanupService>.Instance);
+            await worker.SweepAsync(ct);
+            var progress = await ReadCleanupAsync(admin, cleanupPath);
+            Assert.Equal("retrying", progress.GetProperty("status").GetString());
+            Assert.Equal(7, await Seed.QueryAsync<int>(before,
+                "SELECT count(*)::int FROM app.upload_session WHERE cleanup_deletion_id IS NOT NULL"));
+        }
+
+        await using var after = new PlatformFactory(dependencies);
+        after.Time.Advance(TimeSpan.FromSeconds(31));
+        using var restartedAdmin = await ManagementSession.SignInAsync(after, administrator);
+        await AnalysisDriver.WaitForAsync(async () =>
+            (await ReadCleanupAsync(restartedAdmin, cleanupPath)).GetProperty("status").GetString() == "completed");
+        var completed = await ReadCleanupAsync(restartedAdmin, cleanupPath);
+        Assert.Equal(uploadCount + 3, completed.GetProperty("totalObjects").GetInt32());
+        Assert.Equal(0, completed.GetProperty("remainingObjects").GetInt32());
+        var store = after.Services.GetRequiredService<ObjectStore>();
+        foreach (var key in keys.Append(artifactKey))
+        {
+            Assert.Null(await store.GetInfoAsync(key, ct));
+        }
+    }
+
     private static async Task<System.Text.Json.JsonElement> ReadCleanupAsync(ManagementSession admin, string path)
     {
         using var response = await admin.GetAsync(path);

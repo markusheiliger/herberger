@@ -26,7 +26,7 @@ public sealed record MediaDeletionResponse(Guid Id, string Status, int TotalObje
     public static MediaDeletionResponse From(MediaDeletionProgress progress)
     {
         ArgumentNullException.ThrowIfNull(progress);
-        return new(progress.Id, progress.RemainingObjects == 0 ? "completed" : progress.Retrying ? "retrying" : "pending",
+        return new(progress.Id, progress.Retrying ? "retrying" : progress.Discovering || progress.RemainingObjects != 0 ? "pending" : "completed",
             progress.TotalObjects, progress.RemainingObjects);
     }
 }
@@ -87,9 +87,10 @@ public static class MediaEndpoints
                 {
                     await WithdrawAnalysisCommand.ForVideo(id, now).ExecuteAsync(s, cancellationToken)
                         .ConfigureAwait(false);
-                    var artifacts = await new DeleteVideoArtifactsCommand(id, now).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
                     var keys = new[] { row.SourceKey, row.PlaybackKey, MediaIntakeWorkflow.PlaybackKey(id) }.OfType<string>();
-                    return (true, await MediaCleanupQueue.EnqueueAsync(s, keys.Concat(artifacts), now, cancellationToken).ConfigureAwait(false));
+                    var cleanup = await MediaCleanupQueue.EnqueueAsync(s, keys, now, cancellationToken, discovering: true).ConfigureAwait(false);
+                    await new DeleteVideoArtifactsCommand(id, cleanup.Id, now).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+                    return (true, cleanup);
                 }
 
                 return (true, null);

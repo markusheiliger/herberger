@@ -44,6 +44,7 @@ public sealed partial class MediaCleanupService(
     public Task SweepAsync(CancellationToken cancellationToken) =>
         database.WriteAsync(async session =>
         {
+            await MediaCleanupQueue.DiscoverAsync(session, time.GetUtcNow(), cancellationToken).ConfigureAwait(false);
             foreach (var key in await MediaCleanupQueue.TakeAsync(session, time.GetUtcNow(), cancellationToken).ConfigureAwait(false))
             {
                 if (!await MediaCleanupQueue.TryLockObjectAsync(session, key, cancellationToken).ConfigureAwait(false))
