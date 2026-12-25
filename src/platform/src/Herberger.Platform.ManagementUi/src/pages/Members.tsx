@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { api } from '../api/client';
 import type { Member } from '../api/types';
 import { DataTable } from '../components/DataTable';
@@ -17,6 +17,7 @@ export function Members() {
   const rowAction = useAction();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<Member | null>(null);
+  const listHeading = useRef<HTMLHeadingElement>(null);
 
   const change = async (member: Member, path: string, body: unknown, message: string) => {
     setBusyId(member.id);
@@ -48,7 +49,9 @@ export function Members() {
     <>
       <PageTitle title="Members" />
       <InviteForm onInvited={list.prepend} />
-      <h2>All members</h2>
+      <h2 ref={listHeading} tabIndex={-1}>
+        All members
+      </h2>
       <DataTable
         caption="Members of the club"
         list={list}
@@ -121,6 +124,7 @@ export function Members() {
       />
       <ConfirmDialog
         open={revoking !== null}
+        focusFallback={listHeading}
         title="Revoke access"
         message={`Revoke access for ${revoking?.displayName ?? ''}? They are signed out at once and can’t sign in until they are invited again.`}
         confirmLabel="Revoke access"

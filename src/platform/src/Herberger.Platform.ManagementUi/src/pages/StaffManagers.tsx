@@ -20,6 +20,7 @@ export function StaffManagers() {
   const list = usePagedList('/staff-managers', { key: managerKey });
   const [secret, setSecret] = useState<StaffManagerRegistered | null>(null);
   const [revoking, setRevoking] = useState<StaffManager | null>(null);
+  const listHeading = useRef<HTMLHeadingElement>(null);
   const [inspecting, setInspecting] = useState<StaffManager | null>(null);
   const revoke = useAction();
 
@@ -52,7 +53,9 @@ export function StaffManagers() {
           setSecret(registered);
         }}
       />
-      <h2>All registrations</h2>
+      <h2 ref={listHeading} tabIndex={-1}>
+        All registrations
+      </h2>
       <DataTable
         caption="Staff Manager registrations"
         list={list}
@@ -91,6 +94,7 @@ export function StaffManagers() {
       {inspecting === null ? null : <AttemptsDialog manager={inspecting} onClose={() => setInspecting(null)} />}
       <ConfirmDialog
         open={revoking !== null}
+        focusFallback={listHeading}
         title="Revoke Staff Manager"
         message={`Revoke ${revoking?.displayName ?? ''}? Its secret and job credentials stop working at once. Open job attempts will be closed in the background, and a revocation email will be queued for ${revoking?.contactEmail ?? ''}. This can't be undone; register it again to continue.`}
         confirmLabel="Revoke"

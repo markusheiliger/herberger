@@ -88,13 +88,21 @@ test('an administrator signs in, invites, assigns, revokes and archives using on
   await expect(revoke.getByRole('button', { name: 'Cancel' })).toBeFocused();
   await keyboardPress(page, revoke.getByRole('button', { name: 'Revoke access' }));
   await expect(page.getByRole('status')).toHaveText(`${memberName}’s access is revoked.`);
+  await expect(page.getByRole('heading', { name: 'All members' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: `Invite again ${memberName}` })).toBeFocused();
 
   await keyboardPress(page, page.getByRole('link', { name: 'Teams' }));
-  await keyboardPress(page, page.getByRole('button', { name: `Archive team ${teamName}` }));
+  const archiveOpener = page.getByRole('button', { name: `Archive team ${teamName}` });
+  await keyboardPress(page, archiveOpener);
   const archive = page.getByRole('dialog', { name: 'Archive team' });
   await expect(archive.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(archiveOpener).toBeFocused();
+  await page.keyboard.press('Enter');
   await keyboardPress(page, archive.getByRole('button', { name: 'Archive team' }));
   await expect(page.getByRole('status')).toHaveText(`${teamName} is archived.`);
+  await expect(page.getByRole('heading', { name: 'All teams' })).toBeFocused();
 });
 
 test('keyboard paging announces each page and keeps the next row actions reachable', async ({ page }) => {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { api } from '../api/client';
 import type { ManagedVideo, MediaDeletion } from '../api/types';
@@ -14,6 +14,7 @@ import { formatBytes, formatDateTime, inspectionStateLabel } from '../format';
 export function Media() {
   const list = usePagedList<ManagedVideo>('/videos');
   const [deleting, setDeleting] = useState<ManagedVideo | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const { submit, confirmed, tracked } = useMediaDeletions(list.reload);
   const remove = useAction();
 
@@ -40,7 +41,7 @@ export function Media() {
 
   return (
     <>
-      <PageTitle title="Media" />
+      <PageTitle title="Media" ref={heading} />
       <p>
         Videos that coaches uploaded for their matches. Deleting a video hides it from coaches immediately and queues
         removal of its stored files and processing results.{' '}
@@ -77,6 +78,7 @@ export function Media() {
       />
       <ConfirmDialog
         open={deleting !== null}
+        focusFallback={heading}
         title="Delete video"
         message={`Delete ${deleting?.originalFileName ?? ''} of ${deleting?.matchTitle ?? ''} (${deleting?.teamName ?? ''})? Coaches lose access immediately. The video, its prepared copy and its processing results are removed from storage in the background. This can't be undone.`}
         confirmLabel="Delete video"

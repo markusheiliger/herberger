@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { api } from '../api/client';
 import type { ManagedAnalysis, ManagedArtifact, MediaDeletion } from '../api/types';
 import { useMediaDeletions } from '../components/BackgroundOperations';
@@ -25,6 +25,7 @@ export function Analyses() {
   const [stage, setStage] = useState('');
   const list = usePagedList(stage === '' ? '/analyses' : `/analyses?stage=${stage}`, { key: analysisKey, live: true });
   const [deleting, setDeleting] = useState<Deleting | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const { submit, confirmed, tracked } = useMediaDeletions(list.reload);
   const remove = useAction();
 
@@ -55,7 +56,7 @@ export function Analyses() {
 
   return (
     <>
-      <PageTitle title="Processing status" />
+      <PageTitle title="Processing status" ref={heading} />
       <p>
         Processing that coaches requested in the Client. Staff Managers do the work. Each job can be attempted up to
         three times before it is reported as failed.
@@ -123,6 +124,7 @@ export function Analyses() {
       />
       <ConfirmDialog
         open={deleting !== null}
+        focusFallback={heading}
         title="Delete results"
         message={`Delete the ${artifactKindLabel(deleting?.artifact.kind ?? '').toLowerCase()} of ${deleting?.analysis.videoFileName ?? ''} (${deleting?.analysis.matchTitle ?? ''})? Coaches lose access immediately. The stored file is removed in the background. Processing that is still running for this analysis is stopped. This can't be undone.`}
         confirmLabel="Delete results"

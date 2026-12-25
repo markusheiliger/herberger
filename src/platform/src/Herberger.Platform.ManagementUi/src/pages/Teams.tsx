@@ -19,6 +19,7 @@ export function Teams() {
   const [renaming, setRenaming] = useState<Team | null>(null);
   const [coaching, setCoaching] = useState<Team | null>(null);
   const [archiving, setArchiving] = useState<Team | null>(null);
+  const listHeading = useRef<HTMLHeadingElement>(null);
   const archive = useAction();
 
   const confirmArchive = async () => {
@@ -49,7 +50,9 @@ export function Teams() {
     <>
       <PageTitle title="Teams" />
       <CreateTeamForm onCreated={list.prepend} />
-      <h2>All teams</h2>
+      <h2 ref={listHeading} tabIndex={-1}>
+        All teams
+      </h2>
       <DataTable
         caption="Teams of the club"
         list={list}
@@ -110,6 +113,7 @@ export function Teams() {
       )}
       <ConfirmDialog
         open={archiving !== null}
+        focusFallback={listHeading}
         title="Archive team"
         message={`Archive ${archiving?.name ?? ''}? Its coaches no longer see the team or its matches and videos. Nothing is deleted.`}
         confirmLabel="Archive team"
