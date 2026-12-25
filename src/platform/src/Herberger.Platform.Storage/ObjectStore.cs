@@ -213,11 +213,16 @@ public sealed class ObjectStore : IDisposable
     }
 
     /// <summary>Reads at most the supplied buffer's length from the beginning of a private object.</summary>
-    public async Task<int> ReadPrefixAsync(string key, Memory<byte> buffer, CancellationToken cancellationToken)
+    public Task<int> ReadPrefixAsync(string key, Memory<byte> buffer, CancellationToken cancellationToken) =>
+        ReadRangeAsync(key, 0, buffer, cancellationToken);
+
+    /// <summary>Reads at most the supplied buffer's length starting at the given offset in a private object.</summary>
+    public async Task<int> ReadRangeAsync(string key, long offset, Memory<byte> buffer, CancellationToken cancellationToken)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(offset);
         ArgumentOutOfRangeException.ThrowIfZero(buffer.Length);
         using var response = await _client.GetObjectAsync(
-            new GetObjectRequest { BucketName = Bucket, Key = key, ByteRange = new ByteRange(0, buffer.Length - 1) },
+            new GetObjectRequest { BucketName = Bucket, Key = key, ByteRange = new ByteRange(offset, checked(offset + buffer.Length - 1)) },
             cancellationToken).ConfigureAwait(false);
         var length = (int)Math.Min(buffer.Length, response.ContentLength);
         await response.ResponseStream.ReadExactlyAsync(buffer[..length], cancellationToken).ConfigureAwait(false);

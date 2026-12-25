@@ -89,15 +89,21 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
     }
 
     [Theory]
-    [InlineData("mkv", "matroska")]
-    [InlineData("mov", "mov")]
-    [InlineData("mp4", "mp4")]
-    public async Task Supported_h264_containers_are_accepted_with_a_fast_start_mp4_and_recorded_properties(string extension, string container)
+    [InlineData("mkv", "matroska", false)]
+    [InlineData("mov", "mov", false)]
+    [InlineData("mov", "mov", true)]
+    [InlineData("mp4", "mp4", false)]
+    public async Task Supported_h264_containers_are_accepted_with_a_fast_start_mp4_and_recorded_properties(
+        string extension, string container, bool brandless)
     {
         await using var factory = await CreateAsync();
         var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
         using var _ = client;
         var clip = await GenerateClipAsync(extension, "-c:v", "libx264", "-pix_fmt", "yuv420p");
+        if (brandless)
+        {
+            RemoveFileType(clip);
+        }
 
         var completed = await client.UploadVideoAsync(matchId, $"game.{extension}", clip);
         Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
@@ -126,6 +132,14 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         var playback = await client.GetAsync($"/videos/{videoId}/playback");
         Assert.Equal(HttpStatusCode.OK, playback.StatusCode);
         Assert.Equal("video/mp4", playback.Content.Headers.ContentType?.MediaType);
+        if (brandless)
+        {
+            var url = await factory.Services.GetRequiredService<ObjectStore>().GetPresignedReadUrlAsync(playbackKey);
+            var decoded = await factory.Services.GetRequiredService<FfmpegSupervisor>().RunAsync(
+                FfmpegSupervisor.Ffmpeg, ["-v", "error", "-xerror", "-i", url, "-map", "0:v:0", "-f", "null", "-"],
+                TestContext.Current.CancellationToken);
+            Assert.True(decoded.Succeeded, decoded.StandardError);
+        }
     }
 
     [Fact]
@@ -177,14 +191,19 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
     }
 
     [Theory]
-    [InlineData("3gp", "libx264", "h264")]
-    [InlineData("webm", "libvpx", "vp8")]
-    public async Task Unsupported_containers_are_rejected_even_when_named_mp4(string container, string encoder, string codec)
+    [InlineData("3gp", "libx264", "h264", "3gp")]
+    [InlineData("3gp", "libx264", "h264", "unknown")]
+    [InlineData("webm", "libvpx", "vp8", "webm")]
+    public async Task Unsupported_containers_are_rejected_even_when_named_mp4(string container, string encoder, string codec, string detected)
     {
         await using var factory = await CreateAsync();
         var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
         using var _ = client;
         var clip = await GenerateClipAsync(container, "-c:v", encoder, "-pix_fmt", "yuv420p");
+        if (detected == "unknown")
+        {
+            RemoveFileType(clip);
+        }
 
         using var completed = await client.UploadVideoAsync(matchId, "camera.mp4", clip);
         Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
@@ -192,7 +211,7 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         var video = await WaitForInspectionAsync(client, videoId);
 
         Assert.Equal("rejected", video.GetProperty("inspectionState").GetString());
-        Assert.Equal(container, video.GetProperty("container").GetString());
+        Assert.Equal(detected, video.GetProperty("container").GetString());
         Assert.Equal(codec, video.GetProperty("videoCodec").GetString());
         var reason = video.GetProperty("rejectionReason").GetString();
         Assert.Contains("Unsupported file format", reason, StringComparison.Ordinal);
@@ -521,6 +540,13 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         {
             File.Delete(path);
         }
+    }
+
+    private static void RemoveFileType(byte[] clip)
+    {
+        Assert.True(clip.AsSpan(4, 4).SequenceEqual("ftyp"u8));
+        // Replace the atom without shifting existing chunk offsets.
+        "free"u8.CopyTo(clip.AsSpan(4, 4));
     }
 
     private static void MoveMp4CoverBeforeTrack(byte[] clip)

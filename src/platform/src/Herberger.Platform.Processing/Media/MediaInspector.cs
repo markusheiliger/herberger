@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Text.Json;
 using Herberger.Platform.Domain.Media;
@@ -12,6 +13,8 @@ namespace Herberger.Platform.Processing.Media;
 public sealed class MediaInspector(FfmpegSupervisor supervisor, ObjectStore objectStore)
 {
     private const string EbmlDemuxer = "matroska,webm";
+    private const string IsoDemuxer = "mov,mp4,m4a,3gp,3g2,mj2";
+    private const string BrandlessIso = "brandless-iso";
     private const int MaxEbmlHeaderLength = 4096;
 
     public async Task<(MediaProperties? Properties, bool OutputLimitExceeded)> InspectAsync(string sourceKey, CancellationToken cancellationToken)
@@ -29,6 +32,15 @@ public sealed class MediaInspector(FfmpegSupervisor supervisor, ObjectStore obje
             var prefix = new byte[MaxEbmlHeaderLength];
             var length = await objectStore.ReadPrefixAsync(sourceKey, prefix, cancellationToken).ConfigureAwait(false);
             properties = properties with { Container = EbmlContainer(prefix.AsSpan(0, length)) };
+        }
+        else if (properties?.Container == BrandlessIso)
+        {
+            var quickTime = properties.SizeBytes is > 0 and var size
+                && await IsLegacyQuickTimeAsync(sourceKey, size, cancellationToken).ConfigureAwait(false);
+            properties = properties with
+            {
+                Container = quickTime ? "mov" : "unknown",
+            };
         }
 
         return (properties, outcome.StandardOutputTruncated);
@@ -65,7 +77,7 @@ public sealed class MediaInspector(FfmpegSupervisor supervisor, ObjectStore obje
 
             var duration = Seconds(format, "duration") ?? (video is { } v ? Seconds(v, "duration") : null);
             return new MediaProperties(
-                container == "mov,mp4,m4a,3gp,3g2,mj2" ? IsoContainer(format) : container,
+                container == IsoDemuxer ? IsoContainer(format) : container,
                 video is { } vs ? Text(vs, "codec_name") : null,
                 audio is { } a ? Text(a, "codec_name") : null,
                 duration is { } d ? (long)Math.Round(d * 1000) : null,
@@ -86,6 +98,7 @@ public sealed class MediaInspector(FfmpegSupervisor supervisor, ObjectStore obje
         return brand switch
         {
             "qt" => "mov",
+            null => BrandlessIso,
             "isom" or "iso2" or "iso3" or "iso4" or "iso5" or "iso6" or "iso7" or "iso8" or "iso9"
                 or "mp41" or "mp42" or "avc1" or "dash" or "M4V" => "mp4",
             "M4A" or "M4B" or "M4P" => "m4a",
@@ -94,6 +107,86 @@ public sealed class MediaInspector(FfmpegSupervisor supervisor, ObjectStore obje
             _ when brand?.StartsWith("3g2", StringComparison.Ordinal) == true => "3g2",
             _ => "unknown",
         };
+    }
+
+    private async Task<bool> IsLegacyQuickTimeAsync(string key, long size, CancellationToken cancellationToken)
+    {
+        var header = new byte[16];
+        var offset = 0L;
+        // Jump over payloads, including a potentially large mdat before moov, without downloading them.
+        for (var i = 0; i < 16 && size - offset >= 8; i++)
+        {
+            var read = await objectStore.ReadRangeAsync(key, offset, header, cancellationToken).ConfigureAwait(false);
+            if (!ReadAtom(header.AsSpan(0, read), size - offset, out var length, out var headerSize)
+                || header.AsSpan(4, 4).SequenceEqual("ftyp"u8))
+            {
+                break;
+            }
+
+            if (header.AsSpan(4, 4).SequenceEqual("moov"u8) && length > headerSize)
+            {
+                var movie = new byte[Math.Min(length - headerSize, 64 * 1024)];
+                read = await objectStore.ReadRangeAsync(key, offset + headerSize, movie, cancellationToken).ConfigureAwait(false);
+                return HasQuickTimeHandler(movie.AsSpan(0, read), 0);
+            }
+
+            offset += length;
+        }
+
+        return false;
+    }
+
+    private static bool HasQuickTimeHandler(ReadOnlySpan<byte> atoms, int depth)
+    {
+        while (ReadAtom(atoms, long.MaxValue, out var length, out var headerSize))
+        {
+            var type = atoms.Slice(4, 4);
+            var payload = atoms[headerSize..(int)Math.Min(length, atoms.Length)];
+            // QuickTime's media handler component type is mhlr; ISO BMFF uses a zero pre_defined field.
+            if (depth == 2 && type.SequenceEqual("hdlr"u8) && payload is [0, 0, 0, 0, (byte)'m', (byte)'h', (byte)'l', (byte)'r', ..])
+            {
+                return true;
+            }
+
+            if ((depth == 0 && type.SequenceEqual("trak"u8) || depth == 1 && type.SequenceEqual("mdia"u8))
+                && HasQuickTimeHandler(payload, depth + 1))
+            {
+                return true;
+            }
+
+            if (length >= atoms.Length)
+            {
+                break;
+            }
+
+            atoms = atoms[(int)length..];
+        }
+
+        return false;
+    }
+
+    private static bool ReadAtom(ReadOnlySpan<byte> bytes, long remaining, out long length, out int headerSize)
+    {
+        length = 0;
+        headerSize = 8;
+        if (bytes.Length < headerSize)
+        {
+            return false;
+        }
+
+        length = BinaryPrimitives.ReadUInt32BigEndian(bytes);
+        if (length == 1)
+        {
+            headerSize = 16;
+            if (bytes.Length < headerSize)
+            {
+                return false;
+            }
+
+            length = BinaryPrimitives.ReadInt64BigEndian(bytes[8..]);
+        }
+
+        return length >= headerSize && length <= remaining;
     }
 
     private static string EbmlContainer(ReadOnlySpan<byte> prefix)
