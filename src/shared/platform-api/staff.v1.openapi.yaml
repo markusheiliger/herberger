@@ -133,6 +133,8 @@ paths:
                 $ref: "#/components/schemas/JobDescriptor"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "503":
+          $ref: "#/components/responses/JobDescriptorUnavailable"
   /job/inputs/{inputId}:
     parameters:
       - name: inputId
@@ -832,6 +834,15 @@ components:
       headers:
         Retry-After:
           $ref: "#/components/headers/RetryAfter"
+    JobDescriptorUnavailable:
+      description: "dependency-unavailable: job input metadata or a backing service is unavailable; retry with the same active claim"
+      headers:
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
     DependencyUnavailable:
       description: "dependency-unavailable: a backing service is unavailable; retry after the Retry-After interval"
       headers:

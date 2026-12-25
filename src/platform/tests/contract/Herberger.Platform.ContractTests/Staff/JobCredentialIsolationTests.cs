@@ -19,6 +19,49 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
     private static readonly ResponseSchemaValidator _contract = ResponseSchemaValidator.Staff;
 
     [Fact]
+    public async Task Job_descriptor_can_be_retried_on_the_same_claim_when_the_playback_returns()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = await CreateAsync();
+        byte[] content = [1, 2, 3, 4];
+        var club = await StaffSeed.ClubAsync(factory, content);
+        var (_, jobId) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id);
+        var registration = await StaffSeed.ManagerAsync(factory, club.Administrator.Id);
+        using var manager = StaffSession.For(factory, registration.Secret);
+        var (_, credential) = await manager.ClaimAsync(jobId);
+        using var job = StaffSession.For(factory, credential);
+
+        var store = await MediaSeed.StoreAsync(factory);
+        var playbackKey = await Seed.QueryAsync<string>(factory, "SELECT playback_key FROM app.video WHERE id = @VideoId", new { club.VideoId });
+        await store.DeleteAsync(playbackKey, ct);
+
+        using var denied = await manager.GetAsync("/job");
+        await _contract.AssertMatchesAsync(denied);
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        Assert.Equal("https://herberger.app/problems/unauthenticated", await ManagementSession.ProblemTypeAsync(denied));
+
+        using var unavailable = await job.GetAsync("/job");
+        await _contract.AssertMatchesAsync(unavailable);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
+        Assert.Equal("https://herberger.app/problems/dependency-unavailable", await ManagementSession.ProblemTypeAsync(unavailable));
+        Assert.True(unavailable.Headers.RetryAfter?.Delta > TimeSpan.Zero);
+        Assert.DoesNotContain(playbackKey, await unavailable.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+
+        using var restored = new MemoryStream(content);
+        await store.PutAsync(playbackKey, restored, "video/mp4", ct);
+
+        using var recovered = await job.GetAsync("/job");
+        await _contract.AssertMatchesAsync(recovered);
+        Assert.Equal(HttpStatusCode.OK, recovered.StatusCode);
+        var descriptor = await ManagementSession.JsonAsync(recovered);
+        Assert.Equal(jobId, descriptor.GetProperty("jobId").GetGuid());
+        Assert.Equal(1, descriptor.GetProperty("attemptNumber").GetInt32());
+        var input = Assert.Single(descriptor.GetProperty("inputs").EnumerateArray());
+        Assert.Equal(club.VideoId, input.GetProperty("inputId").GetGuid());
+        Assert.Equal(content.LongLength, input.GetProperty("sizeBytes").GetInt64());
+    }
+
+    [Fact]
     public async Task Job_credential_reads_only_its_own_job_and_ends_with_the_attempt()
     {
         await using var factory = await CreateAsync();

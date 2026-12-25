@@ -53,7 +53,7 @@ public static class JobEndpoints
     {
         ArgumentNullException.ThrowIfNull(group);
         group.RequireAuthorization(Policies.JobCredential);
-        group.MapGet(string.Empty, DescribeAsync).Produces<JobDescriptorResponse>();
+        group.MapGet(string.Empty, DescribeAsync).Produces<JobDescriptorResponse>().ProducesProblem(StatusCodes.Status503ServiceUnavailable);
         group.MapMethods("/inputs/{inputId:guid}", [HttpMethods.Get, HttpMethods.Head], ReadInputAsync)
             .Produces(StatusCodes.Status200OK, contentType: "application/octet-stream")
             .Produces(StatusCodes.Status206PartialContent, contentType: "application/octet-stream");
@@ -82,9 +82,14 @@ public static class JobEndpoints
         foreach (var input in inputs)
         {
             var size = input.SizeBytes
-                ?? (await objectStore.GetInfoAsync(input.ObjectKey, cancellationToken).ConfigureAwait(false))?.SizeBytes
-                ?? 0;
-            described.Add(new JobInputResponse(input.InputId, input.Kind, input.ContentType, size));
+                ?? (await objectStore.GetInfoAsync(input.ObjectKey, cancellationToken).ConfigureAwait(false))?.SizeBytes;
+            if (size is null)
+            {
+                http.Response.Headers.RetryAfter = "5";
+                return ProblemMapping.Problem(ProblemTypes.DependencyUnavailable, "The job input metadata is unavailable. Try again in a moment.");
+            }
+
+            described.Add(new JobInputResponse(input.InputId, input.Kind, input.ContentType, size.Value));
         }
 
         return TypedResults.Ok(new JobDescriptorResponse(
