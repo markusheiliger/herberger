@@ -26,6 +26,7 @@ public static class ProcessingServiceCollectionExtensions
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
         services.AddSingleton<MediaInspector>();
         services.AddSingleton<MediaPreparer>();
+        services.AddHostedService<MediaScratchCleanup>();
         services.AddWorkflow(o =>
         {
             o.UsePostgreSQL(connectionString, canCreateDB: false, canMigrateDB: false, WorkflowSchema.Name);

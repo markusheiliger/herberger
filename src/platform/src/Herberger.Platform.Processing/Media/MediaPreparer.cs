@@ -8,15 +8,24 @@ public sealed class MediaPreparer(IMediaProcessRunner supervisor, IHttpClientFac
 {
     public const string PlaybackContentType = "video/mp4";
 
+    internal string ScratchDirectory { get; init; } = Path.Combine(Path.GetTempPath(), "herberger-media");
+
     /// <summary>Returns false when FFmpeg can't rewrap the video.</summary>
     public async Task<bool> PrepareAsync(string sourceUrl, Func<Stream, CancellationToken, Task> store, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(store);
-        var directory = Path.Combine(Path.GetTempPath(), "herberger-media");
-        Directory.CreateDirectory(directory);
-        var output = Path.Combine(directory, $"{Guid.NewGuid():N}.mp4");
+        Directory.CreateDirectory(ScratchDirectory);
+        var output = Path.Combine(ScratchDirectory, $"{Guid.NewGuid():N}.mp4");
+        var staging = Path.ChangeExtension(output, ".pending");
+        var file = new FileStream(staging, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete, 4096, useAsync: true);
+        await using var lease = file.ConfigureAwait(false);
+        // Publish the rendition name only after the shared file lock is held. FFmpeg writes through
+        // its own descriptor; the cleanup worker must acquire an exclusive lock before unlinking.
+        var scratch = staging;
         try
         {
+            File.Move(staging, output);
+            scratch = output;
             var outcome = await supervisor.RunAsync(
                 FfmpegSupervisor.Ffmpeg,
                 ["-nostdin", "-v", "error", "-y", "-i", sourceUrl, "-map", "0:V:0", "-map", "0:a:0?", "-c", "copy",
@@ -28,17 +37,12 @@ public sealed class MediaPreparer(IMediaProcessRunner supervisor, IHttpClientFac
                 return false;
             }
 
-            var file = File.OpenRead(output);
-            await using (file.ConfigureAwait(false))
-            {
-                await store(file, cancellationToken).ConfigureAwait(false);
-            }
-
+            await store(file, cancellationToken).ConfigureAwait(false);
             return true;
         }
         finally
         {
-            File.Delete(output);
+            File.Delete(scratch);
         }
     }
 }

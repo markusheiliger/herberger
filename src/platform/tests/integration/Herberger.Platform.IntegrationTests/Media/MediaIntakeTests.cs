@@ -88,6 +88,55 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
             """SELECT count(*) FROM wfc."Workflow" WHERE "Reference" = @reference""", new { reference = videoId.ToString("N") }));
     }
 
+    [Fact]
+    public async Task Restart_reclaims_orphaned_playback_scratch_and_resumes_intake()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var scratch = Directory.CreateTempSubdirectory("herberger-media-test-");
+        try
+        {
+            PlatformDependencies dependencies;
+            SeededMember coach;
+            Guid videoId;
+            var orphan = Path.Combine(scratch.FullName, $"{Guid.NewGuid():N}.mp4");
+            await using (var before = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
+                new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false" }))
+            {
+                dependencies = before.Dependencies;
+                Guid matchId;
+                (coach, matchId) = await UploadSessionTests.CoachAndMatchAsync(before);
+                using var client = await ClientSession.SignInAsync(before, coach);
+                var clip = await GenerateClipAsync("mkv", "-c:v", "libx264", "-pix_fmt", "yuv420p");
+                using var completed = await client.UploadVideoAsync(matchId, "restart.mkv", clip);
+                Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
+                videoId = (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid();
+                await File.WriteAllBytesAsync(orphan, "partial rendition left by a killed process"u8.ToArray(), ct);
+            }
+
+            var unrelated = Path.Combine(scratch.FullName, "unrelated.mp4");
+            await File.WriteAllBytesAsync(unrelated, "not platform scratch"u8.ToArray(), ct);
+            var active = Path.Combine(scratch.FullName, $"{Guid.NewGuid():N}.mp4");
+            await using var owner = new FileStream(active, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+            await using var after = new PlatformFactory(dependencies, configureServices: services =>
+                services.AddSingleton(sp => new MediaPreparer(sp.GetRequiredService<IMediaProcessRunner>(), sp.GetRequiredService<IHttpClientFactory>())
+                {
+                    ScratchDirectory = scratch.FullName,
+                }));
+            using var resumed = await ClientSession.SignInAsync(after, coach);
+            Assert.Equal("accepted", (await WaitForInspectionAsync(resumed, videoId)).GetProperty("inspectionState").GetString());
+            await AnalysisDriver.WaitForAsync(() => Task.FromResult(!File.Exists(orphan)));
+            Assert.True(File.Exists(active));
+            Assert.True(File.Exists(unrelated));
+            using var playback = await resumed.GetAsync($"/videos/{videoId}/playback");
+            Assert.Equal(HttpStatusCode.OK, playback.StatusCode);
+            Assert.Equal(MediaPreparer.PlaybackContentType, playback.Content.Headers.ContentType?.MediaType);
+        }
+        finally
+        {
+            scratch.Delete(recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("mkv", "matroska", false)]
     [InlineData("mov", "mov", false)]
