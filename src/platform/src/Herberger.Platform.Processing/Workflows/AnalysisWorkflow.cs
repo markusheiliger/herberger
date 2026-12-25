@@ -2,9 +2,8 @@ using System.Text.Json;
 using Herberger.Platform.Domain.Common;
 using Herberger.Platform.Domain.Notifications;
 using Herberger.Platform.Domain.Processing;
-using Herberger.Platform.Email;
-using Herberger.Platform.Email.Outbox;
 using Herberger.Platform.Persistence.Analyses;
+using Herberger.Platform.Persistence.Email;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Staff;
 using Herberger.Platform.Persistence.Uploads;
@@ -94,7 +93,7 @@ public sealed class CreateDetectionJobStep(PlatformDatabase database, IOptions<J
 }
 
 /// <summary>Acts on the job the workflow waited for, from its stored state.</summary>
-public sealed class SettleJobStep(PlatformDatabase database, EmailOutbox outbox, IOptions<JobResourceDefaults> resources, TimeProvider time)
+public sealed class SettleJobStep(PlatformDatabase database, IEmailOutbox outbox, IOptions<JobResourceDefaults> resources, TimeProvider time)
     : StepBodyAsync
 {
     private static readonly JsonSerializerOptions _payloadJson = new(JsonSerializerDefaults.Web);

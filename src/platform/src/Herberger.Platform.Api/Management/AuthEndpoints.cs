@@ -1,8 +1,8 @@
 using Herberger.Platform.Api.Authentication;
 using Herberger.Platform.Api.Problems;
 using Herberger.Platform.Domain.Members;
-using Herberger.Platform.Email;
 using Herberger.Platform.Email.Outbox;
+using Herberger.Platform.Persistence.Email;
 using Herberger.Platform.Persistence.Members;
 using Herberger.Platform.Persistence.Members.RefreshTokens;
 using Herberger.Platform.Persistence.Sql;

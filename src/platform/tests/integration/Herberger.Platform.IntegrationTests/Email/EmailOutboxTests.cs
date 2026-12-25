@@ -4,6 +4,7 @@ using Herberger.Platform.Email;
 using Herberger.Platform.Email.Dispatch;
 using Herberger.Platform.Email.Outbox;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.Persistence.Email;
 using Herberger.Platform.Persistence.Sql;
 using Microsoft.Extensions.DependencyInjection;
 

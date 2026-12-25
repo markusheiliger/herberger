@@ -9,7 +9,7 @@ namespace Herberger.Platform.Email.Outbox;
 /// Queues email in the caller's transaction: a rolled-back change sends nothing, and the action never waits
 /// for the relay (research R11).
 /// </summary>
-public sealed class EmailOutbox(TimeProvider time)
+public sealed class EmailOutbox(TimeProvider time) : IEmailOutbox
 {
     /// <summary>Model keys holding single-use secrets; they are removed once the email is sent.</summary>
     public static readonly IReadOnlyCollection<string> SecretModelKeys = ["token"];

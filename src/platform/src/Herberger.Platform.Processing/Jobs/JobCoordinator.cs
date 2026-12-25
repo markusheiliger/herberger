@@ -2,9 +2,8 @@ using System.Globalization;
 using Herberger.Platform.Domain.Common;
 using Herberger.Platform.Domain.Notifications;
 using Herberger.Platform.Domain.Processing;
-using Herberger.Platform.Email;
-using Herberger.Platform.Email.Outbox;
 using Herberger.Platform.Persistence.Analyses;
+using Herberger.Platform.Persistence.Email;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Staff;
 using Microsoft.Extensions.Logging;
@@ -33,7 +32,7 @@ public sealed record AttemptEndedData(Guid AttemptId, string Result);
 /// </summary>
 public sealed partial class JobCoordinator(
     PlatformDatabase database,
-    EmailOutbox outbox,
+    IEmailOutbox outbox,
     IWorkflowHost workflows,
     TimeProvider time,
     ILogger<JobCoordinator> logger)
