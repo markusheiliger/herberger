@@ -154,7 +154,20 @@ test.each([401, 403])('session retries keep an unconfirmed sign-out tied to its 
   await act(async () => retry.resolve());
   expect(screen.getByText(unavailable)).toBeInTheDocument();
 
-  routes.push({ path: '/me', status, body: { contact: 'Ada Admin' } });
+  routes.push({
+    path: '/me',
+    status,
+    body:
+      status === 401
+        ? { type: 'https://herberger.app/problems/unauthenticated', title: 'You need to sign in.', status }
+        : {
+            type: 'https://herberger.app/problems/forbidden',
+            title: "You don't have access to this.",
+            status,
+            detail: "Your account doesn't have administrator access. Ask Ada Admin if you need it.",
+            contact: 'Ada Admin',
+          },
+  });
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Try again' })));
   if (status === 401) {
     expect(screen.getByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
