@@ -120,8 +120,9 @@ test('stalled initial and next pages can be retried without losing rows or focus
   await act(async () => {
     renderApp('/analyses');
   });
+  const content = within(screen.getByRole('main'));
   await act(async () => vi.advanceTimersByTimeAsync(5000));
-  expect(screen.getByRole('alert')).toHaveTextContent('Loading the list timed out. Try again.');
+  expect(content.getByRole('alert')).toHaveTextContent('Loading the list timed out. Try again.');
   routes.push(
     { path: '/analyses', body: page([failed], 'next') },
     { path: /cursor=next/, delay: stalled.promise, body: page([]) },
@@ -135,7 +136,7 @@ test('stalled initial and next pages can be retried without losing rows or focus
     fireEvent.click(loadMore);
   });
   await act(async () => vi.advanceTimersByTimeAsync(5000));
-  expect(screen.getByRole('alert')).toHaveTextContent('Loading the list timed out. Try again.');
+  expect(content.getByRole('alert')).toHaveTextContent('Loading the list timed out. Try again.');
   expect(screen.getByRole('cell', { name: 'derby.mp4' })).toBeInTheDocument();
   const retry = screen.getByRole('button', { name: 'Retry loading more' });
   expect(retry).toHaveFocus();
