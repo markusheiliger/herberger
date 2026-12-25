@@ -27,8 +27,7 @@ public sealed class ComposeStampSmokeTests
             if (withSmtpPassword)
             {
                 AssertSucceeded(await ComposeAsync(stamp.FullName, cancellation, "up", "--no-build", "-d", "platform"));
-                AssertSucceeded(await ComposeAsync(stamp.FullName, cancellation, "exec", "-T", "platform", "curl",
-                    "-kfsS", "--retry", "10", "--retry-connrefused", "--retry-max-time", "30", "--max-time", "5", "https://localhost:8443/health/live"));
+                await WaitForLiveAsync(stamp.FullName, cancellation);
                 var gated = await ComposeAsync(stamp.FullName, cancellation, "exec", "-T", "platform", "curl",
                     "-ksS", "--max-time", "5", "--write-out", "\n%{http_code}", "https://localhost:8443/api/client/v1/teams");
                 AssertSucceeded(gated);
@@ -101,9 +100,9 @@ public sealed class ComposeStampSmokeTests
 
     private static async Task AssertNotReadyAsync(string directory, string status, string check, CancellationToken cancellation)
     {
+        await WaitForLiveAsync(directory, cancellation);
         var ready = await ComposeAsync(directory, cancellation, "exec", "-T", "platform", "curl",
-            "-ksS", "--retry", "10", "--retry-connrefused", "--retry-max-time", "30", "--max-time", "5",
-            "--write-out", "\n%{http_code}", "https://localhost:8443/health/ready");
+            "-ksS", "--max-time", "5", "--write-out", "\n%{http_code}", "https://localhost:8443/health/ready");
         AssertSucceeded(ready);
         Assert.EndsWith("\n503", ready.Output, StringComparison.Ordinal);
         using var report = JsonDocument.Parse(ready.Output[..ready.Output.LastIndexOf('\n')]);
@@ -117,6 +116,10 @@ public sealed class ComposeStampSmokeTests
         using var problem = JsonDocument.Parse(api.Output[..api.Output.LastIndexOf('\n')]);
         Assert.Equal("https://herberger.app/problems/not-ready", problem.RootElement.GetProperty("type").GetString());
     }
+
+    private static async Task WaitForLiveAsync(string directory, CancellationToken cancellation) =>
+        AssertSucceeded(await ComposeAsync(directory, cancellation, "exec", "-T", "platform", "curl",
+            "-kfsS", "--retry", "10", "--retry-connrefused", "--retry-max-time", "30", "--max-time", "5", "https://localhost:8443/health/live"));
 
     private static void PrepareStamp(string directory, bool withSmtpPassword)
     {
