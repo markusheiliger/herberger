@@ -41,6 +41,23 @@ public sealed class SecretsTests : IDisposable
         AssertNoSecretValues(run.Output);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_unreadable_secret_fails_startup_and_is_named(bool initialize)
+    {
+        WriteSecrets(("postgres_password", PostgresPassword), ("s3_access_key", AccessKey));
+        Directory.CreateDirectory(Path.Combine(_secrets, "s3_secret_key"));
+
+        var run = await RunPlatformAsync(initialize ? ["initialize"] : []);
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Contains("s3_secret_key", run.Output, StringComparison.Ordinal);
+        Assert.Contains("could not be read", run.Output, StringComparison.Ordinal);
+        Assert.DoesNotContain("Now listening", run.Output, StringComparison.Ordinal);
+        AssertNoSecretValues(run.Output);
+    }
+
     [Fact]
     public async Task Failed_initialization_output_never_contains_secret_values()
     {
