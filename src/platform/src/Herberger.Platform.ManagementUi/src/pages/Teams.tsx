@@ -1,8 +1,10 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { boundedRequest } from '../api/boundedRequest';
 import { api, pagePath, type Page } from '../api/client';
 import type { Member, Team, TeamCoach } from '../api/types';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog, Dialog } from '../components/Dialog';
+import { PageContinuation } from '../components/PageContinuation';
 import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
 import { TextField } from '../components/TextField';
@@ -185,13 +187,15 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    const request = new AbortController();
     let cancelled = false;
     void (async () => {
       const all: TeamCoach[] = [];
       let cursor: string | null = null;
       do {
-        const { data }: { data: Page<TeamCoach> } = await api<Page<TeamCoach>>(
+        const { data }: { data: Page<TeamCoach> } = await boundedRequest<Page<TeamCoach>>(
           pagePath(`/teams/${team.id}/coaches`, cursor),
+          request,
         );
         if (cancelled) {
           return;
@@ -207,6 +211,7 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
     });
     return () => {
       cancelled = true;
+      request.abort();
     };
   }, [attempt, team.id]);
 
@@ -214,21 +219,33 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
     <Dialog title={`Coaches of ${team.name}`} open onClose={() => onDone()}>
       {assignments !== null ? (
         <CoachesForm team={team} assignments={assignments} onDone={onDone} />
-      ) : failed ? (
-        <>
-          <p role="alert">The assigned coaches could not be loaded. Try again before editing them.</p>
-          <button
-            type="button"
-            onClick={() => {
-              setFailed(false);
-              setAttempt((value) => value + 1);
-            }}
-          >
-            Retry assignments
-          </button>
-        </>
       ) : (
-        <p role="status">Loading assigned coaches…</p>
+        <>
+          {failed ? (
+            <>
+              <p role="alert">The assigned coaches could not be loaded. Try again before editing them.</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setFailed(false);
+                  setAttempt((value) => value + 1);
+                }}
+              >
+                Retry assignments
+              </button>
+            </>
+          ) : (
+            <p role="status">Loading assigned coaches…</p>
+          )}
+          <div className="dialog-actions">
+            <button type="button" data-initial-focus onClick={() => onDone()}>
+              Cancel
+            </button>
+            <button type="button" disabled>
+              Save coaches
+            </button>
+          </div>
+        </>
       )}
     </Dialog>
   );
@@ -246,6 +263,9 @@ function CoachesForm({
   const action = useAction();
   const members = usePagedList<Member>('/members?eligibleForCoaching=true');
   const [selected, setSelected] = useState(new Set(assignments.map((assignment) => assignment.memberId)));
+  const firstNewMember = useRef<HTMLInputElement>(null);
+  const picker = useRef<HTMLFieldSetElement>(null);
+  const firstOnFinalPage = !members.hasMore && members.appended !== null ? members.items.length - members.appended : -1;
 
   const toggle = (id: string, checked: boolean) =>
     setSelected((current) => {
@@ -282,16 +302,17 @@ function CoachesForm({
 
   return (
     <form onSubmit={(event) => void submit(event)} noValidate>
-      <fieldset>
+      <fieldset ref={picker} tabIndex={-1}>
         <legend>Choose the members who coach this team. Administrators can coach too.</legend>
         {!members.loading && members.error === null && members.items.length === 0 ? (
           <p>There are no members to choose from. Invite members on the Members page first.</p>
         ) : null}
-        {members.items.map((m) => (
+        {members.items.map((m, index) => (
           <div className="checkbox" key={m.id}>
             <input
               id={`coach-${m.id}`}
               type="checkbox"
+              ref={index === firstOnFinalPage ? firstNewMember : undefined}
               checked={selected.has(m.id)}
               onChange={(e) => toggle(m.id, e.target.checked)}
             />
@@ -303,19 +324,25 @@ function CoachesForm({
           </div>
         ))}
       </fieldset>
-      {members.loading ? <p role="status">Loading eligible members…</p> : null}
-      {members.error !== null ? (
-        <>
-          <p role="alert">Eligible members could not be loaded. Try again to continue choosing coaches.</p>
-          <button type="button" onClick={members.hasMore ? members.loadMore : members.reload}>
-            Retry members
-          </button>
-        </>
-      ) : members.hasMore ? (
-        <button type="button" disabled={members.loading || action.pending} onClick={members.loadMore}>
-          Load more members
-        </button>
-      ) : null}
+      <PageContinuation
+        list={members}
+        loadingLabel="Loading eligible members…"
+        loadLabel="Load more members"
+        retryLabel="Retry members"
+        disabled={action.pending}
+        focusAfterLastPage={() => (firstNewMember.current ?? picker.current)?.focus()}
+      >
+        {members.error !== null ? (
+          <>
+            <p role="alert">Eligible members could not be loaded. Try again to continue choosing coaches.</p>
+            {members.hasMore ? null : (
+              <button type="button" onClick={members.reload}>
+                Retry members
+              </button>
+            )}
+          </>
+        ) : null}
+      </PageContinuation>
       {action.error?.fieldError('memberIds') === undefined ? null : (
         <p className="field-error">{action.error.fieldError('memberIds')}</p>
       )}

@@ -1,10 +1,13 @@
-import { screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
-import { administrator, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
+import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 const coach = {
   id: '00000000-0000-0000-0000-000000000002',
@@ -85,6 +88,47 @@ test('coach picker retries a failed load and preserves choices across member pag
   let finish = () => {};
   const delay = new Promise<void>((resolve) => {
     finish = resolve;
+  });
+
+  test('a stalled later assignment page is cancelled and retry saves the complete snapshot', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const stalled = deferred();
+    const later = { ...coach, id: '00000000-0000-0000-0000-000000000003', displayName: 'Pat Later' };
+    const coachesPath = `/teams/${team.id}/coaches`;
+    const laterAssignments = /\/coaches\?.*cursor=next/;
+    const routes: FakeRoute[] = [
+      { path: '/me', body: administrator },
+      { path: '/teams', body: page([team]) },
+      { path: coachesPath, body: page([{ memberId: coach.id }], 'next') },
+      { path: laterAssignments, body: page([]), delay: stalled.promise },
+      { path: '/members', body: page([coach], 'more') },
+      { path: /\/members\?.*cursor=more/, body: page([later]) },
+      { method: 'PUT', path: coachesPath, body: { ...team, version: 3 } },
+    ];
+    const calls = fakeApi(routes);
+    await act(async () => renderApp('/teams'));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Edit coaches of U17' })));
+    const dialog = within(screen.getByRole('dialog', { name: 'Coaches of U17', hidden: true }));
+    expect(dialog.getByText('Loading assigned coaches…')).toBeInTheDocument();
+    expect(calls.at(-1)?.path).toMatch(laterAssignments);
+    const stalledRequest = vi.mocked(fetch).mock.lastCall;
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(stalledRequest?.[1]?.signal?.aborted).toBe(true);
+    expect(dialog.getByText(/The assigned coaches could not be loaded/)).toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: 'Save coaches', hidden: true })).toBeDisabled();
+
+    routes.push({ path: laterAssignments, body: page([{ memberId: later.id }]) });
+    await act(async () => fireEvent.click(dialog.getByRole('button', { name: 'Retry assignments', hidden: true })));
+    await act(async () => stalled.resolve());
+    expect(dialog.getByLabelText(coach.displayName)).toBeChecked();
+    const more = dialog.getByRole('button', { name: 'Load more members', hidden: true });
+    more.focus();
+    await act(async () => fireEvent.click(more));
+    expect(dialog.getByLabelText(coach.displayName)).toBeChecked();
+    expect(dialog.getByLabelText(later.displayName)).toBeChecked();
+    expect(dialog.getByText('1 more item loaded. 2 shown. No more items.')).toHaveAttribute('aria-live', 'polite');
+    await act(async () => fireEvent.click(dialog.getByRole('button', { name: 'Save coaches', hidden: true })));
+    expect(calls.find(({ method }) => method === 'PUT')?.body).toEqual({ memberIds: [coach.id, later.id] });
   });
   const later = { ...coach, id: '00000000-0000-0000-0000-000000000003', displayName: 'Pat Later' };
   const routes: FakeRoute[] = [

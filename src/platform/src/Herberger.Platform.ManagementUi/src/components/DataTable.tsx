@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
+import { PageContinuation } from './PageContinuation';
 import type { PagedList } from './usePagedList';
 
 export interface Column<T> {
@@ -16,17 +17,9 @@ interface DataTableProps<T> {
 
 /** An accessible table of one paged list, with "Load more" and an empty state that says what to do. */
 export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTableProps<T>) {
-  const focusedLoad = useRef(false);
   const firstNewRow = useRef<HTMLTableRowElement>(null);
   const tableCaption = useRef<HTMLTableCaptionElement>(null);
-  const emptyMessage = useRef<HTMLParagraphElement>(null);
   const finalPage = list.appended !== null && !list.hasMore;
-  useLayoutEffect(() => {
-    if (!list.hasMore && focusedLoad.current && document.activeElement === document.body) {
-      (firstNewRow.current ?? tableCaption.current ?? emptyMessage.current)?.focus();
-    }
-    if (!list.hasMore) focusedLoad.current = false;
-  }, [list.hasMore]);
 
   if (list.error !== null && !list.hasMore) {
     return (
@@ -42,7 +35,7 @@ export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTabl
   if (!list.loading && list.items.length === 0 && !list.hasMore && !finalPage) {
     return (
       <>
-        <p className="empty" ref={emptyMessage} tabIndex={-1}>
+        <p className="empty" tabIndex={-1}>
           {empty}
         </p>
         {list.refreshError ? <RefreshError /> : null}
@@ -82,34 +75,10 @@ export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTabl
           })}
         </tbody>
       </table>
-      <p aria-live="polite" className="list-status">
-        {list.loading
-          ? 'Loading…'
-          : list.appended !== null
-            ? `${list.appended} more ${list.appended === 1 ? 'item' : 'items'} loaded. ${list.items.length} shown.${finalPage ? ' No more items.' : ''}`
-            : ''}
-      </p>
-      {list.refreshError ? <RefreshError /> : null}
-      {list.error !== null ? <p role="alert">{list.error.message}</p> : null}
-      {list.hasMore ? (
-        <button
-          type="button"
-          onFocus={() => {
-            focusedLoad.current = true;
-          }}
-          onBlur={(event) => {
-            if (event.relatedTarget !== null && event.relatedTarget !== document.body) focusedLoad.current = false;
-          }}
-          onClick={() => {
-            if (list.loading) return;
-            list.loadMore();
-          }}
-          aria-busy={list.loading}
-          aria-disabled={list.loading}
-        >
-          {list.loading ? 'Loading…' : list.error !== null ? 'Retry loading more' : 'Load more'}
-        </button>
-      ) : null}
+      <PageContinuation list={list} focusAfterLastPage={() => (firstNewRow.current ?? tableCaption.current)?.focus()}>
+        {list.refreshError ? <RefreshError /> : null}
+        {list.error !== null ? <p role="alert">{list.error.message}</p> : null}
+      </PageContinuation>
     </div>
   );
 }

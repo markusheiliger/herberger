@@ -80,6 +80,47 @@ async function measure(
   }
 }
 
+test('coach picker promptly acknowledges paging and moves keyboard focus after the final page', async ({ page }) => {
+  const team = { id: 'picker-team', name: 'Picker team', archived: false };
+  const first = { id: 'first-coach', displayName: 'First coach', status: 'active', isAdministrator: false };
+  const last = { ...first, id: 'last-coach', displayName: 'Last coach' };
+  const dialog = page.getByRole('dialog', { name: 'Coaches of Picker team' });
+  const pagingStatus = 'dialog[open] .list-status';
+
+  await page.route('**/api/management/v1/me', (route) =>
+    route.fulfill({ json: { ...first, displayName: 'Picker administrator', isAdministrator: true } }),
+  );
+  await page.route('**/api/management/v1/teams?*', (route) =>
+    route.fulfill({ json: { items: [team], nextCursor: null } }),
+  );
+  await page.route('**/api/management/v1/teams/*/coaches?*', (route) =>
+    route.fulfill({ json: { items: [{ memberId: last.id }], nextCursor: null } }),
+  );
+  await page.route('**/api/management/v1/members?*', async (route) => {
+    const next = new URL(route.request().url()).searchParams.has('cursor');
+    if (next) {
+      await expect(dialog.locator('.list-status')).toHaveText('Loading eligible members…');
+    }
+    await route.fulfill({ json: { items: [next ? last : first], nextCursor: next ? null : 'next' } });
+  });
+
+  await page.goto('/teams');
+  await page.getByRole('button', { name: 'Edit coaches of Picker team' }).click();
+  await dialog.getByRole('checkbox', { name: first.displayName }).check();
+  const more = dialog.getByRole('button', { name: 'Load more members' });
+  await more.focus();
+  const timing = await measure(
+    more,
+    { selector: pagingStatus, text: '1 more item loaded. 2 shown. No more items.' },
+    { pending: { selector: pagingStatus, text: 'Loading eligible members…' } },
+  );
+  expect(timing.acknowledgement).toBeLessThanOrEqual(100);
+  await expect(dialog.getByRole('checkbox', { name: first.displayName })).toBeChecked();
+  const finalCoach = dialog.getByRole('checkbox', { name: last.displayName });
+  await expect(finalCoach).toBeChecked();
+  await expect(finalCoach).toBeFocused();
+});
+
 test('management actions acknowledge within 100 ms and 95% finish within 1 s', async ({ browser }) => {
   const timings: Array<Timing & { action: string }> = [];
   const status = '[role="status"]';
