@@ -132,7 +132,7 @@ public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore obje
                 return;
             }
 
-            await objectStore.PutAsync(key, file, MediaPreparer.PlaybackContentType, cancellationToken).ConfigureAwait(false);
+            await objectStore.PutRenditionAsync(key, file, MediaPreparer.PlaybackContentType, cancellationToken).ConfigureAwait(false);
             await new RecordInspectionCommand(Data.VideoId, InspectionState.Accepted, null, key, Data.Properties)
                 .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
         }, cancellationToken);

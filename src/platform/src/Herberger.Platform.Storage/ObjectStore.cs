@@ -18,6 +18,7 @@ public sealed record ObjectInfo(long SizeBytes, string? ContentType, string? ETa
 /// </summary>
 public sealed class ObjectStore : IDisposable
 {
+    private const long RenditionPartSize = 64L * 1024 * 1024;
     /// <summary>Lifetime of internal presigned reads used by the media proxy and inspection (research R6).</summary>
     public static readonly TimeSpan PresignedReadLifetime = TimeSpan.FromSeconds(60);
 
@@ -206,6 +207,52 @@ public sealed class ObjectStore : IDisposable
                 UseChunkEncoding = false,
             },
             cancellationToken).ConfigureAwait(false);
+
+    /// <summary>Stores a prepared, seekable rendition without exceeding the S3 single-PUT limit.</summary>
+    public async Task PutRenditionAsync(string key, Stream content, string contentType, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        if (!content.CanSeek)
+        {
+            throw new ArgumentException("The prepared rendition must be seekable.", nameof(content));
+        }
+
+        var length = content.Length;
+        content.Position = 0;
+        if (length <= RenditionPartSize)
+        {
+            await PutAsync(key, content, contentType, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var upload = await CreateMultipartUploadAsync(key, contentType, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var parts = new List<UploadedPart>();
+            for (var offset = 0L; offset < length; offset += RenditionPartSize)
+            {
+                content.Position = offset;
+                parts.Add(await UploadPartAsync(key, upload, parts.Count + 1, content, Math.Min(RenditionPartSize, length - offset),
+                    cancellationToken).ConfigureAwait(false));
+            }
+
+            await CompleteMultipartUploadAsync(key, upload, parts, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception uploadError)
+        {
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            try
+            {
+                await AbortMultipartUploadAsync(key, upload, cleanup.Token).ConfigureAwait(false);
+            }
+            catch (Exception cleanupError)
+            {
+                throw new AggregateException("The rendition upload failed and its parts could not be discarded.", uploadError, cleanupError);
+            }
+
+            throw;
+        }
+    }
 
     /// <summary>Deletes an object; deleting a missing object succeeds.</summary>
     public Task DeleteAsync(string key, CancellationToken cancellationToken) =>
