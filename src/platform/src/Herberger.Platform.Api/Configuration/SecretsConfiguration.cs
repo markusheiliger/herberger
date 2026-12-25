@@ -25,9 +25,27 @@ public static class SecretsConfiguration
     /// <summary>Secrets the Platform and <c>initialize</c> cannot run without.</summary>
     public static readonly IReadOnlyList<string> Required = [PostgresPassword, S3AccessKey, S3SecretKey];
 
-    public static IConfigurationBuilder AddPlatformSecrets(this IConfigurationBuilder builder, string? directory = null)
+    public static IConfigurationBuilder AddPlatformSecrets(
+        this IConfigurationBuilder builder, bool allowLocalOverrides, string? directory = null)
     {
         ArgumentNullException.ThrowIfNull(builder);
+        if (!allowLocalOverrides)
+        {
+            // Mask conventional configuration sources before adding the mounted files.
+            builder.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [PostgresPassword] = null,
+                [S3AccessKey] = null,
+                [S3SecretKey] = null,
+                [SmtpPassword] = null,
+                [TlsCertificatePassword] = null,
+                [$"ConnectionStrings:{ConnectionStringName}"] = null,
+                ["Herberger:ObjectStore:AccessKey"] = null,
+                ["Herberger:ObjectStore:SecretKey"] = null,
+                ["Herberger:Smtp:Password"] = null,
+            });
+        }
+
         var path = directory ?? Environment.GetEnvironmentVariable("HERBERGER_SECRETS_DIR") ?? DefaultDirectory;
         return Directory.Exists(path) ? builder.AddKeyPerFile(path, optional: true) : builder;
     }

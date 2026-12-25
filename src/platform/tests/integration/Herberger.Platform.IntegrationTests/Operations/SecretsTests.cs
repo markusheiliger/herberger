@@ -21,7 +21,7 @@ public sealed class SecretsTests : IDisposable
     {
         WriteSecrets(("postgres_password", PostgresPassword), ("s3_access_key", AccessKey));
 
-        var run = await RunPlatformAsync("initialize");
+        var run = await RunPlatformAsync(["initialize"], ("s3_secret_key", SecretKey));
 
         Assert.NotEqual(0, run.ExitCode);
         Assert.Contains("'configuration'", run.Output, StringComparison.Ordinal);
@@ -34,7 +34,7 @@ public sealed class SecretsTests : IDisposable
     {
         WriteSecrets(("s3_access_key", AccessKey), ("s3_secret_key", SecretKey));
 
-        var run = await RunPlatformAsync();
+        var run = await RunPlatformAsync([], ("postgres_password", PostgresPassword));
 
         Assert.NotEqual(0, run.ExitCode);
         Assert.Contains("postgres_password", run.Output, StringComparison.Ordinal);
@@ -46,7 +46,7 @@ public sealed class SecretsTests : IDisposable
     {
         WriteSecrets(("postgres_password", PostgresPassword), ("s3_access_key", AccessKey), ("s3_secret_key", SecretKey));
 
-        var run = await RunPlatformAsync("initialize");
+        var run = await RunPlatformAsync(["initialize"]);
 
         Assert.NotEqual(0, run.ExitCode);
         Assert.Contains("'migrations'", run.Output, StringComparison.Ordinal);
@@ -71,7 +71,7 @@ public sealed class SecretsTests : IDisposable
         }
     }
 
-    private async Task<(int ExitCode, string Output)> RunPlatformAsync(params string[] args)
+    private async Task<(int ExitCode, string Output)> RunPlatformAsync(string[] args, params (string Name, string Value)[] environment)
     {
         var start = new ProcessStartInfo("dotnet")
         {
@@ -98,6 +98,10 @@ public sealed class SecretsTests : IDisposable
         start.Environment["Herberger__Smtp__From"] = "platform@example.org";
         start.Environment["Herberger__ReverseProxy__Trusted"] = "true";
         start.Environment["Herberger__Email__DispatcherEnabled"] = "false";
+        foreach (var (name, value) in environment)
+        {
+            start.Environment[name] = value;
+        }
 
         using var process = Process.Start(start)!;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
