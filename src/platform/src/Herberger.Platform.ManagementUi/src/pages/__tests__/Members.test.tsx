@@ -1,10 +1,11 @@
-import { screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   document.cookie = 'XSRF-TOKEN=; expires=Thu, 01 Jan 1970 00:00:00 GMT';
 });
@@ -182,6 +183,117 @@ test('another row can finish without clearing a pending grant or unlocking its s
   routes.push({ method: 'PATCH', path: `/members/${coach.id}`, body: { ...coach, version: 5 } });
   await user.click(remove);
   expect(await screen.findByText('Cole Coach no longer has administrator access.')).toBeVisible();
+  expect(calls.filter(({ method }) => method === 'PATCH').map(({ headers }) => headers['If-Match'])).toEqual([
+    '"3"',
+    '"4"',
+  ]);
+});
+
+test.each([
+  {
+    before: coach,
+    after: { ...coach, isAdministrator: true, version: 4 },
+    button: 'Grant administrator access for Cole Coach',
+    method: 'PATCH',
+    suffix: '',
+    message: 'Cole Coach now has administrator access.',
+    cell: 'Yes',
+  },
+  {
+    before: { ...coach, isAdministrator: true },
+    after: { ...coach, version: 4 },
+    button: 'Remove administrator access for Cole Coach',
+    method: 'PATCH',
+    suffix: '',
+    message: 'Cole Coach no longer has administrator access.',
+    cell: 'No',
+  },
+  {
+    before: coach,
+    after: { ...coach, status: 'revoked', version: 4 },
+    button: 'Revoke access for Cole Coach',
+    method: 'POST',
+    suffix: '/revoke',
+    message: 'Cole Coach’s access is revoked.',
+    cell: 'Access revoked',
+  },
+  {
+    before: { ...coach, status: 'revoked' },
+    after: { ...coach, status: 'invited', invitedAt: '2026-01-02T10:00:00Z', version: 4 },
+    button: 'Invite again Cole Coach',
+    method: 'POST',
+    suffix: '/reinvite',
+    message: 'A new invitation email for Cole Coach is queued.',
+    cell: 'Invited',
+  },
+])('checks authoritative state without replaying "$button" when its response is lost', async (operation) => {
+  const response = deferred();
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/members', body: page([operation.before]) },
+    {
+      method: operation.method,
+      path: `/members/${coach.id}${operation.suffix}`,
+      failure: 'transport',
+      delay: response.promise,
+    },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/members');
+  await user.click(await screen.findByRole('button', { name: operation.button }));
+  if (operation.suffix === '/revoke') {
+    const dialog = screen.getByRole('dialog', { name: 'Revoke access' });
+    await user.click(within(dialog).getByRole('button', { name: 'Revoke access' }));
+  }
+  routes.push(
+    { path: '/members', body: page([], 'later') },
+    { path: /\/members\?.*cursor=later$/, body: page([operation.after]) },
+  );
+  response.resolve();
+  expect(await screen.findByText(operation.message)).toBeVisible();
+  expect(
+    within(screen.getByRole('row', { name: /^Cole Coach / })).getByRole('cell', { name: operation.cell }),
+  ).toBeVisible();
+  expect(calls.filter(({ method }) => method !== 'GET')).toHaveLength(1);
+});
+
+test('a timed-out member check can be retried without replaying the mutation or claiming success', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const path = `/members/${coach.id}`;
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/members', body: page([coach]) },
+    { method: 'PATCH', path, failure: 'body' },
+  ];
+  const calls = fakeApi(routes);
+  await act(async () => renderApp('/members'));
+  const grant = screen.getByRole('button', { name: 'Grant administrator access for Cole Coach' });
+  routes.push({ path: '/members', delay: deferred().promise });
+  await act(async () => fireEvent.click(grant));
+  expect(grant).toHaveAttribute('aria-busy', 'true');
+  const stalled = vi.mocked(fetch).mock.lastCall;
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(stalled?.[1]?.signal?.aborted).toBe(true);
+  expect(screen.getByRole('alert')).toHaveTextContent('could not be confirmed. Use Check current member');
+  expect(grant).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Revoke access for Cole Coach' })).not.toBeInTheDocument();
+
+  const check = screen.getByRole('button', { name: 'Check current member: Cole Coach' });
+  const retry = deferred();
+  routes.push({ path: '/members', body: page([{ ...coach, version: 4 }]), delay: retry.promise });
+  await act(async () => fireEvent.click(check));
+  expect(check).toHaveTextContent('Checking member…');
+  await act(async () => retry.resolve());
+  expect(screen.getByRole('alert')).toHaveTextContent('does not confirm the change');
+  expect(screen.queryByText('Cole Coach now has administrator access.')).not.toBeInTheDocument();
+  expect(calls.filter(({ method }) => method === 'PATCH')).toHaveLength(1);
+
+  routes.push({ method: 'PATCH', path, body: { ...coach, isAdministrator: true, version: 5 } });
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Grant administrator access for Cole Coach' })),
+  );
+  expect(screen.getByRole('status')).toHaveTextContent('Cole Coach now has administrator access.');
   expect(calls.filter(({ method }) => method === 'PATCH').map(({ headers }) => headers['If-Match'])).toEqual([
     '"3"',
     '"4"',

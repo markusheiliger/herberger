@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { ApiError, api } from '../api/client';
+import { ApiError, api, pagePath, UnconfirmedMutation, type Page } from '../api/client';
+import { withRequestDeadline } from '../api/requestDeadline';
 import type { Member } from '../api/types';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog } from '../components/Dialog';
@@ -14,6 +15,42 @@ import { formatDateTime, memberStatusLabel } from '../format';
 const memberKey = (member: Member) => member.id;
 
 type MemberChange = 'administrator' | 'revoke' | 'reinvite';
+
+interface UncheckedChange {
+  member: Member;
+  operation: MemberChange;
+}
+
+function checkMember(member: Member) {
+  return withRequestDeadline(
+    async (signal) => {
+      let cursor: string | null = null;
+      do {
+        signal.throwIfAborted();
+        const { data }: { data: Page<Member> } = await api<Page<Member>>(pagePath('/members', cursor), { signal });
+        const latest = data.items.find((item) => item.id === member.id);
+        if (latest !== undefined && latest.version >= member.version) return latest;
+        cursor = data.nextCursor;
+      } while (cursor !== null);
+      throw new Error('The current member was not found.');
+    },
+    new AbortController(),
+    new Error('Checking the member timed out.'),
+  );
+}
+
+function reflectsChange(latest: Member, { member, operation }: UncheckedChange) {
+  if (latest.version <= member.version) return false;
+  switch (operation) {
+    case 'administrator':
+      return latest.status !== 'revoked' && latest.isAdministrator !== member.isAdministrator;
+    case 'revoke':
+      return latest.status === 'revoked';
+    case 'reinvite':
+      // A revoked member can only become invited (and then active) through reinvitation, which queues the email.
+      return latest.status === 'invited' || latest.status === 'active';
+  }
+}
 
 function successMessage(member: Member, change: MemberChange) {
   switch (change) {
@@ -32,34 +69,78 @@ export function Members() {
   const list = usePagedList('/members', { key: memberKey });
   const notify = useNotify();
   const running = useRef(new Set<string>());
-  const [pending, setPending] = useState(new Map<string, MemberChange>());
+  const [pending, setPending] = useState(new Map<string, MemberChange | 'check'>());
+  const [unchecked, setUnchecked] = useState(new Map<string, UncheckedChange>());
   const [revoking, setRevoking] = useState<Member | null>(null);
   const listHeading = useRef<HTMLHeadingElement>(null);
 
-  const change = async (member: Member, operation: MemberChange) => {
-    if (running.current.has(member.id)) return;
-    running.current.add(member.id);
-    setPending((current) => new Map(current).set(member.id, operation));
+  const run = async (id: string, operation: MemberChange | 'check', work: () => Promise<void>) => {
+    if (running.current.has(id)) return;
+    running.current.add(id);
+    setPending((current) => new Map(current).set(id, operation));
     try {
-      const path = `/members/${member.id}`;
-      const access = operation === 'administrator';
-      const { data } = await api<Member>(access ? path : `${path}/${operation}`, {
-        method: access ? 'PATCH' : 'POST',
-        body: access ? { isAdministrator: !member.isAdministrator } : undefined,
-        ifMatch: member.version,
-      });
-      list.replace(data, memberKey);
-      notify('success', successMessage(member, operation));
-    } catch (error) {
-      notify('error', error instanceof ApiError ? error.message : 'The member change failed. Try again.');
+      await work();
     } finally {
-      running.current.delete(member.id);
+      running.current.delete(id);
       setPending((current) => {
         const next = new Map(current);
-        next.delete(member.id);
+        next.delete(id);
         return next;
       });
     }
+  };
+
+  const reconcile = async (change: UncheckedChange) => {
+    const { member, operation } = change;
+    let latest: Member;
+    try {
+      latest = await checkMember(member);
+    } catch {
+      setUnchecked((current) => new Map(current).set(member.id, change));
+      notify(
+        'error',
+        `The change for ${member.displayName} could not be confirmed. Use Check current member to try again.`,
+      );
+      return false;
+    }
+    list.replace(latest, memberKey);
+    setUnchecked((current) => {
+      const next = new Map(current);
+      next.delete(member.id);
+      return next;
+    });
+    if (reflectsChange(latest, change)) {
+      notify('success', successMessage(member, operation));
+    } else {
+      notify(
+        'error',
+        `The current record for ${member.displayName} does not confirm the change. Review the updated row before trying again.`,
+      );
+    }
+    return true;
+  };
+
+  const change = (member: Member, operation: MemberChange) => {
+    if (unchecked.has(member.id)) return;
+    return run(member.id, operation, async () => {
+      try {
+        const path = `/members/${member.id}`;
+        const access = operation === 'administrator';
+        const { data } = await api<Member>(access ? path : `${path}/${operation}`, {
+          method: access ? 'PATCH' : 'POST',
+          body: access ? { isAdministrator: !member.isAdministrator } : undefined,
+          ifMatch: member.version,
+        });
+        list.replace(data, memberKey);
+        notify('success', successMessage(member, operation));
+      } catch (error) {
+        if (error instanceof UnconfirmedMutation) {
+          await reconcile({ member, operation });
+        } else {
+          notify('error', error instanceof ApiError ? error.message : 'The member change failed. Try again.');
+        }
+      }
+    });
   };
 
   const revoke = async () => {
@@ -90,6 +171,30 @@ export function Members() {
             header: 'Actions',
             cell: (m) => {
               const operation = pending.get(m.id);
+              const unresolved = unchecked.get(m.id);
+              if (unresolved !== undefined) {
+                return (
+                  <div className="row-actions">
+                    <span>Change not confirmed.</span>
+                    <PendingButton
+                      type="button"
+                      pending={operation === 'check'}
+                      pendingLabel="Checking member…"
+                      aria-label={`Check current member: ${m.displayName}`}
+                      onClick={(event) => {
+                        const button = event.currentTarget;
+                        void run(m.id, 'check', async () => {
+                          if ((await reconcile(unresolved)) && document.activeElement === button) {
+                            listHeading.current?.focus();
+                          }
+                        });
+                      }}
+                    >
+                      Check current member
+                    </PendingButton>
+                  </div>
+                );
+              }
               const busy = operation !== undefined;
               if (m.status === 'revoked') {
                 return (
