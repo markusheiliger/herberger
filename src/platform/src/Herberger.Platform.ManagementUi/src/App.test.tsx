@@ -128,6 +128,54 @@ test.each([
   },
 );
 
+test.each([401, 403])('session retries keep an unconfirmed sign-out tied to its result (%s)', async (status) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const stalled = deferred();
+  const routes: FakeRoute[] = [
+    { path: '/me', status: 403 },
+    { path: '/auth/sign-out', method: 'POST', failure: 'transport' },
+  ];
+  const calls = fakeApi(routes);
+  await act(async () => renderApp('/teams'));
+  routes.push({ path: '/me', status: 401, delay: stalled.promise });
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Sign out' })));
+  const check = vi.mocked(fetch).mock.lastCall;
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(check?.[1]?.signal?.aborted).toBe(true);
+  expect(screen.getByRole('heading', { name: 'Session unavailable' })).toBeInTheDocument();
+  const unavailable = 'Sign-out could not be confirmed. Check your connection and retry the session check.';
+  expect(screen.getByText(unavailable)).toBeInTheDocument();
+
+  const retry = deferred();
+  routes.push({ path: '/me', status: 503, delay: retry.promise });
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Try again' })));
+  expect(screen.getByRole('button', { name: 'Checking session…' })).toHaveAttribute('aria-busy', 'true');
+  expect(screen.queryByText(unavailable)).not.toBeInTheDocument();
+  await act(async () => retry.resolve());
+  expect(screen.getByText(unavailable)).toBeInTheDocument();
+
+  routes.push({ path: '/me', status, body: { contact: 'Ada Admin' } });
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Try again' })));
+  if (status === 401) {
+    expect(screen.getByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('You are signed out.');
+  } else {
+    expect(screen.getByRole('heading', { name: 'No permission' })).toBeInTheDocument();
+    expect(screen.getByText(/Ask Ada Admin/)).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('You are still signed in. Try signing out again.');
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeEnabled();
+  }
+  await act(async () => stalled.resolve());
+  expect(screen.getByRole('heading', { name: status === 401 ? 'Sign in' : 'No permission' })).toBeInTheDocument();
+  expect(calls.map(({ method, path }) => `${method} ${path}`)).toEqual([
+    'GET /me',
+    'POST /auth/sign-out',
+    'GET /me',
+    'GET /me',
+    'GET /me',
+  ]);
+});
+
 test.each(['initial load', 'sign-in'])('a failed session check after %s can be retried', async (when) => {
   const routes: FakeRoute[] = [
     { path: '/me', status: when === 'sign-in' ? 401 : 503 },

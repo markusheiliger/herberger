@@ -6,9 +6,10 @@ import type { Me } from './api/types';
 export type SessionState =
   | { kind: 'loading' }
   | { kind: 'signed-out'; confirmed?: true }
-  | { kind: 'unavailable' }
-  | { kind: 'no-permission'; contact: string | undefined }
-  | { kind: 'signed-in'; me: Me };
+  | { kind: 'unavailable'; duringSignOut?: true }
+  | (({ kind: 'no-permission'; contact: string | undefined } | { kind: 'signed-in'; me: Me }) & {
+      signOutFailed?: true;
+    });
 
 interface Session {
   state: SessionState;
@@ -20,7 +21,7 @@ interface Session {
 
 const SessionContext = createContext<Session | null>(null);
 
-async function loadSession(request: AbortController): Promise<SessionState> {
+async function loadSession(request: AbortController): Promise<Exclude<SessionState, { kind: 'loading' }>> {
   try {
     const { data } = await boundedRequest<Me>('/me', request);
     return { kind: 'signed-in', me: data };
@@ -55,7 +56,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const loaded = await loadSession(request);
       if (active.current === request) {
         active.current = null;
-        setState(confirmSignOut && loaded.kind === 'signed-out' ? { kind: 'signed-out', confirmed: true } : loaded);
+        setState((current) => {
+          if (!confirmSignOut && !(current.kind === 'unavailable' && current.duringSignOut)) return loaded;
+          switch (loaded.kind) {
+            case 'signed-out':
+              return { ...loaded, confirmed: true };
+            case 'unavailable':
+              return { ...loaded, duringSignOut: true };
+            case 'signed-in':
+            case 'no-permission':
+              return { ...loaded, signOutFailed: true };
+          }
+        });
         return loaded;
       }
     },
@@ -69,14 +81,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       await api('/auth/sign-out', { method: 'POST' });
     } catch (error) {
       if (error instanceof UnconfirmedMutation) {
-        const current = await checkSession(true);
-        if (current?.kind === 'signed-out') return;
-        if (current?.kind === 'signed-in' || current?.kind === 'no-permission') {
-          throw new UnconfirmedMutation('You are still signed in. Try signing out again.');
-        }
-        throw new UnconfirmedMutation(
-          'Sign-out could not be confirmed. Check your connection and retry the session check.',
-        );
+        await checkSession(true);
+        return;
       }
       throw error;
     }
@@ -85,7 +91,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [checkSession, invalidate]);
 
   const acknowledgeSignOut = useCallback(() => {
-    setState((current) => (current.kind === 'signed-out' && current.confirmed ? { kind: 'signed-out' } : current));
+    setState((current) => {
+      if (current.kind === 'signed-out' && current.confirmed) return { kind: 'signed-out' };
+      if (current.kind === 'signed-in' || current.kind === 'no-permission') {
+        const { signOutFailed, ...session } = current;
+        if (signOutFailed) return session;
+      }
+      return current;
+    });
   }, []);
   const update = useCallback(
     (me: Me) => {

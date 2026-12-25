@@ -27,13 +27,17 @@ export function AppRoutes() {
   const { pathname } = useLocation();
   const notify = useNotify();
   const signedOut = state.kind === 'signed-out' && state.confirmed === true;
+  const stillSignedIn = (state.kind === 'signed-in' || state.kind === 'no-permission') && state.signOutFailed === true;
 
   useEffect(() => {
     if (signedOut && pathname === '/sign-in') {
       notify('success', 'You are signed out.');
       acknowledgeSignOut();
+    } else if (stillSignedIn) {
+      notify('error', 'You are still signed in. Try signing out again.');
+      acknowledgeSignOut();
     }
-  }, [signedOut, pathname, notify, acknowledgeSignOut]);
+  }, [signedOut, stillSignedIn, pathname, notify, acknowledgeSignOut]);
 
   if (signedOut && pathname !== '/sign-in') {
     return <Navigate to="/sign-in" replace />;
@@ -124,7 +128,7 @@ function RequireAdministrator({ children }: { children: ReactNode }) {
     case 'signed-out':
       return <Navigate to="/sign-in" replace state={{ returnTo: location.pathname }} />;
     case 'unavailable':
-      return <SessionUnavailable />;
+      return <SessionUnavailable duringSignOut={state.duringSignOut === true} />;
     case 'no-permission':
       return <NoPermission contact={state.contact} />;
     default:
@@ -132,12 +136,13 @@ function RequireAdministrator({ children }: { children: ReactNode }) {
   }
 }
 
-function SessionUnavailable() {
+function SessionUnavailable({ duringSignOut }: { duringSignOut: boolean }) {
   const { refresh } = useSession();
   const retry = useAction();
   return (
     <SessionCheckUnavailable
       pending={retry.pending}
+      duringSignOut={duringSignOut}
       onRetry={() =>
         void retry.run(async () => {
           await refresh();
