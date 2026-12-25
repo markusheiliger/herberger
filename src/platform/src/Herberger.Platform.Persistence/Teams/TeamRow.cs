@@ -12,4 +12,6 @@ public sealed record TeamRow
     public DateTimeOffset CreatedAt { get; init; }
 
     public int Version { get; init; }
+
+    public int CoachAssignmentVersion { get; init; }
 }

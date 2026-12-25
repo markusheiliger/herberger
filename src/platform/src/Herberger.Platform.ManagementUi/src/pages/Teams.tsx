@@ -376,7 +376,7 @@ function useTeamEdit({ team, onCurrent, onDone }: TeamEditProps, edit: 'name' | 
     current.archived ||
     check.pending ||
     (unconfirmed && review === '') ||
-    (edit === 'coaches' && canCheck && check.error !== null);
+    (edit === 'coaches' && canCheck && (review === '' || check.error !== null));
   return {
     action,
     check,
@@ -585,7 +585,11 @@ function CoachesForm({
             ifMatch: current.version,
           })
         ).data,
-      (_latest, coaches) => coaches.length === selected.size && coaches.every((coach) => selected.has(coach.memberId)),
+      (latest, coaches) =>
+        latest.version === current.version + 1 &&
+        latest.coachAssignmentVersion === latest.version &&
+        coaches.length === selected.size &&
+        coaches.every((coach) => selected.has(coach.memberId)),
       (updated) => `The coaches of ${updated.name} are saved.`,
     );
   };

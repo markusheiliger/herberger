@@ -25,6 +25,7 @@ const team = {
   archived: false,
   createdAt: '2026-01-01T10:00:00Z',
   version: 2,
+  coachAssignmentVersion: 2,
 };
 
 test('creating a team with a taken name shows the conflict at the field', async () => {
@@ -672,3 +673,39 @@ test('a mixed roster cannot confirm a lost coach save even when it appears to ma
     '"3"',
   ]);
 });
+
+test.each([false, true])(
+  'a matching roster confirms a lost save only for an actual replacement (%s)',
+  async (replaced) => {
+    const teamPath = `/teams/${team.id}`;
+    const path = `${teamPath}/coaches`;
+    const routes: FakeRoute[] = [
+      { path: '/me', body: administrator },
+      { path: '/teams', body: page([team]) },
+      { path: teamPath, body: team },
+      { path, body: page([{ memberId: coach.id, displayName: coach.displayName }]) },
+      { path: '/members', body: page([coach]) },
+      { method: 'PUT', path, failure: 'transport' },
+    ];
+    const calls = fakeApi(routes);
+    const user = userEvent.setup();
+    renderApp('/teams');
+    await user.click(await screen.findByRole('button', { name: 'Edit coaches of U17' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Coaches of U17' }));
+    const choice = await dialog.findByLabelText(coach.displayName);
+    await user.click(choice);
+    const after = { ...team, version: 3, coachAssignmentVersion: replaced ? 3 : 2 };
+    routes.push({ path: teamPath, body: after }, { path, body: page([]) });
+    await user.click(dialog.getByRole('button', { name: 'Save coaches' }));
+
+    if (replaced) {
+      expect(await screen.findByText('The coaches of U17 are saved.')).toBeInTheDocument();
+    } else {
+      expect(await dialog.findByText(/The save could not be confirmed/)).toBeInTheDocument();
+      expect(dialog.getByText(/Current coaches: none.*Your edits are still here/)).toBeInTheDocument();
+      expect(choice).not.toBeChecked();
+      expect(screen.queryByText('The coaches of U17 are saved.')).not.toBeInTheDocument();
+    }
+    expect(calls.filter(({ method }) => method === 'PUT')).toHaveLength(1);
+  },
+);

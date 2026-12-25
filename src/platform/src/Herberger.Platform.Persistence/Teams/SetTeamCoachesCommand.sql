@@ -23,7 +23,7 @@ added AS (
     RETURNING 1
 ),
 bumped AS (
-    UPDATE app.team SET version = version + 1
+    UPDATE app.team SET version = version + 1, coach_assignment_version = version + 1
     WHERE id = @TeamId AND (SELECT ok FROM check_ok)
     RETURNING version
 )

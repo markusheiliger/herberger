@@ -27,6 +27,7 @@ export interface Team {
   archivedAt?: string | null;
   createdAt: string;
   version: number;
+  coachAssignmentVersion: number;
 }
 
 export interface TeamCoach {

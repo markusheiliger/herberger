@@ -132,6 +132,55 @@ public sealed class TeamsEndpointsTests(PostgresFixture postgres, RustFsFixture 
     }
 
     [Fact]
+    public async Task Revocation_and_reinvitation_invalidate_paged_rosters_and_conditional_replacements()
+    {
+        await using var factory = await CreateAsync();
+        var admin = await Seed.MemberAsync(factory, "Administrator", true);
+        var coach = await Seed.MemberAsync(factory, "Coach", false);
+        using var session = await ManagementSession.SignInAsync(factory, admin);
+        var teamId = await MediaSeed.TeamAsync(factory, "Eligibility roster", admin.Id);
+        var teamPath = $"/teams/{teamId}";
+        var rosterPath = $"{teamPath}/coaches";
+        var memberPath = $"/members/{coach.Id}";
+        var team = await ManagementSession.JsonAsync(await session.GetAsync(teamPath));
+        using var assigned = await session.SendAsync(HttpMethod.Put, rosterPath, new { memberIds = new[] { admin.Id, coach.Id } }, team.GetProperty("version").GetInt32());
+        Assert.Equal(HttpStatusCode.OK, assigned.StatusCode);
+        var assignmentVersion = (await ManagementSession.JsonAsync(assigned)).GetProperty("version").GetInt32();
+        await Seed.ExecuteAsync(factory, "UPDATE app.team_assignment SET assigned_at = @earlier WHERE team_id = @teamId AND member_id = @adminId",
+            new { earlier = PlatformFactory.Start.AddDays(-1), teamId, adminId = admin.Id });
+
+        using var first = await session.GetAsync($"{rosterPath}?limit=1");
+        var firstPage = await ManagementSession.JsonAsync(first);
+        var cursor = Uri.EscapeDataString(firstPage.GetProperty("nextCursor").GetString()!);
+        var member = await ManagementSession.JsonAsync(await session.GetAsync(memberPath));
+        using var revoked = await session.SendAsync(HttpMethod.Post, $"{memberPath}/revoke", ifMatch: member.GetProperty("version").GetInt32());
+        Assert.Equal(HttpStatusCode.OK, revoked.StatusCode);
+
+        using var second = await session.GetAsync($"{rosterPath}?limit=1&cursor={cursor}");
+        await _contract.AssertMatchesAsync(second);
+        Assert.Empty((await ManagementSession.JsonAsync(second)).GetProperty("items").EnumerateArray());
+        using var afterRevoke = await session.GetAsync(teamPath);
+        var revokedTeam = await ManagementSession.JsonAsync(afterRevoke);
+        Assert.Equal(assignmentVersion + 1, revokedTeam.GetProperty("version").GetInt32());
+        Assert.Equal(assignmentVersion, revokedTeam.GetProperty("coachAssignmentVersion").GetInt32());
+        using var staleAfterRevoke = await session.SendAsync(HttpMethod.Put, rosterPath, new { memberIds = new[] { admin.Id } }, assignmentVersion);
+        Assert.Equal(HttpStatusCode.PreconditionFailed, staleAfterRevoke.StatusCode);
+
+        using var reinvited = await session.SendAsync(HttpMethod.Post, $"{memberPath}/reinvite",
+            ifMatch: (await ManagementSession.JsonAsync(revoked)).GetProperty("version").GetInt32());
+        Assert.Equal(HttpStatusCode.OK, reinvited.StatusCode);
+        using var staleAfterReinvite = await session.SendAsync(HttpMethod.Put, rosterPath, new { memberIds = new[] { admin.Id } }, assignmentVersion + 1);
+        Assert.Equal(HttpStatusCode.PreconditionFailed, staleAfterReinvite.StatusCode);
+        using var afterReinvite = await session.GetAsync(teamPath);
+        var reinvitedTeam = await ManagementSession.JsonAsync(afterReinvite);
+        Assert.Equal(assignmentVersion + 2, reinvitedTeam.GetProperty("version").GetInt32());
+        Assert.Equal(assignmentVersion, reinvitedTeam.GetProperty("coachAssignmentVersion").GetInt32());
+        using var roster = await session.GetAsync(rosterPath);
+        Assert.Contains((await ManagementSession.JsonAsync(roster)).GetProperty("items").EnumerateArray(),
+            item => item.GetProperty("memberId").GetGuid() == coach.Id);
+    }
+
+    [Fact]
     public async Task Roster_replacement_rejects_oversized_requests_without_mutation_and_supports_500_coaches()
     {
         await using var factory = await CreateAsync();

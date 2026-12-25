@@ -1142,7 +1142,7 @@ components:
           type: [string, "null"]
     Team:
       type: object
-      required: [id, name, archived, createdAt, version]
+      required: [id, name, archived, createdAt, version, coachAssignmentVersion]
       properties:
         id:
           type: string
@@ -1159,6 +1159,10 @@ components:
           format: date-time
         version:
           type: integer
+          description: Also increases when revocation or reinvitation changes the coach roster.
+        coachAssignmentVersion:
+          type: integer
+          description: Team version of the last explicit roster replacement, or zero if none was recorded.
     TeamPage:
       type: object
       required: [items]

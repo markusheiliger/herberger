@@ -9,6 +9,11 @@ WITH revoked AS (
        OR EXISTS (SELECT 1 FROM app.member o WHERE o.id <> @Id AND o.is_administrator AND o.status = 'active'))
     RETURNING id, version
 ),
+affected_teams AS (
+    UPDATE app.team t SET version = t.version + 1
+    FROM app.team_assignment a JOIN revoked r ON r.id = a.member_id
+    WHERE t.id = a.team_id
+),
 voided AS (
     UPDATE app.member_token
     SET used_at = @Now

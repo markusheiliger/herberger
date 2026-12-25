@@ -15,6 +15,7 @@ public sealed record SetTeamCoachesCommand(Guid TeamId, IReadOnlyCollection<Guid
     {
         ArgumentNullException.ThrowIfNull(session);
         var ids = MemberIds.Distinct().ToArray();
+        await LockCoachRosterCommand.ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
         var outcome = await session.Connection.QuerySingleAsync<(bool TeamFound, int EligibleCount, int? Version)>(new CommandDefinition(
             SqlResource.For<SetTeamCoachesCommand>(),
             new { TeamId, MemberIds = ids, Now, ExpectedVersion },
