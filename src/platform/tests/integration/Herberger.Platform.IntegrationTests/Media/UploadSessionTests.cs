@@ -151,12 +151,14 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         await using (var before = await CreateAsync(("Herberger:Uploads:CleanupEnabled", "false")))
         {
             dependencies = before.Dependencies;
-            using var relay = new UploadDriver(await CoachWithMatchAsync(before));
+            var (coach, matchId) = await CoachAndMatchAsync(before);
+            using var relay = new UploadDriver((await ClientSession.SignInAsync(before, coach), matchId));
             if (staff)
             {
-                var club = await StaffSeed.ClubAsync(before, [1, 2, 3]);
-                var (_, jobId) = await StaffSeed.JobAsync(before, club.VideoId, club.Coach.Id);
-                using var manager = StaffSession.For(before, (await StaffSeed.ManagerAsync(before, club.Administrator.Id)).Secret);
+                var administrator = await Seed.MemberAsync(before, "Ada Admin", true);
+                var video = await MediaSeed.AcceptedVideoAsync(before, matchId, coach.Id, [1, 2, 3]);
+                var (_, jobId) = await StaffSeed.JobAsync(before, video.Id, coach.Id);
+                using var manager = StaffSession.For(before, (await StaffSeed.ManagerAsync(before, administrator.Id)).Secret);
                 var (_, credential) = await manager.ClaimAsync(jobId);
                 relay.UseStaff(StaffSession.For(before, credential));
             }
