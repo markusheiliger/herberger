@@ -76,9 +76,11 @@ public static class ManagerEndpoints
         {
             ClaimStatus.NotFound => ProblemMapping.Problem(ProblemTypes.NotFound, "This job doesn't exist."),
             ClaimStatus.Conflict => ProblemMapping.Problem(ProblemTypes.Conflict, "This job was already claimed or is no longer available. Look for another job."),
-            _ => TypedResults.Created(
+            ClaimStatus.ManagerInactive => ProblemMapping.Problem(ProblemTypes.Unauthenticated, "This Staff Manager registration is no longer active."),
+            ClaimStatus.Claimed => TypedResults.Created(
                 new Uri($"{ApiRoutes.StaffManager}/claims/{claim.AttemptId}", UriKind.Relative),
                 new ClaimResponse(claim.AttemptId, credential, claim.ClaimExpiresAt, PlatformBaseUrl(http, options.Value))),
+            _ => throw new InvalidOperationException($"Unexpected claim status: {claim.Status}."),
         };
     }
 

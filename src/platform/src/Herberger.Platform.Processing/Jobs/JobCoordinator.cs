@@ -16,6 +16,7 @@ public enum ClaimStatus
     Claimed,
     NotFound,
     Conflict,
+    ManagerInactive,
 }
 
 public sealed record ClaimResult(ClaimStatus Status, Guid AttemptId, DateTimeOffset ClaimExpiresAt);
@@ -47,6 +48,11 @@ public sealed partial class JobCoordinator(
         var status = await database.WriteAsync(
             async session =>
             {
+                if (await new GetActiveManagerForUpdateQuery(managerId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false) is null)
+                {
+                    return ClaimStatus.ManagerInactive;
+                }
+
                 var row = await new GetJobForUpdateQuery(jobId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
                 if (row is null)
                 {
@@ -158,19 +164,20 @@ public sealed partial class JobCoordinator(
         var (revoked, ended) = await database.WriteAsync<(bool Revoked, IReadOnlyList<EndedAttempt> Ended)>(
             async session =>
             {
-                var manager = await new GetManagerQuery(managerId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-                var attempts = manager is null
-                    ? null
-                    : await new RevokeManagerCommand(managerId, revokedBy, JobAttempt.RevokedReason, now).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-                if (attempts is null)
+                // Lock in a separate statement so revocation sees attempts committed while waiting for the lock.
+                var manager = await new GetActiveManagerForUpdateQuery(managerId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+                if (manager is null)
                 {
                     return (false, []);
                 }
 
+                var attempts = await new RevokeManagerCommand(managerId, revokedBy, JobAttempt.RevokedReason, now)
+                    .ExecuteAsync(session, cancellationToken).ConfigureAwait(false)
+                    ?? throw new InvalidOperationException("A locked active Staff Manager registration changed unexpectedly.");
                 await outbox.EnqueueAsync(
                     session,
                     EmailTemplate.ManagerRevoked,
-                    NotificationRules.ManagerRevokedRecipient(manager!.ContactEmail),
+                    NotificationRules.ManagerRevokedRecipient(manager.ContactEmail),
                     new Dictionary<string, string?> { ["managerName"] = manager.DisplayName },
                     cancellationToken).ConfigureAwait(false);
                 var settled = await SettleAsync(session, attempts, AttemptResult.Failed, JobAttempt.RevokedReason, cancellationToken).ConfigureAwait(false);
