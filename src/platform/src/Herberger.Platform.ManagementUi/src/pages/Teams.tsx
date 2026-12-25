@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
-import { boundedRequest } from '../api/boundedRequest';
 import { api, ApiError, pagePath, UnconfirmedMutation, type Page } from '../api/client';
 import { withRequestDeadline } from '../api/requestDeadline';
 import type { Member, Team, TeamCoach } from '../api/types';
@@ -257,28 +256,37 @@ async function readTeam(id: string, signal: AbortSignal): Promise<Team | undefin
   }
 }
 
-async function readCoaches(id: string, readPage: (path: string) => Promise<Page<TeamCoach>>) {
+class RosterChanged extends Error {}
+
+async function readCoaches(team: Team, signal: AbortSignal) {
   const assignments: TeamCoach[] = [];
+  const seen = new Set<string>();
   let cursor: string | null = null;
   do {
-    const page = await readPage(pagePath(`/teams/${id}/coaches`, cursor));
+    signal.throwIfAborted();
+    const { data: page } = await api<Page<TeamCoach>>(pagePath(`/teams/${team.id}/coaches`, cursor), { signal });
     assignments.push(...page.items);
     cursor = page.nextCursor;
+    if (cursor !== null) {
+      if (seen.has(cursor)) throw new Error('The assignments returned a repeated page.');
+      seen.add(cursor);
+    }
   } while (cursor !== null);
+  // Roster pages have no version of their own; bracket the traversal with exact team reads.
+  signal.throwIfAborted();
+  if ((await readTeam(team.id, signal))?.version !== team.version) throw new RosterChanged();
   return assignments;
 }
 
-function readTeamState(id: string, includeCoaches = false) {
+function readTeamState(id: string, includeCoaches = false, controller = new AbortController()) {
   return withRequestDeadline(
     async (signal) => {
       const latest = await readTeam(id, signal);
       const coaches =
-        includeCoaches && latest !== undefined && !latest.archived
-          ? await readCoaches(id, async (path) => (await api<Page<TeamCoach>>(path, { signal })).data)
-          : [];
+        includeCoaches && latest !== undefined && !latest.archived ? await readCoaches(latest, signal) : [];
       return { latest, coaches };
     },
-    new AbortController(),
+    controller,
     new Error('Checking the team timed out.'),
   );
 }
@@ -341,8 +349,12 @@ function useTeamEdit({ team, onCurrent, onDone }: TeamEditProps, edit: 'name' | 
           updated = await work();
         } catch (error) {
           if (!(error instanceof UnconfirmedMutation)) throw error;
-          const { latest, coaches } = await loadCurrent().catch(() => {
-            throw new UnconfirmedMutation('The save could not be confirmed. Check current team before saving again.');
+          const { latest, coaches } = await loadCurrent().catch((caught) => {
+            throw new UnconfirmedMutation(
+              caught instanceof RosterChanged
+                ? 'The save could not be confirmed because the team changed during the check. Check current team before saving again.'
+                : 'The save could not be confirmed. Check current team before saving again.',
+            );
           });
           if (latest === undefined || latest.archived || !matches(latest, coaches)) {
             throw new UnconfirmedMutation('The save could not be confirmed. Review the current team and your draft.');
@@ -357,13 +369,19 @@ function useTeamEdit({ team, onCurrent, onDone }: TeamEditProps, edit: 'name' | 
     }
   };
 
-  const blocked = current === undefined || current.archived || check.pending || (unconfirmed && review === '');
+  const blocked =
+    current === undefined ||
+    current.archived ||
+    check.pending ||
+    (unconfirmed && review === '') ||
+    (edit === 'coaches' && canCheck && check.error !== null);
   return {
     action,
     check,
     checkCurrent,
     canCheck,
     current,
+    setCurrent,
     review,
     save,
     blocked,
@@ -444,8 +462,9 @@ function RenameDialog(props: TeamEditProps) {
 function CoachesDialog(props: TeamEditProps) {
   const { team } = props;
   const edit = useTeamEdit(props, 'coaches');
+  const { setCurrent } = edit;
   const [assignments, setAssignments] = useState<TeamCoach[] | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState('');
   const [attempt, setAttempt] = useState(0);
   const cancel = useRef<HTMLButtonElement>(null);
   const restoreCancel = useRef(false);
@@ -457,24 +476,30 @@ function CoachesDialog(props: TeamEditProps) {
     const request = new AbortController();
     let cancelled = false;
     void (async () => {
-      const all = await readCoaches(
-        team.id,
-        async (path) => (await boundedRequest<Page<TeamCoach>>(path, request)).data,
-      );
+      const { latest, coaches } = await readTeamState(team.id, true, request);
       if (!cancelled) {
+        if (latest === undefined || latest.archived) {
+          setFailure('This team is no longer editable. Close this dialog to return to the list.');
+          return;
+        }
         restoreCancel.current = document.activeElement === cancel.current;
-        setAssignments(all);
+        setCurrent(latest);
+        setAssignments(coaches);
       }
-    })().catch(() => {
+    })().catch((error) => {
       if (!cancelled) {
-        setFailed(true);
+        setFailure(
+          error instanceof RosterChanged
+            ? 'The team changed while assignments were loading. Retry assignments to load the current roster.'
+            : 'The assigned coaches could not be loaded. Try again before editing them.',
+        );
       }
     });
     return () => {
       cancelled = true;
       request.abort();
     };
-  }, [attempt, team.id]);
+  }, [attempt, setCurrent, team.id]);
 
   return (
     <Dialog title={`Coaches of ${team.name}`} open onClose={edit.cancel} focusFallback={props.focusFallback}>
@@ -482,14 +507,14 @@ function CoachesDialog(props: TeamEditProps) {
         <CoachesForm team={team} edit={edit} assignments={assignments} cancelRef={cancel} />
       ) : (
         <>
-          {failed ? (
+          {failure ? (
             <>
-              <p role="alert">The assigned coaches could not be loaded. Try again before editing them.</p>
+              <p role="alert">{failure}</p>
               <button
                 type="button"
                 onClick={(event) => {
                   if (document.activeElement === event.currentTarget) cancel.current?.focus();
-                  setFailed(false);
+                  setFailure('');
                   setAttempt((value) => value + 1);
                 }}
               >

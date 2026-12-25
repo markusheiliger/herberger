@@ -361,8 +361,10 @@ for (const failFirst of [false, true]) {
     await signIn(page, administrator.email, administrator.password);
     const team = { id: randomUUID(), name: 'Assignment focus team', archived: false, version: 2 };
     const assignmentsPath = `**/api/management/v1/teams/${team.id}/coaches?**`;
-    const initial = Promise.withResolvers<void>();
-    const retry = Promise.withResolvers<void>();
+    let finishInitial!: () => void;
+    let finishRetry!: () => void;
+    const initial = new Promise<void>((resolve) => (finishInitial = resolve));
+    const retry = new Promise<void>((resolve) => (finishRetry = resolve));
     let attempts = 0;
     await page.route('**/api/management/v1/teams?**', (route) =>
       route.fulfill({ json: { items: [team], nextCursor: null } }),
@@ -370,7 +372,7 @@ for (const failFirst of [false, true]) {
     await page.route(`**/api/management/v1/teams/${team.id}`, (route) => route.fulfill({ json: team }));
     await page.route(assignmentsPath, async (route) => {
       const first = ++attempts === 1;
-      await (first ? initial.promise : retry.promise);
+      await (first ? initial : retry);
       if (first && failFirst) {
         await route.fulfill({ status: 503, json: { status: 503, detail: 'Assignments are unavailable.' } });
       } else {
@@ -385,7 +387,7 @@ for (const failFirst of [false, true]) {
       const cancel = editor.getByRole('button', { name: 'Cancel' });
       await expect(editor.getByRole('status')).toHaveText('Loading assigned coaches…');
       await expect(cancel).toBeFocused();
-      initial.resolve();
+      finishInitial();
 
       if (failFirst) {
         await expect(editor.getByRole('alert')).toContainText('The assigned coaches could not be loaded');
@@ -396,7 +398,7 @@ for (const failFirst of [false, true]) {
         await Promise.all([page.waitForRequest(assignmentsPath), page.keyboard.press('Enter')]);
         await expect(editor.getByRole('status')).toHaveText('Loading assigned coaches…');
         await expect(cancel).toBeFocused();
-        retry.resolve();
+        finishRetry();
       }
 
       await expect(editor.getByLabel(coach.displayName)).toBeVisible();
@@ -406,8 +408,8 @@ for (const failFirst of [false, true]) {
       await page.keyboard.press('Escape');
       await expect(opener).toBeFocused();
     } finally {
-      initial.resolve();
-      retry.resolve();
+      finishInitial();
+      finishRetry();
     }
   });
 }

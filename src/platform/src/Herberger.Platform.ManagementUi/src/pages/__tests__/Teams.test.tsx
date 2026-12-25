@@ -170,6 +170,7 @@ test('assigning a coach sends the selection with If-Match', async () => {
   const calls = fakeApi([
     { path: '/me', body: administrator },
     { path: '/teams', body: page([team]) },
+    { path: `/teams/${team.id}`, body: team },
     { path: '/members', body: page([coach]) },
     { path: `/teams/${team.id}/coaches`, body: page([]) },
     { method: 'PUT', path: `/teams/${team.id}/coaches`, body: { ...team, version: 3 } },
@@ -230,6 +231,7 @@ test('a rejected coach save is announced in the dialog without losing the select
   const routes: FakeRoute[] = [
     { path: '/me', body: administrator },
     { path: '/teams', body: page([team]) },
+    { path: `/teams/${team.id}`, body: team },
     { path: '/members', body: page([coach]) },
     { path, body: page([]) },
     {
@@ -351,6 +353,7 @@ test.each([
   const routes: FakeRoute[] = [
     { path: '/me', body: administrator },
     { path: '/teams', body: page([team]) },
+    { path: `/teams/${team.id}`, body: team },
     { path: '/members', body: page([coach]) },
     { path: `/teams/${team.id}/coaches`, body: page([]) },
     {
@@ -454,6 +457,7 @@ test('a dropped coach save keeps the draft when current assignments do not match
   const routes: FakeRoute[] = [
     { path: '/me', body: administrator },
     { path: '/teams', body: page([team]) },
+    { path: `/teams/${team.id}`, body: team },
     { path: '/members', body: page([coach]) },
     { path, body: page([]) },
     { method: 'PUT', path, failure: 'transport' },
@@ -482,7 +486,7 @@ test('a dropped coach save keeps the draft when current assignments do not match
       .slice(start)
       .filter(({ method }) => method === 'GET')
       .map(({ path }) => path),
-  ).toEqual([`/teams/${team.id}`, `${path}?limit=50`, `${path}?limit=50&cursor=next`]);
+  ).toEqual([`/teams/${team.id}`, `${path}?limit=50`, `${path}?limit=50&cursor=next`, `/teams/${team.id}`]);
   expect(calls.filter(({ method }) => method === 'PUT')).toHaveLength(1);
 });
 
@@ -496,6 +500,7 @@ test('coach picker retries a failed load and preserves choices across member pag
   const routes: FakeRoute[] = [
     { path: '/me', body: administrator },
     { path: '/teams', body: page([team]) },
+    { path: `/teams/${team.id}`, body: team },
     { path: `/teams/${team.id}/coaches`, body: page([]) },
     { path: '/members', status: 503, body: { title: 'Unavailable', status: 503 }, delay },
     { method: 'PUT', path: `/teams/${team.id}/coaches`, body: { ...team, version: 3 } },
@@ -536,6 +541,7 @@ test('a stalled later assignment page is cancelled and retry saves the complete 
   const routes: FakeRoute[] = [
     { path: '/me', body: administrator },
     { path: '/teams', body: page([team]) },
+    { path: `/teams/${team.id}`, body: team },
     { path: coachesPath, body: page([{ memberId: coach.id }], 'next') },
     { path: laterAssignments, body: page([]), delay: stalled.promise },
     { path: '/members', body: page([coach], 'more') },
@@ -566,4 +572,92 @@ test('a stalled later assignment page is cancelled and retry saves the complete 
   expect(dialog.getByText('1 more item loaded. 2 shown. No more items.')).toHaveAttribute('aria-live', 'polite');
   await act(async () => fireEvent.click(dialog.getByRole('button', { name: 'Save coaches', hidden: true })));
   expect(calls.find(({ method }) => method === 'PUT')?.body).toEqual({ memberIds: [coach.id, later.id] });
+});
+
+test('initial coach editing requires a stable roster and saves against its exact version', async () => {
+  const later = { ...coach, id: 'other', displayName: 'Other Coach' };
+  const teamPath = `/teams/${team.id}`;
+  const path = `${teamPath}/coaches`;
+  const laterPage = /\/coaches\?.*cursor=next$/;
+  const pending = deferred();
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team]) },
+    { path: teamPath, body: team },
+    { path, body: page([{ memberId: coach.id }], 'next') },
+    { path: laterPage, body: page([{ memberId: later.id }]), delay: pending.promise },
+    { path: '/members', body: page([coach, later]) },
+    { method: 'PUT', path, body: { ...team, version: 4 } },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await user.click(await screen.findByRole('button', { name: 'Edit coaches of U17' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Coaches of U17' }));
+  expect(calls.at(-1)?.path).toMatch(laterPage);
+  routes.push({ path: teamPath, body: { ...team, version: 3 } });
+  await act(async () => pending.resolve());
+  expect(await dialog.findByRole('alert')).toHaveTextContent('The team changed while assignments were loading.');
+  expect(dialog.getByRole('button', { name: 'Save coaches' })).toBeDisabled();
+  expect(dialog.queryByLabelText(coach.displayName)).not.toBeInTheDocument();
+  expect(calls.filter(({ method }) => method === 'PUT')).toHaveLength(0);
+
+  routes.push({ path, body: page([{ memberId: later.id }]) });
+  await user.click(dialog.getByRole('button', { name: 'Retry assignments' }));
+  expect(await dialog.findByLabelText(coach.displayName)).not.toBeChecked();
+  expect(dialog.getByLabelText(later.displayName)).toBeChecked();
+  await user.click(dialog.getByRole('button', { name: 'Save coaches' }));
+  expect(await screen.findByText('The coaches of U17 are saved.')).toBeInTheDocument();
+  const put = calls.find(({ method }) => method === 'PUT');
+  expect(put?.headers['If-Match']).toBe('"3"');
+  expect(put?.body).toEqual({ memberIds: [later.id] });
+});
+
+test('a mixed roster cannot confirm a lost coach save even when it appears to match the draft', async () => {
+  const teamPath = `/teams/${team.id}`;
+  const path = `${teamPath}/coaches`;
+  const laterPage = /\/coaches\?.*cursor=next$/;
+  const pending = deferred();
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team]) },
+    { path: teamPath, body: team },
+    { path, body: page([]) },
+    { path: '/members', body: page([coach]) },
+    { method: 'PUT', path, failure: 'transport' },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await user.click(await screen.findByRole('button', { name: 'Edit coaches of U17' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Coaches of U17' }));
+  const choice = await dialog.findByLabelText(coach.displayName);
+  await user.click(choice);
+  routes.push(
+    { path, body: page([{ memberId: coach.id }], 'next') },
+    { path: laterPage, body: page([]), delay: pending.promise },
+  );
+  await user.click(dialog.getByRole('button', { name: 'Save coaches' }));
+  expect(calls.at(-1)?.path).toMatch(laterPage);
+  routes.push({ path: teamPath, body: { ...team, version: 3 } });
+  await act(async () => pending.resolve());
+  expect(await dialog.findByText(/The save could not be confirmed because the team changed/)).toBeInTheDocument();
+  const save = dialog.getByRole('button', { name: 'Save coaches' });
+  expect(save).toHaveAttribute('aria-disabled', 'true');
+  expect(choice).toBeChecked();
+  expect(calls.filter(({ method }) => method === 'PUT')).toHaveLength(1);
+
+  routes.push({ path, body: page([{ memberId: 'other', displayName: 'Other Coach' }]) });
+  await user.click(dialog.getByRole('button', { name: 'Check current team' }));
+  expect(await dialog.findByText(/Current coaches: Other Coach.*Your edits are still here/)).toBeInTheDocument();
+  expect(choice).toBeChecked();
+  expect(save).toHaveAttribute('aria-disabled', 'false');
+  expect(calls.filter(({ method }) => method === 'PUT')).toHaveLength(1);
+  routes.push({ method: 'PUT', path, body: { ...team, version: 4 } });
+  await user.click(save);
+  expect(await screen.findByText('The coaches of U17 are saved.')).toBeInTheDocument();
+  expect(calls.filter(({ method }) => method === 'PUT').map(({ headers }) => headers['If-Match'])).toEqual([
+    '"2"',
+    '"3"',
+  ]);
 });

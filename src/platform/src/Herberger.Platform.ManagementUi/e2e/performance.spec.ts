@@ -89,7 +89,7 @@ async function measure(
 }
 
 test('coach picker promptly acknowledges paging and moves keyboard focus after the final page', async ({ page }) => {
-  const team = { id: 'picker-team', name: 'Picker team', archived: false };
+  const team = { id: 'picker-team', name: 'Picker team', archived: false, version: 1 };
   const first = { id: 'first-coach', displayName: 'First coach', status: 'active', isAdministrator: false };
   const last = { ...first, id: 'last-coach', displayName: 'Last coach' };
   const dialog = page.getByRole('dialog', { name: 'Coaches of Picker team' });
@@ -101,6 +101,7 @@ test('coach picker promptly acknowledges paging and moves keyboard focus after t
   await page.route('**/api/management/v1/teams?*', (route) =>
     route.fulfill({ json: { items: [team], nextCursor: null } }),
   );
+  await page.route(`**/api/management/v1/teams/${team.id}`, (route) => route.fulfill({ json: team }));
   await page.route('**/api/management/v1/teams/*/coaches?*', (route) =>
     route.fulfill({ json: { items: [{ memberId: last.id }], nextCursor: null } }),
   );
