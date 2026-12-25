@@ -21,17 +21,16 @@ internal sealed partial class MediaScratchCleanup(MediaPreparer preparer, ILogge
                 {
                     Reclaim(path);
                 }
-                catch (DirectoryNotFoundException)
-                {
-                    // No preparation has created the scratch directory yet.
-                }
-
                 if (++scanned == BatchSize)
                 {
                     scanned = 0;
                     await Task.Delay(TimeSpan.FromMilliseconds(100), stoppingToken).ConfigureAwait(false);
                 }
             }
+        }
+        catch (DirectoryNotFoundException)
+        {
+            // No preparation has created the scratch directory yet.
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
