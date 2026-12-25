@@ -76,6 +76,61 @@ for (const administratorSession of [true, false]) {
   });
 }
 
+for (const moveAway of [false, true]) {
+  test(`checking the saved preference restores focus only when displaced (moved away: ${moveAway})`, async ({
+    page,
+  }) => {
+    const me = { id: 'admin', email: administrator.email, displayName: 'Admin', isAdministrator: true };
+    const preference = page.getByRole('checkbox', { name: 'Send me notification emails' });
+    const save = page.getByRole('button', { name: 'Save settings' });
+    const check = page.getByRole('button', { name: 'Check saved preference' });
+    const checking = page.getByRole('button', { name: 'Checking saved preference…' });
+    let checks = 0;
+    let saves = 0;
+    let releaseCheck!: () => void;
+    const finalCheck = new Promise<void>((resolve) => {
+      releaseCheck = resolve;
+    });
+    await page.route('**/api/management/v1/me/notification-settings', (route) => {
+      expect(route.request().method()).toBe('PATCH');
+      saves++;
+      return route.fulfill({ status: 502 });
+    });
+    await page.route('**/api/management/v1/me', async (route) => {
+      const lookup = ++checks;
+      if (lookup === 2 || lookup === 3) return route.fulfill({ status: 503 });
+      if (lookup === 5) await finalCheck;
+      return route.fulfill({ json: { ...me, notificationEmailsEnabled: lookup !== 5 } });
+    });
+
+    await page.goto('/settings');
+    await tabTo(page, preference);
+    await page.keyboard.press('Space');
+    await keyboardPress(page, save);
+    await expect(page.getByRole('alert')).toContainText('The saved preference could not be checked.');
+    await keyboardPress(page, check);
+    await expect.poll(() => checks).toBe(3);
+    await expect(check).toBeFocused();
+    await expect(check).toBeEnabled();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('alert')).toContainText('The saved preference does not match your submission.');
+    await expect(check).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(checking).toBeFocused();
+    try {
+      if (moveAway) await tabTo(page, preference);
+    } finally {
+      releaseCheck();
+    }
+    await expect(page.getByText('You will no longer receive notification emails.')).toBeVisible();
+    await expect(check).toHaveCount(0);
+    await expect(save).toBeEnabled();
+    await expect(moveAway ? preference : save).toBeFocused();
+    expect(saves).toBe(1);
+    expect(checks).toBe(5);
+  });
+}
+
 test('an administrator signs in, invites, assigns, revokes and archives using only the keyboard', async ({ page }) => {
   const suffix = randomUUID().slice(0, 8);
   const memberEmail = `erin.${suffix}@e2e.example.org`;

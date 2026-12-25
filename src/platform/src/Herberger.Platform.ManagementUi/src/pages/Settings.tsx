@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { boundedRequest } from '../api/boundedRequest';
 import { api, UnconfirmedMutation } from '../api/client';
 import type { Me } from '../api/types';
@@ -22,6 +22,15 @@ export function Settings() {
   const [unconfirmed, setUnconfirmed] = useState<boolean | null>(null);
   const [checkedPreference, setCheckedPreference] = useState<boolean | null>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
+  const checkButton = useRef<HTMLButtonElement>(null);
+  const removedCheck = useRef<HTMLButtonElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (action.pending || unconfirmed !== null || removedCheck.current === null) return;
+    const check = removedCheck.current;
+    removedCheck.current = null;
+    if (!check.isConnected && document.activeElement === document.body) saveButton.current?.focus();
+  }, [action.pending, unconfirmed]);
 
   if (me === null) {
     return null;
@@ -47,6 +56,7 @@ export function Settings() {
         'The saved preference does not match your submission. Check again or use the checked preference as the starting point for another save.',
       );
     }
+    if (document.activeElement === checkButton.current) removedCheck.current = checkButton.current;
     setUnconfirmed(null);
     return savedMessage(data);
   };
@@ -120,6 +130,7 @@ export function Settings() {
           <>
             <p>Submitted preference: {unconfirmed ? 'On' : 'Off'} (not yet confirmed).</p>
             <PendingButton
+              ref={checkButton}
               type="button"
               pending={action.pending}
               pendingLabel="Checking saved preference…"
