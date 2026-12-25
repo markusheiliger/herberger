@@ -56,7 +56,8 @@ public sealed class MediaInspector(FfmpegSupervisor supervisor)
                 duration is { } d ? (long)Math.Round(d * 1000) : null,
                 video is { } w ? Integer(w, "width") : null,
                 video is { } h ? Integer(h, "height") : null,
-                video is { } f ? FrameRate(f) : null);
+                video is { } f ? FrameRate(f) : null,
+                long.TryParse(Text(format, "size"), NumberStyles.None, CultureInfo.InvariantCulture, out var size) && size > 0 ? size : null);
         }
         catch (JsonException)
         {

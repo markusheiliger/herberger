@@ -160,7 +160,9 @@ public static class VideosEndpoints
             return await Denials.NotFoundAsync(http).ConfigureAwait(false);
         }
 
-        var result = await database.ReadAsync(s => new ListMatchVideosQuery(matchId, page).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var memberId = http.GetCurrentMember().Id;
+        var result = await database.ReadAsync(s => new ListMatchVideosQuery(matchId, memberId, page).ExecuteAsync(s, cancellationToken), cancellationToken)
+            .ConfigureAwait(false);
         return TypedResults.Ok(result.ToResponse(VideoResponse.From));
     }
 
