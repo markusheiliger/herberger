@@ -66,11 +66,12 @@ public sealed class DenialResultHandler(AccessDenialRecorder recorder) : IAuthor
 /// <summary>Resource checks inside endpoints: deny with 404 when existence is sensitive, and record the denial.</summary>
 public static class Denials
 {
-    public static async Task<IResult> NotFoundAsync(HttpContext context)
+    public static async Task<IResult> NotFoundAsync(HttpContext context,
+        string detail = "It doesn't exist, or you don't have access to it. Check the address, or ask one of the club's administrators for access.")
     {
         ArgumentNullException.ThrowIfNull(context);
         await context.RequestServices.GetRequiredService<AccessDenialRecorder>().RecordAsync(context, DenialReason.OutOfScope).ConfigureAwait(false);
-        return ProblemMapping.Problem(ProblemTypes.NotFound, "It doesn't exist, or you don't have access to it. Check the address, or ask one of the club's administrators for access.");
+        return ProblemMapping.Problem(ProblemTypes.NotFound, detail);
     }
 
     public static async Task<IResult> ForbiddenAsync(HttpContext context, string detail)
