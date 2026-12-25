@@ -1,6 +1,8 @@
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using Amazon.Runtime;
 using Amazon.S3;
 using Amazon.S3.Model;
@@ -124,6 +126,54 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         var playback = await client.GetAsync($"/videos/{videoId}/playback");
         Assert.Equal(HttpStatusCode.OK, playback.StatusCode);
         Assert.Equal("video/mp4", playback.Content.Headers.ContentType?.MediaType);
+    }
+
+    [Fact]
+    public async Task An_attached_cover_before_the_footage_is_not_used_for_playback()
+    {
+        await using var factory = await CreateAsync();
+        var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
+        using var _ = client;
+        var clip = await GenerateMediaAsync("mp4",
+            ["-f", "lavfi", "-i", "testsrc=size=320x240:rate=25", "-f", "lavfi", "-i", "color=red:size=64x64"],
+            ["-t", "2", "-map", "1:v", "-map", "0:v", "-c:v:0", "mjpeg", "-frames:v:0", "1", "-disposition:v:0", "attached_pic",
+             "-c:v:1", "libx264", "-pix_fmt:v:1", "yuv420p"]);
+        MoveMp4CoverBeforeTrack(clip);
+
+        using var completed = await client.UploadVideoAsync(matchId, "covered.mp4", clip);
+        Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
+        var videoId = (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid();
+        var video = await WaitForInspectionAsync(client, videoId);
+        Assert.Equal("accepted", video.GetProperty("inspectionState").GetString());
+
+        var source = await Seed.QueryAsync<string>(factory, "SELECT source_key FROM app.video WHERE id = @videoId", new { videoId });
+        var playback = await Seed.QueryAsync<string>(factory, "SELECT playback_key FROM app.video WHERE id = @videoId", new { videoId });
+        using var input = await ProbeAsync(source);
+        var sourceStreams = input.RootElement.GetProperty("streams");
+        Assert.Equal(2, sourceStreams.GetArrayLength());
+        Assert.Equal(1, sourceStreams[0].GetProperty("disposition").GetProperty("attached_pic").GetInt32());
+        Assert.Equal("h264", sourceStreams[1].GetProperty("codec_name").GetString());
+
+        using var output = await ProbeAsync(playback);
+        var footage = Assert.Single(output.RootElement.GetProperty("streams").EnumerateArray());
+        Assert.Equal(0, footage.GetProperty("disposition").GetProperty("attached_pic").GetInt32());
+        Assert.Equal("h264", footage.GetProperty("codec_name").GetString());
+        var properties = Assert.IsType<MediaProperties>(MediaInspector.Parse(output.RootElement.GetRawText()));
+        Assert.Equal(video.GetProperty("width").GetInt32(), properties.Width);
+        Assert.Equal(video.GetProperty("height").GetInt32(), properties.Height);
+        Assert.Equal(video.GetProperty("frameRate").GetDouble(), properties.FrameRate);
+        Assert.Equal(video.GetProperty("durationMs").GetInt64(), properties.DurationMs);
+
+        async Task<JsonDocument> ProbeAsync(string key)
+        {
+            var ct = TestContext.Current.CancellationToken;
+            var store = factory.Services.GetRequiredService<ObjectStore>();
+            var url = await store.GetPresignedReadUrlAsync(key, ObjectStore.ProcessingReadLifetime, ct);
+            var result = await factory.Services.GetRequiredService<FfmpegSupervisor>().RunAsync(
+                FfmpegSupervisor.Ffprobe, ["-v", "error", "-show_format", "-show_streams", "-of", "json", url], ct);
+            Assert.True(result.Succeeded, result.StandardError);
+            return JsonDocument.Parse(result.StandardOutput);
+        }
     }
 
     [Theory]
@@ -443,7 +493,10 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
     }
 
     /// <summary>A two-second 320×240 test pattern at 25 fps, encoded with the given arguments.</summary>
-    private static async Task<byte[]> GenerateClipAsync(string extension, params string[] codec)
+    private static Task<byte[]> GenerateClipAsync(string extension, params string[] codec) =>
+        GenerateMediaAsync(extension, ["-f", "lavfi", "-i", "testsrc=size=320x240:rate=25"], ["-t", "2", .. codec]);
+
+    private static async Task<byte[]> GenerateMediaAsync(string extension, string[] inputs, string[] outputOptions)
     {
         var path = Path.Combine(Path.GetTempPath(), $"herberger-{Guid.NewGuid():N}.{extension}");
         try
@@ -453,7 +506,7 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
                 RedirectStandardError = true,
                 UseShellExecute = false,
             };
-            foreach (var argument in new[] { "-hide_banner", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=25", "-t", "2" }.Concat(codec).Append(path))
+            foreach (var argument in inputs.Prepend("-hide_banner").Concat(outputOptions).Append(path))
             {
                 start.ArgumentList.Add(argument);
             }
@@ -467,6 +520,36 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         finally
         {
             File.Delete(path);
+        }
+
+        private static void MoveMp4CoverBeforeTrack(byte[] clip)
+        {
+            // FFprobe encounters the cover when it reads udta, so move that box ahead of trak inside moov.
+            var (movie, movieLength) = FindBox(clip, "moov"u8);
+            var children = clip.AsSpan(movie + 8, movieLength - 8);
+            var (track, _) = FindBox(children, "trak"u8);
+            var (metadata, length) = FindBox(children, "udta"u8);
+            Assert.True(track < metadata);
+            var cover = children.Slice(metadata, length).ToArray();
+            children[track..metadata].CopyTo(children[(track + length)..]);
+            cover.CopyTo(children[track..]);
+
+            static (int Offset, int Length) FindBox(ReadOnlySpan<byte> boxes, ReadOnlySpan<byte> type)
+            {
+                for (var offset = 0; offset + 8 <= boxes.Length;)
+                {
+                    var length = BinaryPrimitives.ReadInt32BigEndian(boxes[offset..]);
+                    Assert.InRange(length, 8, boxes.Length - offset);
+                    if (boxes.Slice(offset + 4, 4).SequenceEqual(type))
+                    {
+                        return (offset, length);
+                    }
+
+                    offset += length;
+                }
+
+                throw new InvalidOperationException($"Missing MP4 box {Encoding.ASCII.GetString(type)}.");
+            }
         }
     }
 }

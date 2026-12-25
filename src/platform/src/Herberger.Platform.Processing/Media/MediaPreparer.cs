@@ -19,7 +19,7 @@ public sealed class MediaPreparer(FfmpegSupervisor supervisor)
         {
             var outcome = await supervisor.RunAsync(
                 FfmpegSupervisor.Ffmpeg,
-                ["-nostdin", "-v", "error", "-y", "-i", sourceUrl, "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
+                ["-nostdin", "-v", "error", "-y", "-i", sourceUrl, "-map", "0:V:0", "-map", "0:a:0?", "-c", "copy",
                  "-movflags", "+faststart", "-f", "mp4", output],
                 cancellationToken).ConfigureAwait(false);
             MediaSourceRead.RequireAvailable(outcome);
