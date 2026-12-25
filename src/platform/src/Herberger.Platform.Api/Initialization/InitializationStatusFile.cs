@@ -26,7 +26,8 @@ internal static class InitializationStatusFile
             return null;
         }
 
-        var attempt = File.ReadAllText(path + ".attempt");
+        var attempt = Environment.GetEnvironmentVariable("HERBERGER_INITIALIZATION_ATTEMPT")
+            ?? File.ReadAllText(path + ".attempt");
         Finish(attempt, Running);
         return attempt;
     }

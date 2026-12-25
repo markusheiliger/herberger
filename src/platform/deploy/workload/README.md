@@ -7,12 +7,12 @@ under [automatic HTTPS](#with-automatic-https-caddy):
 | Service | Role | Exposed |
 |---|---|---|
 | `platform` | Serves the REST APIs and the Management Web UI | HTTPS host port (default `443`, container port `8443`) |
-| `init` | The same image, run once with `initialize`: migrations, private bucket, first administrator | Nothing; exits |
+| `init` | Watches for Platform starts and runs a separate `initialize` process for each: migrations, private bucket, first administrator | Nothing |
 | `postgres` | Club data and workflow state | Internal network only |
 | `rustfs` | Private media and artifacts (S3-compatible) | Internal network only |
 
-`platform` starts only after `init` completed successfully and `postgres` and `rustfs` are
-healthy. If the Platform is running but initialization hasn't succeeded, `/health/ready`
+`platform` starts after `postgres` and `rustfs` are healthy. If the Platform is running but
+initialization hasn't succeeded for this start, `/health/ready`
 reports a non-ready status and non-health requests get `503 not-ready`.
 
 No host operating system, CPU architecture or hardware is claimed as supported. The images are
@@ -66,7 +66,7 @@ Linux images; whether a given host runs them is for the operator to verify.
    docker compose --env-file operator.env up -d --no-build
    ```
 
-6. Check that `init` exited with code `0`, then query the public URL you configured:
+6. Check readiness at the public URL you configured:
 
    ```sh
    docker compose --env-file operator.env ps -a
@@ -78,11 +78,12 @@ Linux images; whether a given host runs them is for the operator to verify.
    `docker compose --env-file operator.env logs init platform` before retrying.
    Include the same `-f` options in status and log commands when using an override.
 
-Running `init` again (`docker compose --env-file operator.env run --rm init`) on an
-up-to-date stamp changes nothing and exits `0`. When it fails, it exits non-zero and its log
-names the step that failed: `configuration`, `migrations`, `object-store` or `club`.
-If Docker automatically restarts the Platform without rerunning Compose, run `init` again;
-the new Platform process does not serve requests using a previous process's initialization result.
+Every Platform start, including an automatic Docker restart, requests a fresh one-shot
+initialization. On an up-to-date stamp it leaves existing data unchanged. The Platform
+stays reachable for diagnostics but does not serve requests on a previous start's result.
+The one-shot process exits non-zero on failure and logs the failed step: `configuration`,
+`migrations`, `object-store` or `club`. After correcting the cause, retry with
+`docker compose --env-file operator.env restart init`.
 
 ### Behind your own reverse proxy
 

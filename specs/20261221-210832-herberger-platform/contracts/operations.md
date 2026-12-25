@@ -9,12 +9,12 @@ host operating systems, CPU architectures or hardware (Principle IV; FR-045).
 | Service | Image | Role | Exposed |
 |---|---|---|---|
 | `platform` | Herberger Platform (Linux) | Serves the API and the Management Web UI | HTTPS port (default `443`) |
-| `init` | The same image, run with the `initialize` command | One-shot initialization: migrations, bucket, first administrator | Nothing; exits |
+| `init` | The same image | Runs a separate one-shot `initialize` process for each Platform start | Nothing |
 | `postgres` | PostgreSQL | Club data and workflow state | Internal network only |
 | `rustfs` | RustFS | Private media and artifacts | Internal network only |
 
-- `platform` starts after PostgreSQL and RustFS are healthy. `init` waits for Platform liveness,
-  then initializes for that Platform startup. The listener can diagnose failures before serving
+- `platform` starts after PostgreSQL and RustFS are healthy. `init` watches for each new Platform
+  startup, including Docker's automatic restarts. The listener can diagnose failures before serving
   ordinary requests; a prior startup's initialization result cannot make the Platform ready.
 - No other service exists: no UI container, workflow server, broker or cache.
 - **Automatic HTTPS (optional)**: the `compose.caddy.yaml` override adds a `caddy` service that
@@ -34,7 +34,7 @@ environment variables.
 | `smtp_password` | `platform` (optional when the relay needs no authentication) |
 | `tls_certificate`, `tls_certificate_password` | `platform` (omitted in trusted reverse-proxy mode) |
 
-When a required secret is missing, `init` or `platform` exits with a non-zero code. The message
+When a required secret is missing, the one-shot command or `platform` exits with a non-zero code. The message
 names the secret but never shows its value (User Story 1, scenario 3).
 
 ## Configuration (environment)

@@ -35,8 +35,8 @@ if (args is ["initialize", ..])
 
 try
 {
-    InitializationStatusFile.StartPlatform();
     var app = PlatformHost.Build(args);
+    InitializationStatusFile.StartPlatform();
     await app.RunAsync().ConfigureAwait(false);
     return 0;
 }

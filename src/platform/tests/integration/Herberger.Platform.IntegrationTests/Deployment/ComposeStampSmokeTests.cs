@@ -24,18 +24,6 @@ public sealed class ComposeStampSmokeTests
                 ["init", "platform", "postgres", "rustfs"],
                 services.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Order());
 
-            if (withSmtpPassword)
-            {
-                AssertSucceeded(await ComposeAsync(stamp.FullName, cancellation, "up", "--no-build", "-d", "platform"));
-                await WaitForLiveAsync(stamp.FullName, cancellation);
-                var gated = await ComposeAsync(stamp.FullName, cancellation, "exec", "-T", "platform", "curl",
-                    "-ksS", "--max-time", "5", "--write-out", "\n%{http_code}", "https://localhost:8443/api/client/v1/teams");
-                AssertSucceeded(gated);
-                Assert.EndsWith("\n503", gated.Output, StringComparison.Ordinal);
-                using var problem = JsonDocument.Parse(gated.Output[..gated.Output.LastIndexOf('\n')]);
-                Assert.Equal("https://herberger.app/problems/not-ready", problem.RootElement.GetProperty("type").GetString());
-            }
-
             if (!withSmtpPassword)
             {
                 var start = await ComposeAsync(stamp.FullName, cancellation, "up", "--no-build", "--wait", "--wait-timeout", "120", "platform");
@@ -45,13 +33,28 @@ public sealed class ComposeStampSmokeTests
                 return;
             }
 
-            var failed = await ComposeAsync(stamp.FullName, cancellation, "run", "--rm", "--no-deps",
-                "-e", "PGOPTIONS=-c default_transaction_read_only=on", "init");
-            Assert.NotEqual(0, failed.ExitCode);
+            var fault = Path.Combine(stamp.FullName, "compose.override.yaml");
+            File.WriteAllText(fault, """
+                services:
+                  init:
+                    environment:
+                      PGOPTIONS: "-c default_transaction_read_only=on"
+                """);
+            AssertSucceeded(await ComposeAsync(stamp.FullName, cancellation, "up", "--no-build", "-d", "init"));
+            await WaitUntilAsync(async ct =>
+            {
+                var logs = await ComposeAsync(stamp.FullName, ct, "logs", "--no-color", "init");
+                AssertSucceeded(logs);
+                return logs.Output.Contains("Initialization exited with code 1.", StringComparison.Ordinal);
+            }, cancellation);
+            var failed = await ComposeAsync(stamp.FullName, cancellation, "logs", "--no-color", "init");
+            AssertSucceeded(failed);
             Assert.Contains("Initialization failed at step 'migrations'", failed.Output + failed.Error, StringComparison.Ordinal);
             await AssertNotReadyAsync(stamp.FullName, "initialization-failed", "migrations", cancellation);
 
-            await InitializeAndWaitAsync(stamp.FullName, cancellation);
+            File.Delete(fault);
+            AssertSucceeded(await ComposeAsync(stamp.FullName, cancellation, "up", "--no-build", "--force-recreate", "--no-deps", "-d", "init"));
+            AssertSucceeded(await ComposeAsync(stamp.FullName, cancellation, "up", "--no-build", "--wait", "--wait-timeout", "120", "platform"));
             var ids = await ComposeAsync(stamp.FullName, cancellation, "ps", "--all", "--quiet");
             AssertSucceeded(ids);
             var inspect = await RunDockerAsync(
@@ -61,10 +64,7 @@ public sealed class ComposeStampSmokeTests
             var containers = json.RootElement.EnumerateArray().ToDictionary(
                 container => container.GetProperty("Config").GetProperty("Labels").GetProperty("com.docker.compose.service").GetString()!,
                 StringComparer.Ordinal);
-            var init = containers["init"].GetProperty("State");
             var platform = containers["platform"].GetProperty("State");
-            Assert.Equal("exited", init.GetProperty("Status").GetString());
-            Assert.Equal(0, init.GetProperty("ExitCode").GetInt32());
             Assert.Equal("healthy", platform.GetProperty("Health").GetProperty("Status").GetString());
 
             foreach (var service in new[] { "postgres", "rustfs" })
@@ -73,9 +73,8 @@ public sealed class ComposeStampSmokeTests
                 Assert.True(ports.ValueKind == JsonValueKind.Null || ports.EnumerateObject().All(p => p.Value.ValueKind == JsonValueKind.Null));
             }
 
-            AssertSucceeded(await ComposeAsync(stamp.FullName, cancellation, "up", "--no-build", "--force-recreate", "--no-deps", "-d", "platform"));
-            await AssertNotReadyAsync(stamp.FullName, "initializing", "bootstrap", cancellation);
-            await InitializeAndWaitAsync(stamp.FullName, cancellation);
+            await VerifyAutomaticRestartAsync(stamp.FullName, containers["platform"].GetProperty("Id").GetString()!,
+                containers["init"].GetProperty("Id").GetString()!, cancellation);
         }
         finally
         {
@@ -91,18 +90,91 @@ public sealed class ComposeStampSmokeTests
         }
     }
 
-    private static async Task InitializeAndWaitAsync(string directory, CancellationToken cancellation)
+    private static async Task VerifyAutomaticRestartAsync(string directory, string platform, string init, CancellationToken cancellation)
     {
-        AssertSucceeded(await ComposeAsync(directory, cancellation, "up", "--no-build", "-d", "init"));
-        AssertSucceeded(await ComposeAsync(directory, cancellation, "wait", "init"));
-        AssertSucceeded(await ComposeAsync(directory, cancellation, "up", "--no-build", "--wait", "--wait-timeout", "120", "platform"));
+        var analysis = Guid.NewGuid();
+        await SqlAsync(directory, $"""
+            WITH member AS (SELECT id FROM app.member WHERE is_administrator LIMIT 1),
+                team AS (
+                    INSERT INTO app.team (id, name, created_at)
+                    VALUES (gen_random_uuid(), 'Recovery team', now()) RETURNING id
+                ),
+                match AS (
+                    INSERT INTO app.match (id, team_id, title, created_by, created_at)
+                    SELECT gen_random_uuid(), team.id, 'Recovery match', member.id, now() FROM team, member RETURNING id
+                ),
+                video AS (
+                    INSERT INTO app.video (id, match_id, uploaded_by, original_file_name, source_key, playback_key,
+                                           inspection_state, size_bytes, created_at)
+                    SELECT gen_random_uuid(), match.id, member.id, 'recovery.mp4', 'source', 'playback', 'accepted', 1, now()
+                    FROM match, member RETURNING id
+                )
+            INSERT INTO app.analysis (id, video_id, requested_by, stage, stage_changed_at, created_at)
+            SELECT '{analysis}', video.id, member.id, 'waiting', now(), now() FROM video, member;
+            """, cancellation);
+        await WaitUntilAsync(async ct => await SqlAsync(directory, $$"""
+            SELECT count(*) FROM app.analysis a JOIN wfc."Workflow" w ON w."InstanceId"::text = a.workflow_instance_id
+            WHERE a.id = '{{analysis}}' AND w."Data"::jsonb->>'JobId' IS NOT NULL;
+            """, ct) == "1", cancellation);
+
+        AssertSucceeded(await RunDockerAsync(directory, ["pause", init], cancellation));
+        try
+        {
+            AssertSucceeded(await RunDockerAsync(directory,
+                ["exec", platform, "sh", "-ec", """pid=$(cat /proc/1/task/1/children); kill -KILL "${pid%% *}" """], cancellation));
+            await WaitUntilAsync(async ct =>
+            {
+                var restarted = await RunDockerAsync(directory, ["inspect", "--format", "{{.RestartCount}}", platform], ct);
+                AssertSucceeded(restarted);
+                var ready = await ReadinessAsync(directory, ct);
+                return restarted.Output.Trim() == "1" && ready.ExitCode == 0
+                    && ready.Output.Contains("initializing", StringComparison.Ordinal);
+            }, cancellation);
+            await AssertNotReadyAsync(directory, "initializing", "bootstrap", cancellation);
+            // Model an outcome committed but not yet published when the old process stopped.
+            await SqlAsync(directory, $"UPDATE app.job SET state = 'failed', failure_reason = 'Test outcome' WHERE analysis_id = '{analysis}';",
+                cancellation);
+        }
+        finally
+        {
+            AssertSucceeded(await RunDockerAsync(directory, ["unpause", init], CancellationToken.None));
+        }
+
+        await WaitUntilAsync(async ct =>
+        {
+            var ready = await ReadinessAsync(directory, ct);
+            return ready.ExitCode == 0 && ready.Output.EndsWith("\n200", StringComparison.Ordinal);
+        }, cancellation);
+        await WaitUntilAsync(async ct =>
+            await SqlAsync(directory, $"SELECT stage FROM app.analysis WHERE id = '{analysis}';", ct) == "failed", cancellation);
     }
+
+    private static async Task<string> SqlAsync(string directory, string sql, CancellationToken cancellation)
+    {
+        var result = await ComposeAsync(directory, cancellation, "exec", "-T", "postgres", "psql", "-U", "herberger",
+            "-d", "herberger", "-v", "ON_ERROR_STOP=1", "-Atq", "-c", sql);
+        AssertSucceeded(result);
+        return result.Output.Trim();
+    }
+
+    private static async Task WaitUntilAsync(Func<CancellationToken, Task<bool>> predicate, CancellationToken cancellation)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        while (!await predicate(timeout.Token))
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(250), timeout.Token);
+        }
+    }
+
+    private static Task<CommandResult> ReadinessAsync(string directory, CancellationToken cancellation) =>
+        ComposeAsync(directory, cancellation, "exec", "-T", "platform", "curl",
+            "-ksS", "--max-time", "5", "--write-out", "\n%{http_code}", "https://localhost:8443/health/ready");
 
     private static async Task AssertNotReadyAsync(string directory, string status, string check, CancellationToken cancellation)
     {
         await WaitForLiveAsync(directory, cancellation);
-        var ready = await ComposeAsync(directory, cancellation, "exec", "-T", "platform", "curl",
-            "-ksS", "--max-time", "5", "--write-out", "\n%{http_code}", "https://localhost:8443/health/ready");
+        var ready = await ReadinessAsync(directory, cancellation);
         AssertSucceeded(ready);
         Assert.EndsWith("\n503", ready.Output, StringComparison.Ordinal);
         using var report = JsonDocument.Parse(ready.Output[..ready.Output.LastIndexOf('\n')]);

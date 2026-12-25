@@ -95,7 +95,8 @@ docker compose -f src/platform/deploy/workload/compose.yaml ps
 ```
 
 **Expected**:
-- `init` exits with `0` before `platform` starts, and `platform` becomes healthy.
+- `init` logs successful completion of the one-shot process before `platform` becomes healthy,
+  including when Docker restarts only `platform`.
 - `postgres` and `rustfs` publish no host ports.
 - Removing `smtp_password` from the secrets makes the next start fail with a message naming
   the secret ([operations contract](contracts/operations.md)).
