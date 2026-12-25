@@ -93,7 +93,8 @@ public sealed class MediaReadTests(PostgresFixture postgres, RustFsFixture objec
     [Fact]
     public async Task A_cancelled_read_stops_the_upstream_request()
     {
-        const int size = 256 * 1024 * 1024;
+        const int size = 16 * 1024 * 1024;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         await using var largeObjectStore = new RustFsFixture();
         await largeObjectStore.InitializeAsync();
         await using var relay = new TcpRelay(largeObjectStore.Endpoint);
@@ -101,23 +102,25 @@ public sealed class MediaReadTests(PostgresFixture postgres, RustFsFixture objec
             postgres, largeObjectStore, SmtpCaptureServer.UnreachablePort(), new Dictionary<string, string?> { ["Herberger:ObjectStore:Endpoint"] = relay.Endpoint.ToString() });
         var (client, videoId) = await LargeVideoAsync(factory, size);
         using var _ = client;
-        var before = relay.DownstreamBytes;
+        var pause = relay.PauseResponseAfter(256 * 1024);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
 
-        using (var cancel = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken))
+        using (var cancel = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token))
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, $"{ClientSession.Prefix}/videos/{videoId}/playback");
             using var response = await client.Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancel.Token);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal(size, response.Content.Headers.ContentLength);
             var stream = await response.Content.ReadAsStreamAsync(cancel.Token);
-            var buffer = new byte[1024 * 1024];
+            var buffer = new byte[64 * 1024];
             await stream.ReadAtLeastAsync(buffer, buffer.Length, cancellationToken: cancel.Token);
+            await pause.Paused.WaitAsync(cancel.Token);
+            Assert.False(pause.Terminated.IsCompleted);
             await cancel.CancelAsync();
         }
 
-        await Task.Delay(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
-        var transferred = relay.DownstreamBytes - before;
-        await Task.Delay(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken);
-        Assert.Equal(transferred, relay.DownstreamBytes - before);
-        Assert.True(transferred < size / 4, $"The store sent {transferred:N0} of {size:N0} bytes after the reader went away.");
+        var transferred = await pause.Terminated.WaitAsync(timeout.Token);
+        Assert.True(transferred < size, $"The upstream connection closed with {size - transferred:N0} or more bytes outstanding.");
     }
 
     [Fact]
