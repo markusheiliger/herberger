@@ -19,7 +19,7 @@ public sealed class ClientVideosContractTests(PostgresFixture postgres, RustFsFi
         var coach = await Seed.MemberAsync(factory, "Carl Coach", false);
         var teamId = await MediaSeed.TeamAsync(factory, "Under 12", coach.Id);
         var matchId = await MediaSeed.MatchAsync(factory, teamId, coach.Id);
-        await MediaSeed.StoreAsync(factory);
+        var store = await MediaSeed.StoreAsync(factory);
         using var client = await ClientSession.SignInAsync(factory, coach);
         var content = new byte[4096];
         Random.Shared.NextBytes(content);
@@ -62,7 +62,10 @@ public sealed class ClientVideosContractTests(PostgresFixture postgres, RustFsFi
         var playback = await client.GetAsync($"/videos/{accepted.Id}/playback");
         await _contract.AssertMatchesAsync(playback);
         Assert.Equal(content, await playback.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
-        await MediaHeadContract.AssertReadableAsync(_contract, client.Client, $"{ClientSession.Prefix}/videos/{accepted.Id}/playback", content.LongLength);
+        var playbackPath = $"{ClientSession.Prefix}/videos/{accepted.Id}/playback";
+        await MediaHeadContract.AssertReadableAsync(_contract, client.Client, playbackPath, content.LongLength);
+        await store.DeleteAsync(accepted.PlaybackKey, TestContext.Current.CancellationToken);
+        await MediaHeadContract.AssertUnavailableAsync(_contract, client.Client, playbackPath);
 
         var cancelled = await client.SendAsync(
             HttpMethod.Post, $"/matches/{matchId}/videos/uploads", new { fileName = "other.mkv", sizeBytes = 10L, contentType = "video/x-matroska" });

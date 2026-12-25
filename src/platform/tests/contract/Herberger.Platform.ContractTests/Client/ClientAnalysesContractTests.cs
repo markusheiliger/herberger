@@ -59,7 +59,11 @@ public sealed class ClientAnalysesContractTests(PostgresFixture postgres, RustFs
         Assert.Equal(HttpStatusCode.PartialContent, partial.StatusCode);
         Assert.Equal("video/mp4", partial.Content.Headers.ContentType?.MediaType);
         Assert.Equal(_overlay[4..8], await partial.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
-        await MediaHeadContract.AssertReadableAsync(_contract, coach.Client, $"{ClientSession.Prefix}/artifacts/{overlayId}", _overlay.LongLength);
+        var overlayPath = $"{ClientSession.Prefix}/artifacts/{overlayId}";
+        await MediaHeadContract.AssertReadableAsync(_contract, coach.Client, overlayPath, _overlay.LongLength);
+        var store = await MediaSeed.StoreAsync(factory);
+        await store.DeleteAsync($"artifacts/{overlayId:N}", TestContext.Current.CancellationToken);
+        await MediaHeadContract.AssertUnavailableAsync(_contract, coach.Client, overlayPath);
     }
 
     [Fact]

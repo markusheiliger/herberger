@@ -134,38 +134,54 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
   /job/inputs/{inputId}:
+    parameters:
+      - name: inputId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/Range"
+      - $ref: "#/components/parameters/IfRange"
+      - $ref: "#/components/parameters/StreamIfMatch"
+      - $ref: "#/components/parameters/IfNoneMatch"
+      - $ref: "#/components/parameters/IfModifiedSince"
+      - $ref: "#/components/parameters/IfUnmodifiedSince"
     get:
       operationId: readJobInput
       summary: Stream one listed input; supports Range, If-Range, ETag and HEAD (research R6).
       security:
         - jobCredential: []
-      parameters:
-        - name: inputId
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-        - name: Range
-          in: header
-          required: false
-          schema:
-            type: string
       responses:
         "200":
           description: The whole input, with its stored content type (video/mp4 or the detection results' type)
-          content:
+          headers: &inputHeaders
+            Accept-Ranges:
+              schema:
+                type: string
+            Content-Range:
+              description: Byte interval and total size for a partial response.
+              schema:
+                type: string
+            Content-Length:
+              description: Size in bytes of the full representation or the selected range.
+              schema:
+                type: integer
+                format: int64
+            ETag:
+              $ref: "#/components/headers/StreamETag"
+            Last-Modified:
+              $ref: "#/components/headers/StreamLastModified"
+          content: &inputContent
             "*/*":
               schema:
                 $ref: "#/components/schemas/Binary"
         "206":
           description: The requested range
-          content:
-            "*/*":
-              schema:
-                $ref: "#/components/schemas/Binary"
+          headers: *inputHeaders
+          content: *inputContent
         "304":
-          description: Not modified
+          $ref: "#/components/responses/StreamNotModified"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "404":
@@ -181,27 +197,25 @@ paths:
       summary: The input's headers without its content.
       security:
         - jobCredential: []
-      parameters:
-        - name: inputId
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-        - name: Range
-          in: header
-          required: false
-          schema:
-            type: string
       responses:
         "200":
           description: The whole input's headers
+          headers: *inputHeaders
         "206":
           description: The requested range's headers
+          headers: *inputHeaders
+        "304":
+          $ref: "#/components/responses/StreamNotModified"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "404":
           $ref: "#/components/responses/NotFound"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "416":
+          $ref: "#/components/responses/RangeNotSatisfiable"
+        "503":
+          $ref: "#/components/responses/StreamHeadUnavailable"
   /job/progress:
     post:
       operationId: reportProgress
@@ -261,12 +275,61 @@ paths:
           $ref: "#/components/responses/DependencyUnavailable"
   /job/artifacts/uploads/{uploadId}:
     parameters:
+      Range:
+        name: Range
+        in: header
+        description: A single byte range, for example `bytes=0-1048575`.
+        schema:
+          type: string
+      IfRange:
+        name: If-Range
+        in: header
+        description: With Range, return 206 if the strong ETag or HTTP-date matches; otherwise ignore Range and return 200.
+        schema:
+          type: string
+      StreamIfMatch:
+        name: If-Match
+        in: header
+        description: Require a matching strong ETag (or `*` for an existing representation); otherwise return 412.
+        schema:
+          type: string
+      IfNoneMatch:
+        name: If-None-Match
+        in: header
+        description: Return 304 if an ETag matches (or `*` matches an existing representation).
+        schema:
+          type: string
+      IfModifiedSince:
+        name: If-Modified-Since
+        in: header
+        description: Return 304 if the representation has not changed since this HTTP-date; ignored with If-None-Match.
+        schema:
+          type: string
+      IfUnmodifiedSince:
+        name: If-Unmodified-Since
+        in: header
+        description: Return 412 if the representation has changed since this HTTP-date; ignored with If-Match.
+        schema:
+          type: string
       - $ref: "#/components/parameters/UploadId"
     get:
       operationId: getArtifactUpload
       summary: Which parts were received, to resume an upload.
       security:
         - jobCredential: []
+      headers:
+        StreamETag:
+          description: Entity tag for the stored representation.
+          schema:
+            type: string
+        StreamLastModified:
+          description: Last modification time of the stored representation as an HTTP-date.
+          schema:
+            type: string
+        RetryAfter:
+          description: Seconds to wait before retrying.
+          schema:
+            type: integer
       responses:
         "200":
           description: OK
@@ -748,12 +811,32 @@ components:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
+    StreamNotModified:
+      description: The input is unchanged (If-None-Match or If-Modified-Since); no body.
+      headers:
+        ETag:
+          $ref: "#/components/headers/StreamETag"
+        Last-Modified:
+          $ref: "#/components/headers/StreamLastModified"
     PreconditionFailed:
-      description: "If-Range or If-Match didn't match"
+      description: If-Match or If-Unmodified-Since failed; no body.
     RangeNotSatisfiable:
-      description: The requested range is outside the content
+      description: The requested byte range is outside the input; no body.
+      headers:
+        Content-Range:
+          description: Total length as `bytes */length` when supplied by storage.
+          schema:
+            type: string
+    StreamHeadUnavailable:
+      description: A backing service or stored input is unavailable; retry later. No body.
+      headers:
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
     DependencyUnavailable:
       description: "dependency-unavailable: a backing service is unavailable; retry after the Retry-After interval"
+      headers:
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
       content:
         application/problem+json:
           schema:

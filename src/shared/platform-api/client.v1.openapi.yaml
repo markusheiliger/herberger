@@ -413,22 +413,26 @@ paths:
   /videos/{videoId}/playback:
     parameters:
       - $ref: "#/components/parameters/VideoId"
+      - $ref: "#/components/parameters/Range"
+      - $ref: "#/components/parameters/IfRange"
+      - $ref: "#/components/parameters/StreamIfMatch"
+      - $ref: "#/components/parameters/IfNoneMatch"
+      - $ref: "#/components/parameters/IfModifiedSince"
+      - $ref: "#/components/parameters/IfUnmodifiedSince"
     get:
       operationId: playVideo
       summary: Stream the prepared video through the Platform; supports Range and If-Range (research R6).
-      parameters:
-        - $ref: "#/components/parameters/Range"
       responses:
         "200":
           $ref: "#/components/responses/VideoStream"
         "206":
           $ref: "#/components/responses/VideoStream"
         "304":
-          description: Not modified (If-None-Match or If-Modified-Since)
+          $ref: "#/components/responses/StreamNotModified"
         "412":
-          description: A conditional header didn't match; no body
+          $ref: "#/components/responses/StreamPreconditionFailed"
         "416":
-          description: The range is outside the video; Content-Range gives its size and there is no body
+          $ref: "#/components/responses/StreamRangeNotSatisfiable"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -441,19 +445,18 @@ paths:
           $ref: "#/components/responses/DependencyUnavailable"
     head:
       operationId: probeVideo
-      parameters:
-        - $ref: "#/components/parameters/Range"
+      summary: Probe the prepared video without a response body.
       responses:
         "200":
-          description: The headers of the full stream
+          $ref: "#/components/responses/StreamHead"
         "206":
-          description: The headers of the requested range
+          $ref: "#/components/responses/StreamHead"
         "304":
-          description: Not modified (If-None-Match or If-Modified-Since)
+          $ref: "#/components/responses/StreamNotModified"
         "412":
-          description: A conditional header didn't match; no body
+          $ref: "#/components/responses/StreamPreconditionFailed"
         "416":
-          description: The range is outside the video; Content-Range gives its size and there is no body
+          $ref: "#/components/responses/StreamRangeNotSatisfiable"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -463,7 +466,7 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
         "503":
-          $ref: "#/components/responses/DependencyUnavailable"
+          $ref: "#/components/responses/StreamHeadUnavailable"
   /videos/{videoId}/analyses:
     parameters:
       - $ref: "#/components/parameters/VideoId"
@@ -541,22 +544,26 @@ paths:
   /artifacts/{artifactId}:
     parameters:
       - $ref: "#/components/parameters/ArtifactId"
+      - $ref: "#/components/parameters/Range"
+      - $ref: "#/components/parameters/IfRange"
+      - $ref: "#/components/parameters/StreamIfMatch"
+      - $ref: "#/components/parameters/IfNoneMatch"
+      - $ref: "#/components/parameters/IfModifiedSince"
+      - $ref: "#/components/parameters/IfUnmodifiedSince"
     get:
       operationId: streamArtifact
       summary: Stream an artifact through the Platform; supports Range and If-Range (research R6).
-      parameters:
-        - $ref: "#/components/parameters/Range"
       responses:
         "200":
           $ref: "#/components/responses/ArtifactStream"
         "206":
           $ref: "#/components/responses/ArtifactStream"
         "304":
-          description: Not modified (If-None-Match or If-Modified-Since)
+          $ref: "#/components/responses/StreamNotModified"
         "412":
-          description: A conditional header didn't match; no body
+          $ref: "#/components/responses/StreamPreconditionFailed"
         "416":
-          description: The range is outside the artifact; Content-Range gives its size and there is no body
+          $ref: "#/components/responses/StreamRangeNotSatisfiable"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -567,19 +574,18 @@ paths:
           $ref: "#/components/responses/DependencyUnavailable"
     head:
       operationId: probeArtifact
-      parameters:
-        - $ref: "#/components/parameters/Range"
+      summary: Probe the artifact without a response body.
       responses:
         "200":
-          description: The headers of the full stream
+          $ref: "#/components/responses/StreamHead"
         "206":
-          description: The headers of the requested range
+          $ref: "#/components/responses/StreamHead"
         "304":
-          description: Not modified (If-None-Match or If-Modified-Since)
+          $ref: "#/components/responses/StreamNotModified"
         "412":
-          description: A conditional header didn't match; no body
+          $ref: "#/components/responses/StreamPreconditionFailed"
         "416":
-          description: The range is outside the artifact; Content-Range gives its size and there is no body
+          $ref: "#/components/responses/StreamRangeNotSatisfiable"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -587,7 +593,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "503":
-          $ref: "#/components/responses/DependencyUnavailable"
+          $ref: "#/components/responses/StreamHeadUnavailable"
 components:
   securitySchemes:
     memberBearer:
@@ -962,6 +968,36 @@ components:
       description: A single byte range, for example `bytes=0-1048575`.
       schema:
         type: string
+    IfRange:
+      name: If-Range
+      in: header
+      description: With Range, return 206 if the strong ETag or HTTP-date matches; otherwise ignore Range and return 200.
+      schema:
+        type: string
+    StreamIfMatch:
+      name: If-Match
+      in: header
+      description: Require a matching strong ETag (or `*` for an existing representation); otherwise return 412.
+      schema:
+        type: string
+    IfNoneMatch:
+      name: If-None-Match
+      in: header
+      description: Return 304 if an ETag matches (or `*` matches an existing representation).
+      schema:
+        type: string
+    IfModifiedSince:
+      name: If-Modified-Since
+      in: header
+      description: Return 304 if the representation has not changed since this HTTP-date; ignored with If-None-Match.
+      schema:
+        type: string
+    IfUnmodifiedSince:
+      name: If-Unmodified-Since
+      in: header
+      description: Return 412 if the representation has changed since this HTTP-date; ignored with If-Match.
+      schema:
+        type: string
     Limit:
       name: limit
       in: query
@@ -986,6 +1022,19 @@ components:
       description: The record's current ETag. Missing returns 428; stale returns 409.
       schema:
         type: string
+  headers:
+    StreamETag:
+      description: Entity tag for the stored representation.
+      schema:
+        type: string
+    StreamLastModified:
+      description: Last modification time of the stored representation as an HTTP-date.
+      schema:
+        type: string
+    RetryAfter:
+      description: Seconds to wait before retrying.
+      schema:
+        type: integer
   responses:
     ValidationFailed:
       description: "validation-failed or unsupported-version"
@@ -1037,16 +1086,23 @@ components:
             $ref: "#/components/schemas/Problem"
     VideoStream:
       description: The prepared MP4, streamed from private storage. No object-store headers are exposed.
-      headers:
+      headers: &streamHeaders
         Accept-Ranges:
           schema:
             type: string
         Content-Range:
+          description: Byte interval and total size for a partial response.
           schema:
             type: string
+        Content-Length:
+          description: Size in bytes of the full representation or the selected range.
+          schema:
+            type: integer
+            format: int64
         ETag:
-          schema:
-            type: string
+          $ref: "#/components/headers/StreamETag"
+        Last-Modified:
+          $ref: "#/components/headers/StreamLastModified"
       content:
         video/mp4:
           schema:
@@ -1054,16 +1110,7 @@ components:
             format: binary
     ArtifactStream:
       description: An artifact streamed from private storage; detection results as JSON, the overlay as MP4. No object-store headers are exposed.
-      headers:
-        Accept-Ranges:
-          schema:
-            type: string
-        Content-Range:
-          schema:
-            type: string
-        ETag:
-          schema:
-            type: string
+      headers: *streamHeaders
       content:
         application/json:
           schema: {}
@@ -1071,8 +1118,35 @@ components:
           schema:
             type: string
             format: binary
+    StreamHead:
+      description: The full or partial representation's headers without a body.
+      headers: *streamHeaders
+    StreamNotModified:
+      description: The representation is unchanged (If-None-Match or If-Modified-Since); no body.
+      headers:
+        ETag:
+          $ref: "#/components/headers/StreamETag"
+        Last-Modified:
+          $ref: "#/components/headers/StreamLastModified"
+    StreamPreconditionFailed:
+      description: If-Match or If-Unmodified-Since failed; no body.
+    StreamRangeNotSatisfiable:
+      description: The requested byte range is outside the representation; no body.
+      headers:
+        Content-Range:
+          description: Total length as `bytes */length` when supplied by storage.
+          schema:
+            type: string
+    StreamHeadUnavailable:
+      description: A backing service or stored object is unavailable; retry later. No body.
+      headers:
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
     DependencyUnavailable:
       description: "dependency-unavailable: the database or object store can't be reached; retry later"
+      headers:
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
       content:
         application/problem+json:
           schema:

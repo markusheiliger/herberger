@@ -28,5 +28,50 @@ internal static class MediaHeadContract
         Assert.Equal("video/mp4", range.Content.Headers.ContentType?.MediaType);
         Assert.Equal(full.Headers.ETag, range.Headers.ETag);
         Assert.Null(range.Headers.Location);
+
+        var etag = Assert.IsType<EntityTagHeaderValue>(full.Headers.ETag);
+        foreach (var method in new[] { HttpMethod.Get, HttpMethod.Head })
+        {
+            using var conditionalRequest = new HttpRequestMessage(method, path);
+            conditionalRequest.Headers.IfNoneMatch.Add(etag);
+            using var conditional = await client.SendAsync(conditionalRequest, ct);
+            await AssertEmptyAsync(contract, conditional, HttpStatusCode.NotModified);
+
+            using var staleRequest = new HttpRequestMessage(method, path);
+            staleRequest.Headers.IfMatch.Add(new EntityTagHeaderValue("\"stale\""));
+            using var stale = await client.SendAsync(staleRequest, ct);
+            await AssertEmptyAsync(contract, stale, HttpStatusCode.PreconditionFailed);
+
+            using var outsideRequest = new HttpRequestMessage(method, path);
+            outsideRequest.Headers.Range = new RangeHeaderValue(size, null);
+            using var outside = await client.SendAsync(outsideRequest, ct);
+            await AssertEmptyAsync(contract, outside, HttpStatusCode.RequestedRangeNotSatisfiable);
+            if (outside.Content.Headers.ContentRange is { } contentRange)
+            {
+                Assert.Equal(new ContentRangeHeaderValue(size), contentRange);
+            }
+        }
+    }
+
+    public static async Task AssertUnavailableAsync(ResponseSchemaValidator contract, HttpClient client, string path)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var get = await client.GetAsync(path, ct);
+        await contract.AssertMatchesAsync(get);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, get.StatusCode);
+        Assert.Equal("https://herberger.app/problems/dependency-unavailable", await ManagementSession.ProblemTypeAsync(get));
+        Assert.True(get.Headers.RetryAfter?.Delta > TimeSpan.Zero);
+
+        using var request = new HttpRequestMessage(HttpMethod.Head, path);
+        using var head = await client.SendAsync(request, ct);
+        await AssertEmptyAsync(contract, head, HttpStatusCode.ServiceUnavailable);
+        Assert.Equal(get.Headers.RetryAfter, head.Headers.RetryAfter);
+    }
+
+    private static async Task AssertEmptyAsync(ResponseSchemaValidator contract, HttpResponseMessage response, HttpStatusCode status)
+    {
+        await contract.AssertMatchesAsync(response);
+        Assert.Equal(status, response.StatusCode);
+        Assert.Empty(await response.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
     }
 }
