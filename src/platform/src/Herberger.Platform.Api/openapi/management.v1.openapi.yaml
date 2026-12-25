@@ -343,6 +343,28 @@ paths:
         "428":
           $ref: "#/components/responses/PreconditionRequired"
   /teams/{id}/coaches:
+    get:
+      operationId: listTeamCoaches
+      summary: List a team's non-revoked coach assignments.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeamCoachPage"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
     put:
       operationId: setTeamCoaches
       summary: Replace the members who coach a team. Any member who isn't revoked can be assigned, administrators included.
@@ -955,7 +977,7 @@ components:
           type: [string, "null"]
     Team:
       type: object
-      required: [id, name, archived, createdAt, coachIds, version]
+      required: [id, name, archived, createdAt, version]
       properties:
         id:
           type: string
@@ -970,11 +992,6 @@ components:
         createdAt:
           type: string
           format: date-time
-        coachIds:
-          type: array
-          items:
-            type: string
-            format: uuid
         version:
           type: integer
     TeamPage:
@@ -985,6 +1002,26 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Team"
+        nextCursor:
+          type: [string, "null"]
+    TeamCoachPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [memberId, displayName, assignedAt]
+            properties:
+              memberId:
+                type: string
+                format: uuid
+              displayName:
+                type: string
+              assignedAt:
+                type: string
+                format: date-time
         nextCursor:
           type: [string, "null"]
     ManagedVideo:

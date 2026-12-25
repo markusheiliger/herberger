@@ -87,8 +87,48 @@ public sealed class TeamsEndpointsTests(PostgresFixture postgres, RustFsFixture 
             HttpMethod.Put, $"/teams/{id}/coaches", new { memberIds = new[] { administrator.Id, coach.Id, invited.Id } }, team.GetProperty("version").GetInt32());
 
         await _contract.AssertMatchesAsync(assigned);
-        var coachIds = (await ManagementSession.JsonAsync(assigned)).GetProperty("coachIds").EnumerateArray().Select(e => e.GetGuid()).ToHashSet();
+        Assert.False((await ManagementSession.JsonAsync(assigned)).TryGetProperty("coachIds", out _));
+        using var roster = await session.GetAsync($"/teams/{id}/coaches");
+        await _contract.AssertMatchesAsync(roster);
+        var coachIds = (await ManagementSession.JsonAsync(roster)).GetProperty("items").EnumerateArray()
+            .Select(e => e.GetProperty("memberId").GetGuid()).ToHashSet();
         Assert.Equal(new HashSet<Guid> { administrator.Id, coach.Id, invited.Id }, coachIds);
+    }
+
+    [Fact]
+    public async Task Large_rosters_are_paged_without_changing_client_access()
+    {
+        await using var factory = await CreateAsync();
+        using var session = await AdministratorAsync(factory);
+        var coach = await Seed.MemberAsync(factory, "Late Coach", false);
+        var teamId = await MediaSeed.TeamAsync(factory, "Large roster", coach.Id);
+        await Seed.ExecuteAsync(factory,
+            """
+            WITH members AS (
+                INSERT INTO app.member (id, email, display_name, status, security_stamp, invited_at)
+                SELECT gen_random_uuid(), 'coach-' || n || '@example.org', 'Coach ' || n, 'invited', gen_random_uuid()::text, @earlier
+                FROM generate_series(1, 100) AS n
+                RETURNING id
+            )
+            INSERT INTO app.team_assignment (team_id, member_id, assigned_at)
+            SELECT @teamId, id, @earlier FROM members;
+            """,
+            new { teamId, earlier = PlatformFactory.Start.AddDays(-1) });
+        var path = $"/teams/{teamId}/coaches";
+
+        using var first = await session.GetAsync($"{path}?limit=100");
+        await _contract.AssertMatchesAsync(first);
+        var firstPage = await ManagementSession.JsonAsync(first);
+        Assert.Equal(100, firstPage.GetProperty("items").GetArrayLength());
+        var cursor = firstPage.GetProperty("nextCursor").GetString()!;
+        using var second = await session.GetAsync($"{path}?limit=100&cursor={Uri.EscapeDataString(cursor)}");
+        await _contract.AssertMatchesAsync(second);
+        var remaining = Assert.Single((await ManagementSession.JsonAsync(second)).GetProperty("items").EnumerateArray());
+        Assert.Equal(coach.Id, remaining.GetProperty("memberId").GetGuid());
+
+        using var client = await ClientSession.SignInAsync(factory, coach);
+        using var matches = await client.GetAsync($"/teams/{teamId}/matches");
+        Assert.Equal(HttpStatusCode.OK, matches.StatusCode);
     }
 
     [Fact]

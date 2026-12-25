@@ -21,7 +21,6 @@ const team = {
   name: 'U17',
   archived: false,
   createdAt: '2026-01-01T10:00:00Z',
-  coachIds: [] as string[],
   version: 2,
 };
 
@@ -50,17 +49,17 @@ test('assigning a coach sends the selection with If-Match', async () => {
     { path: '/me', body: administrator },
     { path: '/teams', body: page([team]) },
     { path: '/members', body: page([coach]) },
-    { method: 'PUT', path: `/teams/${team.id}/coaches`, body: { ...team, coachIds: [coach.id], version: 3 } },
+    { path: `/teams/${team.id}/coaches`, body: page([]) },
+    { method: 'PUT', path: `/teams/${team.id}/coaches`, body: { ...team, version: 3 } },
   ]);
   const user = userEvent.setup();
   renderApp('/teams');
-  expect(await screen.findByRole('cell', { name: 'No coaches yet' })).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: 'Edit coaches of U17' }));
+  await user.click(await screen.findByRole('button', { name: 'Edit coaches of U17' }));
   const dialog = await screen.findByRole('dialog', { name: 'Coaches of U17', hidden: true });
   await user.click(await within(dialog).findByLabelText('Cole Coach'));
   await user.click(within(dialog).getByRole('button', { name: 'Save coaches', hidden: true }));
 
-  expect(await screen.findByRole('cell', { name: 'Cole Coach' })).toBeInTheDocument();
+  expect(await screen.findByRole('status')).toHaveTextContent('The coaches of U17 are saved.');
   const put = calls.find((c) => c.method === 'PUT');
   expect(put?.body).toEqual({ memberIds: [coach.id] });
   expect(put?.headers['If-Match']).toBe('"2"');

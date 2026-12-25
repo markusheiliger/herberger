@@ -1,6 +1,6 @@
 namespace Herberger.Platform.Persistence.Teams;
 
-/// <summary>A team as returned by team queries, with the IDs of the members who coach it.</summary>
+/// <summary>A team as returned by team queries.</summary>
 public sealed record TeamRow
 {
     public Guid Id { get; init; }
@@ -12,6 +12,4 @@ public sealed record TeamRow
     public DateTimeOffset CreatedAt { get; init; }
 
     public int Version { get; init; }
-
-    public Guid[] CoachIds { get; init; } = [];
 }

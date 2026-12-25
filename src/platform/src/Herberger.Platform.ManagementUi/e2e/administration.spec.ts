@@ -78,7 +78,9 @@ test('an administrator signs in, invites, assigns, revokes and archives using on
   await page.keyboard.press('Space');
   await keyboardPress(page, coaches.getByRole('button', { name: 'Save coaches' }));
   await expect(page.getByRole('status')).toHaveText(`The coaches of ${teamName} are saved.`);
-  await expect(page.getByRole('row', { name: new RegExp(teamName) })).toContainText(coach.displayName);
+  await keyboardPress(page, page.getByRole('button', { name: `Edit coaches of ${teamName}` }));
+  await expect(coaches.getByLabel(coach.displayName)).toBeChecked();
+  await keyboardPress(page, coaches.getByRole('button', { name: 'Cancel' }));
 
   await keyboardPress(page, page.getByRole('link', { name: 'Members' }));
   await keyboardPress(page, page.getByRole('button', { name: `Revoke access for ${memberName}` }));

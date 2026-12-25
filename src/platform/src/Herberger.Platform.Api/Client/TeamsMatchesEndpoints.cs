@@ -2,7 +2,6 @@ using Herberger.Platform.Api.Authentication;
 using Herberger.Platform.Api.Authorization;
 using Herberger.Platform.Api.Http;
 using Herberger.Platform.Api.Management;
-using Herberger.Platform.Domain.Authorization;
 using Herberger.Platform.Domain.Matches;
 using Herberger.Platform.Persistence.Matches;
 using Herberger.Platform.Persistence.Sql;
@@ -153,10 +152,10 @@ public static class TeamsMatchesEndpoints
         return TypedResults.NoContent();
     }
 
-    internal static async Task<bool> MayAccessTeamAsync(Guid teamId, HttpContext http, PlatformDatabase database, CancellationToken cancellationToken)
+    internal static Task<bool> MayAccessTeamAsync(Guid teamId, HttpContext http, PlatformDatabase database, CancellationToken cancellationToken)
     {
-        var team = await database.ReadAsync(s => new GetTeamQuery(teamId).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
-        return team is not null && AccessPolicy.MayAccessTeam(team.CoachIds.Contains(http.GetCurrentMember().Id), team.ArchivedAt is not null);
+        var memberId = http.GetCurrentMember().Id;
+        return database.ReadAsync(s => new CanCoachTeamQuery(teamId, memberId).ExecuteAsync(s, cancellationToken), cancellationToken);
     }
 
     internal static Task<MatchRow?> VisibleMatchAsync(Guid matchId, HttpContext http, PlatformDatabase database, CancellationToken cancellationToken)

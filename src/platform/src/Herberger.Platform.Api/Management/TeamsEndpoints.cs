@@ -22,6 +22,7 @@ public static class TeamsEndpoints
         group.MapPost("/teams", CreateAsync).Produces<TeamResponse>(StatusCodes.Status201Created);
         group.MapPatch("/teams/{id:guid}", RenameAsync).Produces<TeamResponse>();
         group.MapPost("/teams/{id:guid}/archive", ArchiveAsync).Produces<TeamResponse>();
+        group.MapGet("/teams/{id:guid}/coaches", ListCoachesAsync).Produces<PageResponse<TeamCoachRow>>();
         group.MapPut("/teams/{id:guid}/coaches", SetCoachesAsync).Produces<TeamResponse>();
         return group;
     }
@@ -35,6 +36,24 @@ public static class TeamsEndpoints
 
         var result = await database.ReadAsync(s => new ListTeamsQuery(null, page).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
         return TypedResults.Ok(result.ToResponse(TeamResponse.From));
+    }
+
+    private static async Task<IResult> ListCoachesAsync(
+        Guid id, [AsParameters] PageParameters paging, PlatformDatabase database, CancellationToken cancellationToken)
+    {
+        if (!paging.TryGetRequest(out var page, out var problem))
+        {
+            return problem!;
+        }
+
+        var result = await database.ReadAsync(
+            async session => await new GetTeamQuery(id).ExecuteAsync(session, cancellationToken).ConfigureAwait(false) is null
+                ? null
+                : await new ListTeamCoachesQuery(id, page).ExecuteAsync(session, cancellationToken).ConfigureAwait(false),
+            cancellationToken).ConfigureAwait(false);
+        return result is null
+            ? ProblemMapping.Problem(ProblemTypes.NotFound, "This team doesn't exist. Reload the list to see the current state.")
+            : TypedResults.Ok(result.ToResponse(static row => row));
     }
 
     private static async Task<IResult> CreateAsync(TeamNameRequest request, HttpContext http, PlatformDatabase database, TimeProvider time, CancellationToken cancellationToken)

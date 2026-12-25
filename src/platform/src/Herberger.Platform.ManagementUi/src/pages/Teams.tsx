@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, pagePath, type Page } from '../api/client';
-import type { Member, Team } from '../api/types';
+import type { Member, Team, TeamCoach } from '../api/types';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog, Dialog } from '../components/Dialog';
 import { PageTitle } from '../components/PageTitle';
@@ -39,7 +39,6 @@ function useAllMembers(): Member[] {
 export function Teams() {
   const list = usePagedList<Team>('/teams');
   const members = useAllMembers();
-  const names = new Map(members.map((m) => [m.id, m.displayName]));
   const [renaming, setRenaming] = useState<Team | null>(null);
   const [coaching, setCoaching] = useState<Team | null>(null);
   const [archiving, setArchiving] = useState<Team | null>(null);
@@ -71,13 +70,6 @@ export function Teams() {
         columns={[
           { header: 'Name', cell: (t) => t.name },
           { header: 'Status', cell: (t) => (t.archived ? 'Archived' : 'Active') },
-          {
-            header: 'Coaches',
-            cell: (t) =>
-              t.coachIds.length === 0
-                ? 'No coaches yet'
-                : t.coachIds.map((id) => names.get(id) ?? 'Unknown member').join(', '),
-          },
           {
             header: 'Actions',
             cell: (t) =>
@@ -218,8 +210,72 @@ function RenameDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => v
 }
 
 function CoachesDialog({ team, members, onDone }: { team: Team; members: Member[]; onDone: (team?: Team) => void }) {
+  const [assignments, setAssignments] = useState<TeamCoach[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const all: TeamCoach[] = [];
+      let cursor: string | null = null;
+      do {
+        const { data }: { data: Page<TeamCoach> } = await api<Page<TeamCoach>>(
+          pagePath(`/teams/${team.id}/coaches`, cursor),
+        );
+        if (cancelled) {
+          return;
+        }
+        all.push(...data.items);
+        cursor = data.nextCursor ?? null;
+      } while (cursor !== null);
+      setAssignments(all);
+    })().catch(() => {
+      if (!cancelled) {
+        setFailed(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [attempt, team.id]);
+
+  return (
+    <Dialog title={`Coaches of ${team.name}`} open onClose={() => onDone()}>
+      {assignments !== null ? (
+        <CoachesForm team={team} members={members} assignments={assignments} onDone={onDone} />
+      ) : failed ? (
+        <>
+          <p role="alert">The assigned coaches could not be loaded. Try again before editing them.</p>
+          <button
+            type="button"
+            onClick={() => {
+              setFailed(false);
+              setAttempt((value) => value + 1);
+            }}
+          >
+            Retry assignments
+          </button>
+        </>
+      ) : (
+        <p role="status">Loading assigned coaches…</p>
+      )}
+    </Dialog>
+  );
+}
+
+function CoachesForm({
+  team,
+  members,
+  assignments,
+  onDone,
+}: {
+  team: Team;
+  members: Member[];
+  assignments: TeamCoach[];
+  onDone: (team?: Team) => void;
+}) {
   const action = useAction();
-  const [selected, setSelected] = useState(new Set(team.coachIds));
+  const [selected, setSelected] = useState(new Set(assignments.map((assignment) => assignment.memberId)));
 
   const toggle = (id: string, checked: boolean) =>
     setSelected((current) => {
@@ -251,41 +307,39 @@ function CoachesDialog({ team, members, onDone }: { team: Team; members: Member[
   };
 
   return (
-    <Dialog title={`Coaches of ${team.name}`} open onClose={() => onDone()}>
-      <form onSubmit={(event) => void submit(event)} noValidate>
-        <fieldset>
-          <legend>Choose the members who coach this team. Administrators can coach too.</legend>
-          {members.length === 0 ? (
-            <p>There are no members to choose from. Invite members on the Members page first.</p>
-          ) : null}
-          {members.map((m) => (
-            <div className="checkbox" key={m.id}>
-              <input
-                id={`coach-${m.id}`}
-                type="checkbox"
-                checked={selected.has(m.id)}
-                onChange={(e) => toggle(m.id, e.target.checked)}
-              />
-              <label htmlFor={`coach-${m.id}`}>
-                {m.displayName}
-                {m.isAdministrator ? ' (administrator)' : ''}
-                {m.status === 'invited' ? ' (invited)' : ''}
-              </label>
-            </div>
-          ))}
-        </fieldset>
-        {action.error?.fieldError('memberIds') === undefined ? null : (
-          <p className="field-error">{action.error.fieldError('memberIds')}</p>
-        )}
-        <div className="dialog-actions">
-          <button type="button" onClick={() => onDone()}>
-            Cancel
-          </button>
-          <PendingButton type="submit" pending={action.pending} pendingLabel="Saving…">
-            Save coaches
-          </PendingButton>
-        </div>
-      </form>
-    </Dialog>
+    <form onSubmit={(event) => void submit(event)} noValidate>
+      <fieldset>
+        <legend>Choose the members who coach this team. Administrators can coach too.</legend>
+        {members.length === 0 ? (
+          <p>There are no members to choose from. Invite members on the Members page first.</p>
+        ) : null}
+        {members.map((m) => (
+          <div className="checkbox" key={m.id}>
+            <input
+              id={`coach-${m.id}`}
+              type="checkbox"
+              checked={selected.has(m.id)}
+              onChange={(e) => toggle(m.id, e.target.checked)}
+            />
+            <label htmlFor={`coach-${m.id}`}>
+              {m.displayName}
+              {m.isAdministrator ? ' (administrator)' : ''}
+              {m.status === 'invited' ? ' (invited)' : ''}
+            </label>
+          </div>
+        ))}
+      </fieldset>
+      {action.error?.fieldError('memberIds') === undefined ? null : (
+        <p className="field-error">{action.error.fieldError('memberIds')}</p>
+      )}
+      <div className="dialog-actions">
+        <button type="button" onClick={() => onDone()}>
+          Cancel
+        </button>
+        <PendingButton type="submit" pending={action.pending} pendingLabel="Saving…">
+          Save coaches
+        </PendingButton>
+      </div>
+    </form>
   );
 }
