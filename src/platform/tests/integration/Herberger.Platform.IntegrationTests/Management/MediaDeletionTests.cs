@@ -29,6 +29,11 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal("Under 12", listed.GetProperty("teamName").GetString());
         var version = listed.GetProperty("version").GetInt32();
 
+        using var otherMatch = await administrator.GetAsync($"/videos?matchId={Guid.NewGuid()}");
+        Assert.Equal(HttpStatusCode.OK, otherMatch.StatusCode);
+        await _contract.AssertMatchesAsync(otherMatch);
+        Assert.Empty((await ManagementSession.JsonAsync(otherMatch)).GetProperty("items").EnumerateArray());
+
         var missing = await administrator.SendAsync(HttpMethod.Delete, $"/videos/{video.Id}");
         var stale = await administrator.SendAsync(HttpMethod.Delete, $"/videos/{video.Id}", ifMatch: version + 1);
         Assert.Equal(HttpStatusCode.PreconditionRequired, missing.StatusCode);
