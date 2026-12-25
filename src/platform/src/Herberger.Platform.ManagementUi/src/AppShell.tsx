@@ -78,12 +78,12 @@ export function AppShell({ children }: { children: ReactNode }) {
             <p className="signed-in-as">
               Signed in as {state.me.displayName} <SignOutButton />
             </p>
-          </SessionFocus>
+          </>
         ) : null}
       </header>
       <main id="main" tabIndex={-1}>
         {children}
       </main>
-    </>
+    </SessionFocus>
   );
 }
