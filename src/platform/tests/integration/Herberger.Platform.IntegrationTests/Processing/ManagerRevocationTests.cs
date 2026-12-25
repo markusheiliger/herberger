@@ -2,6 +2,8 @@ using System.Net;
 using System.Text.Json;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.Processing.Jobs;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Herberger.Platform.IntegrationTests.Processing;
 
@@ -23,6 +25,7 @@ public sealed class ManagerRevocationTests(PostgresFixture postgres, RustFsFixtu
         var (_, first) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id);
         var (_, second) = await StaffSeed.JobAsync(factory, otherVideo.Id, club.Coach.Id);
         var (_, finished) = await StaffSeed.JobAsync(factory, finishedVideo.Id, club.Coach.Id);
+        await Seed.ExecuteAsync(factory, "UPDATE app.member SET notification_emails_enabled = false");
         var registration = await StaffSeed.ManagerAsync(factory, club.Administrator.Id, "Garage rig");
         var bystander = await StaffSeed.ManagerAsync(factory, club.Administrator.Id, "Other rig");
         using var manager = StaffSession.For(factory, registration.Secret);
@@ -30,10 +33,8 @@ public sealed class ManagerRevocationTests(PostgresFixture postgres, RustFsFixtu
         var (_, credentialA) = await manager.ClaimAsync(first);
         var (_, credentialB) = await manager.ClaimAsync(second);
         var (_, credentialDone) = await manager.ClaimAsync(finished);
-        using (var done = StaffSession.For(factory, credentialDone))
-        {
-            Assert.Equal(HttpStatusCode.OK, (await done.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded" })).StatusCode);
-        }
+        using var done = StaffSession.For(factory, credentialDone);
+        Assert.Equal(HttpStatusCode.OK, (await done.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded" })).StatusCode);
 
         using var administrator = await ManagementSession.SignInAsync(factory, club.Administrator);
         Assert.Equal(HttpStatusCode.OK, (await administrator.SendAsync(HttpMethod.Post, $"/staff-managers/{registration.Id}/revoke")).StatusCode);
@@ -59,7 +60,11 @@ public sealed class ManagerRevocationTests(PostgresFixture postgres, RustFsFixtu
         }
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await manager.GetAsync("/manager/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await done.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded" })).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await otherManager.GetAsync("/manager/me")).StatusCode);
+        var staleClaim = await factory.Services.GetRequiredService<JobCoordinator>()
+            .ClaimAsync(first, registration.Id, new byte[32], TestContext.Current.CancellationToken);
+        Assert.NotEqual(ClaimStatus.Claimed, staleClaim.Status);
 
         var email = await Seed.QueryAsync<(string Recipient, string Model)>(
             factory, "SELECT recipient::text, model::text FROM app.email_delivery WHERE template = 'manager-revoked'");
