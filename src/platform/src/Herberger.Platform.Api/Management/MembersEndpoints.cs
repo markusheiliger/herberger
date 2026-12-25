@@ -83,7 +83,8 @@ public static class MembersEndpoints
             cancellationToken).ConfigureAwait(false);
         if (!created)
         {
-            return ProblemMapping.Problem(ProblemTypes.Conflict, "This invitation conflicts with an existing member. Find them in the member list instead.");
+            return ProblemMapping.Problem(
+                ProblemTypes.Conflict, "This invitation conflicts with an existing member. Find them in the member list or use a different email address.");
         }
 
         ETags.Set(http.Response, member.Version);

@@ -128,9 +128,11 @@ test.each(['committed', 'unavailable', 'pre-existing', 'dropped'] as const)(
 
 test('an invitation retry conflict stays recoverable until a check confirms the miss', async () => {
   const id = '00000000-0000-4000-8000-000000000003';
-  const corrected = { ...coach, id: '00000000-0000-4000-8000-000000000004', email: 'new@example.org' };
-  const random = vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce(id).mockReturnValueOnce(corrected.id);
-  const conflict = 'A member already uses this email address.';
+  const correctedId = '00000000-0000-4000-8000-000000000004';
+  const corrected = { ...coach, id: correctedId, email: 'new@example.org' };
+  const random = vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce(id).mockReturnValueOnce(correctedId);
+  const conflict =
+    'This invitation conflicts with an existing member. Find them in the member list or use a different email address.';
   const routes: FakeRoute[] = [
     { path: '/me', body: administrator },
     { path: '/members', body: page([coach]) },
@@ -152,7 +154,12 @@ test('an invitation retry conflict stays recoverable until a check confirms the 
       method: 'POST',
       path: '/members/invitations',
       status: 409,
-      body: { status: 409, detail: conflict, errors: { email: [conflict] } },
+      body: {
+        type: 'https://herberger.app/problems/conflict',
+        title: 'This change conflicts with the current state.',
+        status: 409,
+        detail: conflict,
+      },
     },
     { path: `/members/${id}`, status: 503 },
   );

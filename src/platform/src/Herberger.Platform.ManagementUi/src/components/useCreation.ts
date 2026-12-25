@@ -23,7 +23,7 @@ export function useCreation<TDraft extends object, TRecord, TCreated = TRecord>(
   const [recovery, setRecovery] = useState<{
     submission: Submission;
     notFound: boolean;
-    conflict?: ApiError;
+    conflict: ApiError | undefined;
   } | null>(null);
   const [operation, setOperation] = useState<'submit' | 'check' | 'retry'>('submit');
   const lifetime = useRef<AbortController | null>(null);
@@ -51,7 +51,7 @@ export function useCreation<TDraft extends object, TRecord, TCreated = TRecord>(
         setRecovery(null);
         throw conflict;
       }
-      setRecovery({ submission, notFound: true });
+      setRecovery({ submission, notFound: true, conflict });
       throw new UnconfirmedMutation('The submission was not found yet. Check again or retry the original submission.');
     }
     setRecovery(null);
@@ -68,7 +68,7 @@ export function useCreation<TDraft extends object, TRecord, TCreated = TRecord>(
     } catch (error) {
       const conflict = retrying && error instanceof ApiError && error.status === 409 ? error : undefined;
       if (!(error instanceof UnconfirmedMutation) && conflict === undefined) throw error;
-      setRecovery({ submission, notFound: retrying });
+      setRecovery({ submission, notFound: retrying, conflict });
       setOperation('check');
       return check(submission, conflict);
     }

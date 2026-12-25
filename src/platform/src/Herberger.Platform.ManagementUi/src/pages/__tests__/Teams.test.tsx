@@ -129,8 +129,9 @@ test.each(['committed', 'unavailable', 'late'])(
 
 test('a retry conflict after a by-ID miss allows a corrected team submission', async () => {
   const id = '00000000-0000-4000-8000-0000000000a2';
-  const corrected = { ...team, id: '00000000-0000-4000-8000-0000000000a3', name: 'U18' };
-  const random = vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce(id).mockReturnValueOnce(corrected.id);
+  const correctedId = '00000000-0000-4000-8000-0000000000a3';
+  const corrected = { ...team, id: correctedId, name: 'U18' };
+  const random = vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce(id).mockReturnValueOnce(correctedId);
   const routes: FakeRoute[] = [
     { path: '/me', body: administrator },
     { path: '/teams', body: page([team]) },
@@ -145,10 +146,20 @@ test('a retry conflict after a by-ID miss allows a corrected team submission', a
   const submit = screen.getByRole('button', { name: 'Create team' });
   await user.click(submit);
   const retry = await screen.findByRole('button', { name: 'Retry team creation' });
-  routes.push({ method: 'POST', path: '/teams', status: 409, body: { status: 409, detail: 'Choose another name.' } });
+  routes.push({
+    method: 'POST',
+    path: '/teams',
+    status: 409,
+    body: {
+      type: 'https://herberger.app/problems/conflict',
+      title: 'This change conflicts with the current state.',
+      status: 409,
+      detail: 'An active team already has this name. Choose a different name.',
+    },
+  });
   retry.focus();
   await user.keyboard('{Enter}');
-  expect(await screen.findByRole('alert')).toHaveTextContent('Choose another name.');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Choose a different name.');
   expect(name).toHaveValue(team.name);
   expect(name).toHaveAttribute('aria-invalid', 'true');
   expect(submit).toHaveFocus();

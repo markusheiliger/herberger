@@ -326,7 +326,7 @@ function InviteForm({ onInvited }: { onInvited: (member: Member) => void }) {
           type="email"
           value={draft.email}
           onChange={(e) => setDraft({ ...draft, email: e.target.value })}
-          error={action.error?.fieldError('email')}
+          error={action.error?.fieldError('email') ?? (action.error?.status === 409 ? action.error.message : undefined)}
           required
         />
         <TextField
