@@ -7,6 +7,7 @@ using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Persistence.Hosting;
 using Herberger.Platform.Persistence.Sql;
+using Herberger.Platform.Persistence.Teams;
 using Herberger.Platform.Persistence.Uploads;
 using Herberger.Platform.Storage;
 using Microsoft.Extensions.Configuration;
@@ -405,6 +406,56 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Null(await recoveredStore.GetInfoAsync(extraKey, ct));
         Assert.NotNull(await recoveredStore.GetInfoAsync(winnerKey, ct));
         Assert.Equal(1, await Seed.QueryAsync<int>(after, "SELECT count(*)::int FROM app.artifact WHERE object_key = @winnerKey", new { winnerKey }));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Lost_coaching_access_denies_completion_and_reclaims_the_unpublished_object(bool archiveTeam)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = await CreateAsync(("Herberger:Uploads:CleanupEnabled", "false"));
+        var (coach, matchId) = await CoachAndMatchAsync(factory);
+        using var upload = new UploadDriver((await ClientSession.SignInAsync(factory, coach), matchId));
+        var uploadId = await upload.UploadAsync();
+        var key = await Seed.QueryAsync<string>(factory, "SELECT target_key FROM app.upload_session WHERE id = @uploadId", new { uploadId });
+        var teamId = await Seed.QueryAsync<Guid>(factory, "SELECT team_id FROM app.match WHERE id = @matchId", new { matchId });
+        var version = await Seed.QueryAsync<int>(factory, "SELECT version FROM app.team WHERE id = @teamId", new { teamId });
+        var database = factory.Services.GetRequiredService<PlatformDatabase>();
+        var store = factory.Services.GetRequiredService<ObjectStore>();
+        Task<HttpResponseMessage>? request = null;
+        await database.WriteAsync(async session =>
+        {
+            if (archiveTeam)
+            {
+                Assert.NotNull(await new ArchiveTeamCommand(teamId, PlatformFactory.Start, version).ExecuteAsync(session, ct));
+            }
+            else
+            {
+                Assert.Equal(version + 1, (await new SetTeamCoachesCommand(teamId, [], PlatformFactory.Start, version)
+                    .ExecuteAsync(session, ct)).Value);
+            }
+
+            request = upload.SendAsync(HttpMethod.Post, $"/{uploadId}/complete");
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            while (await store.GetInfoAsync(key, timeout.Token) is null)
+            {
+                Assert.False(request.IsCompleted, "Completion must wait for the team change before publishing.");
+                await Task.Delay(TimeSpan.FromMilliseconds(20), timeout.Token);
+            }
+        }, ct);
+
+        using var denied = await request!;
+        Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+        await ResponseSchemaValidator.Client.AssertMatchesAsync(denied);
+        Assert.Equal(1, await Seed.QueryAsync<int>(factory, """
+            SELECT count(*)::int FROM app.access_denial WHERE caller_id = @id AND reason = 'out-of-scope'
+            """, new { coach.Id }));
+        Assert.Equal("aborted", await Seed.QueryAsync<string>(factory, "SELECT status FROM app.upload_session WHERE id = @uploadId", new { uploadId }));
+        Assert.False(await Seed.QueryAsync<bool>(factory, "SELECT EXISTS (SELECT 1 FROM app.video WHERE source_key = @key)", new { key }));
+        await factory.Services.GetRequiredService<AbandonedUploadCleanup>().RunOnceAsync(ct);
+        Assert.Null(await store.GetInfoAsync(key, ct));
     }
 
     private sealed class UploadDriver((ClientSession Client, Guid MatchId) video) : IDisposable

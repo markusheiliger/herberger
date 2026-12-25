@@ -36,7 +36,7 @@ public sealed record UploadProgressResponse(Guid UploadId, string Status, long P
 }
 
 /// <summary>The record a completed upload produced, or the problem that stopped completion.</summary>
-public sealed record UploadCompletion(Guid? ResultId, IResult? Problem);
+public sealed record UploadCompletion(Guid? ResultId, IResult? Problem, bool AccessLost = false);
 
 /// <summary>
 /// Resumable uploads (research R5): numbered parts of 8–64 MiB stream straight into an S3 multipart upload, so
@@ -186,14 +186,16 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
     /// record created the first time. If the object store fails, nothing is recorded and the caller can retry.
     /// </summary>
     public Task<UploadCompletion> CompleteAsync(
-        Guid sessionId, Func<DbSession, UploadSessionRow, Guid, Task> createResult, CancellationToken cancellationToken)
+        Guid sessionId, Func<DbSession, UploadSessionRow, Guid, Task> createResult, CancellationToken cancellationToken,
+        Func<DbSession, UploadSessionRow, Task<bool>>? authorizeResult = null)
     {
         ArgumentNullException.ThrowIfNull(createResult);
-        return database.WriteAsync(s => CompleteCoreAsync(s, sessionId, createResult, cancellationToken), cancellationToken);
+        return database.WriteAsync(s => CompleteCoreAsync(s, sessionId, createResult, authorizeResult, cancellationToken), cancellationToken);
     }
 
     private async Task<UploadCompletion> CompleteCoreAsync(
-        DbSession transaction, Guid sessionId, Func<DbSession, UploadSessionRow, Guid, Task> createResult, CancellationToken cancellationToken)
+        DbSession transaction, Guid sessionId, Func<DbSession, UploadSessionRow, Guid, Task> createResult,
+        Func<DbSession, UploadSessionRow, Task<bool>>? authorizeResult, CancellationToken cancellationToken)
     {
         await new LockUploadSessionQuery(sessionId).ExecuteAsync(transaction, cancellationToken).ConfigureAwait(false);
         if (await new GetUploadSessionQuery(sessionId).ExecuteAsync(transaction, cancellationToken).ConfigureAwait(false) is not var (session, parts))
@@ -203,7 +205,9 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
 
         if (session.Status == "completed")
         {
-            return new UploadCompletion(session.ResultId, null);
+            return authorizeResult is not null && !await authorizeResult(transaction, session).ConfigureAwait(false)
+                ? new UploadCompletion(null, null, AccessLost: true)
+                : new UploadCompletion(session.ResultId, null);
         }
 
         if (session.Status != "open")
@@ -256,6 +260,17 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         if (!await CanWriteAsync(transaction, session, cancellationToken).ConfigureAwait(false))
         {
             return new UploadCompletion(null, Denials.InactiveJobClaim());
+        }
+
+        if (authorizeResult is not null && !await authorizeResult(transaction, session).ConfigureAwait(false))
+        {
+            // S3 may already hold the object. Leave it to the durable upload cleanup queue.
+            if (!await new AbortUploadSessionCommand(session.Id, time.GetUtcNow()).ExecuteAsync(transaction, cancellationToken).ConfigureAwait(false))
+            {
+                throw new InvalidOperationException("A locked open upload changed unexpectedly.");
+            }
+
+            return new UploadCompletion(null, null, AccessLost: true);
         }
 
         var resultId = Ids.New(time);

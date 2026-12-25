@@ -114,7 +114,15 @@ public static class VideosEndpoints
                 };
                 await new CreateVideoCommand(video).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
             },
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            (session, upload) => upload.MatchId == matchId && upload.OwnerMemberId == memberId
+                ? CreateVideoCommand.AuthorizeAsync(session, matchId, memberId, cancellationToken)
+                : Task.FromResult(false)).ConfigureAwait(false);
+        if (completion.AccessLost)
+        {
+            return await Denials.NotFoundAsync(http).ConfigureAwait(false);
+        }
+
         if (completion.Problem is not null)
         {
             return completion.Problem;
