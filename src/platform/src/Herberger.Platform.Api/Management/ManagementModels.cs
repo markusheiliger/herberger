@@ -82,4 +82,4 @@ public sealed record TeamNameRequest(string? Name);
 
 public sealed record SetCoachesRequest(IReadOnlyList<Guid>? MemberIds);
 
-public sealed record NotificationSettingsRequest(bool Enabled);
+public sealed record NotificationSettingsRequest(bool? Enabled);

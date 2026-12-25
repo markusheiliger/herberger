@@ -18,9 +18,14 @@ public static class MeEndpoints
     private static async Task<IResult> UpdateNotificationsAsync(
         NotificationSettingsRequest request, HttpContext http, PlatformDatabase database, CancellationToken cancellationToken)
     {
+        if (request.Enabled is not { } enabled)
+        {
+            return FieldErrors.ForField("enabled", "Send true or false.");
+        }
+
         var member = http.GetCurrentMember();
-        await database.WriteAsync(s => new SetNotificationSettingCommand(member.Id, request.Enabled).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
-        member.NotificationEmailsEnabled = request.Enabled;
+        await database.WriteAsync(s => new SetNotificationSettingCommand(member.Id, enabled).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        member.NotificationEmailsEnabled = enabled;
         return TypedResults.Ok(MeResponse.From(member));
     }
 }

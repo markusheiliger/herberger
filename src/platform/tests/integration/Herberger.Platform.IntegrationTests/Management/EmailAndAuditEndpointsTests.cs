@@ -73,6 +73,19 @@ public sealed class EmailAndAuditEndpointsTests(PostgresFixture postgres, RustFs
         }
     }
 
+    [Fact]
+    public async Task Missing_notification_setting_does_not_turn_emails_off()
+    {
+        await using var factory = await CreateAsync();
+        using var session = await AdministratorAsync(factory);
+
+        var response = await session.SendAsync(HttpMethod.Patch, "/me/notification-settings", new { });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        await _contract.AssertMatchesAsync(response);
+        Assert.True((await ManagementSession.JsonAsync(await session.GetAsync("/me"))).GetProperty("notificationEmailsEnabled").GetBoolean());
+    }
+
     private Task<PlatformFactory> CreateAsync() => PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
 
     private static async Task<ManagementSession> AdministratorAsync(PlatformFactory factory) =>
