@@ -109,6 +109,37 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         Assert.NotNull(await factory.Services.GetRequiredService<ObjectStore>().GetInfoAsync(video.PlaybackKey, TestContext.Current.CancellationToken));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Archiving_a_team_or_revoking_a_member_hides_media_without_deleting_it(bool archiveTeam)
+    {
+        await using var factory = await CreateAsync();
+        var coach = await Seed.MemberAsync(factory, "Carl Coach", false);
+        var teamId = await MediaSeed.TeamAsync(factory, "Under 12", coach.Id);
+        var matchId = await MediaSeed.MatchAsync(factory, teamId, coach.Id);
+        var video = await MediaSeed.AcceptedVideoAsync(factory, matchId, coach.Id, [1, 2, 3]);
+        using var client = await ClientSession.SignInAsync(factory, coach);
+        using var administrator = await ManagementSession.SignInAsync(factory, await Seed.MemberAsync(factory, "Ada Admin", true));
+        using var before = await client.GetAsync($"/videos/{video.Id}");
+        Assert.Equal(HttpStatusCode.OK, before.StatusCode);
+
+        var action = archiveTeam ? $"/teams/{teamId}/archive" : $"/members/{coach.Id}/revoke";
+        using var changed = await administrator.SendAsync(HttpMethod.Post, action, ifMatch: 1);
+        Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+        await _contract.AssertMatchesAsync(changed);
+
+        using var after = await client.GetAsync($"/videos/{video.Id}/playback");
+        Assert.Equal(archiveTeam ? HttpStatusCode.NotFound : HttpStatusCode.Unauthorized, after.StatusCode);
+        using var inventory = await administrator.GetAsync("/videos");
+        await _contract.AssertMatchesAsync(inventory);
+        var listed = Assert.Single((await ManagementSession.JsonAsync(inventory)).GetProperty("items").EnumerateArray());
+        Assert.Equal(video.Id, listed.GetProperty("id").GetGuid());
+        var store = factory.Services.GetRequiredService<ObjectStore>();
+        Assert.NotNull(await store.GetInfoAsync(video.SourceKey, TestContext.Current.CancellationToken));
+        Assert.NotNull(await store.GetInfoAsync(video.PlaybackKey, TestContext.Current.CancellationToken));
+    }
+
     /// <summary>A completed analysis of the video with a stored overlay video artifact.</summary>
     private static async Task<(Guid AnalysisId, Guid ArtifactId, string ObjectKey)> CompletedAnalysisAsync(
         PlatformFactory factory, ObjectStore store, Guid videoId, Guid coachId, Guid administratorId)
