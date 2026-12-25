@@ -24,6 +24,19 @@ public sealed class ComposeStampSmokeTests
                 ["init", "platform", "postgres", "rustfs"],
                 services.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Order());
 
+            if (withSmtpPassword)
+            {
+                AssertSucceeded(await ComposeAsync(stamp.FullName, cancellation, "up", "--no-build", "-d", "platform"));
+                AssertSucceeded(await ComposeAsync(stamp.FullName, cancellation, "exec", "-T", "platform", "curl",
+                    "-kfsS", "--retry", "10", "--retry-connrefused", "--retry-max-time", "30", "--max-time", "5", "https://localhost:8443/health/live"));
+                var gated = await ComposeAsync(stamp.FullName, cancellation, "exec", "-T", "platform", "curl",
+                    "-ksS", "--max-time", "5", "--write-out", "\n%{http_code}", "https://localhost:8443/api/client/v1/teams");
+                AssertSucceeded(gated);
+                Assert.EndsWith("\n503", gated.Output, StringComparison.Ordinal);
+                using var problem = JsonDocument.Parse(gated.Output[..gated.Output.LastIndexOf('\n')]);
+                Assert.Equal("https://herberger.app/problems/not-ready", problem.RootElement.GetProperty("type").GetString());
+            }
+
             var start = await ComposeAsync(stamp.FullName, cancellation, "up", "--no-build", "--wait", "--wait-timeout", "120");
             if (!withSmtpPassword)
             {
@@ -48,7 +61,6 @@ public sealed class ComposeStampSmokeTests
             Assert.Equal("exited", init.GetProperty("Status").GetString());
             Assert.Equal(0, init.GetProperty("ExitCode").GetInt32());
             Assert.Equal("healthy", platform.GetProperty("Health").GetProperty("Status").GetString());
-            Assert.True(init.GetProperty("FinishedAt").GetDateTimeOffset() <= platform.GetProperty("StartedAt").GetDateTimeOffset());
 
             foreach (var service in new[] { "postgres", "rustfs" })
             {
