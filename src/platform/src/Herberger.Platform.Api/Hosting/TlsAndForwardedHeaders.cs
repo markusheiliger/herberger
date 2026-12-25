@@ -28,6 +28,7 @@ public static class TlsAndForwardedHeaders
             builder.Services.Configure<ForwardedHeadersOptions>(o =>
             {
                 o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
+                // In this mode only the operator's proxy should be able to reach the HTTP listener.
                 o.KnownIPNetworks.Clear();
                 o.KnownProxies.Clear();
             });
@@ -35,7 +36,9 @@ public static class TlsAndForwardedHeaders
             return builder;
         }
 
-        var certificate = LoadCertificate(builder.Configuration[SecretsConfiguration.TlsCertificatePassword]);
+        var password = builder.Configuration[SecretsConfiguration.TlsCertificatePassword]
+            ?? throw new PlatformStartupException($"The secret '{SecretsConfiguration.TlsCertificatePassword}' is missing.");
+        var certificate = LoadCertificate(password);
         var port = builder.Configuration.GetValue("Herberger:Https:Port", DefaultHttpsPort);
         builder.WebHost.ConfigureKestrel(k => k.ListenAnyIP(port, listen => listen.UseHttps(certificate)));
         return builder;
@@ -53,13 +56,24 @@ public static class TlsAndForwardedHeaders
         if (options.ReverseProxy.Trusted)
         {
             app.UseForwardedHeaders();
+            app.Use(static async (context, next) =>
+            {
+                if (!context.Request.IsHttps &&
+                    context.Request.Path != "/health/live" && context.Request.Path != "/health/ready")
+                {
+                    context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                    return;
+                }
+
+                await next(context).ConfigureAwait(false);
+            });
         }
 
         return app;
     }
 
     /// <summary>Reads the PKCS#12 certificate from the <c>tls_certificate</c> secret file.</summary>
-    private static X509Certificate2 LoadCertificate(string? password)
+    private static X509Certificate2 LoadCertificate(string password)
     {
         var directory = Environment.GetEnvironmentVariable("HERBERGER_SECRETS_DIR") ?? SecretsConfiguration.DefaultDirectory;
         var path = Path.Combine(directory, SecretsConfiguration.TlsCertificate);
@@ -77,6 +91,10 @@ public static class TlsAndForwardedHeaders
         {
             throw new PlatformStartupException(
                 $"The secret '{SecretsConfiguration.TlsCertificate}' could not be read. Check that it is a PKCS#12 file and that '{SecretsConfiguration.TlsCertificatePassword}' matches.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new PlatformStartupException($"The secret '{SecretsConfiguration.TlsCertificate}' could not be read. Check the mounted file and its permissions.");
         }
     }
 }
