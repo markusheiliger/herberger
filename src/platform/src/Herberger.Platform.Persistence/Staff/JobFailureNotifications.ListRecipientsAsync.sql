@@ -1,4 +1,3 @@
-SELECT id, email::text AS email FROM app.member
-WHERE is_administrator AND status = 'active' AND notification_emails_enabled
-  AND (@AfterMemberId::uuid IS NULL OR id > @AfterMemberId)
-ORDER BY id LIMIT @BatchSize
+SELECT member_id AS id, email FROM app.job_failure_recipient
+WHERE job_id = @JobId
+ORDER BY member_id LIMIT @BatchSize

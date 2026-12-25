@@ -15,6 +15,12 @@ namespace Herberger.Platform.IntegrationTests.Processing;
 [Collection(DependenciesCollection.Name)]
 public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture objectStore)
 {
+    private static readonly Dictionary<string, string?> _manualMaintenance = new()
+    {
+        ["Herberger:Jobs:ExpirySweepEnabled"] = "false",
+        ["Herberger:Jobs:MaintenanceEnabled"] = "false",
+    };
+
     [Fact]
     public async Task Claim_without_progress_for_5_minutes_expires_and_the_job_is_available_again()
     {
@@ -63,7 +69,7 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
     }
 
     [Fact]
-    public async Task Third_failed_or_expired_attempt_fails_the_job_and_emails_notifiable_administrators()
+    public async Task Final_job_failure_notifies_event_time_administrators_once_across_batches_and_restart()
     {
         await using var factory = await CreateAsync(sweep: false);
         var (jobId, session) = await JobAndManagerAsync(factory);
@@ -74,8 +80,10 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
         await Seed.MemberAsync(factory, "Rex Revoked", true, Domain.Members.MemberStatus.Revoked);
         await Seed.ExecuteAsync(factory, """
             INSERT INTO app.member (id, email, display_name, is_administrator, status, security_stamp, invited_at)
-            SELECT gen_random_uuid(), 'batch-' || n || '@example.test', 'Batch administrator', true, 'active', 'test', @Now
-            FROM generate_series(1, 103) AS n
+            SELECT ('ffffffff-ffff-ffff-ffff-' || lpad(n::text, 12, '0'))::uuid,
+                'batch-' || n || '@example.test', 'Batch administrator', n <> 105, 'active', 'test', @Now
+            FROM generate_series(1, 105) AS n;
+            UPDATE app.member SET notification_emails_enabled = false WHERE email = 'batch-104@example.test';
             """, new { Now = factory.Time.GetUtcNow() });
 
         await manager.ClaimAsync(jobId);
@@ -104,19 +112,37 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
             await Seed.QueryAsync<string>(factory, "SELECT failure_reason FROM app.job WHERE id = @jobId", new { jobId }));
         Assert.Equal(HttpStatusCode.Conflict, (await manager.SendAsync(HttpMethod.Post, $"/manager/jobs/{jobId}/claims")).StatusCode);
 
+        await Seed.ExecuteAsync(factory, """
+            UPDATE app.member SET notification_emails_enabled = false WHERE id = @NotifiedId;
+            UPDATE app.member SET notification_emails_enabled = true WHERE id = @MutedId;
+            """, new { NotifiedId = notified.Id, MutedId = muted.Id });
+
         var ct = TestContext.Current.CancellationToken;
         var coordinator = factory.Services.GetRequiredService<JobCoordinator>();
         Assert.True(await coordinator.AnnounceJobFailuresAsync(ct));
         Assert.Equal(100L, await EmailsAsync(factory));
+        await Seed.ExecuteAsync(factory, """
+            UPDATE app.member SET status = 'revoked', revoked_at = now() WHERE email = 'batch-101@example.test';
+            UPDATE app.member SET is_administrator = false WHERE email = 'batch-102@example.test';
+            UPDATE app.member SET notification_emails_enabled = false WHERE email = 'batch-103@example.test';
+            UPDATE app.member SET notification_emails_enabled = true WHERE email = 'batch-104@example.test';
+            UPDATE app.member SET is_administrator = true WHERE email = 'batch-105@example.test';
+            """);
         await Seed.ExecuteAsync(factory, "ALTER TABLE app.email_delivery ADD CONSTRAINT test_stop_notices CHECK (template <> 'job-failed') NOT VALID");
         await Assert.ThrowsAsync<PostgresException>(() => coordinator.AnnounceJobFailuresAsync(ct));
+        Assert.Equal(100L, await EmailsAsync(factory));
         await Seed.ExecuteAsync(factory, "ALTER TABLE app.email_delivery DROP CONSTRAINT test_stop_notices");
+
+        var dependencies = factory.Dependencies;
+        await factory.DisposeAsync();
+        await using var restarted = new PlatformFactory(dependencies, _manualMaintenance);
+        coordinator = restarted.Services.GetRequiredService<JobCoordinator>();
         Assert.True(await coordinator.AnnounceJobFailuresAsync(ct));
         Assert.False(await coordinator.AnnounceJobFailuresAsync(ct));
 
         var recipients = await Seed.QueryAsync<string[]>(
-            factory, "SELECT array_agg(recipient::text) FROM app.email_delivery WHERE template = 'job-failed'");
-        var administrator = await Seed.QueryAsync<string>(factory, "SELECT email::text FROM app.member WHERE display_name = 'Ada Admin'");
+            restarted, "SELECT array_agg(recipient::text) FROM app.email_delivery WHERE template = 'job-failed'");
+        var administrator = await Seed.QueryAsync<string>(restarted, "SELECT email::text FROM app.member WHERE display_name = 'Ada Admin'");
         Assert.Equal(
             new[] { administrator, notified.Email }.Concat(Enumerable.Range(1, 103).Select(n => $"batch-{n}@example.test"))
                 .Order(StringComparer.OrdinalIgnoreCase),
@@ -157,9 +183,5 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
             postgres,
             objectStore,
             SmtpCaptureServer.UnreachablePort(),
-            sweep ? null : new Dictionary<string, string?>
-            {
-                ["Herberger:Jobs:ExpirySweepEnabled"] = "false",
-                ["Herberger:Jobs:MaintenanceEnabled"] = "false",
-            });
+            sweep ? null : _manualMaintenance);
 }

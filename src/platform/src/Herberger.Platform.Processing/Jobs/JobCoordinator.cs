@@ -264,7 +264,7 @@ public sealed partial class JobCoordinator(
 
             if (settlement == JobSettlement.FinalFailure)
             {
-                await JobFailureNotifications.EnqueueAsync(session, job.Id, cancellationToken).ConfigureAwait(false);
+                await JobFailureNotifications.CaptureAsync(session, job.Id, cancellationToken).ConfigureAwait(false);
             }
         }
 
