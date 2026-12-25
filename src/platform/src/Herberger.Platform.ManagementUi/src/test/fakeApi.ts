@@ -25,7 +25,10 @@ export function deferred() {
   return { promise, resolve };
 }
 
-/** Replaces fetch with answers for the given routes; later routes win. Returns the recorded calls. */
+/**
+ * Replaces fetch with answers for the given routes; later routes win. Returns the recorded calls.
+ * String paths without a query match any query; string paths with one must match exactly.
+ */
 export function fakeApi(routes: FakeRoute[]): Call[] {
   const calls: Call[] = [];
   vi.stubGlobal(
@@ -40,7 +43,9 @@ export function fakeApi(routes: FakeRoute[]): Call[] {
         .find(
           (r) =>
             (r.method ?? 'GET') === method &&
-            (typeof r.path === 'string' ? path.split('?')[0] === r.path : r.path.test(path)),
+            (typeof r.path === 'string'
+              ? (r.path.includes('?') ? path : path.split('?')[0]) === r.path
+              : r.path.test(path)),
         );
       if (route === undefined) {
         return new Response(
