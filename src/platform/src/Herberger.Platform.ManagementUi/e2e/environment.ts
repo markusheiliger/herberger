@@ -5,3 +5,10 @@ export const baseURL = process.env.HERBERGER_E2E_BASE_URL ?? `https://localhost:
 export const administrator = { email: 'admin@e2e.example.org', password: 'admin password for e2e' };
 export const coach = { email: 'coach@e2e.example.org', displayName: 'Casey Coach', password: 'coach password for e2e' };
 export const timingSamples = 4;
+export const accountTimingLinksVariable = 'HERBERGER_E2E_ACCOUNT_TIMING_LINKS';
+
+export interface AccountTimingLinks {
+  email: string;
+  invitation: string;
+  recovery: string;
+}

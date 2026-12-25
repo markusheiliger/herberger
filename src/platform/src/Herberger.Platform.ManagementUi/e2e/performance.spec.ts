@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Locator } from '@playwright/test';
-import { administrator, coach, timingSamples } from './environment';
+import {
+  accountTimingLinksVariable,
+  administrator,
+  coach,
+  timingSamples,
+  type AccountTimingLinks,
+} from './environment';
 
 interface Timing {
   acknowledgement: number;
@@ -55,7 +61,12 @@ async function measure(button: Locator, resultSelector: string, resultText: stri
 test('management actions acknowledge within 100 ms and 95% finish within 1 s', async ({ browser }) => {
   const timings: Array<Timing & { action: string }> = [];
   const status = '[role="status"]';
+  const accountLinks = JSON.parse(process.env[accountTimingLinksVariable] ?? '[]') as AccountTimingLinks[];
   for (let sample = 1; sample <= timingSamples; sample++) {
+    const links = accountLinks[sample - 1];
+    if (links === undefined) {
+      throw new Error(`Provide invitation and recovery fixtures for every sample via ${accountTimingLinksVariable}.`);
+    }
     const page = await browser.newPage({ baseURL: test.info().project.use.baseURL, ignoreHTTPSErrors: true });
     const suffix = randomUUID().slice(0, 8);
     const memberName = `Timing Member ${suffix}`;
@@ -196,6 +207,41 @@ test('management actions acknowledge within 100 ms and 95% finish within 1 s', a
         page.getByRole('button', { name: 'Save settings' }),
         status,
         enabled ? 'You will receive notification emails.' : 'You will no longer receive notification emails.',
+      );
+
+      await record('sign out', page.getByRole('button', { name: 'Sign out' }), status, 'You are signed out.');
+      await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+
+      const newPassword = 'new club account password';
+      const fillPassword = async () => {
+        await page.getByLabel('New password', { exact: true }).fill(newPassword);
+        await page.getByLabel('Repeat the new password').fill(newPassword);
+      };
+      await page.goto(`/invitations/${encodeURIComponent(links.invitation)}`);
+      await fillPassword();
+      await record(
+        'activate invitation',
+        page.getByRole('button', { name: 'Activate account' }),
+        status,
+        'Your account is active.',
+      );
+
+      await page.goto('/recovery');
+      await page.getByLabel('Email address').fill(links.email);
+      await record(
+        'request password reset',
+        page.getByRole('button', { name: 'Send reset link' }),
+        status,
+        'Reset link request accepted.',
+      );
+
+      await page.goto(`/recovery/${encodeURIComponent(links.recovery)}`);
+      await fillPassword();
+      await record(
+        'reset password',
+        page.getByRole('button', { name: 'Change password' }),
+        status,
+        'Your password is changed.',
       );
     } finally {
       await page.close();

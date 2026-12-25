@@ -4,7 +4,15 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
-import { administrator, baseURL, coach, e2ePort, timingSamples } from './environment';
+import {
+  accountTimingLinksVariable,
+  administrator,
+  baseURL,
+  coach,
+  e2ePort,
+  timingSamples,
+  type AccountTimingLinks,
+} from './environment';
 import { SmtpCapture } from './smtp-capture';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -112,6 +120,7 @@ export default async function globalSetup(): Promise<void> {
   await waitUntilReady(platform, () => output);
   await seed(smtp);
   await seedTimingFixtures(postgres);
+  process.env[accountTimingLinksVariable] = JSON.stringify(await seedAccountTimingLinks(smtp));
 }
 
 function findApiDll(): string {
@@ -195,6 +204,39 @@ async function seed(smtp: SmtpCapture): Promise<void> {
   await anonymous.request('POST', `/auth/invitations/${encodeURIComponent(coachToken)}/activate`, {
     password: coach.password,
   });
+}
+
+async function seedAccountTimingLinks(smtp: SmtpCapture): Promise<AccountTimingLinks[]> {
+  const admin = new Session();
+  await admin.request('POST', '/auth/sign-in', administrator);
+  await admin.request('GET', '/me');
+  const anonymous = new Session();
+  const fixtures = [];
+  for (let sample = 1; sample <= timingSamples; sample++) {
+    const email = `activate-${sample}@e2e.example.org`;
+    const recoveryEmail = `recover-${sample}@e2e.example.org`;
+    await admin.request('POST', '/members/invitations', {
+      email,
+      displayName: `Activation Fixture ${sample}`,
+      isAdministrator: false,
+    });
+    await admin.request('POST', '/members/invitations', {
+      email: recoveryEmail,
+      displayName: `Recovery Fixture ${sample}`,
+      isAdministrator: false,
+    });
+    const activation = await smtp.waitForLink(recoveryEmail, '/invitations');
+    await anonymous.request('POST', `/auth/invitations/${encodeURIComponent(activation)}/activate`, {
+      password: 'temporary account password',
+    });
+    await anonymous.request('POST', '/auth/recovery', { email: recoveryEmail });
+    fixtures.push({
+      email,
+      invitation: await smtp.waitForLink(email, '/invitations'),
+      recovery: await smtp.waitForLink(recoveryEmail, '/recovery'),
+    });
+  }
+  return fixtures;
 }
 
 async function seedTimingFixtures(postgres: StartedTestContainer): Promise<void> {
