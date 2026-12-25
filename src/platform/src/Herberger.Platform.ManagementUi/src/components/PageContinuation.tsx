@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type FocusEvent, type ReactNode } from 'react';
 import { PendingButton } from './PendingButton';
 import type { PagedList } from './usePagedList';
 
@@ -40,14 +40,9 @@ export function PageContinuation<T>({
     }
   }, [focusAfterLastPage, list.hasMore, showFirstRetry]);
 
-  const trackFocus = (control: 'first' | 'more') => ({
-    onFocus: () => {
-      focusedControl.current = control;
-    },
-    onBlur: (event: React.FocusEvent<HTMLButtonElement>) => {
-      if (event.relatedTarget !== null && event.relatedTarget !== document.body) focusedControl.current = null;
-    },
-  });
+  const clearFocus = (event: FocusEvent<HTMLButtonElement>) => {
+    if (event.relatedTarget !== null && event.relatedTarget !== document.body) focusedControl.current = null;
+  };
 
   return (
     <>
@@ -66,7 +61,10 @@ export function PageContinuation<T>({
       {showFirstRetry ? (
         <PendingButton
           type="button"
-          {...trackFocus('first')}
+          onFocus={() => {
+            focusedControl.current = 'first';
+          }}
+          onBlur={clearFocus}
           pending={list.loading}
           pendingLabel="Retrying…"
           aria-disabled={disabled}
@@ -78,7 +76,10 @@ export function PageContinuation<T>({
       {list.hasMore ? (
         <button
           type="button"
-          {...trackFocus('more')}
+          onFocus={() => {
+            focusedControl.current = 'more';
+          }}
+          onBlur={clearFocus}
           onClick={() => {
             if (!list.loading && !disabled) list.loadMore();
           }}
