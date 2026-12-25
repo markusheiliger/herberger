@@ -56,28 +56,18 @@ function RequestRecovery() {
 }
 
 function ResetPassword({ token }: { token: string }) {
-  const action = useAction();
-  const [done, setDone] = useState(false);
-
-  const reset = (password: string) =>
-    void action
-      .run(async () => {
-        await api(`/auth/recovery/${encodeURIComponent(token)}`, { method: 'POST', body: { password } });
-        return 'Your password is changed.';
-      })
-      .then(setDone);
-
   return (
     <>
       <PageTitle title="Choose a new password" />
-      {done ? (
-        <p>
-          Your password is changed and you are signed out everywhere. <Link to="/sign-in">Sign in</Link> with the new
-          password.
-        </p>
-      ) : (
-        <PasswordForm submitLabel="Change password" pending={action.pending} error={action.error} onSubmit={reset} />
-      )}
+      <PasswordForm
+        key={token}
+        submitLabel="Change password"
+        endpoint={`/auth/recovery/${encodeURIComponent(token)}`}
+        successMessage="Your password is changed."
+        completionMessage="Your password is changed and you are signed out everywhere."
+        unconfirmedMessage="We couldn’t confirm whether your password was changed."
+        requestAnotherLink="request a new password reset link."
+      />
     </>
   );
 }
