@@ -34,9 +34,11 @@ public sealed class MailKitSmtpSender(IOptions<SmtpOptions> options) : ISmtpSend
         }
 
         await client.SendAsync(new SendRequest(message), cancellationToken).ConfigureAwait(false);
+        using var quitDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        quitDeadline.CancelAfter(TimeSpan.FromSeconds(5));
         try
         {
-            return await client.QuitAsync(cancellationToken).ConfigureAwait(false);
+            return await client.QuitAsync(quitDeadline.Token).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is SmtpProtocolException or SmtpCommandException or IOException
             or System.Net.Sockets.SocketException or ServiceNotConnectedException or OperationCanceledException)

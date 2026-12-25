@@ -5,4 +5,4 @@ SET status = 'sent',
     next_attempt_at = NULL,
     last_error = NULL,
     model = model - @SecretModelKeys::text[]
-WHERE id = @Id;
+WHERE id = @Id AND status = 'queued' AND next_attempt_at = @LeaseUntil AND next_attempt_at > @Now;

@@ -91,7 +91,7 @@ public sealed class EmailOutboxTests(PostgresFixture postgres, RustFsFixture obj
             s => services.GetRequiredService<EmailOutbox>().EnqueueAsync(s, EmailTemplate.Invitation, "alex@example.org", _invitationModel, ct),
             ct);
 
-        var relay = AcceptMessageAndDropOnQuitAsync(listener, ct);
+        var relay = AcceptMessageAsync(listener, "alex@example.org", true, ct);
         var logger = new DeliveryLogger();
         using var dispatcher = ActivatorUtilities.CreateInstance<EmailDispatcher>(services, logger);
         Assert.Equal(1, await dispatcher.DispatchDueAsync(ct));
@@ -100,6 +100,77 @@ public sealed class EmailOutboxTests(PostgresFixture postgres, RustFsFixture obj
         Assert.Contains("SMTP teardown failed", Assert.Single(logger.Warnings), StringComparison.Ordinal);
         factory.Time.Advance(TimeSpan.FromHours(1));
         Assert.Equal(0, await dispatcher.DispatchDueAsync(ct));
+    }
+
+    [Fact]
+    public async Task A_stalled_send_is_bounded_and_does_not_claim_the_rest_of_the_batch()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var ct = TestContext.Current.CancellationToken;
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, port);
+        var services = factory.Services;
+        var database = services.GetRequiredService<PlatformDatabase>();
+        var outbox = services.GetRequiredService<EmailOutbox>();
+        var dispatcher = services.GetRequiredService<EmailDispatcher>();
+        await database.WriteAsync(s => outbox.EnqueueAsync(s, EmailTemplate.Invitation, "first@example.org", _invitationModel, ct), ct);
+        factory.Time.Advance(TimeSpan.FromSeconds(1));
+        await database.WriteAsync(s => outbox.EnqueueAsync(s, EmailTemplate.Invitation, "second@example.org", _invitationModel, ct), ct);
+
+        var first = dispatcher.DispatchDueAsync(ct);
+        using var stalled = await listener.AcceptTcpClientAsync(ct);
+        await using var stream = stalled.GetStream();
+        // The first connection never receives an SMTP greeting; the second must proceed independently.
+        factory.Time.Advance(TimeSpan.FromSeconds(59));
+        using var competitor = ActivatorUtilities.CreateInstance<EmailDispatcher>(services);
+        using var relayDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        relayDeadline.CancelAfter(TimeSpan.FromSeconds(10));
+        var relay = AcceptMessageAsync(listener, "second@example.org", false, relayDeadline.Token);
+        Assert.Equal(1, await competitor.DispatchDueAsync(relayDeadline.Token));
+        await relay;
+        Assert.False(first.IsCompleted);
+
+        factory.Time.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(1, await first.WaitAsync(TimeSpan.FromSeconds(10), ct));
+        Assert.Equal(0, await stream.ReadAsync(new byte[1], ct).AsTask().WaitAsync(TimeSpan.FromSeconds(10), ct));
+        Assert.Equal("sent", await Seed.QueryAsync<string>(factory, "SELECT status FROM app.email_delivery WHERE recipient = 'second@example.org'"));
+        Assert.Equal(1, await Seed.QueryAsync<int>(factory, "SELECT attempt_count FROM app.email_delivery WHERE recipient = 'first@example.org'"));
+        Assert.Equal(0, await competitor.DispatchDueAsync(ct));
+    }
+
+    [Fact]
+    public async Task An_abandoned_lease_is_recoverable_and_cannot_update_delivery_after_expiry()
+    {
+        await using var smtp = new SmtpCaptureServer();
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, smtp.Port);
+        var services = factory.Services;
+        var database = services.GetRequiredService<PlatformDatabase>();
+        var ct = TestContext.Current.CancellationToken;
+        await database.WriteAsync(s => services.GetRequiredService<EmailOutbox>().EnqueueAsync(
+            s, EmailTemplate.Invitation, "alex@example.org", _invitationModel, ct), ct);
+
+        var lease = TimeSpan.FromMinutes(2);
+        var claimed = Assert.IsType<EmailDeliveryRow>(await database.WriteAsync(
+            s => new ClaimDueEmailsQuery(factory.Time.GetUtcNow(), lease).ExecuteAsync(s, ct), ct));
+        var expires = Assert.IsType<DateTimeOffset>(claimed.NextAttemptAt);
+        var dispatcher = services.GetRequiredService<EmailDispatcher>();
+        Assert.Equal(0, await dispatcher.DispatchDueAsync(ct));
+        factory.Time.Advance(lease);
+        Assert.False(await database.WriteAsync(s => new MarkEmailSentCommand(
+            claimed.Id, expires, factory.Time.GetUtcNow(), EmailOutbox.SecretModelKeys).ExecuteAsync(s, ct), ct));
+
+        var reclaimed = Assert.IsType<EmailDeliveryRow>(await database.WriteAsync(
+            s => new ClaimDueEmailsQuery(factory.Time.GetUtcNow(), lease).ExecuteAsync(s, ct), ct));
+        Assert.Equal(claimed.Id, reclaimed.Id);
+        Assert.False(await database.WriteAsync(s => new MarkEmailAttemptFailedCommand(
+            claimed.Id, expires, factory.Time.GetUtcNow(), "Late failure.", null).ExecuteAsync(s, ct), ct));
+        Assert.Equal(0, await dispatcher.DispatchDueAsync(ct));
+        factory.Time.Advance(lease);
+        Assert.Equal(1, await dispatcher.DispatchDueAsync(ct));
+        Assert.Single(smtp.Messages);
+        Assert.Equal("sent", await Seed.QueryAsync<string>(factory, "SELECT status FROM app.email_delivery"));
+        Assert.Equal(1, await Seed.QueryAsync<int>(factory, "SELECT attempt_count FROM app.email_delivery"));
     }
 
     [Fact]
@@ -191,7 +262,7 @@ public sealed class EmailOutboxTests(PostgresFixture postgres, RustFsFixture obj
         return await connection.ExecuteScalarAsync<long>(sql);
     }
 
-    private static async Task AcceptMessageAndDropOnQuitAsync(TcpListener listener, CancellationToken cancellationToken)
+    private static async Task AcceptMessageAsync(TcpListener listener, string recipient, bool dropOnQuit, CancellationToken cancellationToken)
     {
         using var client = await listener.AcceptTcpClientAsync(cancellationToken);
         await using var stream = client.GetStream();
@@ -202,7 +273,7 @@ public sealed class EmailOutboxTests(PostgresFixture postgres, RustFsFixture obj
         await ReplyAsync("250 localhost");
         Assert.StartsWith("MAIL FROM:", await reader.ReadLineAsync(cancellationToken), StringComparison.Ordinal);
         await ReplyAsync("250 OK");
-        Assert.StartsWith("RCPT TO:", await reader.ReadLineAsync(cancellationToken), StringComparison.Ordinal);
+        Assert.Equal($"RCPT TO:<{recipient}>", await reader.ReadLineAsync(cancellationToken));
         await ReplyAsync("250 OK");
         Assert.Equal("DATA", await reader.ReadLineAsync(cancellationToken));
         await ReplyAsync("354 Send message");
@@ -216,6 +287,10 @@ public sealed class EmailOutboxTests(PostgresFixture postgres, RustFsFixture obj
 
         await ReplyAsync("250 Accepted");
         Assert.Equal("QUIT", await reader.ReadLineAsync(cancellationToken));
+        if (!dropOnQuit)
+        {
+            await ReplyAsync("221 Bye");
+        }
 
         Task ReplyAsync(string reply) => writer.WriteLineAsync(reply.AsMemory(), cancellationToken);
     }
