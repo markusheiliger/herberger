@@ -2,6 +2,7 @@ using Herberger.Platform.Api.Authentication;
 using Herberger.Platform.Api.Configuration;
 using Herberger.Platform.Domain.Common;
 using Herberger.Platform.Domain.Members;
+using Herberger.Platform.Email;
 using Herberger.Platform.Email.Outbox;
 using Herberger.Platform.Persistence.Club;
 using Herberger.Platform.Persistence.Email;

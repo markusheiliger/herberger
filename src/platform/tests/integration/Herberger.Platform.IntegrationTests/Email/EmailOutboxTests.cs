@@ -1,6 +1,5 @@
 using Dapper;
 using Herberger.Platform.ContractTests.Infrastructure;
-using Herberger.Platform.Email;
 using Herberger.Platform.Email.Dispatch;
 using Herberger.Platform.Email.Outbox;
 using Herberger.Platform.IntegrationTests.Infrastructure;
