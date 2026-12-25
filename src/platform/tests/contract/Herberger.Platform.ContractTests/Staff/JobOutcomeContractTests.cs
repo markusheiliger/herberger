@@ -13,7 +13,7 @@ public sealed class JobOutcomeContractTests(PostgresFixture postgres, RustFsFixt
     {
         await using var factory = await CreateAsync();
         var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
-        using var coach = await ManagementSession.SignInAsync(factory, club.Coach);
+        using var coach = await ClientSession.SignInAsync(factory, club.Coach);
         using var requested = await coach.SendAsync(HttpMethod.Post, $"/videos/{club.VideoId}/analyses");
         Assert.Equal(HttpStatusCode.Accepted, requested.StatusCode);
         var analysisId = (await ManagementSession.JsonAsync(requested)).GetProperty("analysisId").GetGuid();
