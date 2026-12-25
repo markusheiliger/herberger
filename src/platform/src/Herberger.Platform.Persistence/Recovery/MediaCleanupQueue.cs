@@ -39,7 +39,7 @@ public static class MediaCleanupQueue
             "SELECT pg_try_advisory_xact_lock(hashtextextended(@key, 135))", new { key }, session.Transaction, cancellationToken: cancellationToken));
     }
 
-    private static Task ExecuteAsync(DbSession session, string sql, object parameters, CancellationToken cancellationToken)
+    private static Task<int> ExecuteAsync(DbSession session, string sql, object parameters, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
         return session.Connection.ExecuteAsync(new CommandDefinition(sql, parameters, session.Transaction, cancellationToken: cancellationToken));

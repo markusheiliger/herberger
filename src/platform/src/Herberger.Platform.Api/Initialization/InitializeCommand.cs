@@ -112,26 +112,26 @@ public static partial class InitializeCommand
             return await BootstrapFailedAsync(services, logger, ClubStep, Describe(ex), cancellationToken).ConfigureAwait(false);
         }
 
-        private static async Task<InitializeResult> BootstrapFailedAsync(
-            IServiceProvider services, ILogger logger, string step, string reason, CancellationToken cancellationToken)
-        {
-            var failure = Fail(logger, step, reason);
-            try
-            {
-                await services.GetRequiredService<PlatformDatabase>().WriteAsync(
-                    session => new RecordBootstrapFailureCommand(MigrationRunner.LatestVersion, step).ExecuteAsync(session, cancellationToken),
-                    cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is Npgsql.NpgsqlException or TimeoutException or System.Net.Sockets.SocketException)
-            {
-                LogDiagnosticUnavailable(logger, step);
-            }
-
-            return failure;
-        }
-
         LogStep(logger, ClubStep);
         return InitializeResult.Success;
+    }
+
+    private static async Task<InitializeResult> BootstrapFailedAsync(
+        IServiceProvider services, ILogger logger, string step, string reason, CancellationToken cancellationToken)
+    {
+        var failure = Fail(logger, step, reason);
+        try
+        {
+            await services.GetRequiredService<PlatformDatabase>().WriteAsync(
+                session => new RecordBootstrapFailureCommand(MigrationRunner.LatestVersion, step).ExecuteAsync(session, cancellationToken),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is Npgsql.NpgsqlException or TimeoutException or System.Net.Sockets.SocketException)
+        {
+            LogDiagnosticUnavailable(logger, step);
+        }
+
+        return failure;
     }
 
     private static async Task EnsureClubAsync(IServiceProvider services, ClubOptions club, CancellationToken cancellationToken)

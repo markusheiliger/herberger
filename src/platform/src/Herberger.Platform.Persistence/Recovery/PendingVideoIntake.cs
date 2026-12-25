@@ -32,6 +32,6 @@ public static class PendingVideoIntake
     public static Task DeferAsync(DbSession session, Guid id, DateTimeOffset retryAt, CancellationToken cancellationToken) =>
         ExecuteAsync(session, "UPDATE app.video SET intake_not_before = @retryAt WHERE id = @id", new { id, retryAt }, cancellationToken);
 
-    private static Task ExecuteAsync(DbSession session, string sql, object parameters, CancellationToken cancellationToken) =>
+    private static Task<int> ExecuteAsync(DbSession session, string sql, object parameters, CancellationToken cancellationToken) =>
         session.Connection.ExecuteAsync(new CommandDefinition(sql, parameters, session.Transaction, cancellationToken: cancellationToken));
 }

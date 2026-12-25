@@ -148,56 +148,56 @@ public sealed class MediaReadTests(PostgresFixture postgres, RustFsFixture objec
                 {
                     peak = Math.Max(peak, GC.GetTotalMemory(forceFullCollection: false));
                 }
-
-                [Fact]
-                public async Task Prepared_rendition_upload_preserves_bytes_across_part_boundaries()
-                {
-                    const long boundary = 64L * 1024 * 1024;
-                    const long length = boundary + 17;
-                    var ct = TestContext.Current.CancellationToken;
-                    await using var factory = await CreateAsync();
-                    var store = factory.Services.GetRequiredService<ObjectStore>();
-                    const string key = "rendition/multipart.mp4";
-                    await using var content = new PatternStream(length);
-                    await store.PutRenditionAsync(key, content, "video/mp4", ct);
-
-                    var info = await store.GetInfoAsync(key, ct);
-                    Assert.NotNull(info);
-                    Assert.Equal(length, info.SizeBytes);
-                    Assert.Equal("video/mp4", info.ContentType);
-                    using var client = new HttpClient();
-                    using var request = new HttpRequestMessage(HttpMethod.Get, await store.GetPresignedReadUrlAsync(key));
-                    request.Headers.Range = new RangeHeaderValue(boundary - 1, boundary + 1);
-                    using var response = await client.SendAsync(request, ct);
-                    Assert.Equal(HttpStatusCode.PartialContent, response.StatusCode);
-                    Assert.Equal(Enumerable.Range(-1, 3).Select(i => (byte)((boundary + i) % 251)).ToArray(),
-                        await response.Content.ReadAsByteArrayAsync(ct));
-                }
-
-                [Fact]
-                public async Task Failing_a_rendition_part_aborts_the_multipart_upload()
-                {
-                    const long boundary = 64L * 1024 * 1024;
-                    var ct = TestContext.Current.CancellationToken;
-                    await using var factory = await CreateAsync();
-                    var store = factory.Services.GetRequiredService<ObjectStore>();
-                    const string key = "rendition/failure.mp4";
-                    await using var broken = new PatternStream(boundary + 1, failAt: boundary);
-
-                    var failure = await Record.ExceptionAsync(() => store.PutRenditionAsync(key, broken, "video/mp4", ct));
-                    Assert.NotNull(failure);
-                    Assert.Contains("synthetic part read failure", failure.ToString(), StringComparison.Ordinal);
-                    Assert.Null(await store.GetInfoAsync(key, ct));
-                    using var s3 = new AmazonS3Client(new BasicAWSCredentials(RustFsFixture.AccessKey, RustFsFixture.SecretKey),
-                        new AmazonS3Config { ServiceURL = objectStore.Endpoint.ToString(), ForcePathStyle = true, UseHttp = true, AuthenticationRegion = "us-east-1" });
-                    var uploads = await s3.ListMultipartUploadsAsync(new ListMultipartUploadsRequest { BucketName = store.Bucket, Prefix = key }, ct);
-                    Assert.Empty(uploads.MultipartUploads ?? []);
-                }
             }
         }
 
         Assert.Equal(size, read);
         Assert.True(peak - baseline < 256L * 1024 * 1024, $"Managed memory grew by {(peak - baseline) / (1024 * 1024):N0} MiB while streaming.");
+    }
+
+    [Fact]
+    public async Task Prepared_rendition_upload_preserves_bytes_across_part_boundaries()
+    {
+        const long boundary = 64L * 1024 * 1024;
+        const long length = boundary + 17;
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = await CreateAsync();
+        var store = factory.Services.GetRequiredService<ObjectStore>();
+        const string key = "rendition/multipart.mp4";
+        await using var content = new PatternStream(length);
+        await store.PutRenditionAsync(key, content, "video/mp4", ct);
+
+        var info = await store.GetInfoAsync(key, ct);
+        Assert.NotNull(info);
+        Assert.Equal(length, info.SizeBytes);
+        Assert.Equal("video/mp4", info.ContentType);
+        using var client = new HttpClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, await store.GetPresignedReadUrlAsync(key));
+        request.Headers.Range = new RangeHeaderValue(boundary - 1, boundary + 1);
+        using var response = await client.SendAsync(request, ct);
+        Assert.Equal(HttpStatusCode.PartialContent, response.StatusCode);
+        Assert.Equal(Enumerable.Range(-1, 3).Select(i => (byte)((boundary + i) % 251)).ToArray(),
+            await response.Content.ReadAsByteArrayAsync(ct));
+    }
+
+    [Fact]
+    public async Task Failing_a_rendition_part_aborts_the_multipart_upload()
+    {
+        const long boundary = 64L * 1024 * 1024;
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = await CreateAsync();
+        var store = factory.Services.GetRequiredService<ObjectStore>();
+        const string key = "rendition/failure.mp4";
+        await using var broken = new PatternStream(boundary + 1, failAt: boundary);
+
+        var failure = await Record.ExceptionAsync(() => store.PutRenditionAsync(key, broken, "video/mp4", ct));
+        Assert.NotNull(failure);
+        Assert.Contains("synthetic part read failure", failure.ToString(), StringComparison.Ordinal);
+        Assert.Null(await store.GetInfoAsync(key, ct));
+        using var s3 = new AmazonS3Client(new BasicAWSCredentials(RustFsFixture.AccessKey, RustFsFixture.SecretKey),
+            new AmazonS3Config { ServiceURL = objectStore.Endpoint.ToString(), ForcePathStyle = true, UseHttp = true, AuthenticationRegion = "us-east-1" });
+        var uploads = await s3.ListMultipartUploadsAsync(new ListMultipartUploadsRequest { BucketName = store.Bucket, Prefix = key }, ct);
+        Assert.Empty(uploads.MultipartUploads ?? []);
     }
 
     private Task<PlatformFactory> CreateAsync() => PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());

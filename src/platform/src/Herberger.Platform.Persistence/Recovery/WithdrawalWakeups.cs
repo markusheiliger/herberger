@@ -27,6 +27,6 @@ public static class WithdrawalWakeups
         ExecuteAsync(session, "UPDATE app.withdrawal_wakeup SET not_before = @retryAt WHERE job_id = @jobId",
             new { jobId, retryAt }, cancellationToken);
 
-    private static Task ExecuteAsync(DbSession session, string sql, object parameters, CancellationToken cancellationToken) =>
+    private static Task<int> ExecuteAsync(DbSession session, string sql, object parameters, CancellationToken cancellationToken) =>
         session.Connection.ExecuteAsync(new CommandDefinition(sql, parameters, session.Transaction, cancellationToken: cancellationToken));
 }

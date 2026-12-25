@@ -125,8 +125,10 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
             before.Time.Advance(TimeSpan.FromSeconds(1));
             using var unavailable = new ObjectStore(Options.Create(new ObjectStoreOptions
             {
-                Endpoint = dependencies.ObjectStoreEndpoint, Bucket = dependencies.Bucket,
-                AccessKey = "synthetic-invalid-key", SecretKey = "synthetic-invalid-secret",
+                Endpoint = dependencies.ObjectStoreEndpoint,
+                Bucket = dependencies.Bucket,
+                AccessKey = "synthetic-invalid-key",
+                SecretKey = "synthetic-invalid-secret",
             }), before.Time);
             await Worker(unavailable).SweepAsync(ct);
             Assert.True(await Seed.QueryAsync<bool>(before,

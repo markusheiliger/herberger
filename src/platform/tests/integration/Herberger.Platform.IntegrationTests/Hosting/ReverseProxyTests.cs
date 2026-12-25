@@ -2,7 +2,6 @@ using System.Net;
 using Herberger.Platform.Api.Configuration;
 using Herberger.Platform.Api.Hosting;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 
