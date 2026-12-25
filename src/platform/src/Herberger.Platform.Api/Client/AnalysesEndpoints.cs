@@ -65,10 +65,18 @@ public static class AnalysesEndpoints
             return TypedResults.Accepted($"{Routing.ApiRoutes.Client}/analyses/{id}", new AnalysisRequestedResponse(id, "waiting"));
         }
 
-        return await database.ReadAsync(s => new GetVideoQuery(videoId, memberId).ExecuteAsync(s, cancellationToken), cancellationToken)
-            .ConfigureAwait(false) is null
-            ? await Denials.NotFoundAsync(http).ConfigureAwait(false)
-            : ProblemMapping.Problem(ProblemTypes.Conflict, "Only an accepted video can be analysed. Wait until the video is accepted.");
+        var video = await database.ReadAsync(s => new GetVideoQuery(videoId, memberId).ExecuteAsync(s, cancellationToken), cancellationToken)
+            .ConfigureAwait(false);
+        if (video is null)
+        {
+            return await Denials.NotFoundAsync(http).ConfigureAwait(false);
+        }
+
+        return ProblemMapping.Problem(
+            ProblemTypes.Conflict,
+            video.InspectionState == EnumText.ToText(InspectionState.Rejected)
+                ? "This video was rejected and can't be analysed. Check the rejection reason in the video details and upload a corrected file."
+                : "The video must be accepted before it can be analysed. Check its inspection status before trying again.");
     }
 
     private static async Task<IResult> ListAsync(

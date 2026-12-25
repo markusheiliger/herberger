@@ -29,11 +29,6 @@ public sealed class ClientAnalysesContractTests(PostgresFixture postgres, RustFs
         var analysisId = (await ManagementSession.JsonAsync(requested)).GetProperty("analysisId").GetGuid();
         Assert.Equal($"{ClientSession.Prefix}/analyses/{analysisId}", requested.Headers.Location?.OriginalString);
 
-        var pending = await MediaSeed.PendingVideoAsync(factory, club.MatchId, club.Coach.Id);
-        var notAccepted = await coach.SendAsync(HttpMethod.Post, $"/videos/{pending}/analyses");
-        await _contract.AssertMatchesAsync(notAccepted);
-        Assert.Equal(HttpStatusCode.Conflict, notAccepted.StatusCode);
-
         var waiting = await coach.GetAsync($"/analyses/{analysisId}");
         await _contract.AssertMatchesAsync(waiting);
         var waitingBody = await ManagementSession.JsonAsync(waiting);
@@ -65,6 +60,35 @@ public sealed class ClientAnalysesContractTests(PostgresFixture postgres, RustFs
         Assert.Equal("video/mp4", partial.Content.Headers.ContentType?.MediaType);
         Assert.Equal(_overlay[4..8], await partial.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
         await MediaHeadContract.AssertReadableAsync(_contract, coach.Client, $"{ClientSession.Prefix}/artifacts/{overlayId}", _overlay.LongLength);
+    }
+
+    [Fact]
+    public async Task Analysis_conflict_guides_the_coach_based_on_inspection_state_without_exposing_it_to_outsiders()
+    {
+        await using var factory = await CreateAsync();
+        var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
+        using var coach = await ClientSession.SignInAsync(factory, club.Coach);
+        using var outsider = await ClientSession.SignInAsync(factory, club.Administrator);
+        var video = await MediaSeed.PendingVideoAsync(factory, club.MatchId, club.Coach.Id);
+        var path = $"/videos/{video}/analyses";
+
+        using var pending = await coach.SendAsync(HttpMethod.Post, path);
+        await _contract.AssertMatchesAsync(pending);
+        Assert.Equal(HttpStatusCode.Conflict, pending.StatusCode);
+        var pendingDetail = (await ManagementSession.JsonAsync(pending)).GetProperty("detail").GetString();
+        Assert.Contains("inspection status", pendingDetail, StringComparison.Ordinal);
+
+        await Seed.ExecuteAsync(factory, "UPDATE app.video SET inspection_state = 'rejected', rejection_reason = 'No footage' WHERE id = @video", new { video });
+        using var rejected = await coach.SendAsync(HttpMethod.Post, path);
+        await _contract.AssertMatchesAsync(rejected);
+        Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
+        var rejectedDetail = (await ManagementSession.JsonAsync(rejected)).GetProperty("detail").GetString();
+        Assert.Contains("rejection reason", rejectedDetail, StringComparison.Ordinal);
+        Assert.Contains("upload a corrected file", rejectedDetail, StringComparison.Ordinal);
+
+        using var denied = await outsider.SendAsync(HttpMethod.Post, path);
+        await _contract.AssertMatchesAsync(denied);
+        Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
     }
 
     [Fact]
