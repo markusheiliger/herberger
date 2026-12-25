@@ -172,9 +172,10 @@ function OperationTracker({ children, storageKey }: { children: ReactNode; stora
     const draft = { ...operation, confirmBy: Math.max(Date.now() + 30_000, (previous?.confirmBy ?? 0) + 1) };
     const key = submissionKey(draft);
     track(draft);
-    const stillChecking = () =>
-      storageKey === activeKey.current &&
-      current.current.some((op) => submissionKey(op) === key && op.confirmBy === draft.confirmBy);
+    const findCurrentSubmission = () =>
+      storageKey === activeKey.current
+        ? current.current.find((op) => submissionKey(op) === key && op.confirmBy === draft.confirmBy)
+        : undefined;
 
     // The initiating action ends on either a mutation response or a status update, whichever is authoritative first.
     return new Promise<void>((resolve, reject) => {
@@ -185,23 +186,25 @@ function OperationTracker({ children, storageKey }: { children: ReactNode; stora
       void (async () => {
         try {
           const result = await send();
-          if (!stillChecking()) return;
+          if (findCurrentSubmission() === undefined) return;
           track(confirm(result));
           notifyAccepted(notify, operation);
         } catch (error) {
-          if (!stillChecking()) return;
+          const tracked = findCurrentSubmission();
+          if (tracked === undefined) return;
           const awaiting = pending.current.delete(key);
           if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
             if (retrying && [404, 409, 412].includes(error.status)) {
               // The original submission may have committed after the last receipt check.
-              track({ ...draft, unconfirmed: true });
+              if (!tracked.unconfirmed) track({ ...tracked, unconfirmed: true });
             } else {
-              dismiss(draft);
+              dismiss(tracked);
             }
             if (awaiting) reject(error);
             else notify('error', error.message);
           } else {
-            track({ ...draft, unconfirmed: true });
+            // Do not replace newer receipt information or interrupt an in-flight poll.
+            if (!tracked.unconfirmed) track({ ...tracked, unconfirmed: true });
             if (awaiting)
               reject(
                 new ApiError({
