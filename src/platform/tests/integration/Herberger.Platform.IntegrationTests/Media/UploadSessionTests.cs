@@ -6,6 +6,8 @@ using Herberger.Platform.Api.Uploads;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Persistence.Hosting;
+using Herberger.Platform.Persistence.Matches;
+using Herberger.Platform.Persistence.Members;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Teams;
 using Herberger.Platform.Persistence.Uploads;
@@ -214,25 +216,17 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
             Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
             orphanKey = await Seed.QueryAsync<string>(before, "SELECT target_key FROM app.upload_creation");
             Assert.Equal(1, await Seed.QueryAsync<int>(before, "SELECT count(*)::int FROM app.upload_session"));
-            Assert.True(await ExistsAsync(orphanKey));
-            Assert.True(await ExistsAsync(trackedKey));
+            Assert.True(await MultipartExistsAsync(dependencies, orphanKey, ct));
+            Assert.True(await MultipartExistsAsync(dependencies, trackedKey, ct));
         }
 
         await using var after = new PlatformFactory(dependencies,
             new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false", ["Herberger:Uploads:CleanupEnabled"] = "false" });
         after.Time.Advance(UploadSessionService.CreationCleanupDelay);
         await after.Services.GetRequiredService<AbandonedUploadCleanup>().RunOnceAsync(ct);
-        Assert.False(await ExistsAsync(orphanKey));
-        Assert.True(await ExistsAsync(trackedKey));
+        Assert.False(await MultipartExistsAsync(dependencies, orphanKey, ct));
+        Assert.True(await MultipartExistsAsync(dependencies, trackedKey, ct));
         Assert.Equal(0, await Seed.QueryAsync<int>(after, "SELECT count(*)::int FROM app.upload_creation"));
-
-        async Task<bool> ExistsAsync(string key)
-        {
-            using var s3 = new AmazonS3Client(new BasicAWSCredentials(RustFsFixture.AccessKey, RustFsFixture.SecretKey),
-                new AmazonS3Config { ServiceURL = dependencies.ObjectStoreEndpoint.ToString(), ForcePathStyle = true, AuthenticationRegion = "us-east-1" });
-            var page = await s3.ListMultipartUploadsAsync(new ListMultipartUploadsRequest { BucketName = dependencies.Bucket, Prefix = key }, ct);
-            return (page.MultipartUploads ?? []).Any(upload => upload.Key == key);
-        }
     }
 
     [Theory]
@@ -456,6 +450,110 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         Assert.False(await Seed.QueryAsync<bool>(factory, "SELECT EXISTS (SELECT 1 FROM app.video WHERE source_key = @key)", new { key }));
         await factory.Services.GetRequiredService<AbandonedUploadCleanup>().RunOnceAsync(ct);
         Assert.Null(await store.GetInfoAsync(key, ct));
+    }
+
+    [Theory]
+    [InlineData("create", "team")]
+    [InlineData("part", "match")]
+    [InlineData("cancel", "member")]
+    public async Task Lost_coaching_access_denies_upload_writes_and_leaves_storage_reclaimable(string operation, string lockedTable)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = await CreateAsync(("Herberger:Uploads:CleanupEnabled", "false"));
+        var (coach, matchId) = await CoachAndMatchAsync(factory);
+        using var client = await ClientSession.SignInAsync(factory, coach);
+        var path = $"/matches/{matchId}/videos/uploads";
+        var payload = new { fileName = "test.mkv", sizeBytes = 2L, contentType = "video/x-matroska" };
+        var uploadId = Guid.Empty;
+        if (operation != "create")
+        {
+            using var created = await client.SendAsync(HttpMethod.Post, path, payload);
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+            uploadId = (await ManagementSession.JsonAsync(created)).GetProperty("uploadId").GetGuid();
+        }
+
+        var database = factory.Services.GetRequiredService<PlatformDatabase>();
+        Task<HttpResponseMessage>? request = null;
+        await database.WriteAsync(async session =>
+        {
+            switch (operation)
+            {
+                case "create":
+                    var teamId = await Seed.QueryAsync<Guid>(factory, "SELECT team_id FROM app.match WHERE id = @matchId", new { matchId });
+                    var teamVersion = await Seed.QueryAsync<int>(factory, "SELECT version FROM app.team WHERE id = @teamId", new { teamId });
+                    Assert.Equal(teamVersion + 1, (await new SetTeamCoachesCommand(teamId, [], PlatformFactory.Start, teamVersion)
+                        .ExecuteAsync(session, ct)).Value);
+                    request = client.SendAsync(HttpMethod.Post, path, payload);
+                    break;
+                case "part":
+                    Assert.True(await new ArchiveMatchCommand(matchId, coach.Id, PlatformFactory.Start).ExecuteAsync(session, ct));
+                    request = client.PutPartAsync(matchId, uploadId, 1, "{}"u8.ToArray());
+                    break;
+                case "cancel":
+                    var memberVersion = await Seed.QueryAsync<int>(factory, "SELECT version FROM app.member WHERE id = @Id", new { coach.Id });
+                    Assert.Equal(memberVersion + 1, await new RevokeMemberCommand(coach.Id, Guid.NewGuid().ToString("N"), PlatformFactory.Start, memberVersion)
+                        .ExecuteAsync(session, ct));
+                    request = client.SendAsync(HttpMethod.Delete, $"{path}/{uploadId}");
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(operation));
+            }
+
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            while (!await Seed.QueryAsync<bool>(factory, """
+                SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                    WHERE datname = current_database() AND wait_event_type = 'Lock'
+                      AND query LIKE @query AND query LIKE '%FOR SHARE%')
+                """, new { query = $"%FROM app.{lockedTable}%" }))
+            {
+                Assert.False(request.IsCompleted, "The upload write must wait for the authorization change.");
+                await Task.Delay(TimeSpan.FromMilliseconds(20), timeout.Token);
+            }
+        }, ct);
+
+        using var denied = await request!;
+        Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+        await ResponseSchemaValidator.Client.AssertMatchesAsync(denied);
+        Assert.Equal(1, await Seed.QueryAsync<int>(factory, """
+            SELECT count(*)::int FROM app.access_denial WHERE caller_id = @Id AND reason = 'out-of-scope'
+            """, new { coach.Id }));
+        Assert.False(await Seed.QueryAsync<bool>(factory, "SELECT EXISTS (SELECT 1 FROM app.upload_part)"));
+        Assert.False(await Seed.QueryAsync<bool>(factory, "SELECT EXISTS (SELECT 1 FROM app.video)"));
+
+        string key;
+        if (operation == "create")
+        {
+            Assert.False(await Seed.QueryAsync<bool>(factory, "SELECT EXISTS (SELECT 1 FROM app.upload_session)"));
+            key = await Seed.QueryAsync<string>(factory, "SELECT target_key FROM app.upload_creation");
+            factory.Time.Advance(UploadSessionService.CreationCleanupDelay);
+        }
+        else
+        {
+            Assert.Equal("open", await Seed.QueryAsync<string>(factory, "SELECT status FROM app.upload_session WHERE id = @uploadId", new { uploadId }));
+            key = await Seed.QueryAsync<string>(factory, "SELECT target_key FROM app.upload_session WHERE id = @uploadId", new { uploadId });
+            if (operation == "part")
+            {
+                var s3UploadId = await Seed.QueryAsync<string>(factory, "SELECT s3_upload_id FROM app.upload_session WHERE id = @uploadId", new { uploadId });
+                var parts = await factory.Services.GetRequiredService<ObjectStore>().ListMultipartPartEtagsAsync(key, s3UploadId, ct);
+                Assert.Contains(1, parts.Keys);
+            }
+
+            factory.Time.Advance(TimeSpan.FromHours(24) + TimeSpan.FromMinutes(1));
+        }
+
+        Assert.True(await MultipartExistsAsync(factory.Dependencies, key, ct));
+        await factory.Services.GetRequiredService<AbandonedUploadCleanup>().RunOnceAsync(ct);
+        Assert.False(await MultipartExistsAsync(factory.Dependencies, key, ct));
+    }
+
+    private static async Task<bool> MultipartExistsAsync(PlatformDependencies dependencies, string key, CancellationToken cancellationToken)
+    {
+        using var s3 = new AmazonS3Client(new BasicAWSCredentials(RustFsFixture.AccessKey, RustFsFixture.SecretKey),
+            new AmazonS3Config { ServiceURL = dependencies.ObjectStoreEndpoint.ToString(), ForcePathStyle = true, AuthenticationRegion = "us-east-1" });
+        var page = await s3.ListMultipartUploadsAsync(new ListMultipartUploadsRequest { BucketName = dependencies.Bucket, Prefix = key },
+            cancellationToken);
+        return (page.MultipartUploads ?? []).Any(upload => upload.Key == key);
     }
 
     private sealed class UploadDriver((ClientSession Client, Guid MatchId) video) : IDisposable

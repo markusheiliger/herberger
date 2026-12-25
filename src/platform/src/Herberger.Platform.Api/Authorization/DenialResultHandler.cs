@@ -68,6 +68,8 @@ public static class Denials
 {
     public static IResult InactiveJobClaim() => new InactiveJobClaimResult();
 
+    public static IResult OutOfScope() => new OutOfScopeResult();
+
     public static async Task<IResult> UnauthenticatedAsync(HttpContext context, string detail)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -91,6 +93,15 @@ public static class Denials
     }
 
     // Execute after the mutation's transaction has finished, including when an upload mutation is refused.
+    private sealed class OutOfScopeResult : IResult
+    {
+        public async Task ExecuteAsync(HttpContext httpContext)
+        {
+            var result = await NotFoundAsync(httpContext).ConfigureAwait(false);
+            await result.ExecuteAsync(httpContext).ConfigureAwait(false);
+        }
+    }
+
     private sealed class InactiveJobClaimResult : IResult
     {
         public async Task ExecuteAsync(HttpContext httpContext)

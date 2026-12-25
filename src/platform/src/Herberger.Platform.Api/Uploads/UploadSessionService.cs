@@ -11,6 +11,8 @@ using Microsoft.AspNetCore.Http.Features;
 
 namespace Herberger.Platform.Api.Uploads;
 
+public delegate Task<bool> UploadWriteAuthorization(DbSession session, UploadSessionRow upload);
+
 public enum UploadPurpose
 {
     Video,
@@ -60,7 +62,8 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
     }
 
     public async Task<(UploadSessionRow? Session, IResult? Problem)> CreateAsync(
-        UploadPurpose purpose, UploadOwner owner, Guid? matchId, UploadCreateRequest request, long maxSizeBytes, CancellationToken cancellationToken)
+        UploadPurpose purpose, UploadOwner owner, Guid? matchId, UploadCreateRequest request, long maxSizeBytes, CancellationToken cancellationToken,
+        UploadWriteAuthorization? authorizeWrite = null)
     {
         ArgumentNullException.ThrowIfNull(owner);
         ArgumentNullException.ThrowIfNull(request);
@@ -88,7 +91,7 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         var contentType = request.ContentType!.Trim();
         await database.WriteAsync(s => UploadCreationQueue.AddAsync(s, key, time.GetUtcNow() + CreationCleanupDelay, cancellationToken),
             cancellationToken).ConfigureAwait(false);
-        var created = await database.WriteAsync<UploadSessionRow?>(async s =>
+        return await database.WriteAsync<(UploadSessionRow?, IResult?)>(async s =>
         {
             if (await UploadCreationQueue.LockAsync(s, key, cancellationToken).ConfigureAwait(false) is null)
             {
@@ -118,24 +121,24 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
                 CreatedAt = now,
                 LastActivityAt = now,
             };
-            if (!await CanWriteAsync(s, session, cancellationToken).ConfigureAwait(false))
+            if (await WriteDenialAsync(s, session, authorizeWrite, cancellationToken).ConfigureAwait(false) is { } denial)
             {
-                return null;
+                return (null, denial);
             }
 
             await new CreateUploadSessionCommand(session).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
             await UploadCreationQueue.RescheduleAsync(s, key, null, cancellationToken).ConfigureAwait(false);
-            return session;
+            return (session, null);
         }, cancellationToken).ConfigureAwait(false);
-
-        return created is null ? (null, Denials.InactiveJobClaim()) : (created, null);
     }
 
     public Task<(UploadSessionRow Session, IReadOnlyList<UploadPartRow> Parts)?> GetAsync(Guid id, CancellationToken cancellationToken) =>
         database.ReadAsync(s => new GetUploadSessionQuery(id).ExecuteAsync(s, cancellationToken), cancellationToken);
 
     /// <summary>Streams one part into the store. Every part has the full part size except the last.</summary>
-    public async Task<IResult?> PutPartAsync(UploadSessionRow session, int partNumber, HttpRequest request, CancellationToken cancellationToken)
+    public async Task<IResult?> PutPartAsync(
+        UploadSessionRow session, int partNumber, HttpRequest request, CancellationToken cancellationToken,
+        UploadWriteAuthorization? authorizeWrite = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(request);
@@ -170,9 +173,9 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
 
             var stored = await objectStore.UploadPartAsync(session.TargetKey, session.S3UploadId, partNumber, request.Body, expected, cancellationToken)
                 .ConfigureAwait(false);
-            if (!await CanWriteAsync(s, session, cancellationToken).ConfigureAwait(false))
+            if (await WriteDenialAsync(s, session, authorizeWrite, cancellationToken).ConfigureAwait(false) is { } denial)
             {
-                return Denials.InactiveJobClaim();
+                return denial;
             }
 
             return await new RecordUploadPartCommand(session.Id, partNumber, stored.ETag, expected, time.GetUtcNow())
@@ -187,7 +190,7 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
     /// </summary>
     public Task<UploadCompletion> CompleteAsync(
         Guid sessionId, Func<DbSession, UploadSessionRow, Guid, Task> createResult, CancellationToken cancellationToken,
-        Func<DbSession, UploadSessionRow, Task<bool>>? authorizeResult = null)
+        UploadWriteAuthorization? authorizeResult = null)
     {
         ArgumentNullException.ThrowIfNull(createResult);
         return database.WriteAsync(s => CompleteCoreAsync(s, sessionId, createResult, authorizeResult, cancellationToken), cancellationToken);
@@ -195,7 +198,7 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
 
     private async Task<UploadCompletion> CompleteCoreAsync(
         DbSession transaction, Guid sessionId, Func<DbSession, UploadSessionRow, Guid, Task> createResult,
-        Func<DbSession, UploadSessionRow, Task<bool>>? authorizeResult, CancellationToken cancellationToken)
+        UploadWriteAuthorization? authorizeResult, CancellationToken cancellationToken)
     {
         await new LockUploadSessionQuery(sessionId).ExecuteAsync(transaction, cancellationToken).ConfigureAwait(false);
         if (await new GetUploadSessionQuery(sessionId).ExecuteAsync(transaction, cancellationToken).ConfigureAwait(false) is not var (session, parts))
@@ -284,7 +287,7 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
     }
 
     /// <summary>Aborts an open session and removes its parts. Cancelling a cancelled session succeeds.</summary>
-    public Task<IResult?> AbortAsync(UploadSessionRow session, CancellationToken cancellationToken)
+    public Task<IResult?> AbortAsync(UploadSessionRow session, CancellationToken cancellationToken, UploadWriteAuthorization? authorizeWrite = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         return database.WriteAsync<IResult?>(async s =>
@@ -295,9 +298,20 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
                 return Closed(session with { Status = status });
             }
 
-            if (!await CanWriteAsync(s, session, cancellationToken).ConfigureAwait(false))
+            if (await WriteDenialAsync(s, session, authorizeWrite, cancellationToken).ConfigureAwait(false) is { } denial)
             {
-                return Denials.InactiveJobClaim();
+                return denial;
+            }
+
+            private async Task<IResult?> WriteDenialAsync(
+                DbSession session, UploadSessionRow upload, UploadWriteAuthorization? authorizeWrite, CancellationToken cancellationToken)
+            {
+                if (!await CanWriteAsync(session, upload, cancellationToken).ConfigureAwait(false))
+                {
+                    return Denials.InactiveJobClaim();
+                }
+
+                return authorizeWrite is not null && !await authorizeWrite(session, upload).ConfigureAwait(false) ? Denials.OutOfScope() : null;
             }
 
             await new AbortUploadSessionCommand(session.Id, time.GetUtcNow()).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
