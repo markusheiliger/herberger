@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { boundedRequest } from '../api/boundedRequest';
-import { api, pagePath, type Page } from '../api/client';
+import { api, pagePath, UnconfirmedMutation, type Page } from '../api/client';
 import { withRequestDeadline } from '../api/requestDeadline';
 import type { Member, Team, TeamCoach } from '../api/types';
 import { DataTable } from '../components/DataTable';
@@ -25,10 +25,21 @@ export function Teams() {
       return;
     }
     await archive.run(async () => {
-      const { data } = await api<Team>(`/teams/${team.id}/archive`, { method: 'POST', ifMatch: team.version });
-      list.replace(data, (t) => t.id);
+      try {
+        const { data } = await api<Team>(`/teams/${team.id}/archive`, { method: 'POST', ifMatch: team.version });
+        list.replace(data, (t) => t.id);
+      } catch (error) {
+        if (!(error instanceof UnconfirmedMutation)) throw error;
+        const { latest } = await readTeamState(team.id).catch(() => {
+          throw new UnconfirmedMutation(
+            'The archive could not be confirmed. Reload Teams to check before trying again.',
+          );
+        });
+        if (latest !== undefined) list.replace(latest, (t) => t.id);
+        if (!latest?.archived) throw error;
+      }
       return `${team.name} is archived.`;
-    }, list.reload);
+    });
     setArchiving(null);
   };
 
@@ -75,10 +86,6 @@ export function Teams() {
         <RenameDialog
           team={renaming}
           onCurrent={(team) => list.replace(team, (t) => t.id)}
-          onUnconfirmed={() => {
-            setRenaming(null);
-            list.reload();
-          }}
           onDone={(team) => {
             if (team !== undefined) {
               list.replace(team, (t) => t.id);
@@ -91,10 +98,6 @@ export function Teams() {
         <CoachesDialog
           team={coaching}
           onCurrent={(team) => list.replace(team, (t) => t.id)}
-          onUnconfirmed={() => {
-            setCoaching(null);
-            list.reload();
-          }}
           onDone={(team) => {
             if (team !== undefined) {
               list.replace(team, (t) => t.id);
@@ -157,7 +160,6 @@ interface TeamEditProps {
   team: Team;
   onDone: (team?: Team) => void;
   onCurrent: (team: Team) => void;
-  onUnconfirmed: () => void;
 }
 
 async function readTeam(id: string, signal: AbortSignal): Promise<Team | undefined> {
@@ -181,44 +183,79 @@ async function readCoaches(id: string, readPage: (path: string) => Promise<Page<
   return assignments;
 }
 
-function useTeamEdit({ team, onCurrent }: TeamEditProps, edit: 'name' | 'coaches') {
+function readTeamState(id: string, includeCoaches = false) {
+  return withRequestDeadline(
+    async (signal) => {
+      const latest = await readTeam(id, signal);
+      const coaches =
+        includeCoaches && latest !== undefined && !latest.archived
+          ? await readCoaches(id, async (path) => (await api<Page<TeamCoach>>(path, { signal })).data)
+          : [];
+      return { latest, coaches };
+    },
+    new AbortController(),
+    new Error('Checking the team timed out.'),
+  );
+}
+
+function useTeamEdit({ team, onCurrent, onDone }: TeamEditProps, edit: 'name' | 'coaches') {
   const action = useAction({ inlineErrors: true });
   const check = useAction({ inlineErrors: true });
   const [current, setCurrent] = useState<Team | undefined>(team);
   const [review, setReview] = useState('');
-  const canCheck = action.error?.status === 409 || action.error?.status === 412;
+  const unconfirmed = action.error instanceof UnconfirmedMutation;
+  const canCheck = unconfirmed || action.error?.status === 409 || action.error?.status === 412;
+
+  const loadCurrent = async () => {
+    const { latest, coaches } = await readTeamState(team.id, edit === 'coaches');
+    setCurrent(latest);
+    if (latest !== undefined) onCurrent(latest);
+    const summary =
+      edit === 'name'
+        ? `Current team name: ${latest?.name}.`
+        : `Current coaches: ${coaches.map((coach) => coach.displayName).join(', ') || 'none'}.`;
+    setReview(
+      latest === undefined || latest.archived
+        ? 'This team is no longer editable. Close this dialog to return to the list.'
+        : `${summary} Your edits are still here. Review them before saving again.`,
+    );
+    return { latest, coaches };
+  };
 
   const checkCurrent = () =>
     check.run(async () => {
       setReview('');
-      const { latest, summary } = await withRequestDeadline(
-        async (signal) => {
-          const latest = await readTeam(team.id, signal);
-          if (latest === undefined || latest.archived) return { latest, summary: '' };
-          if (edit === 'name') return { latest, summary: `Current team name: ${latest.name}.` };
-          const coaches = await readCoaches(
-            team.id,
-            async (path) => (await api<Page<TeamCoach>>(path, { signal })).data,
-          );
-          return {
-            latest,
-            summary: `Current coaches: ${coaches.map((coach) => coach.displayName).join(', ') || 'none'}.`,
-          };
-        },
-        new AbortController(),
-        new Error('Checking the team timed out.'),
-      );
-      setCurrent(latest);
-      if (latest !== undefined) onCurrent(latest);
-      setReview(
-        latest === undefined || latest.archived
-          ? 'This team is no longer editable. Close this dialog to return to the list.'
-          : `${summary} Your edits are still here. Review them before saving again.`,
-      );
+      await loadCurrent();
       return undefined;
     });
 
-  return { action, check, checkCurrent, canCheck, current, review, setReview };
+  const save = async (
+    work: () => Promise<Team>,
+    matches: (latest: Team, coaches: TeamCoach[]) => boolean,
+    success: (updated: Team) => string,
+  ) => {
+    setReview('');
+    let updated: Team | undefined;
+    const ok = await action.run(async () => {
+      try {
+        updated = await work();
+      } catch (error) {
+        if (!(error instanceof UnconfirmedMutation)) throw error;
+        const { latest, coaches } = await loadCurrent().catch(() => {
+          throw new UnconfirmedMutation('The save could not be confirmed. Check current team before saving again.');
+        });
+        if (latest === undefined || latest.archived || !matches(latest, coaches)) {
+          throw new UnconfirmedMutation('The save could not be confirmed. Review the current team and your draft.');
+        }
+        updated = latest;
+      }
+      return success(updated);
+    });
+    if (ok) onDone(updated);
+  };
+
+  const blocked = current === undefined || current.archived || check.pending || (unconfirmed && review === '');
+  return { action, check, checkCurrent, canCheck, current, review, save, blocked };
 }
 
 function TeamSaveFeedback({ edit }: { edit: ReturnType<typeof useTeamEdit> }) {
@@ -248,25 +285,20 @@ function TeamSaveFeedback({ edit }: { edit: ReturnType<typeof useTeamEdit> }) {
 }
 
 function RenameDialog(props: TeamEditProps) {
-  const { team, onDone, onUnconfirmed } = props;
+  const { team, onDone } = props;
   const edit = useTeamEdit(props, 'name');
   const { action, current } = edit;
   const [name, setName] = useState(team.name);
-  const blocked = current === undefined || current.archived || edit.check.pending;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (blocked || action.pending) return;
-    edit.setReview('');
-    let renamed: Team | undefined;
-    const ok = await action.run(async () => {
-      renamed = (await api<Team>(`/teams/${team.id}`, { method: 'PATCH', body: { name }, ifMatch: current.version }))
-        .data;
-      return `The team is now called ${renamed.name}.`;
-    }, onUnconfirmed);
-    if (ok) {
-      onDone(renamed);
-    }
+    if (edit.blocked || action.pending || current === undefined) return;
+    await edit.save(
+      async () =>
+        (await api<Team>(`/teams/${team.id}`, { method: 'PATCH', body: { name }, ifMatch: current.version })).data,
+      (latest) => latest.name === name.trim(),
+      (updated) => `The team is now called ${updated.name}.`,
+    );
   };
 
   return (
@@ -284,7 +316,7 @@ function RenameDialog(props: TeamEditProps) {
           <button type="button" onClick={() => onDone()}>
             Cancel
           </button>
-          <PendingButton type="submit" disabled={blocked} pending={action.pending} pendingLabel="Saving…">
+          <PendingButton type="submit" aria-disabled={edit.blocked} pending={action.pending} pendingLabel="Saving…">
             Save name
           </PendingButton>
         </div>
@@ -356,7 +388,7 @@ function CoachesDialog(props: TeamEditProps) {
 }
 
 function CoachesForm({ assignments, ...props }: TeamEditProps & { assignments: TeamCoach[] }) {
-  const { team, onDone, onUnconfirmed } = props;
+  const { team, onDone } = props;
   const edit = useTeamEdit(props, 'coaches');
   const { action, current } = edit;
   const members = usePagedList<Member>('/members?eligibleForCoaching=true');
@@ -364,8 +396,7 @@ function CoachesForm({ assignments, ...props }: TeamEditProps & { assignments: T
   const firstNewMember = useRef<HTMLInputElement>(null);
   const picker = useRef<HTMLFieldSetElement>(null);
   const firstOnFinalPage = !members.hasMore && members.appended !== null ? members.items.length - members.appended : -1;
-  const blocked =
-    members.loading || members.error !== null || current === undefined || current.archived || edit.check.pending;
+  const membersUnavailable = members.loading || members.error !== null;
 
   const toggle = (id: string, checked: boolean) =>
     setSelected((current) => {
@@ -380,25 +411,22 @@ function CoachesForm({ assignments, ...props }: TeamEditProps & { assignments: T
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (blocked || action.pending) {
+    if (membersUnavailable || edit.blocked || action.pending || current === undefined) {
       return;
     }
 
-    edit.setReview('');
-    let updated: Team | undefined;
-    const ok = await action.run(async () => {
-      updated = (
-        await api<Team>(`/teams/${team.id}/coaches`, {
-          method: 'PUT',
-          body: { memberIds: [...selected] },
-          ifMatch: current.version,
-        })
-      ).data;
-      return `The coaches of ${team.name} are saved.`;
-    }, onUnconfirmed);
-    if (ok) {
-      onDone(updated);
-    }
+    await edit.save(
+      async () =>
+        (
+          await api<Team>(`/teams/${team.id}/coaches`, {
+            method: 'PUT',
+            body: { memberIds: [...selected] },
+            ifMatch: current.version,
+          })
+        ).data,
+      (_latest, coaches) => coaches.length === selected.size && coaches.every((coach) => selected.has(coach.memberId)),
+      (updated) => `The coaches of ${updated.name} are saved.`,
+    );
   };
 
   return (
@@ -451,7 +479,13 @@ function CoachesForm({ assignments, ...props }: TeamEditProps & { assignments: T
         <button type="button" onClick={() => onDone()}>
           Cancel
         </button>
-        <PendingButton type="submit" disabled={blocked} pending={action.pending} pendingLabel="Saving…">
+        <PendingButton
+          type="submit"
+          disabled={membersUnavailable}
+          aria-disabled={edit.blocked}
+          pending={action.pending}
+          pendingLabel="Saving…"
+        >
           Save coaches
         </PendingButton>
       </div>

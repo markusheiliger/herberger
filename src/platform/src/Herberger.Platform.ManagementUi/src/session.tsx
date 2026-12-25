@@ -70,7 +70,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     try {
       await api('/auth/sign-out', { method: 'POST' });
     } catch (error) {
-      if (error instanceof UnconfirmedMutation && (await checkSession(true))?.kind === 'signed-out') return;
+      if (error instanceof UnconfirmedMutation) {
+        const current = await checkSession(true);
+        if (current?.kind === 'signed-out') return;
+        if (current?.kind === 'signed-in' || current?.kind === 'no-permission') {
+          throw new UnconfirmedMutation('You are still signed in. Try signing out again.');
+        }
+        throw new UnconfirmedMutation(
+          'Sign-out could not be confirmed. Check your connection and retry the session check.',
+        );
+      }
       throw error;
     }
     invalidate();

@@ -97,11 +97,35 @@ test.each([401, 403])('a stalled sign-out checks the session once without resubm
   if (status === 401) {
     expect(screen.getByText('You are signed out.')).toBeInTheDocument();
   } else {
-    expect(screen.getByRole('alert')).toHaveTextContent('The Platform did not confirm the change.');
+    expect(screen.getByRole('alert')).toHaveTextContent('You are still signed in. Try signing out again.');
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeEnabled();
   }
   expect(calls.map(({ path }) => path)).toEqual(['/me', '/auth/sign-out', '/me']);
 });
+
+test.each([
+  { failure: 'transport', status: 200, message: 'You are signed out.' },
+  { failure: 'body', status: 200, message: 'You are signed out.' },
+  { failure: 'body', status: 503, message: 'Something went wrong. Try again' },
+] as const)(
+  'sign-out distinguishes a lost $failure response from an HTTP $status rejection',
+  async ({ failure, status, message }) => {
+    const routes: FakeRoute[] = [
+      { path: '/me', status: 403 },
+      { method: 'POST', path: '/auth/sign-out', status, failure },
+    ];
+    const calls = fakeApi(routes);
+    const user = userEvent.setup();
+    renderApp('/teams');
+    const signOut = await screen.findByRole('button', { name: 'Sign out' });
+    routes.push({ path: '/me', status: 401 });
+    await user.click(signOut);
+    expect(await screen.findByText(message, { exact: false })).toBeInTheDocument();
+    expect(calls.map(({ path }) => path)).toEqual(
+      status === 200 ? ['/me', '/auth/sign-out', '/me'] : ['/me', '/auth/sign-out'],
+    );
+  },
+);
 
 test.each(['initial load', 'sign-in'])('a failed session check after %s can be retried', async (when) => {
   const routes: FakeRoute[] = [

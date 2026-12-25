@@ -6,14 +6,20 @@ interface PendingButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 /** A button that shows its pending state immediately: it is busy, disabled for input and says what is happening. */
-export function PendingButton({ pending, pendingLabel, children, className, ...rest }: PendingButtonProps) {
+export function PendingButton({
+  pending,
+  pendingLabel,
+  children,
+  'aria-disabled': ariaDisabled,
+  ...rest
+}: PendingButtonProps) {
+  const inactive = pending || rest.disabled === true || ariaDisabled === true || ariaDisabled === 'true';
   return (
     <button
       {...rest}
-      className={className}
       aria-busy={pending}
-      aria-disabled={pending || rest.disabled === true}
-      onClick={pending ? (event) => event.preventDefault() : rest.onClick}
+      aria-disabled={inactive}
+      onClick={inactive ? (event) => event.preventDefault() : rest.onClick}
     >
       {pending ? (
         <>

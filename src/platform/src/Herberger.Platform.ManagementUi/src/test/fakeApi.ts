@@ -7,6 +7,7 @@ export interface FakeRoute {
   body?: unknown;
   /** Waits for this promise before answering, to observe the pending state. */
   delay?: Promise<void>;
+  failure?: 'transport' | 'body';
 }
 
 export interface Call {
@@ -51,6 +52,17 @@ export function fakeApi(routes: FakeRoute[]): Call[] {
         await route.delay;
       }
       const status = route.status ?? 200;
+      if (route.failure === 'transport') throw new TypeError('Connection lost');
+      if (route.failure === 'body') {
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(new TypeError('Response body lost'));
+            },
+          }),
+          { status },
+        );
+      }
       return new Response(route.body === undefined ? null : JSON.stringify(route.body), {
         status,
         headers: { 'Content-Type': status >= 400 ? 'application/problem+json' : 'application/json' },

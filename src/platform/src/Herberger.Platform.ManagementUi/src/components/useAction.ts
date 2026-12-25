@@ -1,12 +1,12 @@
 import { useCallback, useState } from 'react';
-import { ApiError, UnconfirmedMutation } from '../api/client';
+import { ApiError } from '../api/client';
 import { useNotify } from './Notices';
 
 export interface ActionState {
   pending: boolean;
   error: ApiError | null;
   /** Runs the work; shows the pending state at once and a final notice when it ends. Returns whether it succeeded. */
-  run: (work: () => Promise<string | undefined>, onUnconfirmed?: () => void) => Promise<boolean>;
+  run: (work: () => Promise<string | undefined>) => Promise<boolean>;
 }
 
 /** One user action with pending feedback and a final success or error notice (FR-016). */
@@ -16,7 +16,7 @@ export function useAction({ inlineErrors = false } = {}): ActionState {
   const [error, setError] = useState<ApiError | null>(null);
 
   const run = useCallback(
-    async (work: () => Promise<string | undefined>, onUnconfirmed?: () => void) => {
+    async (work: () => Promise<string | undefined>) => {
       setPending(true);
       setError(null);
       try {
@@ -36,10 +36,7 @@ export function useAction({ inlineErrors = false } = {}): ActionState {
                 detail: 'Something went wrong. Try again.',
               });
         setError(apiError);
-        if (!inlineErrors || (caught instanceof UnconfirmedMutation && onUnconfirmed !== undefined)) {
-          notify('error', apiError.message);
-        }
-        if (caught instanceof UnconfirmedMutation) onUnconfirmed?.();
+        if (!inlineErrors) notify('error', apiError.message);
         return false;
       } finally {
         setPending(false);

@@ -32,12 +32,12 @@ export class ApiError extends Error {
 }
 
 export class UnconfirmedMutation extends ApiError {
-  constructor() {
+  constructor(detail = 'The Platform did not confirm the change. Check the current state before trying again.') {
     super({
       type: 'about:blank',
       title: 'The Platform did not confirm the change.',
       status: 0,
-      detail: 'The Platform did not confirm the change. Check the current state before trying again.',
+      detail,
     });
     this.name = 'UnconfirmedMutation';
   }
@@ -78,30 +78,51 @@ async function readProblem(response: Response): Promise<Problem> {
   try {
     const problem = (await response.json()) as Problem;
     if (typeof problem.title === 'string') {
-      return problem;
+      return { ...problem, status: response.status };
     }
   } catch {
     // Not a problem document; fall through to a generic message.
   }
+  return rejectionProblem(response.status);
+}
+
+function rejectionProblem(status: number): Problem {
   return {
     type: 'about:blank',
     title: 'Something went wrong.',
-    status: response.status,
+    status,
     detail: 'Something went wrong. Try again, and tell the club’s administrators if it keeps happening.',
   };
 }
 
 export async function api<T>(path: string, options: RequestOptions = {}): Promise<ApiResponse<T>> {
   if (options.method === undefined || options.method === 'GET') return send<T>(path, options);
-  return withRequestDeadline(
-    (deadline) =>
-      send<T>(path, { ...options, signal: options.signal ? AbortSignal.any([options.signal, deadline]) : deadline }),
-    new AbortController(),
-    new UnconfirmedMutation(),
-  );
+  let rejectionStatus: number | undefined;
+  try {
+    return await withRequestDeadline(
+      (deadline) =>
+        send<T>(
+          path,
+          { ...options, signal: options.signal ? AbortSignal.any([options.signal, deadline]) : deadline },
+          (status) => (rejectionStatus = status),
+        ),
+      new AbortController(),
+      new UnconfirmedMutation(),
+    );
+  } catch (error) {
+    // An HTTP rejection is definitive even if its problem document never finishes arriving.
+    if (error instanceof UnconfirmedMutation && rejectionStatus !== undefined) {
+      throw new ApiError(rejectionProblem(rejectionStatus));
+    }
+    throw error;
+  }
 }
 
-async function send<T>(path: string, options: RequestOptions): Promise<ApiResponse<T>> {
+async function send<T>(
+  path: string,
+  options: RequestOptions,
+  onRejected?: (status: number) => void,
+): Promise<ApiResponse<T>> {
   const method = options.method ?? 'GET';
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (options.body !== undefined) {
@@ -117,25 +138,32 @@ async function send<T>(path: string, options: RequestOptions): Promise<ApiRespon
     headers['If-Match'] = `"${options.ifMatch}"`;
   }
 
+  const body = options.body === undefined ? null : JSON.stringify(options.body);
   let response: Response;
   try {
     response = await fetch(apiBase + path, {
       method,
       headers,
       credentials: 'same-origin',
-      body: options.body === undefined ? null : JSON.stringify(options.body),
+      body,
       signal: options.signal ?? null,
     });
   } catch {
-    throw new ApiError(networkProblem);
+    throw method === 'GET' ? new ApiError(networkProblem) : new UnconfirmedMutation();
   }
 
   if (!response.ok) {
+    onRejected?.(response.status);
     throw new ApiError(await readProblem(response));
   }
 
-  const text = await response.text();
-  return { data: (text.length > 0 ? JSON.parse(text) : undefined) as T, etag: response.headers.get('ETag') };
+  try {
+    const text = await response.text();
+    return { data: (text.length > 0 ? JSON.parse(text) : undefined) as T, etag: response.headers.get('ETag') };
+  } catch (error) {
+    if (method !== 'GET') throw new UnconfirmedMutation();
+    throw error;
+  }
 }
 
 /** Adds `limit` and `cursor` to a list path. */

@@ -158,7 +158,7 @@ test('archiving needs confirmation', async () => {
   expect(screen.getByRole('cell', { name: 'Archived' })).toBeInTheDocument();
 });
 
-test('a stalled rename clears pending feedback and reloads teams without resubmitting', async () => {
+test('a stalled rename confirms the current name without resubmitting', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const routes: FakeRoute[] = [
     { path: '/me', body: administrator },
@@ -179,9 +179,59 @@ test('a stalled rename clears pending feedback and reloads teams without resubmi
 
   expect(stalled?.[1]?.signal?.aborted).toBe(true);
   expect(screen.queryByRole('dialog', { name: 'Rename U17', hidden: true })).not.toBeInTheDocument();
-  expect(screen.getByRole('alert')).toHaveTextContent('Check the current state before trying again.');
+  expect(screen.getByRole('status')).toHaveTextContent('The team is now called U18.');
   expect(screen.getByRole('cell', { name: 'U18' })).toBeInTheDocument();
   expect(calls.filter(({ method }) => method === 'PATCH')).toHaveLength(1);
+});
+
+test('a rename with a lost response body checks later pages and confirms the saved name', async () => {
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team]) },
+    { method: 'PATCH', path: `/teams/${team.id}`, failure: 'body' },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await user.click(await screen.findByRole('button', { name: 'Rename U17' }));
+  const dialog = within(screen.getByRole('dialog', { hidden: true }));
+  const name = dialog.getByLabelText('New team name');
+  await user.clear(name);
+  await user.type(name, 'U18');
+  routes.push(
+    { path: '/teams', body: page([], 'later') },
+    { path: /\/teams\?.*cursor=later/, body: page([{ ...team, name: 'U18', version: 3 }]) },
+  );
+  await user.click(dialog.getByRole('button', { name: 'Save name', hidden: true }));
+  expect(await screen.findByText('The team is now called U18.')).toBeInTheDocument();
+  expect(screen.getByRole('cell', { name: 'U18' })).toBeInTheDocument();
+  expect(calls.filter(({ method }) => method === 'PATCH')).toHaveLength(1);
+});
+
+test('a dropped coach save keeps the draft when current assignments do not match', async () => {
+  const path = `/teams/${team.id}/coaches`;
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team]) },
+    { path: '/members', body: page([coach]) },
+    { path, body: page([]) },
+    { method: 'PUT', path, failure: 'transport' },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await user.click(await screen.findByRole('button', { name: 'Edit coaches of U17' }));
+  const dialog = within(await screen.findByRole('dialog', { hidden: true }));
+  const choice = await dialog.findByLabelText(coach.displayName);
+  await user.click(choice);
+  const save = dialog.getByRole('button', { name: 'Save coaches', hidden: true });
+  await user.click(save);
+  expect(await dialog.findByText(/The save could not be confirmed/)).toBeInTheDocument();
+  expect(dialog.getByText(/Current coaches: none.*Your edits are still here/)).toBeInTheDocument();
+  expect(save).toHaveFocus();
+  expect(choice).toBeChecked();
+  expect(calls.filter((call) => call.method === 'GET' && call.path.startsWith(path))).toHaveLength(2);
+  expect(calls.filter(({ method }) => method === 'PUT')).toHaveLength(1);
 });
 
 test('coach picker retries a failed load and preserves choices across member pages', async () => {
