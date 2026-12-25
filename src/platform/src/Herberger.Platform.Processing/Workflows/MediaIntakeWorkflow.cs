@@ -81,7 +81,7 @@ public sealed class InspectVideoStep(PlatformDatabase database, MediaInspector i
         {
             inspection = await inspector.InspectAsync(video.SourceKey, cancellationToken).ConfigureAwait(false);
         }
-        catch (MediaToolTimeoutException)
+        catch (MediaSourceRead.MediaToolTimeoutException)
         {
             Data.Properties = null;
             Data.RejectionReason = InspectionTimeoutReason;
@@ -138,7 +138,7 @@ public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore obje
 
                 reason = PreparationFailedReason;
             }
-            catch (MediaToolTimeoutException)
+            catch (MediaSourceRead.MediaToolTimeoutException)
             {
                 reason = PreparationTimeoutReason;
             }
