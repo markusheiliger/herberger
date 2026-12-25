@@ -3,7 +3,10 @@ using Herberger.Platform.Persistence.Sql;
 
 namespace Herberger.Platform.Persistence.Recovery;
 
-/// <summary>The current job of every analysis whose workflow still runs although that job already ended: the workflow hasn't consumed the end yet, possibly because the Platform stopped before publishing it (FR-031).</summary>
+/// <summary>
+/// The ended current job of each runnable workflow. Rendering follows detection regardless of creation timestamps.
+/// Replaying its event wakes a workflow if the Platform stopped before delivering it (FR-031).
+/// </summary>
 public static class ListUnconsumedJobEndsQuery
 {
     public static async Task<IReadOnlyList<Guid>> ExecuteAsync(DbSession session, CancellationToken cancellationToken)

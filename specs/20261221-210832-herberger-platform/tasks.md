@@ -324,7 +324,7 @@ same database, and check that each workflow keeps its state and continues (quick
 
 ### Implementation for User Story 6
 
-- [ ] T117 [US6] Create `src/platform/src/Herberger.Platform.Processing/Recovery/StartupReconciler.cs`: once readiness is reached, start Workflow Core and republish `job-attempt-ended` events for attempts whose stored outcome was not yet consumed by their workflow; register it in `src/platform/src/Herberger.Platform.Api/Program.cs` so no workflow or expiry processing starts before readiness (FR-027, FR-031)
+- [X] T117 [US6] Create `src/platform/src/Herberger.Platform.Processing/Recovery/StartupReconciler.cs`: once readiness is reached, start Workflow Core and republish `job-attempt-ended` events for attempts whose stored outcome was not yet consumed by their workflow; register it in `src/platform/src/Herberger.Platform.Api/Program.cs` so no workflow or expiry processing starts before readiness (FR-027, FR-031)
 - [ ] T118 [US6] Make `ClaimExpiryService`, `EmailDispatcher` and `AbandonedUploadCleanup` wait for readiness and recompute their state from the database on start, in `src/platform/src/Herberger.Platform.Processing/Jobs/ClaimExpiryService.cs`, `src/platform/src/Herberger.Platform.Email/Dispatch/EmailDispatcher.cs` and `src/platform/src/Herberger.Platform.Api/Uploads/AbandonedUploadCleanup.cs` (FR-030, FR-035)
 
 **Checkpoint**: Restarts lose no work, and `WorkflowRecoveryTests` passes.
