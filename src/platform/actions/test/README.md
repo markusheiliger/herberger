@@ -17,6 +17,12 @@ npm --prefix src/platform/src/Herberger.Platform.ManagementUi run e2e
 bash src/platform/actions/test/performance.sh
 ```
 
+The Playwright test setup starts and seeds a disposable Platform. If you supply an external
+`HERBERGER_E2E_BASE_URL`, it must point to a disposable stamp with the same test accounts
+and timing fixtures as [`e2e/global-setup.ts`](../../src/Herberger.Platform.ManagementUi/e2e/global-setup.ts):
+four matching video and artifact pairs and four failed deliveries. The timing tests delete
+the media and retry those deliveries.
+
 The performance step starts a disposable Compose stamp using `herberger-platform:ci`, generated
 secrets and an isolated Mailpit relay for the bootstrap invitation. It waits for `/health/ready`,
 runs both [k6 checks](../../tests/integration/Herberger.Platform.IntegrationTests/performance/README.md)

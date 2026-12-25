@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Locator } from '@playwright/test';
-import { administrator, coach } from './environment';
+import { administrator, coach, timingSamples } from './environment';
 
 interface Timing {
   acknowledgement: number;
@@ -28,7 +28,7 @@ async function measure(button: Locator, resultSelector: string, resultText: stri
                   (target) => target.textContent?.trim() === text && visible(target),
                 )
               ) {
-                resolve({ acknowledgement, result: elapsed });
+                resolve({ acknowledgement: Math.min(acknowledgement, elapsed), result: elapsed });
               } else if (elapsed >= 5000) {
                 reject(new Error(`No visible final result: ${text}`));
               } else {
@@ -54,12 +54,15 @@ async function measure(button: Locator, resultSelector: string, resultText: stri
 
 test('management actions acknowledge within 100 ms and 95% finish within 1 s', async ({ browser }) => {
   const timings: Array<Timing & { action: string }> = [];
-  for (let sample = 0; sample < 4; sample++) {
+  const status = '[role="status"]';
+  for (let sample = 1; sample <= timingSamples; sample++) {
     const page = await browser.newPage({ baseURL: test.info().project.use.baseURL, ignoreHTTPSErrors: true });
     const suffix = randomUUID().slice(0, 8);
     const memberName = `Timing Member ${suffix}`;
     const email = `timing.${suffix}@e2e.example.org`;
     const teamName = `Timing Team ${suffix}`;
+    const renamedTeam = `Renamed ${teamName}`;
+    const managerName = `Timing Manager ${suffix}`;
     const record = async (action: string, button: Locator, selector: string, text: string) => {
       timings.push({ action, ...(await measure(button, selector, text)) });
     };
@@ -74,40 +77,125 @@ test('management actions acknowledge within 100 ms and 95% finish within 1 s', a
       await record(
         'invite',
         page.getByRole('button', { name: 'Send invitation' }),
-        '[role="status"]',
+        status,
         `Invitation email queued for ${email}.`,
       );
 
       await page.getByRole('link', { name: 'Teams' }).click();
       await page.getByLabel('Team name').fill(teamName);
-      await page.getByRole('button', { name: 'Create team' }).click();
-      await expect(page.getByRole('status')).toHaveText(`${teamName} is created.`);
+      const createTeam = page.getByRole('button', { name: 'Create team' });
+      await record('create team', createTeam, status, `${teamName} is created.`);
+      await page.getByLabel('Team name').fill(teamName);
+      await record(
+        'duplicate team',
+        createTeam,
+        '[role="alert"]',
+        'An active team already has this name. Choose a different name.',
+      );
       await page.getByRole('button', { name: `Edit coaches of ${teamName}` }).click();
       const coaches = page.getByRole('dialog', { name: `Coaches of ${teamName}` });
       await coaches.getByLabel(coach.displayName).check();
       await record(
         'assign coaches',
         coaches.getByRole('button', { name: 'Save coaches' }),
-        '[role="status"]',
+        status,
         `The coaches of ${teamName} are saved.`,
       );
 
+      await page.getByRole('button', { name: `Rename ${teamName}` }).click();
+      const rename = page.getByRole('dialog', { name: `Rename ${teamName}` });
+      await rename.getByLabel('New team name').fill(renamedTeam);
+      await record(
+        'rename team',
+        rename.getByRole('button', { name: 'Save name' }),
+        status,
+        `The team is now called ${renamedTeam}.`,
+      );
+
       await page.getByRole('link', { name: 'Members' }).click();
+      await record(
+        'grant administrator access',
+        page.getByRole('button', { name: `Grant administrator access for ${memberName}` }),
+        status,
+        `${memberName} now has administrator access.`,
+      );
       await page.getByRole('button', { name: `Revoke access for ${memberName}` }).click();
       await record(
         'revoke',
         page.getByRole('dialog').getByRole('button', { name: 'Revoke access' }),
-        '[role="status"]',
+        status,
         `${memberName}’s access is revoked.`,
+      );
+      await record(
+        'reinvite',
+        page.getByRole('button', { name: `Invite again ${memberName}` }),
+        status,
+        `A new invitation email for ${memberName} is queued.`,
       );
 
       await page.getByRole('link', { name: 'Teams' }).click();
-      await page.getByRole('button', { name: `Archive team ${teamName}` }).click();
+      await page.getByRole('button', { name: `Archive team ${renamedTeam}` }).click();
       await record(
         'archive',
         page.getByRole('dialog').getByRole('button', { name: 'Archive team' }),
-        '[role="status"]',
-        `${teamName} is archived.`,
+        status,
+        `${renamedTeam} is archived.`,
+      );
+
+      await page.getByRole('link', { name: 'Staff Managers' }).click();
+      await page.getByLabel(/^Name/).fill(managerName);
+      await page.getByLabel(/^Contact email/).fill(`compute.${suffix}@e2e.example.org`);
+      await record(
+        'register Staff Manager',
+        page.getByRole('button', { name: 'Register Staff Manager' }),
+        'dialog[open] h2',
+        `Secret for ${managerName}`,
+      );
+      await page.getByRole('button', { name: 'I have stored the secret' }).click();
+      await page.getByRole('button', { name: `Revoke ${managerName}` }).click();
+      await record(
+        'revoke Staff Manager',
+        page.getByRole('dialog').getByRole('button', { name: 'Revoke' }),
+        status,
+        `${managerName} lost access immediately. Open job attempts will be closed in the background. The revocation email is queued.`,
+      );
+
+      await page.getByRole('link', { name: 'Processing', exact: true }).click();
+      await page.getByRole('button', { name: `Delete overlay video of timing-${sample}.mkv` }).click();
+      await record(
+        'delete artifact',
+        page.getByRole('dialog').getByRole('button', { name: 'Delete results' }),
+        status,
+        `Deleted the overlay video of timing-${sample}.mkv.`,
+      );
+
+      await page.getByRole('link', { name: 'Media' }).click();
+      await page.getByRole('button', { name: `Delete video timing-${sample}.mkv of Timing Match` }).click();
+      await record(
+        'delete video',
+        page.getByRole('dialog').getByRole('button', { name: 'Delete video' }),
+        status,
+        `timing-${sample}.mkv is deleted.`,
+      );
+
+      await page.getByRole('link', { name: 'Email deliveries' }).click();
+      const retryEmail = `retry-${sample}@e2e.example.org`;
+      await record(
+        'retry email',
+        page.getByRole('button', { name: `Retry email to ${retryEmail}` }),
+        status,
+        `The email to ${retryEmail} is queued again.`,
+      );
+
+      await page.getByRole('link', { name: 'Settings' }).click();
+      const notifications = page.getByRole('checkbox', { name: 'Send me notification emails' });
+      const enabled = !(await notifications.isChecked());
+      await notifications.setChecked(enabled);
+      await record(
+        'save settings',
+        page.getByRole('button', { name: 'Save settings' }),
+        status,
+        enabled ? 'You will receive notification emails.' : 'You will no longer receive notification emails.',
       );
     } finally {
       await page.close();
