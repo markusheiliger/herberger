@@ -900,7 +900,7 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
     mock('GET', managerPath, unavailable);
     await button(`Revoke ${manager.displayName}`).click();
     await button('Revoke').click();
-    await expect(page.getByRole('alert')).toContainText('Use Check registration to try again.');
+    await expect(page.getByRole('alert')).toContainText(`Revocation of ${manager.displayName} could not be confirmed.`);
     await check(
       'Check revoked registration',
       button(`Check registration: ${manager.displayName}`),
