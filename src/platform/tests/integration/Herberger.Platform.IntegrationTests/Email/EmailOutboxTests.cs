@@ -47,7 +47,9 @@ public sealed class EmailOutboxTests(PostgresFixture postgres, RustFsFixture obj
     public async Task Sent_email_renders_template_and_removes_single_use_token()
     {
         await using var smtp = new SmtpCaptureServer();
-        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, smtp.Port);
+        await using var factory = await PlatformFactory.CreateAsync(
+            postgres, objectStore, smtp.Port,
+            new Dictionary<string, string?> { ["Herberger:PublicBaseUrl"] = "https://club.example.org/stamp/" });
         var services = factory.Services;
         var ct = TestContext.Current.CancellationToken;
         var database = services.GetRequiredService<PlatformDatabase>();
@@ -60,7 +62,9 @@ public sealed class EmailOutboxTests(PostgresFixture postgres, RustFsFixture obj
         var message = Assert.Single(smtp.Messages);
         Assert.Equal("alex@example.org", message.To.Mailboxes.Single().Address);
         Assert.Contains("Test Club", message.Subject, StringComparison.Ordinal);
-        Assert.Contains("https://club.example.org/invitations/single-use-token-123", message.TextBody, StringComparison.Ordinal);
+        const string invitationUrl = "https://club.example.org/stamp/invitations/single-use-token-123";
+        Assert.Contains(invitationUrl, message.TextBody, StringComparison.Ordinal);
+        Assert.Contains($"href=\"{invitationUrl}\"", message.HtmlBody, StringComparison.Ordinal);
         Assert.Contains("Alex Coach", message.HtmlBody, StringComparison.Ordinal);
 
         await using var connection = await database.DataSource.OpenConnectionAsync(ct);
