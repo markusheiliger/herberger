@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
-import { administrator, deferred, fakeApi, page } from '../../test/fakeApi';
+import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -92,15 +92,17 @@ test('field errors appear next to their fields', async () => {
 });
 
 test('revoking needs confirmation that names the consequences', async () => {
-  const calls = fakeApi([
+  const revoked = { ...rig, status: 'revoked', revokedAt: '2026-01-02T10:00:00Z', settlementStatus: 'pending' };
+  const routes: FakeRoute[] = [
     { path: '/me', body: administrator },
     { path: '/staff-managers', body: page([rig]) },
     {
       method: 'POST',
       path: `/staff-managers/${rig.id}/revoke`,
-      body: { ...rig, status: 'revoked', revokedAt: '2026-01-02T10:00:00Z' },
+      body: revoked,
     },
-  ]);
+  ];
+  const calls = fakeApi(routes);
   const user = userEvent.setup();
   renderApp('/staff-managers');
   await user.click(await screen.findByRole('button', { name: 'Revoke Garage rig' }));
@@ -116,6 +118,13 @@ test('revoking needs confirmation that names the consequences', async () => {
   );
   expect(screen.getByRole('cell', { name: 'Revoked' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Revoke Garage rig' })).not.toBeInTheDocument();
+  expect(screen.getByText('Closing open attempts.')).toBeInTheDocument();
+  const path = `/staff-managers/${rig.id}`;
+  routes.push({ path, body: { ...revoked, settlementStatus: 'retrying' } });
+  expect(await screen.findByText(/The Platform will retry automatically/, {}, { timeout: 3000 })).toBeInTheDocument();
+  routes.push({ path, body: { ...revoked, settlementStatus: 'completed' } });
+  expect(await screen.findByText('All open attempts closed.', {}, { timeout: 3000 })).toBeInTheDocument();
+  expect(screen.getByRole('status')).toHaveTextContent('The revocation email is queued.');
 });
 
 test('a registration lists the jobs it claimed', async () => {

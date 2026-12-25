@@ -167,14 +167,40 @@ public sealed partial class JobCoordinator(
         var now = time.GetUtcNow();
         var result = revoked ? AttemptResult.Failed : AttemptResult.Expired;
         var reason = revoked ? JobAttempt.RevokedReason : JobAttempt.ExpiredReason;
-        var ended = await database.WriteAsync(
-            async session =>
-            {
-                var expired = await new ExpireStaleClaimsCommand(now - JobAttempt.ClaimLifetime, reason, now, revoked)
-                    .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-                return await SettleAsync(session, expired, result, reason, cancellationToken).ConfigureAwait(false);
-            },
-            cancellationToken).ConfigureAwait(false);
+        Guid[] settling = [];
+        IReadOnlyList<EndedAttempt> ended;
+        try
+        {
+            ended = await database.WriteAsync(
+                async session =>
+                {
+                    var swept = await new ExpireStaleClaimsCommand(now - JobAttempt.ClaimLifetime, reason, now, revoked)
+                        .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+                    if (revoked)
+                    {
+                        settling = [.. swept.Select(attempt => attempt.ManagerId).Distinct()];
+                    }
+
+                    var attempts = await SettleAsync(session, [.. swept.Select(attempt => new EndedAttempt(attempt.AttemptId, attempt.JobId))],
+                        result, reason, cancellationToken).ConfigureAwait(false);
+                    if (settling.Length > 0)
+                    {
+                        await new MarkRevocationSettlementCommand(settling, Retrying: false).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+                    }
+
+                    return attempts;
+                },
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (settling.Length > 0 && exception is not OperationCanceledException)
+        {
+            LogSettlementRetry(logger, exception);
+            await database.WriteAsync(
+                session => new MarkRevocationSettlementCommand(settling, Retrying: true).ExecuteAsync(session, cancellationToken),
+                cancellationToken).ConfigureAwait(false);
+            throw;
+        }
+
         await PublishAsync(ended, result).ConfigureAwait(false);
         return ended.Count;
     }
@@ -306,4 +332,7 @@ public sealed partial class JobCoordinator(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Publishing the attempt-ended event for job {JobId} failed.")]
     private static partial void LogPublishFailed(ILogger logger, Exception exception, Guid jobId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not settle revoked Staff Manager attempts; recording the retry.")]
+    private static partial void LogSettlementRetry(ILogger logger, Exception exception);
 }

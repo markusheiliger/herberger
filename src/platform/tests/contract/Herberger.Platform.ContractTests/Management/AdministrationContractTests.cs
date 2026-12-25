@@ -110,7 +110,11 @@ public sealed class AdministrationContractTests(PostgresFixture postgres, RustFs
         Assert.False(manager.TryGetProperty("secret", out _));
         await SendAsync(admin, HttpMethod.Get, $"/staff-managers/{id}/attempts", HttpStatusCode.OK);
         await SendAsync(admin, HttpMethod.Get, $"/staff-managers/{Guid.Empty}/attempts", HttpStatusCode.NotFound);
-        await SendAsync(admin, HttpMethod.Post, $"/staff-managers/{id}/revoke", HttpStatusCode.OK);
+        var revoked = await SendAsync(admin, HttpMethod.Post, $"/staff-managers/{id}/revoke", HttpStatusCode.OK);
+        Assert.Equal("completed", revoked.GetProperty("settlementStatus").GetString());
+        var status = await SendAsync(admin, HttpMethod.Get, $"/staff-managers/{id}", HttpStatusCode.OK);
+        Assert.Equal("completed", status.GetProperty("settlementStatus").GetString());
+        await SendAsync(admin, HttpMethod.Get, $"/staff-managers/{Guid.Empty}", HttpStatusCode.NotFound);
         await SendAsync(admin, HttpMethod.Post, $"/staff-managers/{id}/revoke", HttpStatusCode.Conflict);
     }
 

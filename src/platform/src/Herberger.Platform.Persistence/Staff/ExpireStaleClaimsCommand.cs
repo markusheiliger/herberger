@@ -8,10 +8,10 @@ public sealed record ExpireStaleClaimsCommand(DateTimeOffset Cutoff, string Reas
 {
     public const int BatchSize = 100;
 
-    public async Task<IReadOnlyList<EndedAttempt>> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<SweptAttempt>> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
-        var rows = await session.Connection.QueryAsync<EndedAttempt>(new CommandDefinition(
+        var rows = await session.Connection.QueryAsync<SweptAttempt>(new CommandDefinition(
             SqlResource.For<ExpireStaleClaimsCommand>(),
             new { Cutoff, Reason, Now, Revoked, BatchSize },
             session.Transaction,

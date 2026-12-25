@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api } from '../api/client';
 import type { ManagerAttempt, StaffManager, StaffManagerRegistered } from '../api/types';
 import { DataTable } from '../components/DataTable';
@@ -60,6 +60,7 @@ export function StaffManagers() {
           { header: 'Name', cell: (m) => m.displayName },
           { header: 'Contact email', cell: (m) => m.contactEmail },
           { header: 'Status', cell: (m) => managerStatusLabel(m.status) },
+          { header: 'Attempt settlement', cell: (m) => <AttemptSettlement manager={m} /> },
           { header: 'Last seen', cell: (m) => (m.lastSeenAt ? formatDateTime(m.lastSeenAt) : 'Not yet') },
           { header: 'Registered', cell: (m) => formatDateTime(m.registeredAt) },
           {
@@ -97,6 +98,51 @@ export function StaffManagers() {
         onCancel={() => setRevoking(null)}
       />
     </>
+  );
+}
+
+function AttemptSettlement({ manager }: { manager: StaffManager }) {
+  const [observed, setObserved] = useState<StaffManager['settlementStatus']>();
+  const [unavailable, setUnavailable] = useState(false);
+  const status = observed ?? manager.settlementStatus;
+  const { id } = manager;
+  useEffect(() => {
+    if (status !== 'pending' && status !== 'retrying') return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      try {
+        const { data } = await api<StaffManager>(`/staff-managers/${id}`);
+        if (stopped) return;
+        setObserved(data.settlementStatus);
+        setUnavailable(false);
+        if (data.settlementStatus === 'completed') return;
+      } catch {
+        if (stopped) return;
+        setUnavailable(true);
+      }
+      timer = setTimeout(() => void refresh(), 1000);
+    };
+    timer = setTimeout(() => void refresh(), 1000);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [id, status]);
+
+  const label =
+    status === 'pending'
+      ? 'Closing open attempts.'
+      : status === 'retrying'
+        ? 'Closing attempts failed. The Platform will retry automatically.'
+        : status === 'completed'
+          ? 'All open attempts closed.'
+          : '—';
+  return (
+    <span aria-live="polite">
+      {label}
+      {unavailable ? ' Could not refresh settlement status. Checking again automatically.' : null}
+    </span>
   );
 }
 

@@ -12,12 +12,13 @@ namespace Herberger.Platform.Api.Management;
 public sealed record StaffManagerRequest(string? DisplayName, string? ContactEmail);
 
 public sealed record StaffManagerResponse(
-    Guid Id, string DisplayName, string ContactEmail, string Status, DateTimeOffset RegisteredAt, DateTimeOffset? RevokedAt, DateTimeOffset? LastSeenAt)
+    Guid Id, string DisplayName, string ContactEmail, string Status, DateTimeOffset RegisteredAt, DateTimeOffset? RevokedAt,
+    DateTimeOffset? LastSeenAt, string? SettlementStatus)
 {
     public static StaffManagerResponse From(StaffManagerRow row)
     {
         ArgumentNullException.ThrowIfNull(row);
-        return new(row.Id, row.DisplayName, row.ContactEmail, row.Status, row.RegisteredAt, row.RevokedAt, row.LastSeenAt);
+        return new(row.Id, row.DisplayName, row.ContactEmail, row.Status, row.RegisteredAt, row.RevokedAt, row.LastSeenAt, row.SettlementStatus);
     }
 }
 
@@ -37,8 +38,8 @@ public sealed record ManagerAttemptResponse(
 }
 
 /// <summary>
-/// Staff Manager registrations (contracts/management-api.md § Staff Managers, FR-010). Revoking ends every open
-/// attempt and queues the revocation email to the contact address (FR-038a).
+/// Staff Manager registrations (contracts/management-api.md § Staff Managers, FR-010). Revoking immediately removes
+/// access and queues the revocation email (FR-038a); open attempts are settled separately in the background.
 /// </summary>
 public static class StaffManagersEndpoints
 {
@@ -46,6 +47,7 @@ public static class StaffManagersEndpoints
     {
         ArgumentNullException.ThrowIfNull(group);
         group.MapGet("/staff-managers", ListAsync).Produces<PageResponse<StaffManagerResponse>>();
+        group.MapGet("/staff-managers/{id:guid}", GetAsync).Produces<StaffManagerResponse>();
         group.MapPost("/staff-managers", RegisterAsync).Produces<StaffManagerRegisteredResponse>(StatusCodes.Status201Created);
         group.MapPost("/staff-managers/{id:guid}/revoke", RevokeAsync).Produces<StaffManagerResponse>();
         group.MapGet("/staff-managers/{id:guid}/attempts", ListAttemptsAsync).Produces<PageResponse<ManagerAttemptResponse>>();
@@ -61,6 +63,14 @@ public static class StaffManagersEndpoints
 
         var result = await database.ReadAsync(s => new ListManagersQuery(page).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
         return TypedResults.Ok(result.ToResponse(StaffManagerResponse.From));
+    }
+
+    private static async Task<IResult> GetAsync(Guid id, PlatformDatabase database, CancellationToken cancellationToken)
+    {
+        var row = await database.ReadAsync(s => new GetManagerQuery(id).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        return row is null
+            ? ProblemMapping.Problem(ProblemTypes.NotFound, "This Staff Manager registration doesn't exist. Reload the list to see the current state.")
+            : TypedResults.Ok(StaffManagerResponse.From(row));
     }
 
     private static async Task<IResult> RegisterAsync(

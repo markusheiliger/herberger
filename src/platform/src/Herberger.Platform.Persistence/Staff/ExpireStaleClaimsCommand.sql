@@ -13,4 +13,4 @@ UPDATE app.job_attempt a
 SET ended_at = @Now, result = CASE WHEN @Revoked THEN 'failed' ELSE 'expired' END, failure_reason = @Reason
 FROM due
 WHERE a.id = due.id
-RETURNING a.id AS attempt_id, a.job_id;
+RETURNING a.id AS attempt_id, a.job_id, a.manager_id;

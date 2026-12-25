@@ -109,9 +109,14 @@ public sealed class ManagerRevocationTests(PostgresFixture postgres, RustFsFixtu
                 SELECT gen_random_uuid(), id, 1, @ManagerId, uuid_send(id), @now FROM jobs
                 """, new { club.VideoId, CoachId = club.Coach.Id, ManagerId = manager.Id, now });
         var coordinator = factory.Services.GetRequiredService<JobCoordinator>();
+        using var admin = await ManagementSession.SignInAsync(factory, club.Administrator);
         if (revoked)
         {
-            Assert.True(await coordinator.RevokeManagerAsync(manager.Id, club.Administrator.Id, ct));
+            using var response = await admin.SendAsync(HttpMethod.Post, $"/staff-managers/{manager.Id}/revoke");
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("pending", (await ManagementSession.JsonAsync(response)).GetProperty("settlementStatus").GetString());
+            using var staff = StaffSession.For(factory, manager.Secret);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await staff.GetAsync("/manager/me")).StatusCode);
         }
         else
         {
@@ -121,14 +126,34 @@ public sealed class ManagerRevocationTests(PostgresFixture postgres, RustFsFixtu
         await Seed.ExecuteAsync(factory, "ALTER TABLE app.job ADD CONSTRAINT test_stop_settlement CHECK (state <> 'available') NOT VALID");
         await Assert.ThrowsAsync<PostgresException>(SweepAsync);
         Assert.Equal(103L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.job_attempt WHERE ended_at IS NULL"));
+        if (revoked)
+        {
+            Assert.Equal("retrying", await SettlementStatusAsync());
+        }
         await Seed.ExecuteAsync(factory, "ALTER TABLE app.job DROP CONSTRAINT test_stop_settlement");
 
         Assert.Equal(100, await SweepAsync());
         Assert.Equal(3L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.job_attempt WHERE ended_at IS NULL"));
+        if (revoked)
+        {
+            Assert.Equal("pending", await SettlementStatusAsync());
+        }
         Assert.Equal(3, await SweepAsync());
         Assert.Equal(0, await SweepAsync());
+        if (revoked)
+        {
+            Assert.Equal("completed", await SettlementStatusAsync());
+        }
 
         Task<int> SweepAsync() => revoked ? coordinator.SettleRevokedClaimsAsync(ct) : coordinator.ExpireStaleClaimsAsync(ct);
+
+        async Task<string?> SettlementStatusAsync()
+        {
+            using var response = await admin.SendAsync(HttpMethod.Get, $"/staff-managers/{manager.Id}");
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            await ResponseSchemaValidator.Management.AssertMatchesAsync(response);
+            return (await ManagementSession.JsonAsync(response)).GetProperty("settlementStatus").GetString();
+        }
     }
 
     private static Dictionary<string, string?> ManualMaintenance() => new()

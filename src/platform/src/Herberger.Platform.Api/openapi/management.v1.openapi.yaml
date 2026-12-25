@@ -645,6 +645,25 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+  /staff-managers/{id}:
+    get:
+      operationId: getStaffManager
+      summary: Read a Staff Manager registration, including progress closing any attempts after revocation.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Staff Manager registration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffManager"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /staff-managers/{id}/revoke:
     post:
       operationId: revokeStaffManager
@@ -896,6 +915,10 @@ components:
         lastSeenAt:
           type: [string, "null"]
           format: date-time
+        settlementStatus:
+          type: string
+          enum: [pending, retrying, completed]
+          description: Background attempt settlement after revocation, independent of email delivery. Omitted for active registrations.
     StaffManagerRegistered:
       type: object
       required: [id, displayName, contactEmail, status, registeredAt, secret]
