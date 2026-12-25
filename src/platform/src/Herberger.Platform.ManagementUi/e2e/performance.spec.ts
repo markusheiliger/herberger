@@ -601,6 +601,7 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
   const timings: Array<Timing & { action: string }> = [];
   const retryTimings: typeof timings = [];
   const assignmentTimings: typeof timings = [];
+  const recoveredRegistrationTimings: typeof timings = [];
   const preferenceAcceptanceTimings: typeof timings = [];
   const status = '[role="status"]';
   const alert = '[role="alert"]';
@@ -655,11 +656,18 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
   });
 
   const button = (name: string) => page.getByRole('button', { name, exact: true });
-  const check = async (action: string, control: Locator, path: string, reply: Reply, result: Signal) => {
+  const check = async (
+    action: string,
+    control: Locator,
+    path: string,
+    reply: Reply | (() => Reply),
+    result: Signal,
+    samples = timings,
+  ) => {
     mock('GET', path, reply);
     delayed.add(`GET ${path}`);
     try {
-      timings.push({ action, ...(await measure(control, result, { requirePending: true })) });
+      samples.push({ action, ...(await measure(control, result, { requirePending: true })) });
     } finally {
       delayed.delete(`GET ${path}`);
     }
@@ -723,6 +731,7 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
         await button('I have stored the secret').click();
       }
     }
+    return path;
   };
 
   for (let sample = 0; sample < timingSamples; sample++) {
@@ -853,7 +862,7 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
 
     await page.goto('/staff-managers');
     const registered = { ...manager, displayName: 'Timing Registration', contactEmail: 'new-manager@example.org' };
-    await checkCreation(
+    const recoveredPath = await checkCreation(
       '/staff-managers',
       '/staff-managers',
       'Check new registration',
@@ -870,7 +879,22 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
       },
       { name: 'Retry registration', checking: 'Checking registration…', registration: registered.displayName },
     );
+    const recovered = { ...registered, id: recoveredPath.split('/').at(-1) };
+    let recoveredRevocations = 0;
+    let recoveredChecks = 0;
+    mock('POST', `${recoveredPath}/revoke`, () => {
+      recoveredRevocations++;
+      return lost;
+    });
+    mock('GET', recoveredPath, () => {
+      recoveredChecks++;
+      return unavailable;
+    });
+    await button('Revoke recovered registration').click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Revoke', exact: true }).click();
+    await expect(page.getByRole('alert')).toContainText('Revocation of Timing Registration could not be confirmed.');
 
+    // The list-row confirmation clears the previous notice so the recovered check must produce fresh feedback.
     const managerPath = `/staff-managers/${manager.id}`;
     mock('POST', `${managerPath}/revoke`, lost);
     mock('GET', managerPath, unavailable);
@@ -884,6 +908,34 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
       { json: { ...manager, status: 'revoked', revokedAt: '2026-01-01T10:00:00Z', settlementStatus: 'completed' } },
       { selector: status, text: /^Later Manager lost access immediately\./ },
     );
+    const checkRecovered = button('Check recovered registration');
+    await check(
+      'Check recovered registration unavailable',
+      checkRecovered,
+      recoveredPath,
+      () => {
+        recoveredChecks++;
+        return unavailable;
+      },
+      { selector: alert, text: /^Revocation of Timing Registration could not be confirmed\./ },
+      recoveredRegistrationTimings,
+    );
+    await check(
+      'Check recovered registration confirmed',
+      checkRecovered,
+      recoveredPath,
+      () => {
+        recoveredChecks++;
+        return {
+          json: { ...recovered, status: 'revoked', revokedAt: recovered.registeredAt, settlementStatus: 'completed' },
+        };
+      },
+      { selector: status, text: /^Timing Registration lost access immediately\./ },
+      recoveredRegistrationTimings,
+    );
+    await expect(checkRecovered).toHaveCount(0);
+    expect(recoveredChecks).toBe(3);
+    expect(recoveredRevocations).toBe(1);
 
     await page.goto('/settings');
     mock('PATCH', '/me/notification-settings', lost);
@@ -934,6 +986,7 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
   expectWithinBudget(timings);
   expectWithinBudget(retryTimings);
   expectWithinBudget(assignmentTimings);
+  expectWithinBudget(recoveredRegistrationTimings);
   expectWithinBudget(preferenceAcceptanceTimings);
 });
 
