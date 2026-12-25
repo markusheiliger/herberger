@@ -75,13 +75,14 @@ public sealed partial class EmailDispatcher(
 
     private async Task SendOneAsync(EmailDeliveryRow email, CancellationToken cancellationToken)
     {
+        string? teardownError;
         try
         {
             var model = JsonSerializer.Deserialize<Dictionary<string, string?>>(email.Model) ?? [];
             model["clubName"] = options.Value.ClubName;
             model["publicBaseUrl"] = options.Value.PublicBaseUrl?.ToString().TrimEnd('/');
             var rendered = renderer.Render(EnumText.Parse<EmailTemplate>(email.Template), model);
-            await sender.SendAsync(email.Recipient, rendered, cancellationToken).ConfigureAwait(false);
+            teardownError = await sender.SendAsync(email.Recipient, rendered, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -93,9 +94,16 @@ public sealed partial class EmailDispatcher(
             return;
         }
 
+        if (teardownError is not null)
+        {
+            LogTeardownFailed(logger, email.Id, teardownError);
+        }
+
+        // The relay accepted the message. Finish recording it even if shutdown cancelled QUIT.
+        using var recordDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await database.WriteAsync(
-            session => new MarkEmailSentCommand(email.Id, time.GetUtcNow(), EmailOutbox.SecretModelKeys).ExecuteAsync(session, cancellationToken),
-            cancellationToken).ConfigureAwait(false);
+            session => new MarkEmailSentCommand(email.Id, time.GetUtcNow(), EmailOutbox.SecretModelKeys).ExecuteAsync(session, recordDeadline.Token),
+            recordDeadline.Token).ConfigureAwait(false);
     }
 
     /// <summary>A short description for administrators; it never contains credentials.</summary>
@@ -113,4 +121,7 @@ public sealed partial class EmailDispatcher(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Email {EmailId} attempt {Attempt} failed with {ErrorType}")]
     private static partial void LogSendFailed(ILogger logger, Guid emailId, int attempt, string errorType);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Email {EmailId} was accepted by the relay, but the SMTP teardown failed: {Diagnostic}")]
+    private static partial void LogTeardownFailed(ILogger logger, Guid emailId, string diagnostic);
 }

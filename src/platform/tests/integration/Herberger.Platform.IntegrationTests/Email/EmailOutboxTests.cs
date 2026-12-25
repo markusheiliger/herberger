@@ -1,4 +1,6 @@
 using System.Net;
+using System.Net.Sockets;
+using System.Text;
 using Dapper;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.Email.Dispatch;
@@ -7,6 +9,7 @@ using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Persistence.Email;
 using Herberger.Platform.Persistence.Sql;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Herberger.Platform.IntegrationTests.Email;
 
@@ -73,6 +76,30 @@ public sealed class EmailOutboxTests(PostgresFixture postgres, RustFsFixture obj
         Assert.Equal("sent", row.Status);
         Assert.DoesNotContain("single-use-token-123", row.Model, StringComparison.Ordinal);
         Assert.Contains("Alex Coach", row.Model, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Relay_drop_after_acceptance_does_not_retransmit()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var ct = TestContext.Current.CancellationToken;
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, port);
+        var services = factory.Services;
+        await services.GetRequiredService<PlatformDatabase>().WriteAsync(
+            s => services.GetRequiredService<EmailOutbox>().EnqueueAsync(s, EmailTemplate.Invitation, "alex@example.org", _invitationModel, ct),
+            ct);
+
+        var relay = AcceptMessageAndDropOnQuitAsync(listener, ct);
+        var logger = new DeliveryLogger();
+        using var dispatcher = ActivatorUtilities.CreateInstance<EmailDispatcher>(services, logger);
+        Assert.Equal(1, await dispatcher.DispatchDueAsync(ct));
+        await relay;
+        Assert.Equal("sent", await Seed.QueryAsync<string>(factory, "SELECT status FROM app.email_delivery"));
+        Assert.Contains("SMTP teardown failed", Assert.Single(logger.Warnings), StringComparison.Ordinal);
+        factory.Time.Advance(TimeSpan.FromHours(1));
+        Assert.Equal(0, await dispatcher.DispatchDueAsync(ct));
     }
 
     [Fact]
@@ -162,5 +189,51 @@ public sealed class EmailOutboxTests(PostgresFixture postgres, RustFsFixture obj
     {
         await using var connection = await database.DataSource.OpenConnectionAsync();
         return await connection.ExecuteScalarAsync<long>(sql);
+    }
+
+    private static async Task AcceptMessageAndDropOnQuitAsync(TcpListener listener, CancellationToken cancellationToken)
+    {
+        using var client = await listener.AcceptTcpClientAsync(cancellationToken);
+        await using var stream = client.GetStream();
+        using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+        await using var writer = new StreamWriter(stream, Encoding.ASCII, leaveOpen: true) { NewLine = "\r\n", AutoFlush = true };
+        await ReplyAsync("220 localhost");
+        Assert.StartsWith("EHLO ", await reader.ReadLineAsync(cancellationToken), StringComparison.Ordinal);
+        await ReplyAsync("250 localhost");
+        Assert.StartsWith("MAIL FROM:", await reader.ReadLineAsync(cancellationToken), StringComparison.Ordinal);
+        await ReplyAsync("250 OK");
+        Assert.StartsWith("RCPT TO:", await reader.ReadLineAsync(cancellationToken), StringComparison.Ordinal);
+        await ReplyAsync("250 OK");
+        Assert.Equal("DATA", await reader.ReadLineAsync(cancellationToken));
+        await ReplyAsync("354 Send message");
+        string? line;
+        do
+        {
+            line = await reader.ReadLineAsync(cancellationToken);
+            Assert.NotNull(line);
+        }
+        while (line != ".");
+
+        await ReplyAsync("250 Accepted");
+        Assert.Equal("QUIT", await reader.ReadLineAsync(cancellationToken));
+
+        Task ReplyAsync(string reply) => writer.WriteLineAsync(reply.AsMemory(), cancellationToken);
+    }
+
+    private sealed class DeliveryLogger : ILogger<EmailDispatcher>
+    {
+        public List<string> Warnings { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => logLevel == LogLevel.Warning;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (IsEnabled(logLevel))
+            {
+                Warnings.Add(formatter(state, exception));
+            }
+        }
     }
 }

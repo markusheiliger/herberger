@@ -10,7 +10,7 @@ namespace Herberger.Platform.Email.Dispatch;
 /// <summary>Sends email through the configured external SMTP relay with MailKit.</summary>
 public sealed class MailKitSmtpSender(IOptions<SmtpOptions> options) : ISmtpSender
 {
-    public async Task SendAsync(string recipient, RenderedEmail email, CancellationToken cancellationToken)
+    public async Task<string?> SendAsync(string recipient, RenderedEmail email, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(email);
         var smtp = options.Value;
@@ -22,7 +22,7 @@ public sealed class MailKitSmtpSender(IOptions<SmtpOptions> options) : ISmtpSend
         message.Subject = email.Subject;
         message.Body = new BodyBuilder { HtmlBody = email.HtmlBody, TextBody = email.TextBody }.ToMessageBody();
 
-        using var client = new SmtpClient { Timeout = 30_000 };
+        using var client = new RelayClient { Timeout = 30_000 };
         await client.ConnectAsync(
             smtp.Host,
             smtp.Port,
@@ -34,6 +34,25 @@ public sealed class MailKitSmtpSender(IOptions<SmtpOptions> options) : ISmtpSend
         }
 
         await client.SendAsync(new SendRequest(message), cancellationToken).ConfigureAwait(false);
-        await client.DisconnectAsync(true, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await client.QuitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is SmtpProtocolException or SmtpCommandException or IOException
+            or System.Net.Sockets.SocketException or ServiceNotConnectedException or OperationCanceledException)
+        {
+            return ex.GetType().Name;
+        }
+    }
+
+    private sealed class RelayClient : SmtpClient
+    {
+        public async Task<string?> QuitAsync(CancellationToken cancellationToken)
+        {
+            // MailKit's graceful DisconnectAsync suppresses QUIT failures. Observe the response
+            // directly, then let disposal close the connection without sending another QUIT.
+            var response = await SendCommandAsync("QUIT", cancellationToken).ConfigureAwait(false);
+            return (int)response.StatusCode == 221 ? null : $"SMTP status {(int)response.StatusCode}";
+        }
     }
 }
