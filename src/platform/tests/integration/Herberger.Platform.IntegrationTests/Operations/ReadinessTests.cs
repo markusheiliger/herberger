@@ -42,7 +42,7 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
     }
 
     [Fact]
-    public async Task Successful_migrations_do_not_make_a_failed_bootstrap_ready()
+    public async Task Failed_bootstrap_reports_its_step_until_initialization_is_retried_successfully()
     {
         await using var factory = await PlatformFactory.CreateAsync(
             postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
@@ -51,7 +51,15 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
 
         Assert.Equal("club", (await factory.InitializeAsync()).FailedStep);
 
-        await AssertNotReadyAsync(factory, "initializing", "bootstrap");
+        await AssertNotReadyAsync(factory, "initialization-failed", "club");
+
+        await using var retry = new PlatformFactory(factory.Dependencies);
+        await AssertNotReadyAsync(retry, "initialization-failed", "club");
+        Assert.Equal(0, (await retry.InitializeAsync()).ExitCode);
+        using var client = retry.CreateClient();
+        Assert.Equal((HttpStatusCode.OK, ("ready", (string?)null)), await GetReadyAsync(client));
+        using var served = await client.GetAsync("/api/client/v1/no-such-endpoint", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.NotFound, served.StatusCode);
     }
 
     [Fact]

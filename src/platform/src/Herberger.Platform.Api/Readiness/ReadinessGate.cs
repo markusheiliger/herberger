@@ -23,7 +23,7 @@ public interface IReadinessProbe
     /// <summary>The applied migration version; null when initialization has never run.</summary>
     Task<long?> GetAppliedVersionAsync(CancellationToken cancellationToken);
 
-    Task<long?> GetInitializedVersionAsync(CancellationToken cancellationToken);
+    Task<BootstrapState?> GetBootstrapStateAsync(CancellationToken cancellationToken);
 
     Task<bool> IsObjectStoreAvailableAsync(CancellationToken cancellationToken);
 }
@@ -33,7 +33,7 @@ public sealed class DependencyReadinessProbe(PlatformDatabase database, ObjectSt
     public Task<long?> GetAppliedVersionAsync(CancellationToken cancellationToken) =>
         MigrationRunner.GetAppliedVersionAsync(database.DataSource, cancellationToken);
 
-    public Task<long?> GetInitializedVersionAsync(CancellationToken cancellationToken) =>
+    public Task<BootstrapState?> GetBootstrapStateAsync(CancellationToken cancellationToken) =>
         database.ReadAsync(session => InitializedVersionQuery.ExecuteAsync(session, cancellationToken), cancellationToken);
 
     public async Task<bool> IsObjectStoreAvailableAsync(CancellationToken cancellationToken)
@@ -82,10 +82,15 @@ public sealed class ReadinessGate(IReadinessProbe probe) : IDisposable
                 return Remember(new ReadinessReport(ReadinessReport.InitializationFailed, "migrations"));
             }
 
-            initializedVersion = await probe.GetInitializedVersionAsync(cancellationToken).ConfigureAwait(false);
+            var bootstrap = await probe.GetBootstrapStateAsync(cancellationToken).ConfigureAwait(false);
+            initializedVersion = bootstrap?.Version;
             if (initializedVersion != version)
             {
                 _initialized = false;
+                if (bootstrap?.FailedStep is { } failedStep)
+                {
+                    return Remember(new ReadinessReport(ReadinessReport.InitializationFailed, failedStep));
+                }
             }
         }
         catch (Exception ex) when (ex is NpgsqlException or TimeoutException or System.Net.Sockets.SocketException)

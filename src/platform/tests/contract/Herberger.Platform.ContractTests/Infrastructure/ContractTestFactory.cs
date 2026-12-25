@@ -29,7 +29,8 @@ public sealed class ContractTestFactory : WebApplicationFactory<Program>
     {
         public Task<long?> GetAppliedVersionAsync(CancellationToken cancellationToken) => Task.FromResult<long?>(MigrationRunner.LatestVersion);
 
-        public Task<long?> GetInitializedVersionAsync(CancellationToken cancellationToken) => Task.FromResult<long?>(MigrationRunner.LatestVersion);
+        public Task<Herberger.Platform.Persistence.Club.BootstrapState?> GetBootstrapStateAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<Herberger.Platform.Persistence.Club.BootstrapState?>(new(MigrationRunner.LatestVersion, null));
 
         public Task<bool> IsObjectStoreAvailableAsync(CancellationToken cancellationToken) => Task.FromResult(true);
     }

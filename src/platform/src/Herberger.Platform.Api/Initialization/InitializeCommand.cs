@@ -72,7 +72,8 @@ public static partial class InitializeCommand
         }
         catch (OptionsValidationException ex)
         {
-            return Fail(logger, ConfigurationStep, string.Join(" ", ex.Failures));
+            return await BootstrapFailedAsync(services, logger, ConfigurationStep, string.Join(" ", ex.Failures), cancellationToken)
+                .ConfigureAwait(false);
         }
 
         LogStep(logger, ConfigurationStep);
@@ -96,7 +97,8 @@ public static partial class InitializeCommand
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return Fail(logger, ObjectStoreStep, $"The media bucket could not be created or made private: {Describe(ex)}");
+            return await BootstrapFailedAsync(services, logger, ObjectStoreStep,
+                $"The media bucket could not be created or made private: {Describe(ex)}", cancellationToken).ConfigureAwait(false);
         }
 
         LogStep(logger, ObjectStoreStep);
@@ -107,7 +109,25 @@ public static partial class InitializeCommand
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return Fail(logger, ClubStep, Describe(ex));
+            return await BootstrapFailedAsync(services, logger, ClubStep, Describe(ex), cancellationToken).ConfigureAwait(false);
+        }
+
+        private static async Task<InitializeResult> BootstrapFailedAsync(
+            IServiceProvider services, ILogger logger, string step, string reason, CancellationToken cancellationToken)
+        {
+            var failure = Fail(logger, step, reason);
+            try
+            {
+                await services.GetRequiredService<PlatformDatabase>().WriteAsync(
+                    session => new RecordBootstrapFailureCommand(MigrationRunner.LatestVersion, step).ExecuteAsync(session, cancellationToken),
+                    cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is Npgsql.NpgsqlException or TimeoutException or System.Net.Sockets.SocketException)
+            {
+                LogDiagnosticUnavailable(logger, step);
+            }
+
+            return failure;
         }
 
         LogStep(logger, ClubStep);
@@ -188,4 +208,7 @@ public static partial class InitializeCommand
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Initialization step {Step} failed: {Reason}")]
     private static partial void LogStepFailed(ILogger logger, string step, string reason);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not persist diagnostics for bootstrap step {Step}.")]
+    private static partial void LogDiagnosticUnavailable(ILogger logger, string step);
 }

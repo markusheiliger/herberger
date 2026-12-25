@@ -69,8 +69,8 @@ scenario 2).
 
 | `/health/ready` status | Meaning | Non-health requests |
 |---|---|---|
-| `initializing` | The schema version hasn't been confirmed yet | `503 not-ready` |
-| `initialization-failed` | The schema is older than the Platform expects | `503 not-ready` |
+| `initializing` | The schema has not been confirmed or bootstrap has not finished | `503 not-ready` |
+| `initialization-failed` | The schema does not match, or a bootstrap step failed. `check` identifies the failed step; a successful retry clears it. | `503 not-ready` |
 | `dependency-unavailable` | PostgreSQL or the object store can't be reached | Affected operations get `503` with a retryable problem |
 | `ready` | Serving | Served normally |
 
