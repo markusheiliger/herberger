@@ -24,12 +24,9 @@ export function useBackgroundOperations() {
 
 export function BackgroundOperations({ children }: { children: ReactNode }) {
   const { state } = useSession();
-  if (state.kind !== 'signed-in') return children;
-  return (
-    <OperationTracker key={state.me.id} storageKey={`herberger.management.operations.${state.me.id}`}>
-      {children}
-    </OperationTracker>
-  );
+  // The tracker stays mounted across sign-in so the routed pages it wraps are not remounted.
+  const storageKey = state.kind === 'signed-in' ? `herberger.management.operations.${state.me.id}` : null;
+  return <OperationTracker storageKey={storageKey}>{children}</OperationTracker>;
 }
 
 const operationKey = ({ kind, id }: Operation) => `${kind}:${id}`;
@@ -38,7 +35,8 @@ const isFinished = (operation: Operation) =>
     ? operation.missing === true || operation.progress.status === 'completed'
     : operation.status !== 'queued';
 
-function readOperations(storageKey: string): { operations: Operation[]; storageError: boolean } {
+function readOperations(storageKey: string | null): { operations: Operation[]; storageError: boolean } {
+  if (storageKey === null) return { operations: [], storageError: false };
   try {
     const stored = sessionStorage.getItem(storageKey);
     const operations: Operation[] = stored === null ? [] : JSON.parse(stored);
@@ -61,17 +59,22 @@ function readOperations(storageKey: string): { operations: Operation[]; storageE
   }
 }
 
-function OperationTracker({ children, storageKey }: { children: ReactNode; storageKey: string }) {
-  const [state, setState] = useState(() => readOperations(storageKey));
+function OperationTracker({ children, storageKey }: { children: ReactNode; storageKey: string | null }) {
+  const [state, setState] = useState(() => ({ storageKey, ...readOperations(storageKey) }));
   const current = useRef(state.operations);
+  if (state.storageKey !== storageKey) setState({ storageKey, ...readOperations(storageKey) });
+  useEffect(() => {
+    current.current = state.operations;
+  }, [state.operations]);
   const save = useCallback(
     (operations: Operation[]) => {
+      if (storageKey === null) return;
       current.current = operations;
       try {
         sessionStorage.setItem(storageKey, JSON.stringify(operations));
-        setState({ operations, storageError: false });
+        setState({ storageKey, operations, storageError: false });
       } catch {
-        setState({ operations, storageError: true });
+        setState({ storageKey, operations, storageError: true });
       }
     },
     [storageKey],
@@ -92,9 +95,9 @@ function OperationTracker({ children, storageKey }: { children: ReactNode; stora
   };
 
   return (
-    <TrackingContext.Provider value={{ operations: state.operations, track }}>
+    <TrackingContext.Provider value={storageKey === null ? null : { operations: state.operations, track }}>
       {children}
-      {state.operations.length > 0 || state.storageError ? (
+      {storageKey !== null && (state.operations.length > 0 || state.storageError) ? (
         <section className="notices" aria-label="Background operations">
           {state.storageError ? <p>Operation progress could not be saved or restored for this tab.</p> : null}
           <ul>
@@ -130,7 +133,9 @@ function OperationProgress({ operation, update }: { operation: Operation; update
         if (operation.kind === 'media') {
           const { data } = await api<MediaDeletion>(`/media-deletions/${encodeURIComponent(id)}`);
           if (stopped) return;
-          update({ ...operation, progress: data, unavailable: undefined });
+          const next = { ...operation, progress: data };
+          delete next.unavailable;
+          update(next);
           if (data.status === 'completed') {
             notify('success', `${label}: storage cleanup complete.`);
           } else if (data.status === 'retrying' && operation.progress.status !== 'retrying') {
@@ -149,7 +154,9 @@ function OperationProgress({ operation, update }: { operation: Operation; update
           if (status !== 'queued' && status !== 'sent' && status !== 'failed' && status !== 'missing') {
             throw new Error('Unexpected email delivery status.');
           }
-          update({ ...operation, status, unavailable: undefined });
+          const next: Operation = { ...operation, status };
+          delete next.unavailable;
+          update(next);
           if (status === 'sent') {
             notify('success', `The email to ${label} was sent.`);
           } else if (status === 'failed') {
@@ -165,7 +172,10 @@ function OperationProgress({ operation, update }: { operation: Operation; update
           const unavailable = missing
             ? 'Cleanup status could not be found. Ask the Platform operator to check media cleanup.'
             : 'Cleanup status is unavailable. It will be checked again automatically.';
-          update({ ...operation, unavailable, missing: missing ? true : undefined });
+          const next = { ...operation, unavailable };
+          if (missing) next.missing = true;
+          else delete next.missing;
+          update(next);
           if (operation.unavailable !== unavailable) notify('error', `${label}: ${unavailable}`);
         } else {
           const unavailable = 'Delivery status is unavailable. It will be checked again automatically.';
