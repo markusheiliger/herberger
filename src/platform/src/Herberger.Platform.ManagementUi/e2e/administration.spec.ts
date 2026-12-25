@@ -138,7 +138,7 @@ for (const focus of ['removed', 'surviving', 'filter', 'last row'] as const) {
       }),
     );
     await page.clock.install();
-    await keyboardPress(page, page.getByRole('link', { name: 'Processing status' }));
+    await keyboardPress(page, page.getByRole('link', { name: 'Processing', exact: true }));
     const filter = page.getByRole('combobox', { name: 'Show' });
     await tabTo(page, filter);
     await filter.selectOption('completed');
