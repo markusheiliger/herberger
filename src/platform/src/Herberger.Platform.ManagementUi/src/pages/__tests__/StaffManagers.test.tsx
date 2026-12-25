@@ -76,6 +76,46 @@ test.each([
   expect(await screen.findByRole('cell', { name: 'Attic rig' })).toBeInTheDocument();
 });
 
+test.each(['success', 'failure'])('a stalled secret copy offers manual copying and ignores late %s', async (result) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const secret = 'hm_test-stalled-copy';
+  fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/staff-managers', body: page([]) },
+    { method: 'POST', path: '/staff-managers', status: 201, body: { ...rig, secret } },
+  ]);
+  const clipboard = deferred();
+  const writeText = vi.fn(async () => {
+    await clipboard.promise;
+    if (result === 'failure') throw new DOMException('Clipboard unavailable', 'NotAllowedError');
+  });
+  vi.stubGlobal('navigator', Object.defineProperty(Object.create(navigator), 'clipboard', { value: { writeText } }));
+
+  await act(async () => renderApp('/staff-managers'));
+  fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: rig.displayName } });
+  fireEvent.change(screen.getByLabelText(/^Contact email/), { target: { value: rig.contactEmail } });
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Register Staff Manager' })));
+
+  const dialog = within(screen.getByRole('dialog', { name: `Secret for ${rig.displayName}`, hidden: true }));
+  const copy = dialog.getByRole('button', { name: 'Copy secret', hidden: true });
+  const status = dialog.getByRole('status', { hidden: true });
+  fireEvent.click(copy);
+  expect(status).toHaveTextContent('Copying secret.');
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+
+  const guidance = 'Copying could not be confirmed. Select the secret and copy it manually.';
+  expect(status).toHaveTextContent(guidance);
+  expect(copy).toHaveAttribute('aria-busy', 'false');
+  expect(copy).toHaveAttribute('aria-disabled', 'true');
+  expect(dialog.getByDisplayValue(secret)).toBeInTheDocument();
+  fireEvent.click(copy);
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(secret);
+
+  await act(async () => clipboard.resolve());
+  expect(status.textContent).toBe(guidance);
+  expect(copy).toHaveAttribute('aria-disabled', 'false');
+});
+
 test.each(['committed', 'unavailable', 'late'])(
   'a lost creation response is checked by exact ID when the status is %s',
   async (result) => {

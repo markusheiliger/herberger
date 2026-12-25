@@ -372,19 +372,29 @@ function SecretDialog({
   registered,
   ...dialog
 }: StaffDialogProps & { registered: StaffManagerRegistered; focusOpener: RefObject<HTMLButtonElement | null> }) {
-  const [copied, setCopied] = useState<'idle' | 'copying' | 'copied' | 'failed'>('idle');
+  const [copied, setCopied] = useState<'idle' | 'copying' | 'copied' | 'failed' | 'unconfirmed'>('idle');
+  const [writeOutstanding, setWriteOutstanding] = useState(false);
   const copying = useRef(false);
+
+  useEffect(() => {
+    if (copied !== 'copying') return;
+    const timer = setTimeout(() => setCopied('unconfirmed'), 5000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
   const copy = async () => {
     if (copying.current) return;
     copying.current = true;
+    setWriteOutstanding(true);
     setCopied('copying');
     try {
       await navigator.clipboard.writeText(registered.secret);
-      setCopied('copied');
+      setCopied((current) => (current === 'copying' ? 'copied' : current));
     } catch {
-      setCopied('failed');
+      setCopied((current) => (current === 'copying' ? 'failed' : current));
     } finally {
       copying.current = false;
+      setWriteOutstanding(false);
     }
   };
 
@@ -398,11 +408,13 @@ function SecretDialog({
       <p role="status" className="hint">
         {copied === 'copied'
           ? 'Copied.'
-          : copied === 'failed'
-            ? "Copying didn't work. Select the secret and copy it."
-            : copied === 'copying'
-              ? 'Copying secret.'
-              : ''}
+          : copied === 'unconfirmed'
+            ? 'Copying could not be confirmed. Select the secret and copy it manually.'
+            : copied === 'failed'
+              ? "Copying didn't work. Select the secret and copy it."
+              : copied === 'copying'
+                ? 'Copying secret.'
+                : ''}
       </p>
       <div className="dialog-actions">
         <PendingButton
@@ -410,6 +422,7 @@ function SecretDialog({
           data-initial-focus
           pending={copied === 'copying'}
           pendingLabel="Copying…"
+          aria-disabled={writeOutstanding}
           onClick={() => void copy()}
         >
           Copy secret
