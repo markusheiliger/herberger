@@ -22,6 +22,7 @@ using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.DataProtection.Repositories;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Console;
+using Microsoft.Extensions.Options;
 
 if (args is ["initialize", ..])
 {
@@ -78,7 +79,10 @@ internal static class PlatformHost
         var herberger = configuration.GetSection(HerbergerOptions.Section).Get<HerbergerOptions>() ?? new HerbergerOptions();
         services.AddOptions<HerbergerOptions>().Bind(configuration.GetSection(HerbergerOptions.Section))
             .Validate(o => o.PublicBaseUrl is not null, "Herberger:PublicBaseUrl is required.")
+            .Validate(o => HerbergerOptions.ValidJobResources(o.Jobs.Detection), "Herberger:Jobs:Detection CPU cores and memory must be positive.")
+            .Validate(o => HerbergerOptions.ValidJobResources(o.Jobs.Render), "Herberger:Jobs:Render CPU cores and memory must be positive.")
             .ValidateOnStart();
+        services.AddSingleton(sp => Options.Create(sp.GetRequiredService<IOptions<HerbergerOptions>>().Value.Jobs));
 
         services.TryAddSingleton(TimeProvider.System);
         services.AddPlatformSecurityHeaders();

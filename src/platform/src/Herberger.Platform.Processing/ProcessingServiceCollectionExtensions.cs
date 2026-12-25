@@ -1,5 +1,4 @@
 using Herberger.Platform.Domain.Media;
-using Herberger.Platform.Domain.Processing;
 using Herberger.Platform.Processing.Jobs;
 using Herberger.Platform.Processing.Media;
 using Herberger.Platform.Processing.Recovery;
@@ -20,7 +19,6 @@ public static class ProcessingServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(configuration);
         services.AddOptions<MediaLimits>().Bind(configuration.GetSection("Herberger:Media"));
-        services.AddOptions<JobResourceDefaults>().Bind(configuration.GetSection("Herberger:Jobs"));
         services.AddSingleton<FfmpegSupervisor>();
         services.AddSingleton<MediaInspector>();
         services.AddSingleton<MediaPreparer>();

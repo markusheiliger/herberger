@@ -20,6 +20,8 @@ public sealed class HerbergerOptions
     public JobResourceDefaults Jobs { get; set; } = new();
 
     public ReverseProxyOptions ReverseProxy { get; set; } = new();
+
+    internal static bool ValidJobResources(JobKindResources resources) => resources.CpuCores > 0 && resources.MemoryMib > 0;
 }
 
 public sealed class ClubOptions
