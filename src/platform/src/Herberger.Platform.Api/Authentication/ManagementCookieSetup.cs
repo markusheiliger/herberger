@@ -1,3 +1,4 @@
+using Herberger.Platform.Api.Authorization;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 
@@ -69,9 +70,8 @@ public static class ManagementCookieSetup
             }
             else if (!await antiforgery.IsRequestValidAsync(http).ConfigureAwait(false))
             {
-                return Problems.ProblemMapping.Problem(
-                    Problems.ProblemTypes.Forbidden,
-                    "The request could not be verified. Reload the page and try again.");
+                return await Denials.ForbiddenAsync(http, "The request could not be verified. Reload the page and try again.")
+                    .ConfigureAwait(false);
             }
 
             return await next(context).ConfigureAwait(false);

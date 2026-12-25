@@ -241,21 +241,34 @@ public sealed class TeamsEndpointsTests(PostgresFixture postgres, RustFsFixture 
         }
     }
 
-    [Fact]
-    public async Task Unsafe_requests_without_the_antiforgery_header_are_refused()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("invalid-request-token")]
+    public async Task Unsafe_requests_without_a_valid_antiforgery_header_are_refused_and_audited(string? token)
     {
         await using var factory = await CreateAsync();
-        using var session = await AdministratorAsync(factory);
+        var admin = await Seed.MemberAsync(factory, "Ada Admin", true);
+        using var session = await ManagementSession.SignInAsync(factory, admin);
         using var request = new HttpRequestMessage(HttpMethod.Post, $"{ManagementSession.Prefix}/teams")
         {
             Content = System.Net.Http.Json.JsonContent.Create(new { name = "Under 12" }),
         };
         session.Cookies.GetCookies(new Uri("https://localhost"))["XSRF-TOKEN"]!.Expired = true;
+        if (token is not null)
+        {
+            request.Headers.Add("X-XSRF-TOKEN", token);
+        }
 
-        var response = await session.Client.SendAsync(request, TestContext.Current.CancellationToken);
+        using var response = await session.Client.SendAsync(request, TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        await _contract.AssertMatchesAsync(response);
+        Assert.Equal("The request could not be verified. Reload the page and try again.",
+            (await ManagementSession.JsonAsync(response)).GetProperty("detail").GetString());
         Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.team"));
+        var denial = await Seed.QueryAsync<(string CallerKind, Guid CallerId, string Operation, string Reason)>(factory,
+            "SELECT caller_kind, caller_id, operation, reason FROM app.access_denial");
+        Assert.Equal(("member", admin.Id, "POST /api/management/v1/teams", "forbidden"), denial);
     }
 
     private Task<PlatformFactory> CreateAsync() => PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
