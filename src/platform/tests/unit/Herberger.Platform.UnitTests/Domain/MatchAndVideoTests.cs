@@ -9,7 +9,7 @@ namespace Herberger.Platform.UnitTests.Domain;
 public sealed class MatchAndVideoTests
 {
     private static readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 21, 9, 0, 0, TimeSpan.Zero));
-    private static readonly MediaProperties _h264 = new("matroska,webm", "h264", "aac", 2000, 1920, 1080, 25);
+    private static readonly MediaProperties _h264 = new("matroska", "h264", "aac", 2000, 1920, 1080, 25);
 
     [Fact]
     public void Match_trims_its_title_keeps_notes_as_plain_text_and_drops_blank_notes()

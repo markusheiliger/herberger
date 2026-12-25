@@ -16,8 +16,7 @@ public static class MediaAcceptance
     {
         ArgumentNullException.ThrowIfNull(properties);
         ArgumentNullException.ThrowIfNull(limits);
-        var containers = properties.Container.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        if (!containers.Any(c => limits.AcceptedContainers.Contains(c, StringComparer.OrdinalIgnoreCase)))
+        if (!limits.AcceptedContainers.Contains(properties.Container, StringComparer.OrdinalIgnoreCase))
         {
             return "Unsupported file format: use MP4, MOV or MKV. Import the video through the Client so it can be converted.";
         }

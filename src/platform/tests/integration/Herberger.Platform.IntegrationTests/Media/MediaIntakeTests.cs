@@ -86,22 +86,25 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
             """SELECT count(*) FROM wfc."Workflow" WHERE "Reference" = @reference""", new { reference = videoId.ToString("N") }));
     }
 
-    [Fact]
-    public async Task H264_in_mkv_is_accepted_with_a_fast_start_mp4_and_recorded_properties()
+    [Theory]
+    [InlineData("mkv", "matroska")]
+    [InlineData("mov", "mov")]
+    [InlineData("mp4", "mp4")]
+    public async Task Supported_h264_containers_are_accepted_with_a_fast_start_mp4_and_recorded_properties(string extension, string container)
     {
         await using var factory = await CreateAsync();
         var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
         using var _ = client;
-        var clip = await GenerateClipAsync("mkv", "-c:v", "libx264", "-pix_fmt", "yuv420p");
+        var clip = await GenerateClipAsync(extension, "-c:v", "libx264", "-pix_fmt", "yuv420p");
 
-        var completed = await client.UploadVideoAsync(matchId, "game.mkv", clip);
+        var completed = await client.UploadVideoAsync(matchId, $"game.{extension}", clip);
         Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
         var videoId = (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid();
         var video = await WaitForInspectionAsync(client, videoId);
 
         Assert.Equal("accepted", video.GetProperty("inspectionState").GetString());
         Assert.Equal("h264", video.GetProperty("videoCodec").GetString());
-        Assert.Contains("matroska", video.GetProperty("container").GetString(), StringComparison.Ordinal);
+        Assert.Equal(container, video.GetProperty("container").GetString());
         Assert.Equal(320, video.GetProperty("width").GetInt32());
         Assert.Equal(240, video.GetProperty("height").GetInt32());
         Assert.InRange(video.GetProperty("durationMs").GetInt64(), 1900, 2100);
@@ -121,6 +124,33 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         var playback = await client.GetAsync($"/videos/{videoId}/playback");
         Assert.Equal(HttpStatusCode.OK, playback.StatusCode);
         Assert.Equal("video/mp4", playback.Content.Headers.ContentType?.MediaType);
+    }
+
+    [Theory]
+    [InlineData("3gp", "libx264", "h264")]
+    [InlineData("webm", "libvpx", "vp8")]
+    public async Task Unsupported_containers_are_rejected_even_when_named_mp4(string container, string encoder, string codec)
+    {
+        await using var factory = await CreateAsync();
+        var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
+        using var _ = client;
+        var clip = await GenerateClipAsync(container, "-c:v", encoder, "-pix_fmt", "yuv420p");
+
+        using var completed = await client.UploadVideoAsync(matchId, "camera.mp4", clip);
+        Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
+        var videoId = (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid();
+        var video = await WaitForInspectionAsync(client, videoId);
+
+        Assert.Equal("rejected", video.GetProperty("inspectionState").GetString());
+        Assert.Equal(container, video.GetProperty("container").GetString());
+        Assert.Equal(codec, video.GetProperty("videoCodec").GetString());
+        var reason = video.GetProperty("rejectionReason").GetString();
+        Assert.Contains("Unsupported file format", reason, StringComparison.Ordinal);
+        Assert.Contains("Import the video through the Client", reason, StringComparison.Ordinal);
+        Assert.Null(await Seed.QueryAsync<string?>(factory, "SELECT playback_key FROM app.video WHERE id = @videoId", new { videoId }));
+
+        using var analysis = await client.SendAsync(HttpMethod.Post, $"/videos/{videoId}/analyses");
+        Assert.Equal(HttpStatusCode.Conflict, analysis.StatusCode);
     }
 
     [Fact]

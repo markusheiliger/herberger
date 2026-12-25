@@ -212,6 +212,18 @@ public sealed class ObjectStore : IDisposable
         }
     }
 
+    /// <summary>Reads at most the supplied buffer's length from the beginning of a private object.</summary>
+    public async Task<int> ReadPrefixAsync(string key, Memory<byte> buffer, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(buffer.Length);
+        using var response = await _client.GetObjectAsync(
+            new GetObjectRequest { BucketName = Bucket, Key = key, ByteRange = new ByteRange(0, buffer.Length - 1) },
+            cancellationToken).ConfigureAwait(false);
+        var length = (int)Math.Min(buffer.Length, response.ContentLength);
+        await response.ResponseStream.ReadExactlyAsync(buffer[..length], cancellationToken).ConfigureAwait(false);
+        return length;
+    }
+
     public async Task PutAsync(string key, Stream content, string contentType, CancellationToken cancellationToken) =>
         await _client.PutObjectAsync(
             new PutObjectRequest

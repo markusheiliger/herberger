@@ -53,7 +53,7 @@ public sealed class MediaIntakeWorkflow : IWorkflow<MediaIntakeData>
 }
 
 /// <summary>Reads the video's properties with ffprobe and decides whether it is acceptable. Source read failures retry the step.</summary>
-public sealed class InspectVideoStep(PlatformDatabase database, ObjectStore objectStore, MediaInspector inspector, IOptions<MediaLimits> limits)
+public sealed class InspectVideoStep(PlatformDatabase database, MediaInspector inspector, IOptions<MediaLimits> limits)
     : StepBodyAsync
 {
     public const string MetadataTooLargeReason =
@@ -73,8 +73,7 @@ public sealed class InspectVideoStep(PlatformDatabase database, ObjectStore obje
             return ExecutionResult.Next();
         }
 
-        var url = await objectStore.GetPresignedReadUrlAsync(video.SourceKey, ObjectStore.ProcessingReadLifetime).ConfigureAwait(false);
-        var inspection = await inspector.InspectAsync(url, cancellationToken).ConfigureAwait(false);
+        var inspection = await inspector.InspectAsync(video.SourceKey, cancellationToken).ConfigureAwait(false);
         Data.Properties = inspection.Properties;
         Data.RejectionReason = Data.Properties is null
             ? (inspection.OutputLimitExceeded ? MetadataTooLargeReason : MediaAcceptance.UnreadableReason)
