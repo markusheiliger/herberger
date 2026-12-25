@@ -732,6 +732,104 @@ for (const failFirst of [false, true]) {
   });
 }
 
+for (const moveAway of [false, true]) {
+  test(`checking a recovered Staff Manager registration respects keyboard focus (moved away: ${moveAway})`, async ({
+    page,
+  }) => {
+    const collection = '**/api/management/v1/staff-managers';
+    const manager = {
+      displayName: 'Recovered runner',
+      contactEmail: 'recovered@e2e.example.org',
+      status: 'active',
+      registeredAt: '2026-01-01T10:00:00Z',
+    };
+    let registrationId: string;
+    let checks = 0;
+    let revocations = 0;
+    let releaseUnavailable!: () => void;
+    let releaseConfirmed!: () => void;
+    const unavailable = new Promise<void>((resolve) => {
+      releaseUnavailable = resolve;
+    });
+    const confirmed = new Promise<void>((resolve) => {
+      releaseConfirmed = resolve;
+    });
+    await page.route('**/api/management/v1/me', (route) =>
+      route.fulfill({ json: { id: 'admin', displayName: 'Admin', isAdministrator: true } }),
+    );
+    await page.route(`${collection}?*`, (route) => route.fulfill({ json: { items: [] } }));
+    await page.route(collection, (route) => {
+      expect(route.request().method()).toBe('POST');
+      registrationId = route.request().postDataJSON().registrationId;
+      return route.fulfill({ status: 502 });
+    });
+    await page.route(`${collection}/*/revoke`, (route) => {
+      expect(route.request().method()).toBe('POST');
+      expect(new URL(route.request().url()).pathname).toBe(
+        `/api/management/v1/staff-managers/${registrationId}/revoke`,
+      );
+      revocations++;
+      return route.fulfill({ status: 502 });
+    });
+    await page.route(`${collection}/*`, async (route) => {
+      expect(new URL(route.request().url()).pathname).toBe(`/api/management/v1/staff-managers/${registrationId}`);
+      const record = { ...manager, id: registrationId };
+      switch (++checks) {
+        case 1:
+          return route.fulfill({ json: record });
+        case 2:
+          return route.fulfill({ status: 503 });
+        case 3:
+          await unavailable;
+          return route.fulfill({ status: 503 });
+        case 4:
+          await confirmed;
+          return route.fulfill({
+            json: { ...record, status: 'revoked', revokedAt: record.registeredAt, settlementStatus: 'completed' },
+          });
+        default:
+          throw new Error('Unexpected registration check.');
+      }
+    });
+
+    await page.goto('/staff-managers');
+    const name = page.getByLabel('Name', { exact: true });
+    await keyboardFill(page, name, manager.displayName);
+    await keyboardFill(page, page.getByLabel('Contact email'), manager.contactEmail);
+    await keyboardPress(page, page.getByRole('button', { name: 'Register Staff Manager' }));
+    await keyboardPress(page, page.getByRole('button', { name: 'Revoke recovered registration' }));
+    const dialog = page.getByRole('dialog', { name: 'Revoke Staff Manager' });
+    await keyboardPress(page, dialog.getByRole('button', { name: 'Revoke', exact: true }));
+    await expect(dialog).toBeHidden();
+
+    const check = page.getByRole('button', { name: 'Check recovered registration' });
+    const pending = page.getByRole('button', { name: 'Checking registration…', exact: true });
+    await keyboardPress(page, check);
+    try {
+      await expect(pending).toBeFocused();
+      await page.keyboard.press('Enter');
+    } finally {
+      releaseUnavailable();
+    }
+    await expect(check).toBeFocused();
+    await expect(check).toBeEnabled();
+    expect(checks).toBe(3);
+
+    await page.keyboard.press('Enter');
+    try {
+      await expect(pending).toBeFocused();
+      if (moveAway) await tabTo(page, name);
+    } finally {
+      releaseConfirmed();
+    }
+    await expect(page.getByRole('status').filter({ hasText: 'Recovered runner lost access' })).toBeVisible();
+    await expect(check).toHaveCount(0);
+    await expect(moveAway ? name : page.getByRole('heading', { name: 'All registrations' })).toBeFocused();
+    expect(revocations).toBe(1);
+    expect(checks).toBe(4);
+  });
+}
+
 test('closing Staff Manager dialogs returns keyboard focus to the action that opened them', async ({ page }) => {
   const name = `Runner ${randomUUID()}`;
   await signIn(page, administrator.email, administrator.password);

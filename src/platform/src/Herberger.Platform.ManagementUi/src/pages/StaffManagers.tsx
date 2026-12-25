@@ -45,7 +45,7 @@ export function StaffManagers() {
   const revokedMessage = (manager: StaffManager) =>
     `${manager.displayName} lost access immediately. Open job attempts will be closed in the background. The revocation email is queued.`;
 
-  const checkRevocation = async (manager: StaffManager) => {
+  const checkRevocation = async (manager: StaffManager, recoveredCheck?: HTMLButtonElement) => {
     if (checks.current.has(manager.id)) return;
     const controller = new AbortController();
     checks.current.set(manager.id, controller);
@@ -63,6 +63,7 @@ export function StaffManagers() {
         return next;
       });
       if (data.status === 'revoked') {
+        if (document.activeElement === recoveredCheck) listHeading.current?.focus();
         setRecovered((current) => (current?.id === data.id ? null : current));
         notify('success', revokedMessage(manager));
       } else {
@@ -128,24 +129,21 @@ export function StaffManagers() {
         <p>
           The secret for the recovered registration of {recovered.displayName} ({recovered.contactEmail}) was not
           received. Revoke it before registering a replacement.{' '}
-          <button
+          <PendingButton
             type="button"
             className="danger"
-            onClick={() => {
+            pending={checking.has(recovered.id)}
+            pendingLabel="Checking registration…"
+            onClick={(event) => {
               if (unconfirmed.has(recovered.id)) {
-                void checkRevocation(recovered);
+                void checkRevocation(recovered, event.currentTarget);
               } else {
                 setRevoking(recovered);
               }
             }}
-            disabled={checking.has(recovered.id)}
           >
-            {checking.has(recovered.id)
-              ? 'Checking registration…'
-              : unconfirmed.has(recovered.id)
-                ? 'Check recovered registration'
-                : 'Revoke recovered registration'}
-          </button>
+            {unconfirmed.has(recovered.id) ? 'Check recovered registration' : 'Revoke recovered registration'}
+          </PendingButton>
         </p>
       )}
       <h2 ref={listHeading} tabIndex={-1}>
