@@ -229,16 +229,24 @@ export function Members() {
               const busy = operation !== undefined;
               if (m.status === 'revoked') {
                 return (
-                  <PendingButton
-                    type="button"
-                    pending={operation === 'reinvite'}
-                    aria-disabled={busy}
-                    pendingLabel="Queueing…"
-                    aria-label={`Invite again ${m.displayName}`}
-                    onClick={() => void change(m, 'reinvite')}
+                  <div
+                    className="row-actions"
+                    ref={(element) => {
+                      if (element) rowActions.current.set(m.id, element);
+                      else rowActions.current.delete(m.id);
+                    }}
                   >
-                    Invite again
-                  </PendingButton>
+                    <PendingButton
+                      type="button"
+                      pending={operation === 'reinvite'}
+                      aria-disabled={busy}
+                      pendingLabel="Queueing…"
+                      aria-label={`Invite again ${m.displayName}`}
+                      onClick={() => void change(m, 'reinvite')}
+                    >
+                      Invite again
+                    </PendingButton>
+                  </div>
                 );
               }
               const accessLabel = m.isAdministrator ? 'Remove administrator access' : 'Grant administrator access';
