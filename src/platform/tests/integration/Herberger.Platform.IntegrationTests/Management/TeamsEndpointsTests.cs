@@ -164,13 +164,15 @@ public sealed class TeamsEndpointsTests(PostgresFixture postgres, RustFsFixture 
         Assert.Equal(assignmentVersion + 1, revokedTeam.GetProperty("version").GetInt32());
         Assert.Equal(assignmentVersion, revokedTeam.GetProperty("coachAssignmentVersion").GetInt32());
         using var staleAfterRevoke = await session.SendAsync(HttpMethod.Put, rosterPath, new { memberIds = new[] { admin.Id } }, assignmentVersion);
-        Assert.Equal(HttpStatusCode.PreconditionFailed, staleAfterRevoke.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, staleAfterRevoke.StatusCode);
+        await _contract.AssertMatchesAsync(staleAfterRevoke);
 
         using var reinvited = await session.SendAsync(HttpMethod.Post, $"{memberPath}/reinvite",
             ifMatch: (await ManagementSession.JsonAsync(revoked)).GetProperty("version").GetInt32());
         Assert.Equal(HttpStatusCode.OK, reinvited.StatusCode);
         using var staleAfterReinvite = await session.SendAsync(HttpMethod.Put, rosterPath, new { memberIds = new[] { admin.Id } }, assignmentVersion + 1);
-        Assert.Equal(HttpStatusCode.PreconditionFailed, staleAfterReinvite.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, staleAfterReinvite.StatusCode);
+        await _contract.AssertMatchesAsync(staleAfterReinvite);
         using var afterReinvite = await session.GetAsync(teamPath);
         var reinvitedTeam = await ManagementSession.JsonAsync(afterReinvite);
         Assert.Equal(assignmentVersion + 2, reinvitedTeam.GetProperty("version").GetInt32());
