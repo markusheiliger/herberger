@@ -63,10 +63,17 @@ public sealed class DenialResultHandler(AccessDenialRecorder recorder) : IAuthor
     }
 }
 
-/// <summary>Resource checks inside endpoints: deny with 404 when existence is sensitive, and record the denial.</summary>
+/// <summary>Denials from checks inside endpoints, with access-denial auditing.</summary>
 public static class Denials
 {
     public static IResult InactiveJobClaim() => new InactiveJobClaimResult();
+
+    public static async Task<IResult> UnauthenticatedAsync(HttpContext context, string detail)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        await context.RequestServices.GetRequiredService<AccessDenialRecorder>().RecordAsync(context, DenialReason.Unauthenticated).ConfigureAwait(false);
+        return ProblemMapping.Problem(ProblemTypes.Unauthenticated, detail);
+    }
 
     public static async Task<IResult> NotFoundAsync(HttpContext context,
         string detail = "It doesn't exist, or you don't have access to it. Check the address, or ask one of the club's administrators for access.")

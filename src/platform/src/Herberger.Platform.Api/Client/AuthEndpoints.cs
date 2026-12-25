@@ -1,8 +1,8 @@
 using System.Buffers.Text;
 using System.Security.Cryptography;
 using Herberger.Platform.Api.Authentication;
+using Herberger.Platform.Api.Authorization;
 using Herberger.Platform.Api.Management;
-using Herberger.Platform.Api.Problems;
 using Herberger.Platform.Domain.Common;
 using Herberger.Platform.Domain.Members;
 using Herberger.Platform.Persistence.Members;
@@ -37,7 +37,7 @@ public static class AuthEndpoints
 
     private static async Task<IResult> TokenAsync(
         TokenRequest request, UserManager<Member> users, PlatformDatabase database, IOptionsMonitor<BearerTokenOptions> bearer, TimeProvider time,
-        CancellationToken cancellationToken)
+        HttpContext http, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrEmpty(request.Password))
         {
@@ -47,13 +47,13 @@ public static class AuthEndpoints
         var member = await users.FindByEmailAsync(request.Email.Trim()).ConfigureAwait(false);
         if (member is null || member.Status != MemberStatus.Active || await users.IsLockedOutAsync(member).ConfigureAwait(false))
         {
-            return ProblemMapping.Problem(ProblemTypes.Unauthenticated, SignInFailed);
+            return await Denials.UnauthenticatedAsync(http, SignInFailed).ConfigureAwait(false);
         }
 
         if (!await users.CheckPasswordAsync(member, request.Password).ConfigureAwait(false))
         {
             await users.AccessFailedAsync(member).ConfigureAwait(false);
-            return ProblemMapping.Problem(ProblemTypes.Unauthenticated, SignInFailed);
+            return await Denials.UnauthenticatedAsync(http, SignInFailed).ConfigureAwait(false);
         }
 
         if (member.AccessFailedCount > 0)
@@ -69,15 +69,16 @@ public static class AuthEndpoints
             cancellationToken).ConfigureAwait(false);
         return issued == 1
             ? TypedResults.Ok(IssueAccessToken(member, refreshToken, bearer, time))
-            : ProblemMapping.Problem(ProblemTypes.Unauthenticated, SignInFailed);
+            : await Denials.UnauthenticatedAsync(http, SignInFailed).ConfigureAwait(false);
     }
 
     private static async Task<IResult> RefreshAsync(
-        RefreshRequest request, PlatformDatabase database, IOptionsMonitor<BearerTokenOptions> bearer, TimeProvider time, CancellationToken cancellationToken)
+        RefreshRequest request, PlatformDatabase database, IOptionsMonitor<BearerTokenOptions> bearer, TimeProvider time,
+        HttpContext http, CancellationToken cancellationToken)
     {
         if (string.IsNullOrEmpty(request.RefreshToken) || request.RefreshToken.Length > 100)
         {
-            return ProblemMapping.Problem(ProblemTypes.Unauthenticated, RefreshFailed);
+            return await Denials.UnauthenticatedAsync(http, RefreshFailed).ConfigureAwait(false);
         }
 
         var next = NewRefreshToken();
@@ -92,7 +93,7 @@ public static class AuthEndpoints
             cancellationToken).ConfigureAwait(false);
         if (member is not { Status: MemberStatus.Active })
         {
-            return ProblemMapping.Problem(ProblemTypes.Unauthenticated, RefreshFailed);
+            return await Denials.UnauthenticatedAsync(http, RefreshFailed).ConfigureAwait(false);
         }
 
         return TypedResults.Ok(IssueAccessToken(member, next, bearer, time));
