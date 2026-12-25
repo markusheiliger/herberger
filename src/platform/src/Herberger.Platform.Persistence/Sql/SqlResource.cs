@@ -8,17 +8,17 @@ namespace Herberger.Platform.Persistence.Sql;
 /// </summary>
 public static class SqlResource
 {
-    private static readonly ConcurrentDictionary<Type, string> _cache = new();
+    private static readonly ConcurrentDictionary<(Type Owner, string? Statement), string> _cache = new();
 
-    public static string For<T>() => For(typeof(T));
+    public static string For<T>(string? statement = null) => For(typeof(T), statement);
 
-    public static string For(Type type)
+    public static string For(Type type, string? statement = null)
     {
         ArgumentNullException.ThrowIfNull(type);
-        return _cache.GetOrAdd(type, static t =>
+        return _cache.GetOrAdd((type, statement), static key =>
         {
-            var name = $"{t.FullName}.sql";
-            using var stream = t.Assembly.GetManifestResourceStream(name)
+            var name = key.Statement is null ? $"{key.Owner.FullName}.sql" : $"{key.Owner.FullName}.{key.Statement}.sql";
+            using var stream = key.Owner.Assembly.GetManifestResourceStream(name)
                 ?? throw new InvalidOperationException($"The embedded SQL resource '{name}' was not found.");
             using var reader = new StreamReader(stream);
             return reader.ReadToEnd();
