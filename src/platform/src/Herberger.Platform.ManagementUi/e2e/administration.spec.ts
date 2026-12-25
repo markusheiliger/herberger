@@ -129,6 +129,69 @@ test('an unconfirmed member action keeps keyboard continuation on its status che
     checking = true;
     return route.fulfill({ status: 502 });
   });
+
+  for (const moveAway of [false, true]) {
+    test(`a queued email retry respects keyboard focus (moved away: ${moveAway})`, async ({ page }) => {
+      await signIn(page, administrator.email, administrator.password);
+      const delivery = {
+        id: randomUUID(),
+        template: 'invitation',
+        recipient: 'recipient@e2e.example.org',
+        status: 'failed',
+        attemptCount: 3,
+        createdAt: '2026-01-01T10:00:00Z',
+      };
+      let queued = false;
+      let sent = false;
+      let respond!: () => void;
+      const response = new Promise<void>((resolve) => {
+        respond = resolve;
+      });
+      await page.route('**/api/management/v1/email-deliveries?**', (route) =>
+        route.fulfill({ json: { items: queued ? [] : [delivery], nextCursor: null } }),
+      );
+      const retryPath = `**/api/management/v1/email-deliveries/${delivery.id}/retry?**`;
+      await page.route(retryPath, async (route) => {
+        await response;
+        queued = true;
+        await route.fulfill({ status: 202 });
+      });
+      await page.route(`**/api/management/v1/email-deliveries/${delivery.id}/retries/*`, (route) =>
+        queued ? route.fulfill({ json: { status: sent ? 'sent' : 'queued' } }) : route.fulfill({ status: 404 }),
+      );
+
+      try {
+        await keyboardPress(page, page.getByRole('link', { name: 'Email deliveries' }));
+        const filter = page.getByRole('combobox', { name: 'Show' });
+        await expect(filter).toHaveValue('failed');
+        const retry = page.getByRole('button', { name: `Retry email to ${delivery.recipient}` });
+        await Promise.all([page.waitForRequest(retryPath), keyboardPress(page, retry)]);
+        await expect(retry).toBeFocused();
+        const elsewhere = page.getByRole('button', { name: 'Sign out' });
+        if (moveAway) {
+          await page.keyboard.press('Shift+Tab');
+          await expect(filter).toBeFocused();
+          await page.keyboard.press('Shift+Tab');
+          await expect(elsewhere).toBeFocused();
+        }
+
+        respond();
+        await expect(page.getByText('No email has failed. Nothing needs your attention.')).toBeVisible();
+        await expect(page.getByText(`The email to ${delivery.recipient} is queued again.`)).toBeVisible();
+        await expect(page.getByText(`Email to ${delivery.recipient}: Queued for delivery.`)).toBeVisible();
+        await expect(moveAway ? elsewhere : filter).toBeFocused();
+        sent = true;
+        await expect(page.getByText(`The email to ${delivery.recipient} was sent.`)).toBeVisible();
+        await expect(moveAway ? elsewhere : filter).toBeFocused();
+        if (!moveAway) {
+          await page.keyboard.press('ArrowDown');
+          await expect(filter).toHaveValue('queued');
+        }
+      } finally {
+        respond();
+      }
+    });
+  }
   await keyboardPress(page, page.getByRole('link', { name: 'Members' }));
   await keyboardPress(page, page.getByRole('button', { name: 'Grant administrator access for Focus Member' }));
   const check = page.getByRole('button', { name: 'Check current member: Focus Member' });

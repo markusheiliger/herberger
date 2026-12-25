@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { api } from '../api/client';
 import type { EmailDelivery } from '../api/types';
 import { useBackgroundOperations } from '../components/BackgroundOperations';
@@ -17,6 +17,15 @@ export function EmailDeliveries() {
   const { reload } = list;
   const retry = useAction();
   const [busyId, setBusyId] = useState<string | null>(null);
+  const filter = useRef<HTMLSelectElement>(null);
+  const retryOpener = useRef<HTMLButtonElement | null>(null);
+  const retryButton = useCallback((button: HTMLButtonElement | null) => {
+    return () => {
+      if (button !== retryOpener.current || button === null) return;
+      retryOpener.current = null;
+      if (document.activeElement === button) filter.current?.focus();
+    };
+  }, []);
   const { operations, submit } = useBackgroundOperations();
   const retries = operations.filter((operation) => operation.kind === 'email');
   const retryStatuses = retries
@@ -58,7 +67,7 @@ export function EmailDeliveries() {
       <PageTitle title="Email deliveries" />
       <div className="field">
         <label htmlFor={filterId}>Show</label>
-        <select id={filterId} value={status} onChange={(e) => setStatus(e.target.value)}>
+        <select ref={filter} id={filterId} value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="failed">Failed deliveries</option>
           <option value="queued">Queued deliveries</option>
           <option value="sent">Sent deliveries</option>
@@ -84,14 +93,20 @@ export function EmailDeliveries() {
           {
             header: 'Actions',
             cell: (d) =>
-              d.status === 'failed' && !retries.some(({ id, status }) => id === d.id && status === 'queued') ? (
+              d.status === 'failed' &&
+              ((retry.pending && busyId === d.id) ||
+                !retries.some(({ id, status }) => id === d.id && status === 'queued')) ? (
                 <PendingButton
+                  ref={retryButton}
                   type="button"
                   pending={retry.pending && busyId === d.id}
                   disabled={retry.pending && busyId !== d.id}
                   pendingLabel="Retrying…"
                   aria-label={`Retry email to ${d.recipient}`}
-                  onClick={() => void retryDelivery(d)}
+                  onClick={(event) => {
+                    retryOpener.current = event.currentTarget;
+                    void retryDelivery(d);
+                  }}
                 >
                   Retry
                 </PendingButton>
