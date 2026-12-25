@@ -2,7 +2,12 @@ using System.Diagnostics;
 using System.Net;
 using System.Text;
 using Herberger.Platform.ContractTests.Infrastructure;
+using Herberger.Platform.Email.Outbox;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.Persistence.Email;
+using Herberger.Platform.Persistence.Migrations;
+using Herberger.Platform.Persistence.Sql;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Herberger.Platform.IntegrationTests.Processing;
 
@@ -182,6 +187,62 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
         using var overlay = await coachClient.GetAsync($"/artifacts/{artifactId}");
         Assert.Equal(HttpStatusCode.OK, overlay.StatusCode);
         Assert.Equal(content, await overlay.Content.ReadAsByteArrayAsync(ct));
+    }
+
+    [Fact]
+    public async Task Startup_workers_process_work_that_became_due_while_the_platform_was_stopped()
+    {
+        const string recipient = "restart@example.org";
+        var ct = TestContext.Current.CancellationToken;
+        await using var smtp = new SmtpCaptureServer();
+        PlatformDependencies dependencies;
+        Guid staleJob, uploadId;
+
+        await using (var before = await AnalysisWorkflowTests.CreateAsync(postgres, objectStore, smtp.Port))
+        {
+            dependencies = before.Dependencies;
+            using var club = await AnalysisDriver.ClubAsync(before);
+            staleJob = await club.WaitForJobAsync(await club.RequestAsync(), "detection");
+            await club.Manager.ClaimAsync(staleJob);
+            using var upload = await club.Coach.SendAsync(HttpMethod.Post, $"/matches/{club.MatchId}/videos/uploads",
+                new { fileName = "abandoned.mkv", sizeBytes = 10L, contentType = "video/x-matroska" });
+            Assert.Equal(HttpStatusCode.Created, upload.StatusCode);
+            uploadId = (await ManagementSession.JsonAsync(upload)).GetProperty("uploadId").GetGuid();
+
+            var database = before.Services.GetRequiredService<PlatformDatabase>();
+            var outbox = before.Services.GetRequiredService<EmailOutbox>();
+            await database.WriteAsync(s => outbox.EnqueueAsync(s, EmailTemplate.Invitation, recipient,
+                new Dictionary<string, string?> { ["displayName"] = "Test Coach", ["token"] = "test-token" }, ct), ct);
+            await Seed.ExecuteAsync(before, "DELETE FROM app.initialization WHERE singleton");
+        }
+
+        await using var after = new PlatformFactory(dependencies,
+            new Dictionary<string, string?> { ["Herberger:Email:DispatcherEnabled"] = "true" });
+        // Advance before starting the host, so no periodic timer can trigger a sweep.
+        after.Time.Advance(TimeSpan.FromHours(25));
+        using var client = after.CreateClient();
+        using var notReady = await client.GetAsync("/health/ready", ct);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, notReady.StatusCode);
+        Assert.Equal("claimed", await JobStateAsync());
+        Assert.Equal("open", await UploadStatusAsync());
+        Assert.Equal("queued", await EmailStatusAsync());
+        Assert.Empty(smtp.Messages);
+
+        await Seed.ExecuteAsync(after, "INSERT INTO app.initialization (singleton, version) VALUES (true, @version)",
+            new { version = MigrationRunner.LatestVersion });
+        await AnalysisDriver.WaitForAsync(async () => await JobStateAsync() == "available");
+        await AnalysisDriver.WaitForAsync(async () => await UploadStatusAsync() == "aborted");
+        await AnalysisDriver.WaitForAsync(async () => await EmailStatusAsync() == "sent");
+        Assert.Equal(recipient, Assert.Single(smtp.Messages).To.Mailboxes.Single().Address);
+
+        Task<string> JobStateAsync() =>
+            Seed.QueryAsync<string>(after, "SELECT state FROM app.job WHERE id = @staleJob", new { staleJob });
+
+        Task<string> UploadStatusAsync() =>
+            Seed.QueryAsync<string>(after, "SELECT status FROM app.upload_session WHERE id = @uploadId", new { uploadId });
+
+        Task<string> EmailStatusAsync() =>
+            Seed.QueryAsync<string>(after, "SELECT status FROM app.email_delivery WHERE recipient = @recipient", new { recipient });
     }
 
     private static PlatformFactory Restart(PlatformDependencies dependencies) =>
