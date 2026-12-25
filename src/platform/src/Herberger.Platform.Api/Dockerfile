@@ -23,7 +23,8 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 # ffprobe and FFmpeg inspect and prepare media; curl serves the container health check.
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends ffmpeg curl \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && install -d -o app -g app -m 0750 /var/lib/herberger-init
 WORKDIR /app
 COPY --from=api /app/ ./
 ENV ASPNETCORE_ENVIRONMENT=Production \

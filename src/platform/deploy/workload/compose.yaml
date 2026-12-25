@@ -27,6 +27,7 @@ x-platform: &platform
     Herberger__Smtp__From: ${HERBERGER_SMTP_FROM:?Set HERBERGER_SMTP_FROM in operator.env}
     Herberger__Smtp__UseStartTls: ${HERBERGER_SMTP_USE_STARTTLS:-true}
     Herberger__ReverseProxy__Trusted: ${HERBERGER_REVERSE_PROXY_TRUSTED:-false}
+    HERBERGER_INITIALIZATION_STATUS_FILE: /var/lib/herberger-init/status
 
 services:
   init:
@@ -34,6 +35,7 @@ services:
     command: ["initialize"]
     restart: "no"
     secrets: [postgres_password, s3_access_key, s3_secret_key]
+    volumes: [init-status:/var/lib/herberger-init]
     depends_on:
       postgres:
         condition: service_healthy
@@ -49,6 +51,7 @@ services:
     ports:
       - "${HERBERGER_HTTPS_PORT:-443}:8443"
     secrets: [postgres_password, s3_access_key, s3_secret_key, smtp_password, tls_certificate, tls_certificate_password]
+    volumes: [init-status:/var/lib/herberger-init:ro]
     healthcheck:
       test:
         - CMD-SHELL
@@ -63,8 +66,6 @@ services:
       retries: 5
       start_period: 30s
     depends_on:
-      init:
-        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       rustfs:
@@ -80,6 +81,7 @@ services:
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
     secrets: [postgres_password]
     volumes:
+      init-status:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready --host 127.0.0.1 --username herberger --dbname herberger"]

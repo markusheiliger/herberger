@@ -69,10 +69,35 @@ openssl pkcs12 -export -inkey "$stamp/key.pem" -in "$stamp/cert.pem" \
 # Compose bind-mounts the files into containers that run as non-root. The temp directory stays private.
 chmod 0644 "$stamp/secrets/"*
 
-"${compose[@]}" up --no-build --wait --wait-timeout 120
+"${compose[@]}" up --no-build --wait --wait-timeout 120 postgres rustfs
+"${compose[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U herberger -d herberger \
+  -c "ALTER DATABASE herberger SET default_transaction_read_only = on"
+"${compose[@]}" up --no-build -d
+if "${compose[@]}" wait init; then
+  echo 'The first initialization unexpectedly succeeded against a read-only database.' >&2
+  exit 1
+fi
 platform_address=$("${compose[@]}" port platform 8443)
 mail_address=$("${compose[@]}" port mailpit 8025)
 export HERBERGER_URL="https://$platform_address"
+ready_url="$HERBERGER_URL/health/ready"
+for (( attempt = 0; attempt < 60; attempt++ )); do
+  if status=$(curl -sS --cacert "$stamp/cert.pem" --max-time 5 -o "$stamp/ready.json" -w '%{http_code}' "$ready_url"); then
+    break
+  fi
+  sleep 1
+done
+test "$status" = 503
+jq -e '.status == "initialization-failed" and .check == "migrations"' "$stamp/ready.json"
+for path in / /api/client/v1/teams /api/management/v1/members /api/staff/v1/manager/jobs/available; do
+  status=$(curl -sS --cacert "$stamp/cert.pem" --max-time 5 -o "$stamp/problem.json" -w '%{http_code}' "$HERBERGER_URL$path")
+  test "$status" = 503
+  jq -e '.type == "https://herberger.app/problems/not-ready"' "$stamp/problem.json"
+done
+"${compose[@]}" exec -T -e 'PGOPTIONS=-c default_transaction_read_only=off' postgres \
+  psql -v ON_ERROR_STOP=1 -U herberger -d herberger -c "ALTER DATABASE herberger RESET default_transaction_read_only"
+"${compose[@]}" run --rm --no-deps init
+"${compose[@]}" up --no-build --wait --wait-timeout 120 platform
 export HERBERGER_INSECURE_TLS=true
 export HERBERGER_ADMIN_EMAIL=admin@example.test
 HERBERGER_ADMIN_PASSWORD=$(openssl rand -hex 24)

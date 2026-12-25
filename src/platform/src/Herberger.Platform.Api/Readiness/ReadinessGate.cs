@@ -1,3 +1,4 @@
+using Herberger.Platform.Api.Initialization;
 using Herberger.Platform.Persistence.Club;
 using Herberger.Platform.Persistence.Migrations;
 using Herberger.Platform.Persistence.Sql;
@@ -66,6 +67,12 @@ public sealed class ReadinessGate(IReadinessProbe probe) : IDisposable
     /// <summary>Runs every check now.</summary>
     public async Task<ReadinessReport> CheckAsync(CancellationToken cancellationToken)
     {
+        if (InitializationStatusFile.Read() is { } process)
+        {
+            _initialized = false;
+            return Remember(process);
+        }
+
         long? initializedVersion;
         try
         {
@@ -115,9 +122,14 @@ public sealed class ReadinessGate(IReadinessProbe probe) : IDisposable
     /// <summary>Once initialized, operations handle dependency failures; until then ordinary requests wait.</summary>
     public async Task<bool> AllowsRequestsAsync(CancellationToken cancellationToken)
     {
-        if (_initialized)
+        if (_initialized && InitializationStatusFile.Read() is null)
         {
             return true;
+        }
+
+        if (_initialized)
+        {
+            _initialized = false;
         }
 
         if (Environment.TickCount64 - Interlocked.Read(ref _lastCheckTicks) < _recheckInterval.TotalMilliseconds)

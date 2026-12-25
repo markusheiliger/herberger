@@ -35,6 +35,7 @@ public static partial class InitializeCommand
     /// <summary>Runs initialization as a process: builds the host, runs every step and returns the exit code.</summary>
     public static async Task<int> RunAsync(string[] args)
     {
+        InitializationStatusFile.Start();
         WebApplication app;
         try
         {
@@ -42,6 +43,7 @@ public static partial class InitializeCommand
         }
         catch (Exception ex) when (ex is PlatformStartupException or OptionsValidationException)
         {
+            InitializationStatusFile.Finish(ConfigurationStep);
             await Console.Error.WriteLineAsync($"Initialization failed at step '{ConfigurationStep}': {ex.Message}").ConfigureAwait(false);
             return 1;
         }
@@ -49,6 +51,7 @@ public static partial class InitializeCommand
         await using (app.ConfigureAwait(false))
         {
             var result = await RunStepsAsync(app.Services, CancellationToken.None).ConfigureAwait(false);
+            InitializationStatusFile.Finish(result.FailedStep);
             if (result.ExitCode != 0)
             {
                 var redactor = app.Services.GetRequiredService<SecretRedactor>();
