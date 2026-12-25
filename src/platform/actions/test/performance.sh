@@ -121,6 +121,16 @@ sample_memory() {
 }
 
 sample_memory
+# Use the prepared Chromium with H.264 support. On GitHub-hosted runners the
+# browser sandbox cannot start; the browser only visits this disposable loopback stamp.
+if [[ ${RUNNER_ENVIRONMENT:-} == github-hosted ]]; then
+  if [[ -z ${K6_BROWSER_EXECUTABLE_PATH:-} ]]; then
+    K6_BROWSER_EXECUTABLE_PATH=$(cd src/platform/src/Herberger.Platform.ManagementUi &&
+      node -p 'require("@playwright/test").chromium.executablePath()')
+    export K6_BROWSER_EXECUTABLE_PATH
+  fi
+  export K6_BROWSER_ARGS="${K6_BROWSER_ARGS-no-sandbox}"
+fi
 for script in management-ui media-range; do
   k6 run "src/platform/tests/integration/Herberger.Platform.IntegrationTests/performance/$script.js" &
   k6_pid=$!
