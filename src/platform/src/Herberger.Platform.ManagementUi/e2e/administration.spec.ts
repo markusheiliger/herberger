@@ -500,7 +500,16 @@ for (const picker of [false, true]) {
           const attempt = ++attempts;
           if (attempt > 1) await pending;
           if (attempt === 1 || result === 'failed') {
-            await route.fulfill({ status: 503, json: { status: 503, detail: 'The list is unavailable. Try again.' } });
+            await route.fulfill({
+              status: 503,
+              contentType: 'application/problem+json',
+              json: {
+                type: 'https://herberger.app/problems/dependency-unavailable',
+                title: 'A required service is unavailable.',
+                status: 503,
+                detail: 'The list is unavailable. Try again.',
+              },
+            });
           } else {
             await route.fulfill({
               json: { items: result === 'empty' ? [] : [picker ? member : team], nextCursor: null },

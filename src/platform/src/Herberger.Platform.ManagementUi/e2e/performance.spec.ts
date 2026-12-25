@@ -154,7 +154,16 @@ test('first-page and session check retries acknowledge within 100 ms and 95% fin
   const team = { id: 'timed-team', name: 'Timed team', archived: false, version: 1 };
   const member = { id: 'timed-coach', displayName: 'Timed coach', status: 'active', isAdministrator: false };
   const list = (items: unknown[]) => ({ json: { items, nextCursor: null } });
-  const listError = { status: 503, json: { status: 503, detail: 'Teams could not be loaded. Try again.' } };
+  const listError = {
+    status: 503,
+    contentType: 'application/problem+json',
+    json: {
+      type: 'https://herberger.app/problems/dependency-unavailable',
+      title: 'A required service is unavailable.',
+      status: 503,
+      detail: 'Teams could not be loaded. Try again.',
+    },
+  };
   const signOutUnavailable = 'Sign-out could not be confirmed. Check your connection and retry the session check.';
   const nextPaint = () =>
     page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
