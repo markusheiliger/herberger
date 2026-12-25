@@ -3,6 +3,7 @@ using System.Text;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.Domain.Processing;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.Processing.Workflows;
 using Microsoft.Extensions.DependencyInjection;
 using WorkflowCore.Interface;
 using WorkflowCore.Models;
@@ -39,6 +40,10 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
         Assert.Equal((2m, 4096, false), renderNeeds);
         Assert.Equal("rendering", await club.StageAsync(analysisId));
         var (_, render) = await club.Manager.ClaimAsync(renderJob);
+        using var renderSession = StaffSession.For(factory, render);
+        using var missing = await renderSession.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded" });
+        Assert.Equal(HttpStatusCode.Conflict, missing.StatusCode);
+        Assert.Equal("rendering", await club.StageAsync(analysisId));
         await AnalysisDriver.SucceedAsync(factory, render, "overlay-video", [0, 0, 0, 24, 102, 116, 121, 112]);
 
         await club.WaitForStageAsync(analysisId, "completed");
@@ -47,6 +52,26 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
         var kinds = analysis.GetProperty("artifacts").EnumerateArray().Select(a => a.GetProperty("kind").GetString()).Order(StringComparer.Ordinal);
         Assert.Equal(["detection-results", "overlay-video"], kinds);
         await AnalysisDriver.WaitForAsync(async () => await AnalysisDriver.WorkflowStatusAsync(factory, analysisId) == WorkflowStatus.Complete);
+    }
+
+    [Fact]
+    public async Task Settling_inconsistent_legacy_success_cannot_advance_without_an_artifact()
+    {
+        await using var factory = await CreateAsync(postgres, objectStore);
+        using var club = await AnalysisDriver.ClubAsync(factory);
+        var (analysisId, jobId) = await StaffSeed.JobAsync(factory, club.VideoId, club.CoachMember.Id, kind: "render");
+        await Seed.ExecuteAsync(factory,
+            """
+            UPDATE app.analysis SET stage = 'rendering' WHERE id = @analysisId;
+            UPDATE app.job SET state = 'succeeded' WHERE id = @jobId;
+            """, new { analysisId, jobId });
+        var step = factory.Services.GetRequiredService<SettleJobStep>();
+        step.Data = new AnalysisData { AnalysisId = analysisId, JobId = jobId };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => step.RunAsync(new StepExecutionContext()));
+
+        Assert.Equal("rendering", await club.StageAsync(analysisId));
+        Assert.Equal(0L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.email_delivery"));
     }
 
     [Fact]

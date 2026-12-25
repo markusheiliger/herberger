@@ -31,7 +31,7 @@ name another job (User Story 5, scenario 5).
 | `GET /job/inputs/{inputId}` | Stream one input | Range requests supported. Only inputs listed in the descriptor; `404` for anything else. |
 | `POST /job/progress` | Report progress | `{ percent?, message? }`. Renews the claim for 5 more minutes (FR-030). Returns `{ claimExpiresAt }`. |
 | `POST /job/artifacts/uploads` (and its part, status and complete endpoints) | Upload a result | Conventions § Upload sessions. `kind` must match the job: `detection-results` for detection jobs, `overlay-video` for render jobs. `contentType` must be `application/json` for detection results and `video/mp4` for the overlay, the types the Client is served. |
-| `POST /job/outcome` | Report the final outcome | `{ result: "succeeded" \| "failed", artifactUploadIds?: [...], failureReason?, resourceNeedsUnmet?: bool }` → `200` with the stored outcome. Idempotent: a repeated report returns the first stored outcome and changes nothing (FR-031). Artifacts from another attempt are rejected with `409`. A report with `resourceNeedsUnmet: true` is recorded as a failure (FR-028a). |
+| `POST /job/outcome` | Report the final outcome | `{ result: "succeeded" \| "failed", artifactUploadIds?: [...], failureReason?, resourceNeedsUnmet?: bool }` → `200` with the stored outcome. Success requires exactly one completed upload of the expected kind owned by this attempt; otherwise the Platform returns `409`. Idempotent: a repeated report returns the first stored outcome and changes nothing (FR-031). A report with `resourceNeedsUnmet: true` is recorded as a failure (FR-028a). |
 
 ## Credential lifetime
 

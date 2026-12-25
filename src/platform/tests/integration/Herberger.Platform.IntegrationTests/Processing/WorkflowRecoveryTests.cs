@@ -139,17 +139,20 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
             analysisId = await club.RequestAsync();
             jobId = await club.WaitForJobAsync(analysisId, "detection");
             (attemptId, credential) = await club.Manager.ClaimAsync(jobId);
+            using var attempt = StaffSession.For(before, credential);
+            var uploadId = await attempt.UploadArtifactAsync("detection-results", _detections);
 
             // The Platform stops after storing the outcome but before announcing it to the workflow.
             await Seed.ExecuteAsync(
                 before,
                 """
                 UPDATE app.job_attempt SET ended_at = @now, result = 'succeeded',
-                    outcome_payload = '{"result":"succeeded","artifactUploadIds":[],"resourceNeedsUnmet":false,"reportedAt":"2026-12-21T09:00:00Z"}'
+                    outcome_payload = jsonb_build_object('result', 'succeeded', 'artifactUploadIds', jsonb_build_array(@uploadId),
+                        'resourceNeedsUnmet', false, 'reportedAt', @now)
                 WHERE id = @attemptId;
                 UPDATE app.job SET state = 'succeeded', version = version + 1 WHERE id = @jobId;
                 """,
-                new { attemptId, jobId, now = PlatformFactory.Start });
+                new { attemptId, jobId, uploadId, now = PlatformFactory.Start });
 
             // And it stops after storing a request but before starting its workflow.
             unstarted = Guid.NewGuid();

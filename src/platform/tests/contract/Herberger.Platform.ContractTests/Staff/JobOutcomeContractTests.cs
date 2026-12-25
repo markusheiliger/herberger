@@ -55,11 +55,15 @@ public sealed class JobOutcomeContractTests(PostgresFixture postgres, RustFsFixt
         using var other = StaffSession.For(factory, otherCredential);
         var foreignUpload = await other.UploadArtifactAsync("detection-results", "{}"u8.ToArray());
         var wrongKind = await job.UploadArtifactAsync("detection-results", "{}"u8.ToArray());
+        using var unfinished = await job.SendAsync(HttpMethod.Post, "/job/artifacts/uploads",
+            new { fileName = "result.json", sizeBytes = 2, contentType = "application/json", kind = "detection-results" });
+        var openUpload = (await ManagementSession.JsonAsync(unfinished)).GetProperty("uploadId").GetGuid();
         await Seed.ExecuteAsync(factory, "UPDATE app.upload_session SET content_type = 'video/mp4' WHERE id = @wrongKind", new { wrongKind });
 
-        foreach (var uploadId in new[] { foreignUpload, wrongKind })
+        Guid[][] candidates = [[], [foreignUpload], [wrongKind], [openUpload], [wrongKind, openUpload]];
+        foreach (var uploadIds in candidates)
         {
-            using var rejected = await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded", artifactUploadIds = new[] { uploadId } });
+            using var rejected = await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded", artifactUploadIds = uploadIds });
             await _contract.AssertMatchesAsync(rejected);
             Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
         }

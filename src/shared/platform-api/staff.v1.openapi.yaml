@@ -358,8 +358,8 @@ paths:
       operationId: reportOutcome
       summary: Report the final outcome. Idempotent; a repeated report returns the stored outcome (FR-031).
       description: >-
-        Only completed artifact uploads owned by this attempt and matching the job's artifact kind may be
-        reported (409 otherwise). After an outcome is recorded, the credential can only replay it here.
+        Success requires exactly one completed artifact upload owned by this attempt and matching the job's
+        artifact kind (409 otherwise). After an outcome is recorded, the credential can only replay it here.
         Expiry, analysis withdrawal, and Manager revocation invalidate the credential.
       security:
         - jobCredential: []

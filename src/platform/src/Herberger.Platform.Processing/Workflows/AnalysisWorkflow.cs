@@ -127,7 +127,7 @@ public sealed class SettleJobStep(PlatformDatabase database, IEmailOutbox outbox
                     break;
                 }
 
-                await CreateArtifactsAsync(session, job.AnalysisId, kind, cancellationToken).ConfigureAwait(false);
+                await CommitRequiredArtifactAsync(session, job.AnalysisId, kind, cancellationToken).ConfigureAwait(false);
                 if (kind == JobKind.Detection)
                 {
                     Data.JobId = await JobFactory.CreateAsync(session, job.AnalysisId, JobKind.Render, resources.Value, time, cancellationToken)
@@ -167,27 +167,31 @@ public sealed class SettleJobStep(PlatformDatabase database, IEmailOutbox outbox
         new AdvanceAnalysisStageCommand(Data.AnalysisId, [.. Analysis.SourcesOf(stage).Select(EnumText.ToText)], EnumText.ToText(stage), reason, now)
             .ExecuteAsync(session, cancellationToken);
 
-    /// <summary>Stores the succeeded attempt's reported uploads as the analysis's artifacts (FR-031).</summary>
-    private async Task CreateArtifactsAsync(DbSession session, Guid analysisId, JobKind kind, CancellationToken cancellationToken)
+    /// <summary>Commits the result in the same transaction as the stage change and any completion email.</summary>
+    private async Task CommitRequiredArtifactAsync(DbSession session, Guid analysisId, JobKind kind, CancellationToken cancellationToken)
     {
+        var artifactKind = Job.ArtifactKindOf(kind);
         var attempt = await new GetSucceededAttemptQuery(Data.JobId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-        if (attempt?.OutcomePayload is null)
+        if (attempt?.OutcomePayload is not { } payload ||
+            JsonSerializer.Deserialize<StoredOutcome>(payload, _payloadJson)?.ArtifactUploadIds is not { Count: 1 } ids)
         {
-            return;
+            throw new InvalidOperationException($"Succeeded job {Data.JobId} did not report exactly one {artifactKind} upload.");
         }
 
-        var outcome = JsonSerializer.Deserialize<StoredOutcome>(attempt.OutcomePayload, _payloadJson);
-        foreach (var uploadId in outcome?.ArtifactUploadIds ?? [])
+        var upload = await new GetUploadSessionQuery(ids[0]).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+        if (upload is not { Session: { Status: "completed", Purpose: "artifact", ResultId: { } artifactId } found } ||
+            found.OwnerJobAttemptId != attempt.Id ||
+            !string.Equals(found.ContentType, Job.ArtifactContentTypeOf(artifactKind), StringComparison.OrdinalIgnoreCase))
         {
-            var upload = await new GetUploadSessionQuery(uploadId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-            if (upload is not { Session: { Status: "completed", ResultId: { } artifactId } found } || found.OwnerJobAttemptId != attempt.Id)
-            {
-                continue;
-            }
+            throw new InvalidOperationException($"Succeeded job {Data.JobId} has no completed {artifactKind} upload belonging to its winning attempt.");
+        }
 
-            await new CreateArtifactCommand(
-                artifactId, analysisId, attempt.Id, Job.ArtifactKindOf(kind), found.TargetKey, found.ContentType, found.DeclaredSize, time.GetUtcNow())
-                .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+        var committed = await new CreateArtifactCommand(
+            artifactId, analysisId, attempt.Id, artifactKind, found.TargetKey, found.ContentType, found.DeclaredSize, time.GetUtcNow())
+            .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+        if (committed != artifactId)
+        {
+            throw new InvalidOperationException($"Succeeded job {Data.JobId} conflicts with another {artifactKind} artifact.");
         }
     }
 
