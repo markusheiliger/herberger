@@ -168,7 +168,7 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         {
             var ct = TestContext.Current.CancellationToken;
             var store = factory.Services.GetRequiredService<ObjectStore>();
-            var url = await store.GetPresignedReadUrlAsync(key, ObjectStore.ProcessingReadLifetime, ct);
+            var url = await store.GetPresignedReadUrlAsync(key, ObjectStore.ProcessingReadLifetime);
             var result = await factory.Services.GetRequiredService<FfmpegSupervisor>().RunAsync(
                 FfmpegSupervisor.Ffprobe, ["-v", "error", "-show_format", "-show_streams", "-of", "json", url], ct);
             Assert.True(result.Succeeded, result.StandardError);
@@ -521,35 +521,35 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         {
             File.Delete(path);
         }
+    }
 
-        private static void MoveMp4CoverBeforeTrack(byte[] clip)
+    private static void MoveMp4CoverBeforeTrack(byte[] clip)
+    {
+        // FFprobe encounters the cover when it reads udta, so move that box ahead of trak inside moov.
+        var (movie, movieLength) = FindBox(clip, "moov"u8);
+        var children = clip.AsSpan(movie + 8, movieLength - 8);
+        var (track, _) = FindBox(children, "trak"u8);
+        var (metadata, length) = FindBox(children, "udta"u8);
+        Assert.True(track < metadata);
+        var cover = children.Slice(metadata, length).ToArray();
+        children[track..metadata].CopyTo(children[(track + length)..]);
+        cover.CopyTo(children[track..]);
+
+        static (int Offset, int Length) FindBox(ReadOnlySpan<byte> boxes, ReadOnlySpan<byte> type)
         {
-            // FFprobe encounters the cover when it reads udta, so move that box ahead of trak inside moov.
-            var (movie, movieLength) = FindBox(clip, "moov"u8);
-            var children = clip.AsSpan(movie + 8, movieLength - 8);
-            var (track, _) = FindBox(children, "trak"u8);
-            var (metadata, length) = FindBox(children, "udta"u8);
-            Assert.True(track < metadata);
-            var cover = children.Slice(metadata, length).ToArray();
-            children[track..metadata].CopyTo(children[(track + length)..]);
-            cover.CopyTo(children[track..]);
-
-            static (int Offset, int Length) FindBox(ReadOnlySpan<byte> boxes, ReadOnlySpan<byte> type)
+            for (var offset = 0; offset + 8 <= boxes.Length;)
             {
-                for (var offset = 0; offset + 8 <= boxes.Length;)
+                var length = BinaryPrimitives.ReadInt32BigEndian(boxes[offset..]);
+                Assert.InRange(length, 8, boxes.Length - offset);
+                if (boxes.Slice(offset + 4, 4).SequenceEqual(type))
                 {
-                    var length = BinaryPrimitives.ReadInt32BigEndian(boxes[offset..]);
-                    Assert.InRange(length, 8, boxes.Length - offset);
-                    if (boxes.Slice(offset + 4, 4).SequenceEqual(type))
-                    {
-                        return (offset, length);
-                    }
-
-                    offset += length;
+                    return (offset, length);
                 }
 
-                throw new InvalidOperationException($"Missing MP4 box {Encoding.ASCII.GetString(type)}.");
+                offset += length;
             }
+
+            throw new InvalidOperationException($"Missing MP4 box {Encoding.ASCII.GetString(type)}.");
         }
     }
 }
