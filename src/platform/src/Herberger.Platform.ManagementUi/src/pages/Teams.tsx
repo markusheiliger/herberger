@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
-import { api, ApiError, pagePath, UnconfirmedMutation, type Page } from '../api/client';
+import { api, ApiError, pagePath, UnconfirmedMutation, type ApiResponse, type Page } from '../api/client';
 import { withRequestDeadline } from '../api/requestDeadline';
 import type { Member, Team, TeamCoach } from '../api/types';
 import { DataTable } from '../components/DataTable';
@@ -264,7 +264,9 @@ async function readCoaches(team: Team, signal: AbortSignal) {
   let cursor: string | null = null;
   do {
     signal.throwIfAborted();
-    const { data: page } = await api<Page<TeamCoach>>(pagePath(`/teams/${team.id}/coaches`, cursor), { signal });
+    const { data: page }: ApiResponse<Page<TeamCoach>> = await api(pagePath(`/teams/${team.id}/coaches`, cursor), {
+      signal,
+    });
     assignments.push(...page.items);
     cursor = page.nextCursor;
     if (cursor !== null) {
