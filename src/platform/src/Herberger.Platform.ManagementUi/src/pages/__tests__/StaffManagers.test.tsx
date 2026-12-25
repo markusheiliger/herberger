@@ -108,7 +108,7 @@ test('a new Staff Manager is reconciled without losing the cursor to later regis
   await user.type(await screen.findByLabelText(/^Name/), registered.displayName);
   await user.type(screen.getByLabelText(/^Contact email/), registered.contactEmail);
   await user.click(screen.getByRole('button', { name: 'Register Staff Manager' }));
-  const dialog = await screen.findByRole('dialog', { hidden: true });
+  const dialog = await screen.findByRole('dialog', { name: 'Secret for Attic rig' });
   await user.click(within(dialog).getByRole('button', { name: 'I have stored the secret', hidden: true }));
   const more = screen.getByRole('button', { name: 'Load more' });
   await user.click(more);

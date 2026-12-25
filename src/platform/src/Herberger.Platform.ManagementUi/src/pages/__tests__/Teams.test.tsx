@@ -112,7 +112,7 @@ test('a stale rename keeps the draft and can be retried with the checked version
   const user = userEvent.setup();
   renderApp('/teams');
   await user.click(await screen.findByRole('button', { name: 'Rename U17' }));
-  const dialog = within(screen.getByRole('dialog', { hidden: true }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Rename U17' }));
   const name = dialog.getByLabelText('New team name');
   const save = dialog.getByRole('button', { name: 'Save name', hidden: true });
   await user.clear(name);
@@ -153,7 +153,7 @@ test('a rejected coach save is announced in the dialog without losing the select
   const user = userEvent.setup();
   renderApp('/teams');
   await user.click(await screen.findByRole('button', { name: 'Edit coaches of U17' }));
-  const dialog = within(await screen.findByRole('dialog', { hidden: true }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Coaches of U17' }));
   const choice = await dialog.findByLabelText(coach.displayName);
   await user.click(choice);
   const save = dialog.getByRole('button', { name: 'Save coaches', hidden: true });
@@ -223,7 +223,7 @@ test('a rename with a lost response body checks later pages and confirms the sav
   const user = userEvent.setup();
   renderApp('/teams');
   await user.click(await screen.findByRole('button', { name: 'Rename U17' }));
-  const dialog = within(screen.getByRole('dialog', { hidden: true }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Rename U17' }));
   const name = dialog.getByLabelText('New team name');
   await user.clear(name);
   await user.type(name, 'U18');
@@ -250,7 +250,7 @@ test('a dropped coach save keeps the draft when current assignments do not match
   const user = userEvent.setup();
   renderApp('/teams');
   await user.click(await screen.findByRole('button', { name: 'Edit coaches of U17' }));
-  const dialog = within(await screen.findByRole('dialog', { hidden: true }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Coaches of U17' }));
   const choice = await dialog.findByLabelText(coach.displayName);
   await user.click(choice);
   const save = dialog.getByRole('button', { name: 'Save coaches', hidden: true });
