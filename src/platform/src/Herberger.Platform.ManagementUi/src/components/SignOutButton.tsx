@@ -13,7 +13,7 @@ export function SignOutButton() {
       onClick={() =>
         void action.run(async () => {
           await signOut();
-          return 'You are signed out.';
+          return undefined;
         })
       }
     >

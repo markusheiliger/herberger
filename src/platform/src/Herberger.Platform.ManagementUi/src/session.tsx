@@ -4,7 +4,7 @@ import type { Me } from './api/types';
 
 export type SessionState =
   | { kind: 'loading' }
-  | { kind: 'signed-out' }
+  | { kind: 'signed-out'; confirmed?: true }
   | { kind: 'unavailable' }
   | { kind: 'no-permission'; contact: string | undefined }
   | { kind: 'signed-in'; me: Me };
@@ -13,6 +13,7 @@ interface Session {
   state: SessionState;
   refresh: () => Promise<void>;
   signOut: () => Promise<void>;
+  acknowledgeSignOut: () => void;
   update: (me: Me) => void;
 }
 
@@ -40,6 +41,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<SessionState>({ kind: 'loading' });
   const version = useRef(0);
 
+  const invalidate = useCallback(() => {
+    ++version.current;
+  }, []);
+
   const refresh = useCallback(async () => {
     const current = ++version.current;
     const loaded = await loadSession();
@@ -50,20 +55,24 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     await api('/auth/sign-out', { method: 'POST' });
-    ++version.current;
-    setState({ kind: 'signed-out' });
-  }, []);
+    invalidate();
+    setState({ kind: 'signed-out', confirmed: true });
+  }, [invalidate]);
 
+  const acknowledgeSignOut = useCallback(() => {
+    setState((current) => (current.kind === 'signed-out' && current.confirmed ? { kind: 'signed-out' } : current));
+  }, []);
   const update = useCallback((me: Me) => setState({ kind: 'signed-in', me }), []);
 
   useEffect(() => {
     void refresh();
-    return () => {
-      ++version.current;
-    };
-  }, [refresh]);
+    return invalidate;
+  }, [refresh, invalidate]);
 
-  const value = useMemo(() => ({ state, refresh, signOut, update }), [state, refresh, signOut, update]);
+  const value = useMemo(
+    () => ({ state, refresh, signOut, acknowledgeSignOut, update }),
+    [state, refresh, signOut, acknowledgeSignOut, update],
+  );
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }
 

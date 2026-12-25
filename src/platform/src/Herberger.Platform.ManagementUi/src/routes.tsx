@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router';
+import { useNotify } from './components/Notices';
 import { PageTitle } from './components/PageTitle';
 import { PendingButton } from './components/PendingButton';
 import { useAction } from './components/useAction';
@@ -22,6 +23,22 @@ import { useSession } from './session';
  * the desktop Client (FR-013).
  */
 export function AppRoutes() {
+  const { state, acknowledgeSignOut } = useSession();
+  const { pathname } = useLocation();
+  const notify = useNotify();
+  const signedOut = state.kind === 'signed-out' && state.confirmed === true;
+
+  useEffect(() => {
+    if (signedOut && pathname === '/sign-in') {
+      notify('success', 'You are signed out.');
+      acknowledgeSignOut();
+    }
+  }, [signedOut, pathname, notify, acknowledgeSignOut]);
+
+  if (signedOut && pathname !== '/sign-in') {
+    return <Navigate to="/sign-in" replace state={{ returnTo: pathname }} />;
+  }
+
   return (
     <Routes>
       <Route path="/sign-in" element={<SignIn />} />
