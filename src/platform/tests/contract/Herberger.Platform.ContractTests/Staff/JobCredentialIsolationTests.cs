@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Headers;
 using Herberger.Platform.ContractTests.Infrastructure;
+using Herberger.Platform.Persistence.Sql;
+using Herberger.Platform.Persistence.Staff;
 using Herberger.Platform.Processing.Jobs;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -107,11 +109,69 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
             Assert.Equal(HttpStatusCode.Unauthorized, ended.StatusCode);
         }
 
+        factory.Time.Advance(TimeSpan.FromMinutes(5));
         var repeated = await a.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "failed", failureReason = "changed my mind" });
         await _contract.AssertMatchesAsync(repeated);
         Assert.Equal(HttpStatusCode.OK, repeated.StatusCode);
         Assert.Equal(stored, await repeated.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         Assert.Equal("succeeded", await Seed.QueryAsync<string>(factory, "SELECT state FROM app.job WHERE id = @jobA", new { jobA }));
+    }
+
+    [Theory]
+    [InlineData("progress")]
+    [InlineData("outcome")]
+    public async Task Claim_cannot_be_renewed_or_settled_if_it_expires_while_waiting_to_write(string operation)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
+            new Dictionary<string, string?> { ["Herberger:Jobs:ExpirySweepEnabled"] = "false" });
+        var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
+        var (_, jobId) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id);
+        using var manager = StaffSession.For(factory, (await StaffSeed.ManagerAsync(factory, club.Administrator.Id)).Secret);
+        var (attemptId, credential) = await manager.ClaimAsync(jobId);
+        using var job = StaffSession.For(factory, credential);
+        var locked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var unblock = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var transaction = factory.Services.GetRequiredService<PlatformDatabase>().WriteAsync(async session =>
+        {
+            await new LockJobAttemptQuery(attemptId).ExecuteAsync(session, ct);
+            locked.SetResult();
+            await unblock.Task.WaitAsync(ct);
+        }, ct);
+        Task<HttpResponseMessage> response;
+        try
+        {
+            await locked.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            factory.Time.Advance(TimeSpan.FromMinutes(5) - TimeSpan.FromSeconds(1));
+            var payload = operation == "progress" ? (object)new { percent = 50 } : new { result = "failed", failureReason = "synthetic test" };
+            response = job.SendAsync(HttpMethod.Post, $"/job/{operation}", payload);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            while (!await Seed.QueryAsync<bool>(factory,
+                """
+                SELECT EXISTS (
+                    SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'
+                    AND (query LIKE '%SELECT 1 FROM app.job_attempt%' OR query LIKE '%UPDATE app.job_attempt%')
+                )
+                """))
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(20), timeout.Token);
+            }
+
+            factory.Time.Advance(TimeSpan.FromSeconds(1));
+        }
+        finally
+        {
+            unblock.TrySetResult();
+            await transaction;
+        }
+
+        using var denied = await response;
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        await _contract.AssertMatchesAsync(denied);
+        Assert.True(await Seed.QueryAsync<bool>(factory,
+            "SELECT last_progress_at IS NULL AND outcome_payload IS NULL AND ended_at IS NULL FROM app.job_attempt WHERE id = @attemptId",
+            new { attemptId }));
     }
 
     [Fact]

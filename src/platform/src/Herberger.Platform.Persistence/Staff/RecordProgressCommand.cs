@@ -1,4 +1,5 @@
 using Dapper;
+using Herberger.Platform.Domain.Processing;
 using Herberger.Platform.Persistence.Sql;
 
 namespace Herberger.Platform.Persistence.Staff;
@@ -11,7 +12,7 @@ public sealed record RecordProgressCommand(Guid AttemptId, short? Percent, DateT
         ArgumentNullException.ThrowIfNull(session);
         return session.Connection.QuerySingleAsync<bool>(new CommandDefinition(
             SqlResource.For<RecordProgressCommand>(),
-            new { AttemptId, Percent, Now },
+            new { AttemptId, Percent, Now, NotExpiredAfter = Now - JobAttempt.ClaimLifetime },
             session.Transaction,
             cancellationToken: cancellationToken));
     }

@@ -189,7 +189,7 @@ public static class JobEndpoints
     }
 
     private static async Task<IResult> ReportOutcomeAsync(
-        OutcomeRequest request, HttpContext http, UploadSessionService uploads, JobCoordinator coordinator, TimeProvider time, CancellationToken cancellationToken)
+        OutcomeRequest request, HttpContext http, UploadSessionService uploads, JobCoordinator coordinator, CancellationToken cancellationToken)
     {
         var attempt = http.GetCurrentAttempt();
         if (attempt.EndedAt is not null)
@@ -229,8 +229,8 @@ public static class JobEndpoints
         var unmet = request.ResourceNeedsUnmet ?? false;
         var result = JobAttempt.ResultOf(request.Result == "succeeded", unmet);
         var failureReason = result == AttemptResult.Succeeded ? null : JobAttempt.FailureReasonOf(unmet, request.FailureReason);
-        var outcome = new OutcomeResponse(EnumText.ToText(result), uploadIds, failureReason, unmet, time.GetUtcNow());
-        var stored = await coordinator.ReportOutcomeAsync(attempt.Id, result, failureReason, JsonSerializer.Serialize(outcome, _payloadJson), cancellationToken)
+        var stored = await coordinator.ReportOutcomeAsync(attempt.Id, result, failureReason,
+            now => JsonSerializer.Serialize(new OutcomeResponse(EnumText.ToText(result), uploadIds, failureReason, unmet, now), _payloadJson), cancellationToken)
             .ConfigureAwait(false);
         return Stored(stored);
     }

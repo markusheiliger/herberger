@@ -101,26 +101,28 @@ public sealed partial class JobCoordinator(
     }
 
     /// <summary>Records progress and renews the claim; returns the new expiry, or null when the attempt already ended.</summary>
-    public async Task<DateTimeOffset?> ReportProgressAsync(Guid attemptId, short? percent, CancellationToken cancellationToken)
-    {
-        var now = time.GetUtcNow();
-        var renewed = await database.WriteAsync(
-            s => new RecordProgressCommand(attemptId, percent, now).ExecuteAsync(s, cancellationToken),
-            cancellationToken).ConfigureAwait(false);
-        return renewed ? JobAttempt.ExpiresAt(now, now) : null;
-    }
+    public Task<DateTimeOffset?> ReportProgressAsync(Guid attemptId, short? percent, CancellationToken cancellationToken) =>
+        database.WriteAsync<DateTimeOffset?>(async session =>
+        {
+            var now = await ClockAfterLockAsync(session, attemptId, cancellationToken).ConfigureAwait(false);
+            return await new RecordProgressCommand(attemptId, percent, now).ExecuteAsync(session, cancellationToken).ConfigureAwait(false)
+                ? JobAttempt.ExpiresAt(now, now)
+                : null;
+        }, cancellationToken);
 
     /// <summary>
     /// Stores the first outcome of an attempt and settles its job. A repeated report changes nothing and returns
     /// the stored outcome (FR-031). Returns null when the attempt ended without an outcome.
     /// </summary>
     public async Task<string?> ReportOutcomeAsync(
-        Guid attemptId, AttemptResult result, string? failureReason, string payloadJson, CancellationToken cancellationToken)
+        Guid attemptId, AttemptResult result, string? failureReason, Func<DateTimeOffset, string> createPayload, CancellationToken cancellationToken)
     {
-        var now = time.GetUtcNow();
+        ArgumentNullException.ThrowIfNull(createPayload);
         var (stored, ended) = await database.WriteAsync<(string? Stored, IReadOnlyList<EndedAttempt> Ended)>(
             async session =>
             {
+                var now = await ClockAfterLockAsync(session, attemptId, cancellationToken).ConfigureAwait(false);
+                var payloadJson = createPayload(now);
                 var attempt = await new RecordOutcomeCommand(attemptId, EnumText.ToText(result), failureReason, payloadJson, now)
                     .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
                 if (attempt is null)
@@ -135,6 +137,13 @@ public sealed partial class JobCoordinator(
             cancellationToken).ConfigureAwait(false);
         await PublishAsync(ended, result).ConfigureAwait(false);
         return stored;
+    }
+
+    // Sampling before the lock can renew an already expired claim if this transaction had to wait.
+    private async Task<DateTimeOffset> ClockAfterLockAsync(DbSession session, Guid attemptId, CancellationToken cancellationToken)
+    {
+        await new LockJobAttemptQuery(attemptId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+        return time.GetUtcNow();
     }
 
     /// <summary>Ends every open attempt without progress for 5 minutes as expired (FR-030). Returns how many ended.</summary>
