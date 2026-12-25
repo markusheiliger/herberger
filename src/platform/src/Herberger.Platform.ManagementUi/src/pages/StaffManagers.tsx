@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { api } from '../api/client';
 import type { ManagerAttempt, StaffManager, StaffManagerRegistered } from '../api/types';
 import { DataTable } from '../components/DataTable';
@@ -154,13 +154,19 @@ function RegisterForm({ onRegistered }: { onRegistered: (registered: StaffManage
 
 /** The secret exists only in this response; the Platform keeps a hash (research R3). */
 function SecretDialog({ registered, onClose }: { registered: StaffManagerRegistered; onClose: () => void }) {
-  const [copied, setCopied] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const [copied, setCopied] = useState<'idle' | 'copying' | 'copied' | 'failed'>('idle');
+  const copying = useRef(false);
   const copy = async () => {
+    if (copying.current) return;
+    copying.current = true;
+    setCopied('copying');
     try {
       await navigator.clipboard.writeText(registered.secret);
       setCopied('copied');
     } catch {
       setCopied('failed');
+    } finally {
+      copying.current = false;
     }
   };
 
@@ -171,17 +177,25 @@ function SecretDialog({ registered, onClose }: { registered: StaffManagerRegiste
         the registration and register the Manager again.
       </p>
       <TextField label="Secret" value={registered.secret} readOnly onFocus={(e) => e.target.select()} />
-      <p aria-live="polite" className="hint">
+      <p role="status" className="hint">
         {copied === 'copied'
           ? 'Copied.'
           : copied === 'failed'
             ? "Copying didn't work. Select the secret and copy it."
-            : ''}
+            : copied === 'copying'
+              ? 'Copying secret.'
+              : ''}
       </p>
       <div className="dialog-actions">
-        <button type="button" data-initial-focus onClick={() => void copy()}>
+        <PendingButton
+          type="button"
+          data-initial-focus
+          pending={copied === 'copying'}
+          pendingLabel="Copying…"
+          onClick={() => void copy()}
+        >
           Copy secret
-        </button>
+        </PendingButton>
         <button type="button" onClick={onClose}>
           I have stored the secret
         </button>

@@ -68,6 +68,7 @@ test('management actions acknowledge within 100 ms and 95% finish within 1 s', a
       throw new Error(`Provide invitation and recovery fixtures for every sample via ${accountTimingLinksVariable}.`);
     }
     const page = await browser.newPage({ baseURL: test.info().project.use.baseURL, ignoreHTTPSErrors: true });
+    await page.context().grantPermissions(['clipboard-write']);
     const suffix = randomUUID().slice(0, 8);
     const memberName = `Timing Member ${suffix}`;
     const email = `timing.${suffix}@e2e.example.org`;
@@ -161,6 +162,12 @@ test('management actions acknowledge within 100 ms and 95% finish within 1 s', a
         page.getByRole('button', { name: 'Register Staff Manager' }),
         'dialog[open] h2',
         `Secret for ${managerName}`,
+      );
+      await record(
+        'copy Staff Manager secret',
+        page.getByRole('button', { name: 'Copy secret' }),
+        'dialog[open] [role="status"]',
+        'Copied.',
       );
       await page.getByRole('button', { name: 'I have stored the secret' }).click();
       await page.getByRole('button', { name: `Revoke ${managerName}` }).click();

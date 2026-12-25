@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
-import { administrator, fakeApi, page } from '../../test/fakeApi';
+import { administrator, deferred, fakeApi, page } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -16,7 +16,10 @@ const rig = {
   lastSeenAt: null,
 };
 
-test('registering shows the secret once with a copy button', async () => {
+test.each([
+  ['success', 'Copied.'],
+  ['failure', "Copying didn't work. Select the secret and copy it."],
+])('registering shows the secret once and acknowledges a pending copy before %s', async (result, message) => {
   const calls = fakeApi([
     { path: '/me', body: administrator },
     { path: '/staff-managers', body: page([]) },
@@ -29,7 +32,11 @@ test('registering shows the secret once with a copy button', async () => {
   ]);
   // userEvent installs its own clipboard; replace it afterwards.
   const user = userEvent.setup();
-  const writeText = vi.fn().mockResolvedValue(undefined);
+  const clipboard = deferred();
+  const writeText = vi.fn(async () => {
+    await clipboard.promise;
+    if (result === 'failure') throw new DOMException('Clipboard unavailable', 'NotAllowedError');
+  });
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
   renderApp('/staff-managers');
 
@@ -45,9 +52,20 @@ test('registering shows the secret once with a copy button', async () => {
     contactEmail: 'attic@example.net',
   });
 
-  await user.click(within(dialog).getByRole('button', { name: 'Copy secret', hidden: true }));
+  const button = within(dialog).getByRole('button', { name: 'Copy secret', hidden: true });
+  const status = within(dialog).getByRole('status', { hidden: true });
+  await user.click(button);
+  expect(button).toHaveAttribute('aria-busy', 'true');
+  expect(button).toHaveAttribute('aria-disabled', 'true');
+  expect(status).toHaveTextContent('Copying secret.');
+  await user.click(button);
+  await user.keyboard('{Enter}');
+  expect(writeText).toHaveBeenCalledTimes(1);
   expect(writeText).toHaveBeenCalledWith('hm_secret-value');
-  expect(within(dialog).getByText('Copied.')).toBeInTheDocument();
+  clipboard.resolve();
+  expect(await within(dialog).findByText(message)).toBe(status);
+  expect(status).not.toHaveTextContent('hm_secret-value');
+  expect(button).toHaveAttribute('aria-busy', 'false');
 
   await user.click(within(dialog).getByRole('button', { name: 'I have stored the secret', hidden: true }));
   expect(screen.queryByDisplayValue('hm_secret-value')).not.toBeInTheDocument();
