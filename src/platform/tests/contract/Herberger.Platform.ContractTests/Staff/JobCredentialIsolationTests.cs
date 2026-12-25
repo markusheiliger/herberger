@@ -176,6 +176,10 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
         using var denied = await response;
         Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
         await _contract.AssertMatchesAsync(denied);
+        Assert.Equal(1, await Seed.QueryAsync<int>(factory, """
+            SELECT count(*)::int FROM app.access_denial
+            WHERE caller_kind = 'job' AND caller_id = @attemptId AND operation = @route AND reason = 'unauthenticated'
+            """, new { attemptId, route = $"POST {StaffSession.Prefix}/job/{operation}" }));
         Assert.True(await Seed.QueryAsync<bool>(factory,
             "SELECT last_progress_at IS NULL AND outcome_payload IS NULL AND ended_at IS NULL FROM app.job_attempt WHERE id = @attemptId",
             new { attemptId }));

@@ -115,7 +115,7 @@ public static class JobEndpoints
         }
 
         var expiresAt = await coordinator.ReportProgressAsync(http.GetCurrentAttempt().Id, (short?)request.Percent, cancellationToken).ConfigureAwait(false);
-        return expiresAt is null ? Ended() : TypedResults.Ok(new ProgressResponse(expiresAt.Value));
+        return expiresAt is null ? Denials.InactiveJobClaim() : TypedResults.Ok(new ProgressResponse(expiresAt.Value));
     }
 
     private static async Task<IResult> CreateUploadAsync(
@@ -241,10 +241,7 @@ public static class JobEndpoints
     }
 
     private static IResult Stored(string? payload) =>
-        payload is null ? Ended() : TypedResults.Ok(JsonSerializer.Deserialize<OutcomeResponse>(payload, _payloadJson));
-
-    private static IResult Ended() =>
-        ProblemMapping.Problem(ProblemTypes.Unauthenticated, "This job attempt has ended. The job credential is no longer valid.");
+        payload is null ? Denials.InactiveJobClaim() : TypedResults.Ok(JsonSerializer.Deserialize<OutcomeResponse>(payload, _payloadJson));
 
     private static async Task<(UploadSessionRow Session, IReadOnlyList<UploadPartRow> Parts)?> OwnedUploadAsync(
         Guid uploadId, HttpContext http, UploadSessionService uploads, CancellationToken cancellationToken)

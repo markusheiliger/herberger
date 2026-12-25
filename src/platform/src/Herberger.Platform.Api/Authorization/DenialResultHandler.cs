@@ -66,6 +66,8 @@ public sealed class DenialResultHandler(AccessDenialRecorder recorder) : IAuthor
 /// <summary>Resource checks inside endpoints: deny with 404 when existence is sensitive, and record the denial.</summary>
 public static class Denials
 {
+    public static IResult InactiveJobClaim() => new InactiveJobClaimResult();
+
     public static async Task<IResult> NotFoundAsync(HttpContext context,
         string detail = "It doesn't exist, or you don't have access to it. Check the address, or ask one of the club's administrators for access.")
     {
@@ -79,5 +81,17 @@ public static class Denials
         ArgumentNullException.ThrowIfNull(context);
         await context.RequestServices.GetRequiredService<AccessDenialRecorder>().RecordAsync(context, DenialReason.Forbidden).ConfigureAwait(false);
         return ProblemMapping.Problem(ProblemTypes.Forbidden, detail);
+    }
+
+    // Execute after the mutation's transaction has finished, including when an upload mutation is refused.
+    private sealed class InactiveJobClaimResult : IResult
+    {
+        public async Task ExecuteAsync(HttpContext httpContext)
+        {
+            await httpContext.RequestServices.GetRequiredService<AccessDenialRecorder>()
+                .RecordAsync(httpContext, DenialReason.Unauthenticated).ConfigureAwait(false);
+            await ProblemMapping.Problem(ProblemTypes.Unauthenticated, "This job attempt has ended. The job credential is no longer valid.")
+                .ExecuteAsync(httpContext).ConfigureAwait(false);
+        }
     }
 }

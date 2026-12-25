@@ -79,6 +79,12 @@ public sealed class ArtifactUploadContractTests(PostgresFixture postgres, RustFs
         using var denied = await response;
         Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
         await ResponseSchemaValidator.Staff.AssertMatchesAsync(denied);
+        var operation = complete ? "POST" : "PUT";
+        Assert.Equal(1, await Seed.QueryAsync<int>(factory, """
+            SELECT count(*)::int FROM app.access_denial
+            WHERE caller_kind = 'job' AND caller_id = @attemptId AND starts_with(operation, @route)
+              AND reason = 'unauthenticated'
+            """, new { attemptId, route = $"{operation} {StaffSession.Prefix}/job/artifacts/uploads/{{uploadId:" }));
         Assert.Equal("open", await Seed.QueryAsync<string>(factory, "SELECT status FROM app.upload_session WHERE id = @uploadId", new { uploadId }));
         Assert.Equal(complete ? 1 : 0, await Seed.QueryAsync<int>(factory,
             "SELECT count(*) FROM app.upload_part WHERE upload_session_id = @uploadId", new { uploadId }));

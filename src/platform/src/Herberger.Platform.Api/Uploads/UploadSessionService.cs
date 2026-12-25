@@ -1,4 +1,5 @@
 using Amazon.S3;
+using Herberger.Platform.Api.Authorization;
 using Herberger.Platform.Api.Management;
 using Herberger.Platform.Api.Problems;
 using Herberger.Platform.Domain.Common;
@@ -116,7 +117,7 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         if (!authorized)
         {
             await objectStore.AbortMultipartUploadAsync(key, s3UploadId, CancellationToken.None).ConfigureAwait(false);
-            return (null, InactiveClaim());
+            return (null, Denials.InactiveJobClaim());
         }
 
         return (session, null);
@@ -163,7 +164,7 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
                 .ConfigureAwait(false);
             if (!await CanWriteAsync(s, session, cancellationToken).ConfigureAwait(false))
             {
-                return InactiveClaim();
+                return Denials.InactiveJobClaim();
             }
 
             return await new RecordUploadPartCommand(session.Id, partNumber, stored.ETag, expected, time.GetUtcNow())
@@ -233,7 +234,7 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
 
         if (!await CanWriteAsync(transaction, session, cancellationToken).ConfigureAwait(false))
         {
-            return new UploadCompletion(null, InactiveClaim());
+            return new UploadCompletion(null, Denials.InactiveJobClaim());
         }
 
         var resultId = Ids.New(time);
@@ -260,7 +261,7 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
 
             if (!await CanWriteAsync(s, session, cancellationToken).ConfigureAwait(false))
             {
-                return InactiveClaim();
+                return Denials.InactiveJobClaim();
             }
 
             await new AbortUploadSessionCommand(session.Id, time.GetUtcNow()).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
@@ -278,9 +279,6 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         var current = await new LockActiveJobAttemptQuery(attemptId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
         return current is { EndedAt: null } && time.GetUtcNow() < current.ClaimExpiresAt;
     }
-
-    private static IResult InactiveClaim() =>
-        ProblemMapping.Problem(ProblemTypes.Unauthenticated, "This job attempt has ended. The job credential is no longer valid.");
 
     private static IResult Closed(UploadSessionRow session) => ProblemMapping.Problem(
         ProblemTypes.Conflict,
