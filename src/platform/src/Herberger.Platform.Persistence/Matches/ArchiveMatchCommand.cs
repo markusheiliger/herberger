@@ -5,22 +5,21 @@ using Herberger.Platform.Persistence.Sql;
 namespace Herberger.Platform.Persistence.Matches;
 
 /// <summary>Archives a match and withdraws its analysis jobs (FR-026).</summary>
-public sealed record ArchiveMatchCommand(Guid Id, DateTimeOffset Now)
+public sealed record ArchiveMatchCommand(Guid Id, Guid MemberId, DateTimeOffset Now)
 {
     public async Task<bool> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
-        var version = await session.Connection.QuerySingleOrDefaultAsync<int?>(new CommandDefinition(
+        var (authorized, changed) = await session.Connection.QuerySingleAsync<(bool Authorized, bool Changed)>(new CommandDefinition(
             SqlResource.For<ArchiveMatchCommand>(),
-            new { Id, Now },
+            new { Id, MemberId, Now },
             session.Transaction,
             cancellationToken: cancellationToken)).ConfigureAwait(false);
-        if (version is null)
+        if (changed)
         {
-            return false;
+            await WithdrawAnalysisCommand.ForMatch(Id, Now).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
         }
 
-        await WithdrawAnalysisCommand.ForMatch(Id, Now).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-        return true;
+        return authorized;
     }
 }

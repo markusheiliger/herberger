@@ -230,7 +230,7 @@ paths:
       - $ref: "#/components/parameters/MatchId"
     post:
       operationId: archiveMatch
-      summary: Archive a match; archiving an archived match also returns 204.
+      summary: Archive a match; archiving an archived match also returns 204 for a coach still assigned to the active team.
       responses:
         "204":
           description: Archived

@@ -80,6 +80,31 @@ public sealed class ClientTeamsMatchesContractTests(PostgresFixture postgres, Ru
     }
 
     [Fact]
+    public async Task Archived_match_can_be_archived_again_only_by_a_coach_on_the_team()
+    {
+        await using var factory = await CreateAsync();
+        var coach = await Seed.MemberAsync(factory, "Carl Coach", false);
+        var teamId = await MediaSeed.TeamAsync(factory, "Under 12", coach.Id);
+        var matchId = await MediaSeed.MatchAsync(factory, teamId, coach.Id);
+        using var client = await ClientSession.SignInAsync(factory, coach);
+        var path = $"/matches/{matchId}/archive";
+
+        using var archived = await client.SendAsync(HttpMethod.Post, path);
+        await _contract.AssertMatchesAsync(archived);
+        Assert.Equal(HttpStatusCode.NoContent, archived.StatusCode);
+        var version = await Seed.QueryAsync<int>(factory, "SELECT version FROM app.match WHERE id = @matchId", new { matchId });
+        using var repeated = await client.SendAsync(HttpMethod.Post, path);
+        await _contract.AssertMatchesAsync(repeated);
+        Assert.Equal(HttpStatusCode.NoContent, repeated.StatusCode);
+        Assert.Equal(version, await Seed.QueryAsync<int>(factory, "SELECT version FROM app.match WHERE id = @matchId", new { matchId }));
+
+        await Seed.ExecuteAsync(factory, "DELETE FROM app.team_assignment WHERE team_id = @teamId AND member_id = @Id", new { teamId, coach.Id });
+        using var denied = await client.SendAsync(HttpMethod.Post, path);
+        await _contract.AssertMatchesAsync(denied);
+        Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+    }
+
+    [Fact]
     public async Task Callers_outside_the_team_are_denied_on_every_endpoint()
     {
         await using var factory = await CreateAsync();

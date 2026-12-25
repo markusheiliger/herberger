@@ -134,13 +134,9 @@ public static class TeamsMatchesEndpoints
     private static async Task<IResult> ArchiveMatchAsync(
         Guid matchId, HttpContext http, PlatformDatabase database, TimeProvider time, CancellationToken cancellationToken)
     {
-        if (await VisibleMatchAsync(matchId, http, database, cancellationToken).ConfigureAwait(false) is null)
-        {
-            return await Denials.NotFoundAsync(http).ConfigureAwait(false);
-        }
-
+        var memberId = http.GetCurrentMember().Id;
         var archived = await database.WriteAsync(
-            s => new ArchiveMatchCommand(matchId, time.GetUtcNow()).ExecuteAsync(s, cancellationToken),
+            s => new ArchiveMatchCommand(matchId, memberId, time.GetUtcNow()).ExecuteAsync(s, cancellationToken),
             cancellationToken).ConfigureAwait(false);
         if (!archived)
         {
