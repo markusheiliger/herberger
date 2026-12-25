@@ -76,7 +76,7 @@ test.each([
   expect(await screen.findByRole('cell', { name: 'Attic rig' })).toBeInTheDocument();
 });
 
-test.each(['committed', 'unavailable'])(
+test.each(['committed', 'unavailable', 'late'])(
   'a lost creation response is checked by exact ID when the status is %s',
   async (result) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -88,7 +88,11 @@ test.each(['committed', 'unavailable'])(
       { path: '/me', body: administrator },
       { path: '/staff-managers', body: page([rig]) },
       { method: 'POST', path: '/staff-managers', failure: 'body' },
-      result === 'unavailable' ? { path, delay: deferred().promise } : { path, body: manager },
+      result === 'unavailable'
+        ? { path, delay: deferred().promise }
+        : result === 'late'
+          ? { path, status: 404 }
+          : { path, body: manager },
     ];
     const calls = fakeApi(routes);
     await act(async () => renderApp('/staff-managers'));
@@ -110,18 +114,26 @@ test.each(['committed', 'unavailable'])(
       await act(async () => fireEvent.click(register));
       routes.push({ path, body: manager });
       await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Check new registration' })));
+    } else if (result === 'late') {
+      expect(screen.getByRole('alert')).toHaveTextContent('The submission was not found yet');
+      expect(screen.getByLabelText(/^Name/)).toHaveValue(manager.displayName);
+      expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
+      routes.push({ method: 'POST', path: '/staff-managers', status: 409 }, { path, body: manager });
+      const retry = screen.getByRole('button', { name: 'Retry registration' });
+      retry.focus();
+      await act(async () => fireEvent.click(retry));
+      expect(register).toHaveFocus();
     }
     expect(screen.getByRole('alert')).toHaveTextContent(
       'Use Revoke recovered registration, then register a replacement.',
     );
     expect(screen.getAllByRole('button', { name: 'Revoke Garage rig' })).toHaveLength(2);
     expect(screen.queryByRole('dialog', { name: /^Secret for/ })).not.toBeInTheDocument();
-    expect(calls.filter((c) => c.path === path)).toHaveLength(result === 'unavailable' ? 2 : 1);
-    expect(calls.filter((c) => c.method === 'POST')).toEqual([
-      expect.objectContaining({
-        body: { displayName: manager.displayName, contactEmail: manager.contactEmail, registrationId: id },
-      }),
-    ]);
+    expect(calls.filter((c) => c.path === path)).toHaveLength(result === 'committed' ? 1 : 2);
+    const submission = { displayName: manager.displayName, contactEmail: manager.contactEmail, registrationId: id };
+    expect(calls.filter((c) => c.method === 'POST').map(({ body }) => body)).toEqual(
+      result === 'late' ? [submission, submission] : [submission],
+    );
     routes.push({ method: 'POST', path: `${path}/revoke`, body: { ...manager, status: 'revoked' } });
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Revoke recovered registration' })));
     const dialog = within(screen.getByRole('dialog', { name: 'Revoke Staff Manager' }));

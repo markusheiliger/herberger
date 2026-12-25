@@ -38,7 +38,9 @@ scenario 4).
 The UI supplies a fresh `creationId` UUID when inviting a member or creating a team. The
 Platform uses it as the record ID and rejects a duplicate ID without changing the existing
 record. If the response is lost, the UI checks the respective paged list for that exact ID,
-not an email or team name. An unavailable check or missing ID is not proof of failure.
+not an email or team name. An unavailable check only allows checking again. A successful check
+that finds no record allows an explicit retry using the original ID and values; a conflict on
+that retry prompts another check of the same ID. No submission is replayed automatically.
 
 Media deletion status includes the operation ID, `totalObjects`, `remainingObjects`, and
 `discovering`. While `discovering` is true, the counts cover only files found so far, and
@@ -49,8 +51,8 @@ the administrator to the Platform operator; retrying does not restore coach acce
 
 The UI supplies a fresh UUID as `registrationId` for each Staff Manager submission. If the
 response is lost, it checks `GET /staff-managers/{id}` with that exact ID and a five-second
-deadline. An unavailable check or `404` does not prove the request failed; check again rather
-than replaying the submission. A duplicate ID returns `409` without disclosing or changing
+deadline. As with invitations and teams, a `404` allows an explicit retry with the original
+ID and values, but an unavailable check does not. A duplicate ID returns `409` without disclosing or changing
 the secret. A status response never includes the secret; revoke a confirmed active
 registration whose secret was lost and register a replacement.
 

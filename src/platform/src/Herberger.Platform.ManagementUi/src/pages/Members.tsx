@@ -8,7 +8,8 @@ import { useNotify } from '../components/Notices';
 import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
 import { TextField } from '../components/TextField';
-import { useCreation } from '../components/useCreation';
+import { CreationButtons } from '../components/CreationButtons';
+import { findCreated, useCreation } from '../components/useCreation';
 import { usePagedList } from '../components/usePagedList';
 import { formatDateTime, memberStatusLabel } from '../format';
 
@@ -301,10 +302,16 @@ const emptyInvitation = { email: '', displayName: '', isAdministrator: false };
 
 function InviteForm({ onInvited }: { onInvited: (member: Member) => void }) {
   const [draft, setDraft] = useState(emptyInvitation);
-  const action = useCreation('/members/invitations', '/members', (member: Member, submitted: typeof draft) => {
+  const invited = (member: Member, submitted: typeof draft) => {
     onInvited(member);
     setDraft((current) => (current === submitted ? emptyInvitation : current));
     return `Invitation email queued for ${member.email}.`;
+  };
+  const action = useCreation({
+    path: '/members/invitations',
+    lookup: (id, signal) => findCreated<Member>('/members', id, signal),
+    onCreated: invited,
+    onRecovered: invited,
   });
 
   const submit = (event: FormEvent) => {
@@ -341,24 +348,14 @@ function InviteForm({ onInvited }: { onInvited: (member: Member) => void }) {
           />
           <label htmlFor="invite-administrator">Administrator access</label>
         </div>
-        <PendingButton
-          type="submit"
-          pending={action.pending && !action.unconfirmed}
+        <CreationButtons
+          action={action}
+          submitLabel="Send invitation"
           pendingLabel="Queueing…"
-          aria-disabled={action.unconfirmed}
-        >
-          Send invitation
-        </PendingButton>
-        {action.unconfirmed && (
-          <PendingButton
-            type="button"
-            pending={action.pending}
-            pendingLabel="Checking invitation…"
-            onClick={action.retry}
-          >
-            Check invitation
-          </PendingButton>
-        )}
+          checkLabel="Check invitation"
+          checkingLabel="Checking invitation…"
+          retryLabel="Retry invitation"
+        />
       </form>
     </section>
   );

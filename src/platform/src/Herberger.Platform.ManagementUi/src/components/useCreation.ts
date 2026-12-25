@@ -1,63 +1,104 @@
-import { useState } from 'react';
-import { api, pagePath, UnconfirmedMutation, type Page } from '../api/client';
+import { useEffect, useRef, useState } from 'react';
+import { ApiError, api, pagePath, UnconfirmedMutation, type Page } from '../api/client';
 import { withRequestDeadline } from '../api/requestDeadline';
 import { useAction } from './useAction';
 
-export function useCreation<TDraft extends object, TRecord extends { id: string }>(
-  createPath: string,
-  listPath: string,
-  onCreated: (record: TRecord, draft: TDraft) => string,
-) {
-  const action = useAction();
-  const [unconfirmed, setUnconfirmed] = useState<{ id: string; draft: TDraft } | null>(null);
+export async function findCreated<TRecord extends { id: string }>(path: string, id: string, signal: AbortSignal) {
+  let cursor: string | null = null;
+  do {
+    signal.throwIfAborted();
+    const { data }: { data: Page<TRecord> } = await api<Page<TRecord>>(pagePath(path, cursor), { signal });
+    const match = data.items.find((item) => item.id === id);
+    if (match !== undefined) return match;
+    cursor = data.nextCursor;
+  } while (cursor !== null);
+}
 
-  const check = async ({ id, draft }: NonNullable<typeof unconfirmed>) => {
+export function useCreation<TDraft extends object, TRecord, TCreated = TRecord>({
+  path,
+  idField = 'creationId',
+  lookup,
+  onCreated,
+  onRecovered,
+  unavailable = 'The check is unavailable. Check your connection and try checking again.',
+}: {
+  path: string;
+  idField?: string;
+  lookup: (id: string, signal: AbortSignal) => Promise<TRecord | undefined>;
+  onCreated: (record: TCreated, draft: TDraft) => string;
+  onRecovered: (record: TRecord, draft: TDraft) => string | undefined;
+  unavailable?: string;
+}) {
+  const action = useAction();
+  type Submission = { id: string; draft: TDraft };
+  const [recovery, setRecovery] = useState<{ submission: Submission; notFound: boolean } | null>(null);
+  const [operation, setOperation] = useState<'submit' | 'check' | 'retry'>('submit');
+  const lifetime = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    lifetime.current = controller;
+    return () => controller.abort();
+  }, []);
+
+  const check = async (submission: Submission) => {
+    const view = lifetime.current?.signal;
+    if (!view || view.aborted) return;
     const record = await withRequestDeadline(
-      async (signal) => {
-        let cursor: string | null = null;
-        do {
-          signal.throwIfAborted();
-          const { data }: { data: Page<TRecord> } = await api<Page<TRecord>>(pagePath(listPath, cursor), { signal });
-          const match = data.items.find((item) => item.id === id);
-          if (match !== undefined) return match;
-          cursor = data.nextCursor;
-        } while (cursor !== null);
-      },
+      (signal) => lookup(submission.id, AbortSignal.any([signal, view])),
       new AbortController(),
       new Error('Checking the submission timed out.'),
-    ).catch(() => {
-      throw new UnconfirmedMutation('The check is unavailable. Check your connection and try checking again.');
+    ).catch((error) => {
+      if (view.aborted || (error instanceof ApiError && error.status === 404)) return undefined;
+      setRecovery({ submission, notFound: false });
+      throw new UnconfirmedMutation(unavailable);
     });
+    if (view.aborted) return;
     if (record === undefined) {
-      throw new UnconfirmedMutation('The submission was not found yet. Check again before sending another.');
+      setRecovery({ submission, notFound: true });
+      throw new UnconfirmedMutation('The submission was not found yet. Check again or retry the original submission.');
     }
-    setUnconfirmed(null);
-    return onCreated(record, draft);
+    setRecovery(null);
+    return onRecovered(record, submission.draft);
+  };
+
+  const send = async (submission: Submission, retrying: boolean) => {
+    let record: TCreated;
+    try {
+      ({ data: record } = await api<TCreated>(path, {
+        method: 'POST',
+        body: { ...submission.draft, [idField]: submission.id },
+      }));
+    } catch (error) {
+      if (!(error instanceof UnconfirmedMutation) && !(retrying && error instanceof ApiError && error.status === 409)) {
+        throw error;
+      }
+      setRecovery({ submission, notFound: retrying });
+      setOperation('check');
+      return check(submission);
+    }
+    setRecovery(null);
+    return onCreated(record, submission.draft);
   };
 
   return {
     ...action,
-    unconfirmed: unconfirmed !== null,
+    operation,
+    unconfirmed: recovery !== null,
+    canRetry: recovery?.notFound === true,
     submit: (draft: TDraft) => {
-      if (action.pending || unconfirmed !== null) return;
-      void action.run(async () => {
-        const submission = { id: crypto.randomUUID(), draft };
-        let record: TRecord;
-        try {
-          ({ data: record } = await api<TRecord>(createPath, {
-            method: 'POST',
-            body: { ...draft, creationId: submission.id },
-          }));
-        } catch (error) {
-          if (!(error instanceof UnconfirmedMutation)) throw error;
-          setUnconfirmed(submission);
-          return check(submission);
-        }
-        return onCreated(record, draft);
-      });
+      if (action.pending || recovery !== null) return;
+      setOperation('submit');
+      void action.run(() => send({ id: crypto.randomUUID(), draft }, false));
+    },
+    check: () => {
+      if (action.pending || recovery === null) return;
+      setOperation('check');
+      void action.run(() => check(recovery.submission));
     },
     retry: () => {
-      if (!action.pending && unconfirmed !== null) void action.run(() => check(unconfirmed));
+      if (action.pending || !recovery?.notFound) return;
+      setOperation('retry');
+      void action.run(() => send(recovery.submission, true));
     },
   };
 }

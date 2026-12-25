@@ -69,7 +69,7 @@ test('an invitation sends the antiforgery token and reconciles with later member
   expect(await screen.findByRole('row', { name: /^Last member / })).toHaveFocus();
 });
 
-test.each(['committed', 'unavailable', 'pre-existing'] as const)(
+test.each(['committed', 'unavailable', 'pre-existing', 'dropped'] as const)(
   'an unconfirmed invitation checks the original creation ID (%s)',
   async (firstCheck) => {
     const id = '00000000-0000-4000-8000-000000000003';
@@ -100,14 +100,25 @@ test.each(['committed', 'unavailable', 'pre-existing'] as const)(
       );
       expect(email).toHaveValue(coach.email);
       await user.type(email, '.uk');
-      routes.push({ path: '/members', body: page([invited]) });
-      await user.click(screen.getByRole('button', { name: 'Check invitation' }));
+      expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
+      if (firstCheck === 'dropped') {
+        routes.push({ method: 'POST', path: '/members/invitations', status: 201, body: invited });
+        const retry = screen.getByRole('button', { name: 'Retry invitation' });
+        retry.focus();
+        await user.keyboard('{Enter}');
+        expect(screen.getByRole('button', { name: 'Send invitation' })).toHaveFocus();
+      } else {
+        if (firstCheck === 'unavailable') expect(screen.queryByRole('button', { name: 'Retry invitation' })).toBeNull();
+        routes.push({ path: '/members', body: page([invited]) });
+        await user.click(screen.getByRole('button', { name: 'Check invitation' }));
+      }
     }
     expect(await screen.findByText(`Invitation email queued for ${coach.email}.`)).toBeInTheDocument();
     expect(email).toHaveValue(firstCheck === 'committed' ? '' : `${coach.email}.uk`);
-    expect(calls.filter(({ method }) => method === 'POST').map(({ body }) => body)).toEqual([
-      { creationId: id, email: coach.email, displayName: coach.displayName, isAdministrator: false },
-    ]);
+    const submission = { creationId: id, email: coach.email, displayName: coach.displayName, isAdministrator: false };
+    expect(calls.filter(({ method }) => method === 'POST').map(({ body }) => body)).toEqual(
+      firstCheck === 'dropped' ? [submission, submission] : [submission],
+    );
     random.mockRestore();
   },
 );

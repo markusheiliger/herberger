@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'rea
 import { api, UnconfirmedMutation } from '../api/client';
 import { withRequestDeadline } from '../api/requestDeadline';
 import type { ManagerAttempt, StaffManager, StaffManagerRegistered } from '../api/types';
+import { CreationButtons } from '../components/CreationButtons';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog, Dialog } from '../components/Dialog';
 import { useNotify } from '../components/Notices';
@@ -9,6 +10,7 @@ import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
 import { TextField } from '../components/TextField';
 import { useAction } from '../components/useAction';
+import { useCreation } from '../components/useCreation';
 import { usePagedList } from '../components/usePagedList';
 import { attemptResultLabel, formatDateTime, jobKindLabel, managerStatusLabel } from '../format';
 
@@ -291,41 +293,27 @@ function RegisterForm({
   onRecovered: (manager: StaffManager) => void;
   submitButton: RefObject<HTMLButtonElement | null>;
 }) {
-  const action = useAction();
   const notify = useNotify();
   const [displayName, setDisplayName] = useState('');
   const [contactEmail, setContactEmail] = useState('');
-  const [unconfirmedId, setUnconfirmedId] = useState<string | null>(null);
-  const checkRequest = useRef<AbortController | null>(null);
-  const [checking, setChecking] = useState(false);
-
-  useEffect(
-    () => () => {
-      const active = checkRequest.current;
-      checkRequest.current = null;
-      active?.abort();
-    },
-    [],
-  );
 
   const resetFields = () => {
     setDisplayName('');
     setContactEmail('');
   };
 
-  const checkRegistration = async (id: string) => {
-    if (checkRequest.current !== null) return;
-    const controller = new AbortController();
-    checkRequest.current = controller;
-    setChecking(true);
-    try {
-      const { data } = await withRequestDeadline(
-        (signal) => api<StaffManager>(`/staff-managers/${id}`, { signal }),
-        controller,
-        new Error('Checking the registration timed out.'),
-      );
+  const action = useCreation<{ displayName: string; contactEmail: string }, StaffManager, StaffManagerRegistered>({
+    path: '/staff-managers',
+    idField: 'registrationId',
+    lookup: async (id, signal) => (await api<StaffManager>(`/staff-managers/${id}`, { signal })).data,
+    unavailable: 'Registration could not be confirmed. Use Check new registration to try again.',
+    onCreated: (data) => {
+      onRegistered(data);
+      resetFields();
+      return `${data.displayName} is registered. Copy its secret now.`;
+    },
+    onRecovered: (data) => {
       onRecovered(data);
-      setUnconfirmedId(null);
       resetFields();
       notify(
         'error',
@@ -333,51 +321,25 @@ function RegisterForm({
           ? `${data.displayName} was registered and has already been revoked. Register a replacement to get a new secret.`
           : `${data.displayName} was registered, but its one-time secret was not received. Use Revoke recovered registration, then register a replacement.`,
       );
-    } catch {
-      if (checkRequest.current !== controller) return;
-      notify(
-        'error',
-        'Registration could not be confirmed. Use Check new registration to try again. Do not register a replacement until its status is known.',
-      );
-    } finally {
-      if (checkRequest.current === controller) {
-        checkRequest.current = null;
-        setChecking(false);
-      }
-    }
-  };
+      return undefined;
+    },
+  });
 
-  const submit = async (event: FormEvent) => {
+  const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (action.pending || unconfirmedId !== null) return;
-    await action.run(async () => {
-      const registrationId = crypto.randomUUID();
-      try {
-        const { data } = await api<StaffManagerRegistered>('/staff-managers', {
-          method: 'POST',
-          body: { displayName, contactEmail, registrationId },
-        });
-        onRegistered(data);
-        resetFields();
-        return `${data.displayName} is registered. Copy its secret now.`;
-      } catch (error) {
-        if (!(error instanceof UnconfirmedMutation)) throw error;
-        setUnconfirmedId(registrationId);
-        await checkRegistration(registrationId);
-      }
-    });
+    action.submit({ displayName, contactEmail });
   };
 
   return (
     <section aria-labelledby="register-manager-heading">
       <h2 id="register-manager-heading">Register a Staff Manager</h2>
-      <form onSubmit={(event) => void submit(event)} noValidate>
+      <form onSubmit={submit} noValidate>
         <TextField
           label="Name"
           hint="For example the contributor's name and computer."
           value={displayName}
           maxLength={120}
-          readOnly={action.pending || unconfirmedId !== null}
+          readOnly={action.pending || action.unconfirmed}
           onChange={(e) => setDisplayName(e.target.value)}
           error={action.error?.fieldError('displayName')}
           required
@@ -388,35 +350,20 @@ function RegisterForm({
           type="email"
           value={contactEmail}
           maxLength={254}
-          readOnly={action.pending || unconfirmedId !== null}
+          readOnly={action.pending || action.unconfirmed}
           onChange={(e) => setContactEmail(e.target.value)}
           error={action.error?.fieldError('contactEmail')}
           required
         />
-        <PendingButton
-          ref={submitButton}
-          type="submit"
-          pending={action.pending && unconfirmedId === null}
-          aria-disabled={unconfirmedId !== null}
+        <CreationButtons
+          action={action}
+          submitRef={submitButton}
+          submitLabel="Register Staff Manager"
           pendingLabel="Registering…"
-        >
-          Register Staff Manager
-        </PendingButton>
-        {unconfirmedId !== null && (
-          <PendingButton
-            type="button"
-            pending={checking}
-            pendingLabel="Checking registration…"
-            onClick={(event) => {
-              const button = event.currentTarget;
-              void checkRegistration(unconfirmedId).then(() => {
-                if (!button.isConnected && document.activeElement === document.body) submitButton.current?.focus();
-              });
-            }}
-          >
-            Check new registration
-          </PendingButton>
-        )}
+          checkLabel="Check new registration"
+          checkingLabel="Checking registration…"
+          retryLabel="Retry registration"
+        />
       </form>
     </section>
   );

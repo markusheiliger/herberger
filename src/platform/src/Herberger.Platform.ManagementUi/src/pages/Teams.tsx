@@ -10,7 +10,8 @@ import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
 import { TextField } from '../components/TextField';
 import { useAction } from '../components/useAction';
-import { useCreation } from '../components/useCreation';
+import { CreationButtons } from '../components/CreationButtons';
+import { findCreated, useCreation } from '../components/useCreation';
 import { usePagedList } from '../components/usePagedList';
 
 const teamKey = (team: Team) => team.id;
@@ -113,10 +114,16 @@ export function Teams() {
 
 function CreateTeamForm({ onCreated }: { onCreated: (team: Team) => void }) {
   const [name, setName] = useState('');
-  const action = useCreation('/teams', '/teams', (team: Team, submitted: { name: string }) => {
+  const created = (team: Team, submitted: { name: string }) => {
     onCreated(team);
     setName((current) => (current === submitted.name ? '' : current));
     return `${team.name} is created.`;
+  };
+  const action = useCreation({
+    path: '/teams',
+    lookup: (id, signal) => findCreated<Team>('/teams', id, signal),
+    onCreated: created,
+    onRecovered: created,
   });
 
   const submit = (event: FormEvent) => {
@@ -136,19 +143,14 @@ function CreateTeamForm({ onCreated }: { onCreated: (team: Team) => void }) {
           error={action.error?.fieldError('name') ?? (action.error?.status === 409 ? action.error.message : undefined)}
           required
         />
-        <PendingButton
-          type="submit"
-          pending={action.pending && !action.unconfirmed}
+        <CreationButtons
+          action={action}
+          submitLabel="Create team"
           pendingLabel="Creating…"
-          aria-disabled={action.unconfirmed}
-        >
-          Create team
-        </PendingButton>
-        {action.unconfirmed && (
-          <PendingButton type="button" pending={action.pending} pendingLabel="Checking team…" onClick={action.retry}>
-            Check team
-          </PendingButton>
-        )}
+          checkLabel="Check team"
+          checkingLabel="Checking team…"
+          retryLabel="Retry team creation"
+        />
       </form>
     </section>
   );
