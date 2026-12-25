@@ -1,4 +1,4 @@
-import { act, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
@@ -161,8 +161,7 @@ test('a registration lists the jobs it claimed', async () => {
 });
 
 test('open job attempts refresh through progress, a temporary error and a final result', async () => {
-  vi.useFakeTimers();
-  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const path = `/staff-managers/${rig.id}/attempts`;
   const attempt = {
     id: 'a1',
@@ -181,7 +180,11 @@ test('open job attempts refresh through progress, a temporary error and a final 
   await act(async () => {
     renderApp('/staff-managers');
   });
-  await user.click(screen.getByRole('button', { name: 'Show jobs of Garage rig' }));
+  const showJobs = screen.getByRole('button', { name: 'Show jobs of Garage rig' });
+  showJobs.focus();
+  await act(async () => {
+    fireEvent.click(showJobs);
+  });
   const dialog = within(screen.getByRole('dialog', { name: 'Jobs of Garage rig', hidden: true }));
   const close = dialog.getByRole('button', { name: 'Close', hidden: true });
   expect(dialog.getByText('10 %')).toBeInTheDocument();
@@ -203,7 +206,7 @@ test('open job attempts refresh through progress, a temporary error and a final 
   expect(dialog.getByText('Worker stopped.')).toBeInTheDocument();
   expect(dialog.queryByText(/Could not refresh this list/)).not.toBeInTheDocument();
   expect(close).toHaveFocus();
-  await user.click(close);
+  fireEvent.click(close);
   const before = calls.length;
   await act(async () => vi.advanceTimersByTimeAsync(3000));
   expect(calls).toHaveLength(before);

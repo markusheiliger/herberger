@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
@@ -63,8 +63,7 @@ test('processing lists the stage, last change and failure reason of every reques
 });
 
 test('processing refreshes loaded pages in place and keeps the filter and keyboard focus', async () => {
-  vi.useFakeTimers();
-  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const first = { ...failed, stage: 'detecting', failureReason: null };
   const second = { ...completed, stage: 'rendering' };
   const routes: FakeRoute[] = [
@@ -76,7 +75,11 @@ test('processing refreshes loaded pages in place and keeps the filter and keyboa
   await act(async () => {
     renderApp('/analyses');
   });
-  await user.click(screen.getByRole('button', { name: 'Load more' }));
+  const loadMore = screen.getByRole('button', { name: 'Load more' });
+  loadMore.focus();
+  await act(async () => {
+    fireEvent.click(loadMore);
+  });
   expect(screen.getByRole('cell', { name: 'Rendering' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Load more' })).toHaveFocus();
 
@@ -93,8 +96,10 @@ test('processing refreshes loaded pages in place and keeps the filter and keyboa
 
   routes.push({ path: /stage=detecting/, body: page([first]) });
   const filter = screen.getByLabelText('Show');
-  await user.selectOptions(filter, 'detecting');
   filter.focus();
+  await act(async () => {
+    fireEvent.change(filter, { target: { value: 'detecting' } });
+  });
   routes.push({ path: /stage=detecting/, body: page([]) });
   await act(async () => vi.advanceTimersByTimeAsync(1500));
   expect(screen.getByText('Nothing is in this stage.')).toBeInTheDocument();

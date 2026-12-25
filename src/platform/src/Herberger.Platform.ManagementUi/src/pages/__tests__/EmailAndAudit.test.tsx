@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
@@ -6,6 +6,7 @@ import { renderApp } from '../../test/renderApp';
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
   sessionStorage.clear();
 });
 
@@ -80,6 +81,7 @@ test('no failed deliveries means nothing to do', async () => {
 });
 
 test('reload recovers the exact email retry while the POST response is withheld', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const response = deferred();
   const routes: FakeRoute[] = [
     { path: '/me', body: administrator },
@@ -87,22 +89,25 @@ test('reload recovers the exact email retry while the POST response is withheld'
     { method: 'POST', path: `/email-deliveries/${failed.id}/retry`, status: 202, delay: response.promise },
   ];
   const calls = fakeApi(routes);
-  const user = userEvent.setup();
-  const started = renderApp('/email-deliveries');
-  await user.click(await screen.findByRole('button', { name: 'Retry email to new@example.org' }));
+  const started = await act(async () => renderApp('/email-deliveries'));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry email to new@example.org' }));
   const id = calls.find((call) => call.method === 'POST')?.path.split('operationId=')[1];
   expect(id).toBeTruthy();
   started.unmount();
   const path = `/email-deliveries/${failed.id}/retries/${id}`;
   routes.push({ path: /status=failed/, body: page([]) }, { path, body: { status: 'queued' } });
-  renderApp('/email-deliveries');
-  expect(
-    await screen.findByText('Email to new@example.org: Queued for delivery.', {}, { timeout: 3000 }),
-  ).toBeInTheDocument();
+  await act(async () => {
+    renderApp('/email-deliveries');
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(screen.getByText('Email to new@example.org: Queued for delivery.')).toBeInTheDocument();
   routes.push({ path, body: { status: 'sent' } });
-  expect(await screen.findByText('The email to new@example.org was sent.', {}, { timeout: 3000 })).toBeInTheDocument();
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(screen.getByText('The email to new@example.org was sent.')).toBeInTheDocument();
   expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1);
-  response.resolve();
+  await act(async () => {
+    response.resolve();
+  });
 });
 
 test('access denials are listed with readable reasons', async () => {
