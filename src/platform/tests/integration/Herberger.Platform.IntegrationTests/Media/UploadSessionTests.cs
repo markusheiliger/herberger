@@ -49,7 +49,13 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal(videoId, (await ManagementSession.JsonAsync(again)).GetProperty("videoId").GetGuid());
         Assert.Equal(1, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.video"));
         Assert.Equal("pending", await Seed.QueryAsync<string>(factory, "SELECT inspection_state FROM app.video WHERE id = @videoId", new { videoId }));
-        Assert.Equal(HttpStatusCode.Conflict, (await client.PutPartAsync(matchId, uploadId, 2, second)).StatusCode);
+        using var alreadyCompleted = await client.PutPartAsync(matchId, uploadId, 2, second);
+        Assert.Equal(HttpStatusCode.Conflict, alreadyCompleted.StatusCode);
+        Assert.Contains("Nothing more needs to be sent", (await ManagementSession.JsonAsync(alreadyCompleted)).GetProperty("detail").GetString(), StringComparison.Ordinal);
+
+        using var missing = await client.GetAsync($"/matches/{matchId}/videos/uploads/{Guid.NewGuid()}");
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.Contains("Check the address", (await ManagementSession.JsonAsync(missing)).GetProperty("detail").GetString(), StringComparison.Ordinal);
 
         var sourceKey = await Seed.QueryAsync<string>(factory, "SELECT source_key FROM app.video WHERE id = @videoId", new { videoId });
         var stored = await ReadObjectAsync(factory, sourceKey);
