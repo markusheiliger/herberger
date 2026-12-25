@@ -334,6 +334,7 @@ paths:
     post:
       operationId: completeArtifactUpload
       summary: Complete the upload. Completing it again returns the same result.
+      description: If an interrupted replacement left parts out of sync, resend the parts named in the 409 problem detail and retry completion.
       security:
         - jobCredential: []
       parameters:

@@ -217,10 +217,9 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
             .ToArray();
         if (missing.Length > 0)
         {
-            var listed = string.Join(", ", missing.Take(10)) + (missing.Length > 10 ? ", …" : string.Empty);
             return new UploadCompletion(null, ProblemMapping.Problem(
                 ProblemTypes.Conflict,
-                $"Parts {listed} haven't arrived. Send them, then complete the upload again."));
+                $"Parts {ListPartNumbers(missing)} haven't arrived. Send them, then complete the upload again."));
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -228,6 +227,20 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         using var storageDeadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         try
         {
+            // A failed database write can leave S3 holding a replacement for the recorded part.
+            var stored = await objectStore.ListMultipartPartEtagsAsync(session.TargetKey, session.S3UploadId, storageDeadline.Token)
+                .ConfigureAwait(false);
+            var changed = parts.Where(p => !stored.TryGetValue(p.PartNumber, out var etag)
+                    || !string.Equals(p.Etag.Trim('"'), etag.Trim('"'), StringComparison.Ordinal))
+                .Select(p => p.PartNumber)
+                .ToArray();
+            if (changed.Length > 0)
+            {
+                return new UploadCompletion(null, ProblemMapping.Problem(
+                    ProblemTypes.Conflict,
+                    $"Parts {ListPartNumbers(changed)} no longer match the recorded upload. Resend them, then complete the upload again."));
+            }
+
             await objectStore.CompleteMultipartUploadAsync(
                 session.TargetKey, session.S3UploadId, parts.Select(p => new UploadedPart(p.PartNumber, p.Etag)), storageDeadline.Token).ConfigureAwait(false);
         }
@@ -287,6 +300,9 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         var current = await new LockActiveJobAttemptQuery(attemptId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
         return current is { EndedAt: null } && time.GetUtcNow() < current.ClaimExpiresAt;
     }
+
+    private static string ListPartNumbers(int[] parts) =>
+        string.Join(", ", parts.Take(10)) + (parts.Length > 10 ? ", …" : string.Empty);
 
     private static IResult Closed(UploadSessionRow session) => ProblemMapping.Problem(
         ProblemTypes.Conflict,

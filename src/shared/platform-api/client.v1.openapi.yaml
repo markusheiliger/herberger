@@ -374,6 +374,7 @@ paths:
     post:
       operationId: completeVideoUpload
       summary: Finish the upload; the Platform then inspects the video. Repeating the call returns the same video.
+      description: If an interrupted replacement left parts out of sync, resend the parts named in the 409 problem detail and retry completion.
       responses:
         "202":
           description: Accepted

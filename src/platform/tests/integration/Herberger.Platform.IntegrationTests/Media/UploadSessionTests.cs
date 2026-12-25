@@ -72,6 +72,46 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
     }
 
     [Fact]
+    public async Task Replacement_accepted_by_storage_but_not_recorded_can_be_resent_before_completion()
+    {
+        await using var factory = await CreateAsync();
+        var (client, matchId) = await CoachWithMatchAsync(factory);
+        using var _ = client;
+        var first = Bytes(PartSize, 1);
+        var replacement = Bytes(100, 3);
+        var path = $"/matches/{matchId}/videos/uploads";
+        using var created = await client.SendAsync(HttpMethod.Post, path,
+            new { fileName = "game.mkv", sizeBytes = PartSize + 100, contentType = "video/x-matroska" });
+        var uploadId = (await ManagementSession.JsonAsync(created)).GetProperty("uploadId").GetGuid();
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PutPartAsync(matchId, uploadId, 1, first)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PutPartAsync(matchId, uploadId, 2, Bytes(100, 2))).StatusCode);
+
+        await Seed.ExecuteAsync(factory, """
+            CREATE FUNCTION app.fail_part_replacement() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'Synthetic failure recording the replacement'; END;
+            $$;
+            CREATE TRIGGER fail_part_replacement BEFORE UPDATE ON app.upload_part
+                FOR EACH ROW EXECUTE FUNCTION app.fail_part_replacement();
+            """);
+        using var interrupted = await client.PutPartAsync(matchId, uploadId, 2, replacement);
+        Assert.Equal(HttpStatusCode.InternalServerError, interrupted.StatusCode);
+
+        using var conflict = await client.SendAsync(HttpMethod.Post, $"{path}/{uploadId}/complete");
+        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+        Assert.Equal("Parts 2 no longer match the recorded upload. Resend them, then complete the upload again.",
+            (await ManagementSession.JsonAsync(conflict)).GetProperty("detail").GetString());
+        Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.video"));
+
+        await Seed.ExecuteAsync(factory, "DROP TRIGGER fail_part_replacement ON app.upload_part;");
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PutPartAsync(matchId, uploadId, 2, replacement)).StatusCode);
+        using var completed = await client.SendAsync(HttpMethod.Post, $"{path}/{uploadId}/complete");
+        Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
+        var videoId = (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid();
+        var sourceKey = await Seed.QueryAsync<string>(factory, "SELECT source_key FROM app.video WHERE id = @videoId", new { videoId });
+        Assert.Equal(first.Concat(replacement), await ReadObjectAsync(factory, sourceKey));
+    }
+
+    [Fact]
     public async Task Sessions_inactive_for_24_hours_are_aborted()
     {
         await using var factory = await CreateAsync();

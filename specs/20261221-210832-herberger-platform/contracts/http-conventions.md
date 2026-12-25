@@ -82,7 +82,10 @@ Video uploads (Client) and artifact uploads (Staff) use the same flow (research 
 3. **Check progress**: `GET …/uploads/{uploadId}` lists the parts received, so an interrupted
    upload can be resumed.
 4. **Complete**: `POST …/uploads/{uploadId}/complete` makes the upload visible. Completing a
-   session that is already complete returns the same result.
+   session that is already complete returns the same result. If an interrupted replacement
+   left storage out of sync with the recorded parts, completion returns `409 conflict`
+   without publishing the upload. Resend the part numbers named in the problem detail, then
+   retry completion; another conflict can identify any remaining parts.
 5. **Cancel**: `DELETE …/uploads/{uploadId}` aborts the session and removes its parts.
 
 ## Media reads

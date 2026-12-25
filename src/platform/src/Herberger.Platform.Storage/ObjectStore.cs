@@ -139,6 +139,24 @@ public sealed class ObjectStore : IDisposable
         return new UploadedPart(partNumber, response.ETag);
     }
 
+    public async Task<IReadOnlyDictionary<int, string>> ListMultipartPartEtagsAsync(
+        string key, string uploadId, CancellationToken cancellationToken)
+    {
+        var etags = new Dictionary<int, string>();
+        var listing = _client.Paginators.ListParts(new ListPartsRequest { BucketName = Bucket, Key = key, UploadId = uploadId });
+        await foreach (var part in listing.Parts.WithCancellation(cancellationToken).ConfigureAwait(false))
+        {
+            if (part.PartNumber is not int number || string.IsNullOrEmpty(part.ETag))
+            {
+                throw new InvalidDataException("The object store returned a multipart part without a number or ETag.");
+            }
+
+            etags.Add(number, part.ETag);
+        }
+
+        return etags;
+    }
+
     public Task CompleteMultipartUploadAsync(
         string key, string uploadId, IEnumerable<UploadedPart> parts, CancellationToken cancellationToken) =>
         _client.CompleteMultipartUploadAsync(
