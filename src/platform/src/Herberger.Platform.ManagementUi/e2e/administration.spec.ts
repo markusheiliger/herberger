@@ -105,6 +105,7 @@ test('an administrator signs in, invites, assigns, revokes and archives using on
   await expect(archiveOpener).toBeFocused();
   await page.keyboard.press('Enter');
   await keyboardPress(page, archive.getByRole('button', { name: 'Archive team' }));
+  await expect(archive).toBeHidden();
   await expect(page.getByRole('status')).toHaveText(`${teamName} is archived.`);
   await expect(page.getByRole('heading', { name: 'All teams' })).toBeFocused();
 });
