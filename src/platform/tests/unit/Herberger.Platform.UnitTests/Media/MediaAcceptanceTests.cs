@@ -35,6 +35,40 @@ public sealed class MediaAcceptanceTests
     }
 
     [Fact]
+    public void A_verifiable_stream_duration_is_used_when_the_container_duration_is_invalid()
+    {
+        const string json = """
+            {
+              "streams": [{ "codec_type": "video", "codec_name": "h264", "duration": "12.500", "width": 320, "height": 240 }],
+              "format": { "format_name": "mp4", "duration": "Infinity" }
+            }
+            """;
+
+        var properties = MediaInspector.Parse(json);
+
+        Assert.NotNull(properties);
+        Assert.Equal(12_500, properties.DurationMs);
+        Assert.Null(MediaAcceptance.Evaluate(properties, _limits));
+    }
+
+    [Theory]
+    [InlineData(null, 1920, 1080)]
+    [InlineData(0L, 1920, 1080)]
+    [InlineData(-1L, 1920, 1080)]
+    [InlineData(60_000L, null, 1080)]
+    [InlineData(60_000L, 0, 1080)]
+    [InlineData(60_000L, -1, 1080)]
+    [InlineData(60_000L, 1920, null)]
+    [InlineData(60_000L, 1920, 0)]
+    [InlineData(60_000L, 1920, -1)]
+    public void Unverifiable_duration_or_dimensions_are_rejected(long? durationMs, int? width, int? height)
+    {
+        var reason = MediaAcceptance.Evaluate(new MediaProperties("mp4", "h264", null, durationMs, width, height, 25), _limits);
+
+        Assert.Equal(MediaAcceptance.UnverifiedPropertiesReason, reason);
+    }
+
+    [Fact]
     public void Ffprobe_output_becomes_recorded_properties()
     {
         const string json = """

@@ -75,14 +75,14 @@ public sealed class MediaInspector(IMediaProcessRunner supervisor, ObjectStore o
                 }
             }
 
-            var duration = Seconds(format, "duration") ?? (video is { } v ? Seconds(v, "duration") : null);
+            var duration = DurationMs(format) ?? (video is { } v ? DurationMs(v) : null);
             return new MediaProperties(
                 container == IsoDemuxer ? IsoContainer(format) : container,
                 video is { } vs ? Text(vs, "codec_name") : null,
                 audio is { } a ? Text(a, "codec_name") : null,
-                duration is { } d ? (long)Math.Round(d * 1000) : null,
-                video is { } w ? Integer(w, "width") : null,
-                video is { } h ? Integer(h, "height") : null,
+                duration,
+                video is { } w ? Dimension(w, "width") : null,
+                video is { } h ? Dimension(h, "height") : null,
                 video is { } f ? FrameRate(f) : null,
                 long.TryParse(Text(format, "size"), NumberStyles.None, CultureInfo.InvariantCulture, out var size) && size > 0 ? size : null);
         }
@@ -266,13 +266,20 @@ public sealed class MediaInspector(IMediaProcessRunner supervisor, ObjectStore o
     private static string? Text(JsonElement element, string name) =>
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
-    private static int? Integer(JsonElement element, string name) =>
-        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetInt32() : null;
+    private static int? Dimension(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number
+        && value.TryGetInt32(out var pixels) && pixels > 0 ? pixels : null;
 
-    private static double? Seconds(JsonElement element, string name) =>
-        Text(element, name) is { } text && double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
-            ? seconds
-            : null;
+    private static long? DurationMs(JsonElement element)
+    {
+        if (!double.TryParse(Text(element, "duration"), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds))
+        {
+            return null;
+        }
+
+        var milliseconds = Math.Round(seconds * 1000);
+        return milliseconds is > 0 and < long.MaxValue ? (long)milliseconds : null;
+    }
 
     private static double? FrameRate(JsonElement stream)
     {

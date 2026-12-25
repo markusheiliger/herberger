@@ -331,6 +331,28 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
     }
 
     [Fact]
+    public async Task Footage_without_verifiable_metadata_does_not_become_available_for_analysis()
+    {
+        await using var dependencies = await CreateAsync();
+        await using var factory = new PlatformFactory(dependencies.Dependencies, configureServices: services =>
+            services.AddSingleton<IMediaProcessRunner>(s => new IncompleteProbe(s.GetRequiredService<FfmpegSupervisor>())));
+        var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
+        using var _ = client;
+        var clip = await GenerateClipAsync("mp4", "-c:v", "libx264", "-pix_fmt", "yuv420p");
+
+        using var completed = await client.UploadVideoAsync(matchId, "unverifiable.mp4", clip);
+        Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
+        var videoId = (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid();
+        var video = await WaitForInspectionAsync(client, videoId);
+
+        Assert.Equal("rejected", video.GetProperty("inspectionState").GetString());
+        Assert.Equal(MediaAcceptance.UnverifiedPropertiesReason, video.GetProperty("rejectionReason").GetString());
+        Assert.Null(await Seed.QueryAsync<string?>(factory, "SELECT playback_key FROM app.video WHERE id = @videoId", new { videoId }));
+        using var analysis = await client.SendAsync(HttpMethod.Post, $"/videos/{videoId}/analyses");
+        Assert.Equal(HttpStatusCode.Conflict, analysis.StatusCode);
+    }
+
+    [Fact]
     public async Task A_file_that_is_not_video_is_rejected()
     {
         await using var factory = await CreateAsync();
@@ -580,6 +602,19 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
     }
 
     private Task<PlatformFactory> CreateAsync() => PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
+
+    private sealed class IncompleteProbe(FfmpegSupervisor supervisor) : IMediaProcessRunner
+    {
+        public Task<ProcessOutcome> RunAsync(string tool, IReadOnlyList<string> arguments, CancellationToken cancellationToken) =>
+            tool == FfmpegSupervisor.Ffprobe
+                ? Task.FromResult(new ProcessOutcome(0, """
+                    {
+                      "streams": [{ "codec_type": "video", "codec_name": "h264", "width": 320, "height": 240 }],
+                      "format": { "format_name": "mp4", "duration": "N/A" }
+                    }
+                    """, string.Empty, TimedOut: false))
+                : supervisor.RunAsync(tool, arguments, cancellationToken);
+    }
 
     private sealed class TimingOutProcess(FfmpegSupervisor supervisor, string target, Func<bool> timedOut) : IMediaProcessRunner
     {
