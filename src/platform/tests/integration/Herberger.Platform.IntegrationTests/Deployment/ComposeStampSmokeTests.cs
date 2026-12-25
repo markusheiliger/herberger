@@ -37,7 +37,7 @@ public sealed class ComposeStampSmokeTests
             var ids = await ComposeAsync(stamp.FullName, cancellation, "ps", "--all", "--quiet");
             AssertSucceeded(ids);
             var inspect = await RunDockerAsync(
-                stamp.FullName, cancellation, ["inspect", .. ids.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)]);
+                stamp.FullName, ["inspect", .. ids.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)], cancellation);
             AssertSucceeded(inspect);
             using var json = JsonDocument.Parse(inspect.Output);
             var containers = json.RootElement.EnumerateArray().ToDictionary(
@@ -104,9 +104,9 @@ public sealed class ComposeStampSmokeTests
     }
 
     private static Task<CommandResult> ComposeAsync(string directory, CancellationToken cancellation, params string[] args) =>
-        RunDockerAsync(directory, cancellation, ["compose", "--project-name", Path.GetFileName(directory).ToLowerInvariant(), "--env-file", "operator.env", .. args]);
+        RunDockerAsync(directory, ["compose", "--project-name", Path.GetFileName(directory).ToLowerInvariant(), "--env-file", "operator.env", .. args], cancellation);
 
-    private static async Task<CommandResult> RunDockerAsync(string directory, CancellationToken cancellation, string[] args)
+    private static async Task<CommandResult> RunDockerAsync(string directory, string[] args, CancellationToken cancellation)
     {
         var start = new ProcessStartInfo("docker")
         {
