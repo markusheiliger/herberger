@@ -4,10 +4,13 @@ using System.Text;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.Domain.Media;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.IntegrationTests.Processing;
 using Herberger.Platform.Processing.Media;
+using Herberger.Platform.Processing.Workflows;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using WorkflowCore.Interface;
 
 namespace Herberger.Platform.IntegrationTests.Media;
 
@@ -19,6 +22,60 @@ namespace Herberger.Platform.IntegrationTests.Media;
 public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture objectStore)
 {
     private static readonly TimeSpan _intakeTimeout = TimeSpan.FromSeconds(90);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Pending_upload_is_inspected_once_after_restart_and_submission_retry(bool alreadySubmitted)
+    {
+        PlatformDependencies dependencies;
+        SeededMember coach;
+        Guid videoId;
+        await using (var before = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
+            new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false" }))
+        {
+            dependencies = before.Dependencies;
+            Guid matchId;
+            (coach, matchId) = await UploadSessionTests.CoachAndMatchAsync(before);
+            using var client = await ClientSession.SignInAsync(before, coach);
+            using var completed = await client.UploadVideoAsync(matchId, "invalid.mkv", "not a video"u8.ToArray());
+            Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
+            videoId = (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid();
+            Assert.Null(await Seed.QueryAsync<string?>(before, "SELECT intake_workflow_id FROM app.video WHERE id = @videoId", new { videoId }));
+
+            if (alreadySubmitted)
+            {
+                var host = before.Services.GetRequiredService<IWorkflowHost>();
+                await host.StartWorkflow(MediaIntakeWorkflow.Name, 1, new MediaIntakeData { VideoId = videoId }, videoId.ToString("N"));
+            }
+            else
+            {
+                await Seed.ExecuteAsync(before,
+                    """
+                    CREATE FUNCTION app.fail_intake_submission() RETURNS trigger LANGUAGE plpgsql AS $$
+                    BEGIN RAISE EXCEPTION 'synthetic intake submission failure'; END;
+                    $$;
+                    CREATE TRIGGER fail_intake_submission BEFORE INSERT ON wfc."Workflow"
+                    FOR EACH ROW EXECUTE FUNCTION app.fail_intake_submission();
+                    """);
+            }
+        }
+
+        await using var after = new PlatformFactory(dependencies);
+        using var resumed = await ClientSession.SignInAsync(after, coach);
+        if (!alreadySubmitted)
+        {
+            await AnalysisDriver.WaitForAsync(async () => await Seed.QueryAsync<bool>(after,
+                "SELECT intake_not_before > @start FROM app.video WHERE id = @videoId", new { videoId, start = PlatformFactory.Start }));
+            await Seed.ExecuteAsync(after, """DROP TRIGGER fail_intake_submission ON wfc."Workflow";""");
+            after.Time.Advance(TimeSpan.FromSeconds(5));
+        }
+
+        var inspected = await WaitForInspectionAsync(resumed, videoId);
+        Assert.Equal("rejected", inspected.GetProperty("inspectionState").GetString());
+        Assert.Equal(1L, await Seed.QueryAsync<long>(after,
+            """SELECT count(*) FROM wfc."Workflow" WHERE "Reference" = @reference""", new { reference = videoId.ToString("N") }));
+    }
 
     [Fact]
     public async Task H264_in_mkv_is_accepted_with_a_fast_start_mp4_and_recorded_properties()

@@ -29,7 +29,7 @@ public static class ProcessingServiceCollectionExtensions
         });
         services.AddTransient<InspectVideoStep>();
         services.AddTransient<FinishIntakeStep>();
-        services.AddSingleton<MediaIntake>();
+        services.AddHostedService<MediaIntake>();
         services.AddTransient<CreateDetectionJobStep>();
         services.AddTransient<SettleJobStep>();
         services.AddSingleton<AnalysisRequests>();
