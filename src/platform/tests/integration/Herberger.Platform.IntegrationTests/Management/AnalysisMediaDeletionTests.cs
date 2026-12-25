@@ -39,7 +39,7 @@ public sealed class AnalysisMediaDeletionTests(PostgresFixture postgres, RustFsF
         Assert.Equal(HttpStatusCode.PreconditionRequired, missing.StatusCode);
         using var stale = await administrator.SendAsync(HttpMethod.Delete, path, ifMatch: version + 1);
         await _contract.AssertMatchesAsync(stale);
-        Assert.Equal(HttpStatusCode.PreconditionFailed, stale.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
         Assert.NotNull(await store.GetInfoAsync(objectKey, cancellationToken));
 
         using var deleted = await administrator.SendAsync(HttpMethod.Delete, path, ifMatch: version);

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { api } from '../api/client';
 import type { ManagedVideo } from '../api/types';
 import { DataTable } from '../components/DataTable';
@@ -35,8 +36,9 @@ export function Media() {
     <>
       <PageTitle title="Media" />
       <p>
-        Videos that coaches uploaded for their matches. Deleting a video removes it and its prepared copy from storage.
-        To hide a match&apos;s videos without deleting them, a coach archives the match in the Client.
+        Videos that coaches uploaded for their matches. Deleting a video also removes its prepared copy and processing
+        results from storage. <Link to="/analyses">Delete an individual artifact in Processing</Link>. To hide a
+        match&apos;s videos without deleting them, a coach archives the match in the Client.
       </p>
       <DataTable
         caption="Videos of the club"

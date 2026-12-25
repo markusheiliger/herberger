@@ -507,7 +507,7 @@ paths:
   /videos/{id}:
     delete:
       operationId: deleteVideo
-      summary: Delete a video, its stored objects and its analyses' artifacts (FR-026).
+      summary: Delete a video, its stored objects and all uploaded processing results for it (FR-026).
       parameters:
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"
