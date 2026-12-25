@@ -36,7 +36,7 @@ export function AppRoutes() {
   }, [signedOut, pathname, notify, acknowledgeSignOut]);
 
   if (signedOut && pathname !== '/sign-in') {
-    return <Navigate to="/sign-in" replace state={{ returnTo: pathname }} />;
+    return <Navigate to="/sign-in" replace />;
   }
 
   return (
