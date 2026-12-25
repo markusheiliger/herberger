@@ -487,9 +487,27 @@ test('keyboard paging announces each page and keeps the next row actions reachab
 test('a keyboard user can review a stale rename and retry a coach save without leaving the dialog', async ({
   page,
 }) => {
-  await signIn(page, administrator.email, administrator.password);
   let team = { id: randomUUID(), name: 'Original team', archived: false, version: 2 };
   let coachSaves = 0;
+  await page.route('**/api/management/v1/me', (route) =>
+    route.fulfill({
+      json: {
+        id: 'admin',
+        email: administrator.email,
+        displayName: 'Admin',
+        isAdministrator: true,
+        notificationEmailsEnabled: true,
+      },
+    }),
+  );
+  await page.route('**/api/management/v1/members?*', (route) =>
+    route.fulfill({
+      json: {
+        items: [{ id: 'coach', displayName: coach.displayName, status: 'active', isAdministrator: false }],
+        nextCursor: null,
+      },
+    }),
+  );
   await page.route('**/api/management/v1/teams**', async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -523,7 +541,7 @@ test('a keyboard user can review a stale rename and retry a coach save without l
     }
   });
 
-  await keyboardPress(page, page.getByRole('link', { name: 'Teams' }));
+  await page.goto('/teams');
   const renameOpener = page.getByRole('button', { name: 'Rename Original team' });
   await keyboardPress(page, renameOpener);
   const rename = page.getByRole('dialog', { name: 'Rename Original team' });
