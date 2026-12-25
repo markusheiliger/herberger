@@ -14,6 +14,7 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0 AS api
 WORKDIR /repo
 COPY global.json Directory.Build.props Directory.Packages.props .editorconfig ./
 COPY src/platform/src/ src/platform/src/
+COPY src/shared/platform-api/*.yaml src/shared/platform-api/
 RUN dotnet publish src/platform/src/Herberger.Platform.Api/Herberger.Platform.Api.csproj \
     --configuration Release --output /app /p:UseAppHost=false
 COPY --from=ui /repo/src/platform/src/Herberger.Platform.Api/wwwroot/ /app/wwwroot/

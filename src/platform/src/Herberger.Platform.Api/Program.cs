@@ -126,7 +126,7 @@ internal static class PlatformHost
         services.AddExceptionHandler<DependencyFailureHandler>();
         services.AddProblemDetails(o => o.CustomizeProblemDetails = ProblemMapping.Customize);
         services.ConfigureHttpJsonOptions(o => o.SerializerOptions.DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull);
-        services.AddPlatformOpenApi();
+        services.AddEndpointsApiExplorer();
     }
 
     private static void Configure(WebApplication app, HerbergerOptions herberger)
@@ -142,7 +142,7 @@ internal static class PlatformHost
 
         app.MapDefaultEndpoints();
         app.MapReadiness();
-        app.MapOpenApi("/openapi/{documentName}.json");
+        app.MapPlatformOpenApi();
         var management = app.MapManagementApi();
         management.MapManagementAuth();
         management.MapGroup(string.Empty)

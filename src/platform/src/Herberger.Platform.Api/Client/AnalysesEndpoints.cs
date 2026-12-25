@@ -45,9 +45,8 @@ public static class AnalysesEndpoints
         group.MapGet("/matches/{matchId:guid}/analyses", ListAsync).Produces<PageResponse<AnalysisResponse>>();
         group.MapGet("/analyses/{analysisId:guid}", GetAsync).Produces<AnalysisResponse>();
         group.MapMethods("/artifacts/{artifactId:guid}", [HttpMethods.Get, HttpMethods.Head], StreamArtifactAsync)
-            .Produces(StatusCodes.Status200OK, contentType: "application/json")
-            .Produces(StatusCodes.Status200OK, contentType: "video/mp4")
-            .Produces(StatusCodes.Status206PartialContent, contentType: "video/mp4");
+            .Produces(StatusCodes.Status200OK, contentType: "application/json", additionalContentTypes: ["video/mp4"])
+            .Produces(StatusCodes.Status206PartialContent, contentType: "application/json", additionalContentTypes: ["video/mp4"]);
         return group;
     }
 

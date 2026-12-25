@@ -1,6 +1,7 @@
 using Herberger.Platform.Api.Authentication;
 using Herberger.Platform.Api.Authorization;
 using Herberger.Platform.Api.Configuration;
+using Herberger.Platform.Api.Hosting;
 using Herberger.Platform.Api.Http;
 using Herberger.Platform.Api.Media;
 using Herberger.Platform.Api.Problems;
@@ -30,6 +31,7 @@ public static class VideosEndpoints
         ArgumentNullException.ThrowIfNull(group);
         group.MapPost(Uploads, CreateUploadAsync).Produces<UploadCreatedResponse>(StatusCodes.Status201Created);
         group.MapPut(Uploads + "/{uploadId:guid}/parts/{partNumber:int}", PutPartAsync)
+            .WithBinaryRequestBody()
             .Produces(StatusCodes.Status204NoContent)
             .WithMetadata(new RequestSizeLimitAttribute(UploadSessionService.MaxPartSize));
         group.MapGet(Uploads + "/{uploadId:guid}", GetUploadAsync).Produces<UploadProgressResponse>();
