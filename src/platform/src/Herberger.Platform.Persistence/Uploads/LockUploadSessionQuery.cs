@@ -9,7 +9,7 @@ public sealed record LockUploadSessionQuery(Guid Id)
     {
         ArgumentNullException.ThrowIfNull(session);
         return session.Connection.QuerySingleOrDefaultAsync<string>(new CommandDefinition(
-            "SELECT status FROM app.upload_session WHERE id = @Id FOR UPDATE",
+            SqlResource.For<LockUploadSessionQuery>(),
             new { Id }, session.Transaction, cancellationToken: cancellationToken));
     }
 }

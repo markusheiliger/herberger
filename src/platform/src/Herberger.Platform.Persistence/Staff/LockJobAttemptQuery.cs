@@ -9,7 +9,7 @@ public sealed record LockJobAttemptQuery(Guid Id)
     {
         ArgumentNullException.ThrowIfNull(session);
         return session.Connection.QuerySingleOrDefaultAsync<int>(new CommandDefinition(
-            "SELECT 1 FROM app.job_attempt WHERE id = @Id FOR UPDATE",
+            SqlResource.For<LockJobAttemptQuery>(),
             new { Id }, session.Transaction, cancellationToken: cancellationToken));
     }
 }

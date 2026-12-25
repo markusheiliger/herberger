@@ -8,35 +8,31 @@ public static class UploadCreationQueue
 {
     public static Task AddAsync(DbSession session, string key, DateTimeOffset dueAt, CancellationToken cancellationToken) =>
         session.Connection.ExecuteAsync(new CommandDefinition(
-            "INSERT INTO app.upload_creation (target_key, cleanup_due_at) VALUES (@key, @dueAt)",
+            SqlResource.For(typeof(UploadCreationQueue), nameof(AddAsync)),
             new { key, dueAt }, session.Transaction, cancellationToken: cancellationToken));
 
     public static Task EnsureAsync(DbSession session, string key, DateTimeOffset dueAt, CancellationToken cancellationToken) =>
         session.Connection.ExecuteAsync(new CommandDefinition(
-            "INSERT INTO app.upload_creation (target_key, cleanup_due_at) VALUES (@key, @dueAt) ON CONFLICT DO NOTHING",
+            SqlResource.For(typeof(UploadCreationQueue), nameof(EnsureAsync)),
             new { key, dueAt }, session.Transaction, cancellationToken: cancellationToken));
 
     public static Task<string?> LockAsync(DbSession session, string key, CancellationToken cancellationToken) =>
         session.Connection.QuerySingleOrDefaultAsync<string>(new CommandDefinition(
-            "SELECT target_key FROM app.upload_creation WHERE target_key = @key FOR UPDATE",
+            SqlResource.For(typeof(UploadCreationQueue), nameof(LockAsync)),
             new { key }, session.Transaction, cancellationToken: cancellationToken));
 
     public static async Task<IReadOnlyList<string>> TakeAsync(DbSession session, DateTimeOffset now, CancellationToken cancellationToken)
     {
         var keys = await session.Connection.QueryAsync<string>(new CommandDefinition(
-            """
-            SELECT target_key FROM app.upload_creation
-            WHERE cleanup_due_at <= @now
-            ORDER BY cleanup_due_at, target_key
-            LIMIT @BatchSize FOR UPDATE SKIP LOCKED
-            """,
+            SqlResource.For(typeof(UploadCreationQueue), nameof(TakeAsync)),
             new { now, UploadCleanupQueue.BatchSize }, session.Transaction, cancellationToken: cancellationToken)).ConfigureAwait(false);
         return keys.AsList();
     }
 
     public static Task RescheduleAsync(DbSession session, string key, DateTimeOffset? dueAt, CancellationToken cancellationToken) =>
         session.Connection.ExecuteAsync(new CommandDefinition(
-            dueAt is null ? "DELETE FROM app.upload_creation WHERE target_key = @key"
-                : "UPDATE app.upload_creation SET cleanup_due_at = @dueAt WHERE target_key = @key",
+            dueAt is null
+                ? SqlResource.For(typeof(UploadCreationQueue), "Remove")
+                : SqlResource.For(typeof(UploadCreationQueue), "Reschedule"),
             new { key, dueAt }, session.Transaction, cancellationToken: cancellationToken));
 }

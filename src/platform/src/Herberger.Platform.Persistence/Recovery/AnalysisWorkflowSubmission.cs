@@ -9,11 +9,7 @@ public static class AnalysisWorkflowSubmission
     {
         ArgumentNullException.ThrowIfNull(session);
         return session.Connection.QuerySingleOrDefaultAsync<bool>(new CommandDefinition(
-            """
-            SELECT true FROM app.analysis
-            WHERE id = @id AND workflow_instance_id IS NULL AND stage NOT IN ('completed', 'failed', 'withdrawn')
-            FOR NO KEY UPDATE
-            """,
+            SqlResource.For(typeof(AnalysisWorkflowSubmission), nameof(LockPendingAsync)),
             new { id }, session.Transaction, cancellationToken: cancellationToken));
     }
 
@@ -21,11 +17,7 @@ public static class AnalysisWorkflowSubmission
     {
         ArgumentNullException.ThrowIfNull(session);
         return session.Connection.QuerySingleOrDefaultAsync<string>(new CommandDefinition(
-            """
-            SELECT "InstanceId"::text FROM wfc."Workflow"
-            WHERE "WorkflowDefinitionId" = 'analysis' AND "Reference" = @reference
-            ORDER BY "CreateTime", "InstanceId" LIMIT 1
-            """,
+            SqlResource.For(typeof(AnalysisWorkflowSubmission), nameof(FindInstanceAsync)),
             new { reference }, session.Transaction, cancellationToken: cancellationToken));
     }
 }

@@ -9,9 +9,6 @@ public sealed record MarkRevocationSettlementCommand(Guid[] ManagerIds, bool Ret
     {
         ArgumentNullException.ThrowIfNull(session);
         return session.Connection.ExecuteAsync(new CommandDefinition(
-            """
-            UPDATE app.staff_manager SET settlement_retrying = @Retrying
-            WHERE id = ANY(@ManagerIds) AND settlement_retrying <> @Retrying
-            """, new { ManagerIds, Retrying }, session.Transaction, cancellationToken: cancellationToken));
+            SqlResource.For<MarkRevocationSettlementCommand>(), new { ManagerIds, Retrying }, session.Transaction, cancellationToken: cancellationToken));
     }
 }

@@ -4,7 +4,8 @@ namespace Herberger.Platform.Persistence.Sql;
 
 /// <summary>
 /// Loads the SQL statement that sits next to a command or query class as an embedded resource
-/// (<c>Teams/ListTeamsQuery.cs</c> uses <c>Teams/ListTeamsQuery.sql</c>) and caches it (research R12).
+/// (<c>Teams/ListTeamsQuery.sql</c> or, for a named statement, <c>Recovery/WithdrawalWakeups.TakeAsync.sql</c>)
+/// and caches it (research R12).
 /// </summary>
 public static class SqlResource
 {
