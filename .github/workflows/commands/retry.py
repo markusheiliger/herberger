@@ -1,7 +1,7 @@
 """`/retry`: continue a stopped GitHub implementation.
 
 Only when the spec's issue is `speckit:status:failed`: sets it back to implementing and dispatches
-the Implement workflow with fresh converge and fix-task budgets.
+the Implement workflow with a fresh fix-task budget.
 """
 
 from github import STATUS_PREFIX, label_names
@@ -21,5 +21,5 @@ def handle(context, _text):
     github.dispatch("implement.yml", context.default_branch,
                     {"issue": issue["number"], "branch": context.branch,
                      "reason": f"/retry by @{context.author}", "converged": "false",
-                     "converge_round": 0, "fix_round": 0, "proof_round": 0})
+                     "fix_round": 0, "proof_round": 0})
     context.reply(f"Retrying: implementation of #{issue['number']} continues.")

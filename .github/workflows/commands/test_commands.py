@@ -85,6 +85,7 @@ class CommandsTests(unittest.TestCase):
         dispatch = next(d for m, p, d in context.github.calls if p.endswith("/dispatches"))
         self.assertEqual(("main", "specs/x", "0"),
                          (dispatch["ref"], dispatch["inputs"]["branch"], dispatch["inputs"]["fix_round"]))
+        self.assertNotIn("converge_round", dispatch["inputs"])
 
     def test_handover_needs_a_reason_and_current_copilot_findings(self):
         class HandoverGitHub:

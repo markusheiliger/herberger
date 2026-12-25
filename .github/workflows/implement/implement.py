@@ -22,7 +22,7 @@ Each run does one step and dispatches the next run on the default branch. Standa
 
 Environment: GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_REF_NAME, DEFAULT_BRANCH, BRANCH,
 GITHUB_RUN_ID, GITHUB_SERVER_URL, GITHUB_OUTPUT, and the workflow inputs ISSUE, CONVERGED,
-CONVERGE_ROUND, FIX_ROUND, PROOF_ROUND. `decide` reads SYNC_TOKEN (`app` when the checkout uses
+FIX_ROUND, PROOF_ROUND. `decide` reads SYNC_TOKEN (`app` when the checkout uses
 the Spec Kit app token, which can push workflow files; `failed` when the app is configured but its
 token could not be created) and BRANCH_CHECKOUT (the outcome of checking out the spec branch).
 `finish` also reads ACTION, OPEN, PHASE, AGENT_RESULT, AGENT_OUTCOME, AGENT_REASON, PUSHED,
@@ -46,7 +46,6 @@ from github import (COPILOT_REVIEWER, MARKER, STATUS_PREFIX, cancelled, command_
 WORKFLOW = "implement.yml"
 WORKFLOW_SOURCE = Path(__file__).resolve().parents[3]
 SPECS_SCRIPT = WORKFLOW_SOURCE / "extensions" / "herberger" / "scripts" / "specs.py"
-MAX_CONVERGE_ROUNDS = 3
 MAX_FIX_ROUNDS = 3
 MAX_PROOF_ROUNDS = 2
 IMPLEMENTING, FAILED = STATUS_PREFIX + "implementing", STATUS_PREFIX + "failed"
@@ -138,13 +137,11 @@ def validate_target():
         raise ValueError(f"`{branch}` is not a valid spec branch.")
 
 
-def decide_action(open_ids, converged, converge_round):
+def decide_action(open_ids, converged):
     """Return (action, reason) for a branch state."""
     if open_ids:
         return "task", open_ids[0]
     if not converged:
-        if converge_round >= MAX_CONVERGE_ROUNDS:
-            return "stop", f"Converge appended tasks {MAX_CONVERGE_ROUNDS} times in a row without converging."
         return "converge", "converge"
     return "test", "build"
 
@@ -233,7 +230,7 @@ def decide():
             reason = detail
     open_ids = tasks.open_tasks(tasks_text(spec)) if spec else []
     if not reason:
-        action, reason = decide_action(open_ids, env("CONVERGED") == "true", int(env("CONVERGE_ROUND", "0")))
+        action, reason = decide_action(open_ids, env("CONVERGED") == "true")
     phase = tasks.current_phase(tasks_text(spec)) if action == "task" else None
     if phase and pull:
         try:
@@ -257,7 +254,7 @@ class Run:
         self.pull = int(env("PULL_REQUEST") or 0)
         self.url = run_url(github.repository)
         self.inputs = {"issue": self.issue, "branch": self.branch, "converged": env("CONVERGED", "false"),
-                       "converge_round": int(env("CONVERGE_ROUND", "0")), "fix_round": int(env("FIX_ROUND", "0")),
+                       "fix_round": int(env("FIX_ROUND", "0")),
                        "proof_round": int(env("PROOF_ROUND", "0"))}
         self.lines = []
 
@@ -268,7 +265,7 @@ class Run:
     def next(self, reason="", **changes):
         inputs = {**self.inputs, **changes}
         text = tasks_text(self.spec)
-        action, planned = decide_action(tasks.open_tasks(text), inputs["converged"] == "true", inputs["converge_round"])
+        action, planned = decide_action(tasks.open_tasks(text), inputs["converged"] == "true")
         phase = tasks.current_phase(text) if action == "task" else None
         # A run that implements tasks is always titled with its phase, whatever reason the caller gives.
         if phase:
@@ -402,9 +399,9 @@ def finish():
             if not succeeded:
                 run.fail(with_reason("Converge did not finish.", reason, "Its run explains why."))
             elif env("PUSHED"):
-                run.next(converged="false", converge_round=run.inputs["converge_round"] + 1)
+                run.next(converged="false")
             else:
-                run.next(converged="true", converge_round=0)
+                run.next(converged="true")
         elif action == "test":
             step = after_test(env("TEST_RESULT"), env("ANALYZE_RESULT"), env("ANALYZE_OUTCOME"),
                               env("ANALYZE_PUSHED"), run.inputs["fix_round"], run.inputs["proof_round"],
