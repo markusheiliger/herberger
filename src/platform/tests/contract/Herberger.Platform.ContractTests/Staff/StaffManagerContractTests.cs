@@ -158,7 +158,15 @@ public sealed class StaffManagerContractTests(PostgresFixture postgres, RustFsFi
             var claims = sessions.Select(async s =>
             {
                 await start.WaitAsync(TestContext.Current.CancellationToken);
-                return (await s.SendAsync(HttpMethod.Post, $"/manager/jobs/{jobId}/claims")).StatusCode;
+                using var response = await s.SendAsync(HttpMethod.Post, $"/manager/jobs/{jobId}/claims");
+                await _contract.AssertMatchesAsync(response);
+                if (response.StatusCode == HttpStatusCode.Conflict)
+                {
+                    var problem = await ManagementSession.JsonAsync(response);
+                    Assert.Equal("https://herberger.app/problems/conflict", problem.GetProperty("type").GetString());
+                }
+
+                return response.StatusCode;
             }).ToArray();
             start.Release(claims.Length);
             var statuses = await Task.WhenAll(claims);
