@@ -75,7 +75,7 @@ test('management actions acknowledge within 100 ms and 95% finish within 1 s', a
         'invite',
         page.getByRole('button', { name: 'Send invitation' }),
         '[role="status"]',
-        `Invitation sent to ${email}.`,
+        `Invitation email queued for ${email}.`,
       );
 
       await page.getByRole('link', { name: 'Teams' }).click();

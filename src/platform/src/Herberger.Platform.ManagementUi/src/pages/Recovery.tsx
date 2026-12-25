@@ -16,23 +16,23 @@ export function Recovery() {
 function RequestRecovery() {
   const action = useAction();
   const [email, setEmail] = useState('');
-  const [sent, setSent] = useState(false);
+  const [accepted, setAccepted] = useState(false);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     void action
       .run(async () => {
         await api('/auth/recovery', { method: 'POST', body: { email } });
-        return 'Check your email.';
+        return 'Reset link request accepted.';
       })
-      .then(setSent);
+      .then(setAccepted);
   };
 
   return (
     <>
       <PageTitle title="Reset your password" />
-      {sent ? (
-        <p>If an account uses this address, we sent it a link to reset the password. The link works for 1 hour.</p>
+      {accepted ? (
+        <p>If an active account uses this address, a password reset email is queued. The link works for 1 hour.</p>
       ) : (
         <form onSubmit={submit} noValidate>
           <TextField
@@ -43,7 +43,7 @@ function RequestRecovery() {
             onChange={(e) => setEmail(e.target.value)}
             required
           />
-          <PendingButton type="submit" pending={action.pending} pendingLabel="Sending…">
+          <PendingButton type="submit" pending={action.pending} pendingLabel="Requesting…">
             Send reset link
           </PendingButton>
         </form>

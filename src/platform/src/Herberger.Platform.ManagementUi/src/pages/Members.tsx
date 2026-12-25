@@ -67,14 +67,14 @@ export function Members() {
                   <PendingButton
                     type="button"
                     pending={busy}
-                    pendingLabel="Sending…"
+                    pendingLabel="Queueing…"
                     aria-label={`Invite again ${m.displayName}`}
                     onClick={() =>
                       void change(
                         m,
                         `/members/${m.id}/reinvite`,
                         undefined,
-                        `A new invitation to ${m.displayName} is on its way.`,
+                        `A new invitation email for ${m.displayName} is queued.`,
                       )
                     }
                   >
@@ -145,7 +145,7 @@ function InviteForm({ onInvited }: { onInvited: (member: Member) => void }) {
         body: { email, displayName, isAdministrator },
       });
       onInvited(data);
-      return `Invitation sent to ${data.email}.`;
+      return `Invitation email queued for ${data.email}.`;
     });
     if (invited) {
       setEmail('');
@@ -183,7 +183,7 @@ function InviteForm({ onInvited }: { onInvited: (member: Member) => void }) {
           />
           <label htmlFor="invite-administrator">Administrator access</label>
         </div>
-        <PendingButton type="submit" pending={action.pending} pendingLabel="Sending…">
+        <PendingButton type="submit" pending={action.pending} pendingLabel="Queueing…">
           Send invitation
         </PendingButton>
       </form>

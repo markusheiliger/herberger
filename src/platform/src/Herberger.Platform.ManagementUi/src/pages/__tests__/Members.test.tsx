@@ -50,7 +50,7 @@ test('inviting a member sends the antiforgery token and adds them to the list', 
   await user.type(screen.getByLabelText('Name'), 'New Member');
   await user.click(screen.getByRole('button', { name: 'Send invitation' }));
 
-  expect(await screen.findByRole('status')).toHaveTextContent('Invitation sent to new@example.org.');
+  expect(await screen.findByRole('status')).toHaveTextContent('Invitation email queued for new@example.org.');
   expect(screen.getByRole('cell', { name: 'New Member' })).toBeInTheDocument();
   const post = calls.find((c) => c.method === 'POST');
   expect(post?.headers['X-XSRF-TOKEN']).toBe('token-1');
@@ -115,4 +115,16 @@ test('more members load on request', async () => {
   await user.click(await screen.findByRole('button', { name: 'Load more' }));
   expect(await screen.findByText('Second Page')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
+});
+
+test('inviting a revoked member again confirms the email was queued', async () => {
+  fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/members', body: page([{ ...coach, status: 'revoked' }]) },
+    { method: 'POST', path: `/members/${coach.id}/reinvite`, body: { ...coach, status: 'invited', version: 4 } },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/members');
+  await user.click(await screen.findByRole('button', { name: 'Invite again Cole Coach' }));
+  expect(await screen.findByRole('status')).toHaveTextContent('A new invitation email for Cole Coach is queued.');
 });

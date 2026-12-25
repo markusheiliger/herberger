@@ -62,7 +62,7 @@ test('an administrator signs in, invites, assigns, revokes and archives using on
   await keyboardFill(page, page.getByLabel('Email address'), memberEmail);
   await keyboardFill(page, page.getByLabel('Name', { exact: true }), memberName);
   await keyboardPress(page, page.getByRole('button', { name: 'Send invitation' }));
-  await expect(page.getByRole('status')).toHaveText(`Invitation sent to ${memberEmail}.`);
+  await expect(page.getByRole('status')).toHaveText(`Invitation email queued for ${memberEmail}.`);
 
   await keyboardPress(page, page.getByRole('link', { name: 'Teams' }));
   await expect(page.getByRole('heading', { level: 1, name: 'Teams' })).toBeVisible();
