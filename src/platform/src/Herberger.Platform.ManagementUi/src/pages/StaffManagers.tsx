@@ -134,6 +134,7 @@ export function StaffManagers() {
             className="danger"
             pending={checking.has(recovered.id)}
             pendingLabel="Checking registration…"
+            pendingAnnouncement={`Checking registration: ${m.displayName}.`}
             onClick={(event) => {
               if (unconfirmed.has(recovered.id)) {
                 void checkRevocation(recovered, event.currentTarget);

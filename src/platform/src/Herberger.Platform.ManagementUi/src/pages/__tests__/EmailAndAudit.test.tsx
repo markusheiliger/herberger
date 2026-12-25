@@ -92,6 +92,8 @@ test.each(['before the deadline', 'after reload'])('the exact email retry is con
   const calls = fakeApi(routes);
   const started = await act(async () => renderApp('/email-deliveries'));
   fireEvent.click(screen.getByRole('button', { name: 'Retry email to new@example.org' }));
+  expect(screen.getByText('Retrying email to new@example.org.')).toHaveAttribute('aria-live', 'polite');
+  expect(screen.queryByText('Retrying email to other@example.org.')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Retry email to other@example.org' })).toBeDisabled();
   const id = calls.find((call) => call.method === 'POST')?.path.split('operationId=')[1];
   expect(id).toBeTruthy();
@@ -114,6 +116,7 @@ test.each(['before the deadline', 'after reload'])('the exact email retry is con
   const path = `/email-deliveries/${failed.id}/retries/${id}`;
   routes.push({ path: /status=failed/, body: page([other]) }, { path, body: { status: 'queued' } });
   await act(async () => vi.advanceTimersByTimeAsync(recovery === 'after reload' ? 5000 : 1000));
+  expect(screen.queryByText('Retrying email to new@example.org.')).not.toBeInTheDocument();
   expect(screen.getByText('Email to new@example.org: Queued for delivery.')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Retry email to other@example.org' })).toBeEnabled();
   expect(screen.queryByRole('cell', { name: 'new@example.org' })).not.toBeInTheDocument();

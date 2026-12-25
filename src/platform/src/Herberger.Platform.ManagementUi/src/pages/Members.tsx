@@ -210,6 +210,7 @@ export function Members() {
                       type="button"
                       pending={operation === 'check'}
                       pendingLabel="Checking member…"
+                      pendingAnnouncement={`Checking current member: ${m.displayName}.`}
                       aria-label={`Check current member: ${m.displayName}`}
                       onClick={(event) => {
                         const button = event.currentTarget;
@@ -240,6 +241,7 @@ export function Members() {
                       pending={operation === 'reinvite'}
                       aria-disabled={busy}
                       pendingLabel="Queueing…"
+                      pendingAnnouncement={`Queueing a new invitation for ${m.displayName}.`}
                       aria-label={`Invite again ${m.displayName}`}
                       onClick={() => void change(m, 'reinvite')}
                     >
@@ -262,6 +264,7 @@ export function Members() {
                     pending={operation === 'administrator'}
                     aria-disabled={busy}
                     pendingLabel="Saving…"
+                    pendingAnnouncement={`Saving administrator access for ${m.displayName}.`}
                     aria-label={`${accessLabel} for ${m.displayName}`}
                     onClick={() => void change(m, 'administrator')}
                   >

@@ -334,12 +334,19 @@ test('another row can finish without clearing a pending grant or unlocking its s
   const revoke = screen.getByRole('button', { name: 'Revoke access for Cole Coach' });
   const invite = screen.getByRole('button', { name: 'Invite again Rory Member' });
   await user.click(grant);
+  expect(grant).toHaveFocus();
   await user.click(invite);
   expect(grant).toHaveTextContent('Saving…');
   expect(invite).toHaveTextContent('Queueing…');
+  const saving = screen.getByText('Saving administrator access for Cole Coach.');
+  const queueing = screen.getByText('Queueing a new invitation for Rory Member.');
+  expect(saving).toHaveAttribute('aria-live', 'polite');
+  expect(queueing).toHaveAttribute('aria-live', 'polite');
 
   inviteResponse.resolve();
   expect(await screen.findByText('A new invitation email for Rory Member is queued.')).toBeVisible();
+  expect(screen.queryByText('Queueing a new invitation for Rory Member.')).not.toBeInTheDocument();
+  expect(saving).toHaveTextContent('Saving administrator access for Cole Coach.');
   expect(grant).toHaveAttribute('aria-busy', 'true');
   expect(revoke).toBeDisabled();
   await user.click(grant);
@@ -349,6 +356,7 @@ test('another row can finish without clearing a pending grant or unlocking its s
 
   grantResponse.resolve();
   expect(await screen.findByText('Cole Coach now has administrator access.')).toBeVisible();
+  expect(screen.queryByText('Saving administrator access for Cole Coach.')).not.toBeInTheDocument();
   const remove = screen.getByRole('button', { name: 'Remove administrator access for Cole Coach' });
   routes.push({ method: 'PATCH', path: `/members/${coach.id}`, body: { ...coach, version: 5 } });
   await user.click(remove);
@@ -455,7 +463,9 @@ test('a timed-out member check can be retried without replaying the mutation or 
   routes.push({ path, body: { ...coach, version: 4 }, delay: retry.promise });
   await act(async () => fireEvent.click(check));
   expect(check).toHaveTextContent('Checking member…');
+  expect(screen.getByText('Checking current member: Cole Coach.')).toHaveAttribute('aria-live', 'polite');
   await act(async () => retry.resolve());
+  expect(screen.queryByText('Checking current member: Cole Coach.')).not.toBeInTheDocument();
   expect(screen.getByRole('alert')).toHaveTextContent('does not confirm the change');
   expect(screen.queryByText('Cole Coach now has administrator access.')).not.toBeInTheDocument();
   expect(calls.filter(({ method }) => method === 'PATCH')).toHaveLength(1);

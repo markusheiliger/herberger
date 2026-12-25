@@ -352,7 +352,9 @@ test('a stalled settlement check is cancelled before polling continues to comple
         const check = screen.getByRole('button', { name: 'Check registration: Garage rig' });
         await act(async () => fireEvent.click(check));
         expect(check).toHaveTextContent('Checking registration…');
+        expect(screen.getByText('Checking registration: Garage rig.')).toHaveAttribute('aria-live', 'polite');
         await act(async () => response.resolve());
+        expect(screen.queryByText('Checking registration: Garage rig.')).not.toBeInTheDocument();
         expect(screen.getByRole('status')).toHaveTextContent('Garage rig lost access immediately.');
         expect(screen.getByText('All open attempts closed.')).toBeVisible();
         expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
