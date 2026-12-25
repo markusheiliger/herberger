@@ -135,9 +135,11 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
     [Fact]
     public async Task Analyses_keep_their_stage_and_results_and_continue_after_a_restart()
     {
-        Guid waiting, claimed, completed, stale;
-        Guid claimedJob, staleJob, overlayId;
-        string claimedCredential;
+        Guid waiting, claimed, completed, stale, rendering, failed, withdrawn;
+        Guid claimedJob, staleJob, overlayId, renderingJob;
+        string claimedCredential, rendererCredential;
+        string renderingBefore, failedBefore, withdrawnBefore;
+        byte[] overlayContent = [0, 0, 0, 24, 102, 116, 121, 112];
         PlatformDependencies dependencies;
         SeededMember coach;
 
@@ -158,17 +160,51 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
             staleJob = await club.WaitForJobAsync(stale, "detection");
             await club.Manager.ClaimAsync(staleJob);
 
+            rendering = await club.RequestAsync();
+            await StartRenderAsync(rendering);
+            renderingJob = await club.WaitForJobAsync(rendering, "render");
+            (_, rendererCredential) = await club.Manager.ClaimAsync(renderingJob);
+            await AnalysisDriver.WaitForAsync(async () => await CheckpointJobAsync(before, rendering) == renderingJob);
+
             completed = await club.RequestAsync();
-            var (_, detection) = await club.Manager.ClaimAsync(await club.WaitForJobAsync(completed, "detection"));
-            await AnalysisDriver.SucceedAsync(before, detection, "detection-results", _detections);
+            await StartRenderAsync(completed);
             var (_, render) = await club.Manager.ClaimAsync(await club.WaitForJobAsync(completed, "render"));
-            await AnalysisDriver.SucceedAsync(before, render, "overlay-video", [0, 0, 0, 24, 102, 116, 121, 112]);
+            await AnalysisDriver.SucceedAsync(before, render, "overlay-video", overlayContent);
             await club.WaitForStageAsync(completed, "completed");
             overlayId = await Seed.QueryAsync<Guid>(
                 before, "SELECT id FROM app.artifact WHERE analysis_id = @completed AND kind = 'overlay-video'", new { completed });
+
+            failed = await club.RequestAsync();
+            await club.FailAsync(await club.WaitForJobAsync(failed, "detection"), 3);
+            await club.WaitForStageAsync(failed, "failed");
+
+            var otherMatch = await MediaSeed.MatchAsync(before, club.TeamId, coach.Id, "Away game");
+            var otherVideo = await MediaSeed.AcceptedVideoAsync(before, otherMatch, coach.Id, overlayContent);
+            using var request = await club.Coach.SendAsync(HttpMethod.Post, $"/videos/{otherVideo.Id}/analyses");
+            Assert.Equal(HttpStatusCode.Accepted, request.StatusCode);
+            withdrawn = (await ManagementSession.JsonAsync(request)).GetProperty("analysisId").GetGuid();
+            await StartRenderAsync(withdrawn);
+            await club.WaitForJobAsync(withdrawn, "render");
+            using var archived = await club.Coach.SendAsync(HttpMethod.Post, $"/matches/{otherMatch}/archive");
+            Assert.Equal(HttpStatusCode.NoContent, archived.StatusCode);
+            Assert.Equal("withdrawn", await club.StageAsync(withdrawn));
+
+            renderingBefore = await AnalysisResultsAsync(before, rendering);
+            failedBefore = await AnalysisResultsAsync(before, failed);
+            withdrawnBefore = await AnalysisResultsAsync(before, withdrawn);
+
+            async Task StartRenderAsync(Guid analysisId)
+            {
+                var (_, detection) = await club.Manager.ClaimAsync(await club.WaitForJobAsync(analysisId, "detection"));
+                await AnalysisDriver.SucceedAsync(before, detection, "detection-results", _detections);
+            }
         }
 
         await using var after = Restart(dependencies);
+        using var client = after.CreateClient();
+        var ct = TestContext.Current.CancellationToken;
+        using var ready = await client.GetAsync("/health/ready", ct);
+        Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
         var clock = Stopwatch.StartNew();
         using var coachClient = await ClientSession.SignInAsync(after, coach);
 
@@ -176,21 +212,37 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
         Assert.Equal("detecting", await StageAsync(after, claimed));
         Assert.Equal("detecting", await StageAsync(after, stale));
         Assert.Equal("completed", await StageAsync(after, completed));
-        var overlay = await coachClient.GetAsync($"/artifacts/{overlayId}");
+        Assert.Equal("rendering", await StageAsync(after, rendering));
+        Assert.Equal(renderingBefore, await AnalysisResultsAsync(after, rendering));
+        Assert.Equal(failedBefore, await AnalysisResultsAsync(after, failed));
+        Assert.Equal(withdrawnBefore, await AnalysisResultsAsync(after, withdrawn));
+        using var overlay = await coachClient.GetAsync($"/artifacts/{overlayId}");
         Assert.Equal(HttpStatusCode.OK, overlay.StatusCode);
         Assert.Equal("video/mp4", overlay.Content.Headers.ContentType?.MediaType);
 
-        // The Manager that held the claim reports after the restart; the workflow continues.
+        // Managers holding either kind of claim can report after the restart.
         await AnalysisDriver.SucceedAsync(after, claimedCredential, "detection-results", _detections);
+        await AnalysisDriver.SucceedAsync(after, rendererCredential, "overlay-video", overlayContent);
         await AnalysisDriver.WaitForAsync(async () => await StageAsync(after, claimed) == "rendering");
+        await AnalysisDriver.WaitForAsync(async () => await StageAsync(after, rendering) == "completed");
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(60), $"The workflow resumed after {clock.Elapsed}.");
         Assert.Equal(1L, await RenderJobsAsync(after, claimed));
+        Assert.Equal(1L, await RenderJobsAsync(after, rendering));
+        var resumedOverlayId = await Seed.QueryAsync<Guid>(after,
+            "SELECT id FROM app.artifact WHERE analysis_id = @rendering AND kind = 'overlay-video'", new { rendering });
+        using var resumedOverlay = await coachClient.GetAsync($"/artifacts/{resumedOverlayId}");
+        Assert.Equal(HttpStatusCode.OK, resumedOverlay.StatusCode);
+        Assert.Equal(overlayContent, await resumedOverlay.Content.ReadAsByteArrayAsync(ct));
 
         // The Manager that never returns loses its claim under the normal 5-minute rule.
         after.Time.Advance(TimeSpan.FromMinutes(5));
         await AnalysisDriver.WaitForAsync(async () =>
             await Seed.QueryAsync<string>(after, "SELECT state FROM app.job WHERE id = @staleJob", new { staleJob }) == "available");
         await AnalysisDriver.WaitForAsync(async () => await StageAsync(after, stale) == "waiting");
+        await AnalysisDriver.WaitForAsync(async () => await AnalysisDriver.WorkflowStatusAsync(after, failed) == WorkflowStatus.Complete);
+        await AnalysisDriver.WaitForAsync(async () => await AnalysisDriver.WorkflowStatusAsync(after, withdrawn) == WorkflowStatus.Complete);
+        Assert.Equal(failedBefore, await AnalysisResultsAsync(after, failed));
+        Assert.Equal(withdrawnBefore, await AnalysisResultsAsync(after, withdrawn));
     }
 
     [Fact]
@@ -373,6 +425,16 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
 
     private static Task<long> RenderJobsAsync(PlatformFactory factory, Guid analysisId) =>
         Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.job WHERE analysis_id = @analysisId AND kind = 'render'", new { analysisId });
+
+    private static Task<string> AnalysisResultsAsync(PlatformFactory factory, Guid analysisId) =>
+        Seed.QueryAsync<string>(factory, """
+            SELECT jsonb_build_object('stage', a.stage, 'failure', a.failure_reason,
+                'jobs', (SELECT jsonb_agg(jsonb_build_array(id, kind, state, attempt_count) ORDER BY id)
+                         FROM app.job WHERE analysis_id = a.id),
+                'artifacts', (SELECT jsonb_agg(jsonb_build_array(id, kind) ORDER BY id)
+                              FROM app.artifact WHERE analysis_id = a.id))::text
+            FROM app.analysis a WHERE a.id = @analysisId
+            """, new { analysisId });
 
     private static Task<Guid?> CheckpointJobAsync(PlatformFactory factory, Guid analysisId) =>
         Seed.QueryAsync<Guid?>(factory, """
