@@ -79,6 +79,42 @@ public sealed class JobOutcomeContractTests(PostgresFixture postgres, RustFsFixt
 
     private Task<PlatformFactory> CreateAsync() => PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
 
+    [Fact]
+    public async Task Oversized_first_reports_do_not_settle_and_replay_ignores_new_upload_metadata()
+    {
+        await using var factory = await CreateAsync();
+        var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
+        var (analysisId, jobId) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id);
+        var registration = await StaffSeed.ManagerAsync(factory, club.Administrator.Id);
+        using var manager = StaffSession.For(factory, registration.Secret);
+        var (attemptId, credential) = await manager.ClaimAsync(jobId);
+        using var job = StaffSession.For(factory, credential);
+        var ids = new[] { Guid.NewGuid(), Guid.NewGuid() };
+        foreach (var result in new[] { "succeeded", "failed" })
+        {
+            using var rejected = await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result, artifactUploadIds = ids });
+            await _contract.AssertMatchesAsync(rejected);
+            Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
+        }
+
+        using var tooLarge = await job.SendAsync(HttpMethod.Post, "/job/outcome",
+            new { result = "failed", failureReason = new string('x', 16 * 1024) });
+        await _contract.AssertMatchesAsync(tooLarge);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, tooLarge.StatusCode);
+        Assert.Null(await Seed.QueryAsync<string?>(factory, "SELECT outcome_payload::text FROM app.job_attempt WHERE id = @attemptId", new { attemptId }));
+        Assert.Equal("claimed", await Seed.QueryAsync<string>(factory, "SELECT state FROM app.job WHERE id = @jobId", new { jobId }));
+        Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*) FROM app.artifact WHERE analysis_id = @analysisId", new { analysisId }));
+
+        using var first = await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "failed" });
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        using var replay = await job.SendAsync(HttpMethod.Post, "/job/outcome",
+            new { result = "succeeded", artifactUploadIds = ids, failureReason = new string('x', 16 * 1024) });
+        await _contract.AssertMatchesAsync(replay);
+        Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+        var ct = TestContext.Current.CancellationToken;
+        Assert.Equal(await first.Content.ReadAsStringAsync(ct), await replay.Content.ReadAsStringAsync(ct));
+    }
+
     private static Task<Guid> ArtifactIdAsync(PlatformFactory factory, Guid analysisId) =>
         Seed.QueryAsync<Guid>(factory, "SELECT id FROM app.artifact WHERE analysis_id = @analysisId", new { analysisId });
 

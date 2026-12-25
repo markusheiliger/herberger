@@ -360,6 +360,8 @@ paths:
       description: >-
         Success requires exactly one completed artifact upload owned by this attempt and matching the job's
         artifact kind (409 otherwise). After an outcome is recorded, the credential can only replay it here.
+        First reports accept at most one upload ID, including failures (409 otherwise), and at most
+        16 KiB of JSON (413 otherwise). Replay returns the stored outcome without validating new output metadata.
         Expiry, analysis withdrawal, and Manager revocation invalidate the credential.
       security:
         - jobCredential: []
@@ -382,6 +384,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/TooLarge"
 components:
   securitySchemes:
     managerSecret:
@@ -547,6 +551,8 @@ components:
           enum: [succeeded, failed]
         artifactUploadIds:
           type: [array, "null"]
+          maxItems: 1
+          description: At most one upload for a first report; success requires exactly one completed upload.
           items:
             type: string
             format: uuid
