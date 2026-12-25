@@ -16,8 +16,7 @@ const teamKey = (team: Team) => team.id;
 
 export function Teams() {
   const list = usePagedList('/teams', { key: teamKey });
-  const [renaming, setRenaming] = useState<Team | null>(null);
-  const [coaching, setCoaching] = useState<Team | null>(null);
+  const [editor, setEditor] = useState<{ team: Team; kind: 'name' | 'coaches' } | null>(null);
   const [archiving, setArchiving] = useState<Team | null>(null);
   const listHeading = useRef<HTMLHeadingElement>(null);
   const archive = useAction();
@@ -45,6 +44,12 @@ export function Teams() {
     });
   };
 
+  const finishEdit = (team?: Team) => {
+    if (team !== undefined) list.replace(team, teamKey);
+    setEditor((current) => (current === editor ? null : current));
+  };
+  const updateTeam = (team: Team) => list.replace(team, teamKey);
+
   return (
     <>
       <PageTitle title="Teams" />
@@ -67,10 +72,18 @@ export function Teams() {
                 '—'
               ) : (
                 <div className="row-actions">
-                  <button type="button" aria-label={`Rename ${t.name}`} onClick={() => setRenaming(t)}>
+                  <button
+                    type="button"
+                    aria-label={`Rename ${t.name}`}
+                    onClick={() => setEditor({ team: t, kind: 'name' })}
+                  >
                     Rename
                   </button>
-                  <button type="button" aria-label={`Edit coaches of ${t.name}`} onClick={() => setCoaching(t)}>
+                  <button
+                    type="button"
+                    aria-label={`Edit coaches of ${t.name}`}
+                    onClick={() => setEditor({ team: t, kind: 'coaches' })}
+                  >
                     Edit coaches
                   </button>
                   <button
@@ -86,32 +99,23 @@ export function Teams() {
           },
         ]}
       />
-      {renaming === null ? null : (
+      {editor?.kind === 'name' ? (
         <RenameDialog
-          team={renaming}
+          key={editor.team.id}
+          team={editor.team}
           focusFallback={listHeading}
-          onCurrent={(team) => list.replace(team, teamKey)}
-          onDone={(team) => {
-            if (team !== undefined) {
-              list.replace(team, teamKey);
-            }
-            setRenaming(null);
-          }}
+          onCurrent={updateTeam}
+          onDone={finishEdit}
         />
-      )}
-      {coaching === null ? null : (
+      ) : editor?.kind === 'coaches' ? (
         <CoachesDialog
-          team={coaching}
+          key={editor.team.id}
+          team={editor.team}
           focusFallback={listHeading}
-          onCurrent={(team) => list.replace(team, teamKey)}
-          onDone={(team) => {
-            if (team !== undefined) {
-              list.replace(team, teamKey);
-            }
-            setCoaching(null);
-          }}
+          onCurrent={updateTeam}
+          onDone={finishEdit}
         />
-      )}
+      ) : null}
       <ConfirmDialog
         open={archiving !== null}
         focusFallback={listHeading}
@@ -208,6 +212,7 @@ function readTeamState(id: string, includeCoaches = false) {
 function useTeamEdit({ team, onCurrent, onDone }: TeamEditProps, edit: 'name' | 'coaches') {
   const action = useAction({ inlineErrors: true });
   const check = useAction({ inlineErrors: true });
+  const locked = useRef(false);
   const [current, setCurrent] = useState<Team | undefined>(team);
   const [review, setReview] = useState('');
   const unconfirmed = action.error instanceof UnconfirmedMutation;
@@ -229,40 +234,68 @@ function useTeamEdit({ team, onCurrent, onDone }: TeamEditProps, edit: 'name' | 
     return { latest, coaches };
   };
 
-  const checkCurrent = () =>
-    check.run(async () => {
-      setReview('');
-      await loadCurrent();
-      return undefined;
-    });
+  const checkCurrent = async () => {
+    if (locked.current) return;
+    locked.current = true;
+    try {
+      await check.run(async () => {
+        setReview('');
+        await loadCurrent();
+        return undefined;
+      });
+    } finally {
+      locked.current = false;
+    }
+  };
+
+  const cancel = () => {
+    if (!locked.current) onDone();
+  };
 
   const save = async (
     work: () => Promise<Team>,
     matches: (latest: Team, coaches: TeamCoach[]) => boolean,
     success: (updated: Team) => string,
   ) => {
-    setReview('');
-    let updated: Team | undefined;
-    const ok = await action.run(async () => {
-      try {
-        updated = await work();
-      } catch (error) {
-        if (!(error instanceof UnconfirmedMutation)) throw error;
-        const { latest, coaches } = await loadCurrent().catch(() => {
-          throw new UnconfirmedMutation('The save could not be confirmed. Check current team before saving again.');
-        });
-        if (latest === undefined || latest.archived || !matches(latest, coaches)) {
-          throw new UnconfirmedMutation('The save could not be confirmed. Review the current team and your draft.');
+    if (locked.current) return;
+    locked.current = true;
+    try {
+      setReview('');
+      let updated: Team | undefined;
+      const ok = await action.run(async () => {
+        try {
+          updated = await work();
+        } catch (error) {
+          if (!(error instanceof UnconfirmedMutation)) throw error;
+          const { latest, coaches } = await loadCurrent().catch(() => {
+            throw new UnconfirmedMutation('The save could not be confirmed. Check current team before saving again.');
+          });
+          if (latest === undefined || latest.archived || !matches(latest, coaches)) {
+            throw new UnconfirmedMutation('The save could not be confirmed. Review the current team and your draft.');
+          }
+          updated = latest;
         }
-        updated = latest;
-      }
-      return success(updated);
-    });
-    if (ok) onDone(updated);
+        return success(updated);
+      });
+      if (ok) onDone(updated);
+    } finally {
+      locked.current = false;
+    }
   };
 
   const blocked = current === undefined || current.archived || check.pending || (unconfirmed && review === '');
-  return { action, check, checkCurrent, canCheck, current, review, save, blocked };
+  return {
+    action,
+    check,
+    checkCurrent,
+    canCheck,
+    current,
+    review,
+    save,
+    blocked,
+    cancel,
+    busy: action.pending || check.pending,
+  };
 }
 
 function TeamSaveFeedback({ edit }: { edit: ReturnType<typeof useTeamEdit> }) {
@@ -292,7 +325,7 @@ function TeamSaveFeedback({ edit }: { edit: ReturnType<typeof useTeamEdit> }) {
 }
 
 function RenameDialog(props: TeamEditProps) {
-  const { team, onDone } = props;
+  const { team } = props;
   const edit = useTeamEdit(props, 'name');
   const { action, current } = edit;
   const [name, setName] = useState(team.name);
@@ -309,18 +342,19 @@ function RenameDialog(props: TeamEditProps) {
   };
 
   return (
-    <Dialog title={`Rename ${team.name}`} open onClose={() => onDone()} focusFallback={props.focusFallback}>
+    <Dialog title={`Rename ${team.name}`} open onClose={edit.cancel} focusFallback={props.focusFallback}>
       <form onSubmit={(event) => void submit(event)} noValidate>
         <TextField
           label="New team name"
           value={name}
+          readOnly={action.pending}
           maxLength={120}
           onChange={(e) => setName(e.target.value)}
           error={action.error?.fieldError('name')}
           required
         />
         <div className="dialog-actions">
-          <button type="button" onClick={() => onDone()}>
+          <button type="button" disabled={edit.busy} onClick={edit.cancel}>
             Cancel
           </button>
           <PendingButton type="submit" aria-disabled={edit.blocked} pending={action.pending} pendingLabel="Saving…">
@@ -334,7 +368,8 @@ function RenameDialog(props: TeamEditProps) {
 }
 
 function CoachesDialog(props: TeamEditProps) {
-  const { team, onDone } = props;
+  const { team } = props;
+  const edit = useTeamEdit(props, 'coaches');
   const [assignments, setAssignments] = useState<TeamCoach[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -359,9 +394,9 @@ function CoachesDialog(props: TeamEditProps) {
   }, [attempt, team.id]);
 
   return (
-    <Dialog title={`Coaches of ${team.name}`} open onClose={() => onDone()} focusFallback={props.focusFallback}>
+    <Dialog title={`Coaches of ${team.name}`} open onClose={edit.cancel} focusFallback={props.focusFallback}>
       {assignments !== null ? (
-        <CoachesForm {...props} assignments={assignments} />
+        <CoachesForm team={team} edit={edit} assignments={assignments} />
       ) : (
         <>
           {failed ? (
@@ -381,7 +416,7 @@ function CoachesDialog(props: TeamEditProps) {
             <p role="status">Loading assigned coaches…</p>
           )}
           <div className="dialog-actions">
-            <button type="button" data-initial-focus onClick={() => onDone()}>
+            <button type="button" data-initial-focus onClick={edit.cancel}>
               Cancel
             </button>
             <button type="button" disabled>
@@ -394,9 +429,15 @@ function CoachesDialog(props: TeamEditProps) {
   );
 }
 
-function CoachesForm({ assignments, ...props }: TeamEditProps & { assignments: TeamCoach[] }) {
-  const { team, onDone } = props;
-  const edit = useTeamEdit(props, 'coaches');
+function CoachesForm({
+  assignments,
+  team,
+  edit,
+}: {
+  assignments: TeamCoach[];
+  team: Team;
+  edit: ReturnType<typeof useTeamEdit>;
+}) {
   const { action, current } = edit;
   const members = usePagedList<Member>('/members?eligibleForCoaching=true');
   const [selected, setSelected] = useState(new Set(assignments.map((assignment) => assignment.memberId)));
@@ -438,7 +479,7 @@ function CoachesForm({ assignments, ...props }: TeamEditProps & { assignments: T
 
   return (
     <form onSubmit={(event) => void submit(event)} noValidate>
-      <fieldset ref={picker} tabIndex={-1}>
+      <fieldset ref={picker} tabIndex={-1} disabled={action.pending}>
         <legend>Choose the members who coach this team. Administrators can coach too.</legend>
         {!members.loading && members.error === null && members.items.length === 0 ? (
           <p>There are no members to choose from. Invite members on the Members page first.</p>
@@ -483,7 +524,7 @@ function CoachesForm({ assignments, ...props }: TeamEditProps & { assignments: T
         <p className="field-error">{action.error.fieldError('memberIds')}</p>
       )}
       <div className="dialog-actions">
-        <button type="button" onClick={() => onDone()}>
+        <button type="button" disabled={edit.busy} onClick={edit.cancel}>
           Cancel
         </button>
         <PendingButton

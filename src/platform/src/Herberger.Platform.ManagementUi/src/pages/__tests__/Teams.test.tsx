@@ -187,6 +187,54 @@ test('archiving needs confirmation', async () => {
   expect(screen.getByRole('cell', { name: 'Archived' })).toBeInTheDocument();
 });
 
+test.each([
+  { method: 'PATCH', suffix: '', opener: 'Rename U17', title: 'Rename U17', save: 'Save name' },
+  { method: 'PUT', suffix: '/coaches', opener: 'Edit coaches of U17', title: 'Coaches of U17', save: 'Save coaches' },
+])('a pending $method stays with its editor even when Cancel and Escape are attempted', async (edit) => {
+  const response = deferred();
+  const path = `/teams/${team.id}${edit.suffix}`;
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team]) },
+    { path: '/members', body: page([coach]) },
+    { path: `/teams/${team.id}/coaches`, body: page([]) },
+    {
+      method: edit.method,
+      path,
+      delay: response.promise,
+      status: 503,
+      body: { title: 'Unavailable', detail: 'The change was rejected. Try again.' },
+    },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await user.click(await screen.findByRole('button', { name: edit.opener }));
+  const modal = screen.getByRole('dialog', { name: edit.title });
+  const dialog = within(modal);
+  const field = await dialog.findByLabelText(edit.method === 'PATCH' ? 'New team name' : coach.displayName);
+  if (edit.method === 'PATCH') {
+    await user.clear(field);
+    await user.type(field, 'Draft team');
+  } else {
+    await user.click(field);
+  }
+  await user.click(dialog.getByRole('button', { name: edit.save }));
+  expect(dialog.getByRole('button', { name: 'Saving…' })).toHaveAttribute('aria-busy', 'true');
+  const cancel = dialog.getByRole('button', { name: 'Cancel' });
+  expect(cancel).toBeDisabled();
+  await user.click(cancel);
+  fireEvent(modal, new Event('cancel', { cancelable: true }));
+  expect(modal).toBeInTheDocument();
+
+  response.resolve();
+  expect((await dialog.findByText('The change was rejected. Try again.')).closest('[role="alert"]')).not.toBeNull();
+  if (edit.method === 'PATCH') expect(field).toHaveValue('Draft team');
+  else expect(field).toBeChecked();
+  expect(cancel).toBeEnabled();
+  expect(calls.filter(({ method }) => method === edit.method)).toHaveLength(1);
+});
+
 test('a stalled rename confirms the current name without resubmitting', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const routes: FakeRoute[] = [
