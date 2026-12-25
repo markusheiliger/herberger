@@ -250,14 +250,16 @@ function SecretDialog({ registered, onClose }: { registered: StaffManagerRegiste
   );
 }
 
+const attemptKey = (attempt: ManagerAttempt) => attempt.id;
+
 function AttemptsDialog({ manager, onClose }: { manager: StaffManager; onClose: () => void }) {
-  const list = usePagedList<ManagerAttempt>(`/staff-managers/${manager.id}/attempts`);
+  const list = usePagedList(`/staff-managers/${manager.id}/attempts`, attemptKey);
   return (
     <Dialog title={`Jobs of ${manager.displayName}`} open onClose={onClose}>
       <DataTable
         caption={`Jobs claimed by ${manager.displayName}`}
         list={list}
-        rowKey={(a) => a.id}
+        rowKey={attemptKey}
         empty="This Manager hasn't claimed any jobs yet."
         columns={[
           { header: 'Job', cell: (a) => `${jobKindLabel(a.jobKind)}, attempt ${a.attemptNumber}` },

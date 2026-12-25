@@ -14,6 +14,8 @@ interface Deleting {
   artifact: ManagedArtifact;
 }
 
+const analysisKey = (analysis: ManagedAnalysis) => analysis.id;
+
 /**
  * Club-wide processing status (FR-011, FR-033): where each requested analysis stands, when it last changed and
  * why it failed. Coaches request and review analyses in the Client; administrators only watch and clean up here.
@@ -21,7 +23,7 @@ interface Deleting {
 export function Analyses() {
   const filterId = useId();
   const [stage, setStage] = useState('');
-  const list = usePagedList<ManagedAnalysis>(stage === '' ? '/analyses' : `/analyses?stage=${stage}`);
+  const list = usePagedList(stage === '' ? '/analyses' : `/analyses?stage=${stage}`, analysisKey);
   const [deleting, setDeleting] = useState<Deleting | null>(null);
   const { submit, operations } = useBackgroundOperations();
   const remove = useAction();
@@ -79,7 +81,7 @@ export function Analyses() {
       <DataTable
         caption="Processing requests of the club"
         list={list}
-        rowKey={(a) => a.id}
+        rowKey={analysisKey}
         empty={
           stage === ''
             ? 'Nothing has been processed yet. Coaches request processing in the Client.'

@@ -1,10 +1,13 @@
-import { screen, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 const rig = {
   id: '00000000-0000-0000-0000-0000000000s1',
@@ -155,4 +158,53 @@ test('a registration lists the jobs it claimed', async () => {
   expect(await within(dialog).findByRole('cell', { name: 'Detection, attempt 2', hidden: true })).toBeInTheDocument();
   expect(within(dialog).getByRole('cell', { name: 'Expired', hidden: true })).toBeInTheDocument();
   expect(within(dialog).getByRole('cell', { name: 'no progress for 5 minutes', hidden: true })).toBeInTheDocument();
+});
+
+test('open job attempts refresh through progress, a temporary error and a final result', async () => {
+  vi.useFakeTimers();
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  const path = `/staff-managers/${rig.id}/attempts`;
+  const attempt = {
+    id: 'a1',
+    jobId: 'j1',
+    jobKind: 'detection',
+    attemptNumber: 1,
+    claimedAt: '2026-01-01T11:00:00Z',
+    progressPercent: 10,
+  };
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/staff-managers', body: page([rig]) },
+    { path, body: page([attempt]) },
+  ];
+  const calls = fakeApi(routes);
+  await act(async () => {
+    renderApp('/staff-managers');
+  });
+  await user.click(screen.getByRole('button', { name: 'Show jobs of Garage rig' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Jobs of Garage rig', hidden: true }));
+  const close = dialog.getByRole('button', { name: 'Close', hidden: true });
+  expect(dialog.getByText('10 %')).toBeInTheDocument();
+
+  routes.push({ path, body: page([{ ...attempt, progressPercent: 65 }]) });
+  await act(async () => vi.advanceTimersByTimeAsync(1500));
+  expect(dialog.getByText('65 %')).toBeInTheDocument();
+  routes.push({ path, status: 503 });
+  await act(async () => vi.advanceTimersByTimeAsync(1500));
+  expect(dialog.getByText(/Could not refresh this list/)).toBeInTheDocument();
+  expect(dialog.getByText('65 %')).toBeInTheDocument();
+
+  routes.push({
+    path,
+    body: page([{ ...attempt, progressPercent: 65, result: 'failed', failureReason: 'Worker stopped.' }]),
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(1500));
+  expect(dialog.getByText('Failed')).toBeInTheDocument();
+  expect(dialog.getByText('Worker stopped.')).toBeInTheDocument();
+  expect(dialog.queryByText(/Could not refresh this list/)).not.toBeInTheDocument();
+  expect(close).toHaveFocus();
+  await user.click(close);
+  const before = calls.length;
+  await act(async () => vi.advanceTimersByTimeAsync(3000));
+  expect(calls).toHaveLength(before);
 });

@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
@@ -7,6 +7,7 @@ import { renderApp } from '../../test/renderApp';
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  vi.useRealTimers();
   sessionStorage.clear();
 });
 
@@ -59,6 +60,47 @@ test('processing lists the stage, last change and failure reason of every reques
   await waitFor(() => expect(screen.queryByRole('cell', { name: 'final.mp4' })).not.toBeInTheDocument());
   expect(screen.getByRole('cell', { name: 'derby.mp4' })).toBeInTheDocument();
   expect(calls.at(-1)?.path).toContain('stage=failed');
+});
+
+test('processing refreshes loaded pages in place and keeps the filter and keyboard focus', async () => {
+  vi.useFakeTimers();
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  const first = { ...failed, stage: 'detecting', failureReason: null };
+  const second = { ...completed, stage: 'rendering' };
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/analyses', body: page([first], 'second') },
+    { path: /cursor=second/, body: page([second], 'third') },
+  ];
+  const calls = fakeApi(routes);
+  await act(async () => {
+    renderApp('/analyses');
+  });
+  await user.click(screen.getByRole('button', { name: 'Load more' }));
+  expect(screen.getByRole('cell', { name: 'Rendering' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Load more' })).toHaveFocus();
+
+  routes.push(
+    { path: /^\/analyses\?limit=50$/, body: page([failed], 'second') },
+    { path: /cursor=second/, body: page([completed], 'third') },
+  );
+  await act(async () => vi.advanceTimersByTimeAsync(1500));
+  expect(screen.getByRole('cell', { name: "Detection didn't succeed after 3 attempts." })).toBeInTheDocument();
+  expect(screen.getByRole('cell', { name: 'Rendering' })).toBeInTheDocument();
+  await act(async () => vi.advanceTimersByTimeAsync(1500));
+  expect(screen.getByRole('cell', { name: 'Completed' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Load more' })).toHaveFocus();
+
+  routes.push({ path: /stage=detecting/, body: page([first]) });
+  const filter = screen.getByLabelText('Show');
+  await user.selectOptions(filter, 'detecting');
+  filter.focus();
+  routes.push({ path: /stage=detecting/, body: page([]) });
+  await act(async () => vi.advanceTimersByTimeAsync(1500));
+  expect(screen.getByText('Nothing is in this stage.')).toBeInTheDocument();
+  expect(filter).toHaveValue('detecting');
+  expect(filter).toHaveFocus();
+  expect(calls.at(-1)?.path).toContain('stage=detecting');
 });
 
 test('deleting results needs confirmation and sends If-Match', async () => {

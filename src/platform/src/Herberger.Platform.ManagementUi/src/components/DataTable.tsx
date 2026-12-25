@@ -39,7 +39,12 @@ export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTabl
   }
 
   if (!list.loading && list.items.length === 0 && !list.hasMore && !finalPage) {
-    return <p className="empty">{empty}</p>;
+    return (
+      <>
+        <p className="empty">{empty}</p>
+        {list.refreshError ? <RefreshError /> : null}
+      </>
+    );
   }
 
   return (
@@ -81,6 +86,7 @@ export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTabl
             ? `${list.appended} more ${list.appended === 1 ? 'item' : 'items'} loaded. ${list.items.length} shown.${finalPage ? ' No more items.' : ''}`
             : ''}
       </p>
+      {list.refreshError ? <RefreshError /> : null}
       {list.error !== null ? <p role="alert">{list.error.message}</p> : null}
       {list.hasMore ? (
         <button
@@ -101,4 +107,8 @@ export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTabl
       ) : null}
     </div>
   );
+}
+
+function RefreshError() {
+  return <p aria-live="polite">Could not refresh this list. It will be checked again automatically.</p>;
 }
