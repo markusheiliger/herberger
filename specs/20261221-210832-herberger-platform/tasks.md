@@ -320,7 +320,7 @@ same database, and check that each workflow keeps its state and continues (quick
 
 > Write this test first and confirm that it fails before implementation.
 
-- [ ] T116 [US6] Write `src/platform/tests/integration/Herberger.Platform.IntegrationTests/Processing/WorkflowRecoveryTests.cs`: restart the Platform host against the same database with analyses waiting, claimed and completed; each keeps its stage and no result is lost; a claimed job's outcome reported after the restart is accepted; a claim whose Manager never returns expires under the normal rule; an outcome reported before and after the restart advances the workflow once with no duplicate artifact; workflows resume within 60 seconds of readiness (User Story 6 scenarios 1–4, FR-027, FR-031, SC-004)
+- [X] T116 [US6] Write `src/platform/tests/integration/Herberger.Platform.IntegrationTests/Processing/WorkflowRecoveryTests.cs`: restart the Platform host against the same database with analyses waiting, claimed and completed; each keeps its stage and no result is lost; a claimed job's outcome reported after the restart is accepted; a claim whose Manager never returns expires under the normal rule; an outcome reported before and after the restart advances the workflow once with no duplicate artifact; workflows resume within 60 seconds of readiness (User Story 6 scenarios 1–4, FR-027, FR-031, SC-004)
 
 ### Implementation for User Story 6
 
