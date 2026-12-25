@@ -8,6 +8,7 @@ using Herberger.Platform.Persistence.Email;
 using Herberger.Platform.Persistence.Migrations;
 using Herberger.Platform.Persistence.Recovery;
 using Herberger.Platform.Persistence.Sql;
+using Herberger.Platform.Processing.Recovery;
 using Herberger.Platform.Processing.Workflows;
 using Microsoft.Extensions.DependencyInjection;
 using WorkflowCore.Models;
@@ -195,7 +196,7 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
     [Fact]
     public async Task An_outcome_reported_around_a_restart_advances_its_workflow_once()
     {
-        Guid analysisId, jobId, attemptId, unstarted;
+        Guid analysisId, jobId, attemptId, uploadId, unstarted;
         string credential;
         PlatformDependencies dependencies;
 
@@ -207,7 +208,7 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
             jobId = await club.WaitForJobAsync(analysisId, "detection");
             (attemptId, credential) = await club.Manager.ClaimAsync(jobId);
             using var attempt = StaffSession.For(before, credential);
-            var uploadId = await attempt.UploadArtifactAsync("detection-results", _detections);
+            uploadId = await attempt.UploadArtifactAsync("detection-results", _detections);
 
             // The Platform stops after storing the outcome but before announcing it to the workflow.
             await Seed.ExecuteAsync(
@@ -231,17 +232,23 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
 
         await using var after = Restart(dependencies);
 
-        await AnalysisDriver.WaitForAsync(async () => await StageAsync(after, analysisId) == "rendering");
+        await AnalysisDriver.WaitForAsync(async () =>
+            await CheckpointJobAsync(after, analysisId) is Guid currentJob && currentJob != jobId);
         await AnalysisDriver.WaitForAsync(async () =>
             await Seed.QueryAsync<long>(after, "SELECT count(*) FROM app.job WHERE analysis_id = @unstarted AND kind = 'detection'", new { unstarted }) == 1);
 
         // Reporting the same outcome again after the restart changes nothing.
         using var job = StaffSession.For(after, credential);
-        var repeated = await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded", artifactUploadIds = Array.Empty<Guid>() });
+        using var repeated = await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded", artifactUploadIds = new[] { uploadId } });
         Assert.Equal(HttpStatusCode.OK, repeated.StatusCode);
         Assert.Equal(PlatformFactory.Start, (await ManagementSession.JsonAsync(repeated)).GetProperty("reportedAt").GetDateTimeOffset());
-        await Task.Delay(TimeSpan.FromSeconds(6), TestContext.Current.CancellationToken);
+
+        // Run a full pass with fresh scan cursors, independently of the hosted timer.
+        using var reconciler = ActivatorUtilities.CreateInstance<StartupReconciler>(after.Services);
+        Assert.Equal((0, 0), await reconciler.ReconcileAsync(TestContext.Current.CancellationToken));
         Assert.Equal(1L, await RenderJobsAsync(after, analysisId));
+        Assert.Equal(1L, await Seed.QueryAsync<long>(after,
+            "SELECT count(*) FROM app.artifact WHERE analysis_id = @analysisId AND kind = 'detection-results'", new { analysisId }));
         Assert.Equal("rendering", await StageAsync(after, analysisId));
         Assert.NotNull(await Seed.QueryAsync<string?>(after, "SELECT workflow_instance_id FROM app.analysis WHERE id = @unstarted", new { unstarted }));
     }

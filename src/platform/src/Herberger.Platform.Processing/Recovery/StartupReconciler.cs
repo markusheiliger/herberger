@@ -73,7 +73,7 @@ public sealed partial class StartupReconciler(
     }
 
     /// <summary>Starts missing workflows and announces unconsumed job ends. Returns how many of each.</summary>
-    private async Task<(int Started, int Announced)> ReconcileAsync(CancellationToken cancellationToken)
+    internal async Task<(int Started, int Announced)> ReconcileAsync(CancellationToken cancellationToken)
     {
         var unstarted = await database.ReadAsync(s => ListUnstartedAnalysesQuery.ExecuteAsync(s, _afterAnalysis, BatchSize, cancellationToken), cancellationToken)
             .ConfigureAwait(false);
