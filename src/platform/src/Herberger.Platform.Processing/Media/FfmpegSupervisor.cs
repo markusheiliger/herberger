@@ -13,14 +13,15 @@ public sealed record ProcessOutcome(int ExitCode, string StandardOutput, string 
 }
 
 /// <summary>
-/// Runs <c>ffmpeg</c> and <c>ffprobe</c> from .NET (research R10): at most <see cref="MediaLimits.MaxConcurrentProcesses"/>
-/// processes at once, each with a timeout, its exit code and its error output captured. A cancelled or timed-out
+/// Runs up to two <c>ffmpeg</c> and <c>ffprobe</c> processes at once (research R10), each with a timeout,
+/// its exit code and its error output captured. A cancelled or timed-out
 /// process is killed with its children.
 /// </summary>
 public sealed partial class FfmpegSupervisor : IDisposable
 {
     public const string Ffmpeg = "ffmpeg";
     public const string Ffprobe = "ffprobe";
+    private const int MaxConcurrentProcesses = 2;
     private const int MaxCapturedErrorLength = 4000;
 
     private readonly SemaphoreSlim _slots;
@@ -32,7 +33,7 @@ public sealed partial class FfmpegSupervisor : IDisposable
     public FfmpegSupervisor(IOptions<MediaLimits> limits, ILogger<FfmpegSupervisor> logger)
     {
         ArgumentNullException.ThrowIfNull(limits);
-        _slots = new SemaphoreSlim(Math.Max(1, limits.Value.MaxConcurrentProcesses));
+        _slots = new SemaphoreSlim(Math.Clamp(limits.Value.MaxConcurrentProcesses, 1, MaxConcurrentProcesses));
         _timeout = TimeSpan.FromSeconds(limits.Value.ProcessTimeoutSeconds);
         _logger = logger;
     }

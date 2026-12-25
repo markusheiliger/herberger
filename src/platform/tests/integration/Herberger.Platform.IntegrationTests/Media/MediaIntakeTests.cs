@@ -112,7 +112,7 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
     [Fact]
     public async Task No_more_than_two_ffmpeg_processes_run_at_once()
     {
-        using var supervisor = new FfmpegSupervisor(Options.Create(new MediaLimits()), NullLogger<FfmpegSupervisor>.Instance);
+        using var supervisor = new FfmpegSupervisor(Options.Create(new MediaLimits { MaxConcurrentProcesses = 6 }), NullLogger<FfmpegSupervisor>.Instance);
         string[] arguments = ["-hide_banner", "-f", "lavfi", "-i", "testsrc=size=640x480:rate=25", "-t", "3", "-f", "null", "-"];
 
         var outcomes = await Task.WhenAll(Enumerable.Range(0, 6)
