@@ -110,6 +110,29 @@ public sealed class TeamsEndpointsTests(PostgresFixture postgres, RustFsFixture 
     }
 
     [Fact]
+    public async Task Coach_sees_assignment_and_removal_on_the_next_request()
+    {
+        await using var factory = await CreateAsync();
+        using var session = await AdministratorAsync(factory);
+        var coach = await Seed.MemberAsync(factory, "Carl Coach", false);
+        using var client = await ClientSession.SignInAsync(factory, coach);
+        var team = await ManagementSession.JsonAsync(await session.SendAsync(HttpMethod.Post, "/teams", new { name = "Under 12" }));
+        var id = team.GetProperty("id").GetGuid();
+        var matches = $"/teams/{id}/matches";
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(matches)).StatusCode);
+
+        var assigned = await session.SendAsync(HttpMethod.Put, $"/teams/{id}/coaches", new { memberIds = new[] { coach.Id } }, team.GetProperty("version").GetInt32());
+        Assert.Equal(HttpStatusCode.OK, assigned.StatusCode);
+        await _contract.AssertMatchesAsync(assigned);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(matches)).StatusCode);
+
+        var version = (await ManagementSession.JsonAsync(assigned)).GetProperty("version").GetInt32();
+        var removed = await session.SendAsync(HttpMethod.Put, $"/teams/{id}/coaches", new { memberIds = Array.Empty<Guid>() }, version);
+        Assert.Equal(HttpStatusCode.OK, removed.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(matches)).StatusCode);
+    }
+
+    [Fact]
     public async Task If_match_is_enforced()
     {
         await using var factory = await CreateAsync();
