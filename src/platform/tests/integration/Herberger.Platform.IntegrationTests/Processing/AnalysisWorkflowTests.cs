@@ -34,6 +34,9 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
         await AnalysisDriver.SucceedAsync(factory, detection, "detection-results", Encoding.UTF8.GetBytes("""{"players":[]}"""));
 
         var renderJob = await club.WaitForJobAsync(analysisId, "render");
+        var renderNeeds = await Seed.QueryAsync<(decimal Cpu, int Memory, bool Gpu)>(
+            factory, "SELECT required_cpu_cores, required_memory_mib, requires_gpu FROM app.job WHERE id = @renderJob", new { renderJob });
+        Assert.Equal((2m, 4096, false), renderNeeds);
         Assert.Equal("rendering", await club.StageAsync(analysisId));
         var (_, render) = await club.Manager.ClaimAsync(renderJob);
         await AnalysisDriver.SucceedAsync(factory, render, "overlay-video", [0, 0, 0, 24, 102, 116, 121, 112]);
@@ -43,7 +46,7 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
         Assert.False(analysis.TryGetProperty("failureReason", out _));
         var kinds = analysis.GetProperty("artifacts").EnumerateArray().Select(a => a.GetProperty("kind").GetString()).Order(StringComparer.Ordinal);
         Assert.Equal(["detection-results", "overlay-video"], kinds);
-        Assert.Equal(WorkflowStatus.Complete, await AnalysisDriver.WorkflowStatusAsync(factory, analysisId));
+        await AnalysisDriver.WaitForAsync(async () => await AnalysisDriver.WorkflowStatusAsync(factory, analysisId) == WorkflowStatus.Complete);
     }
 
     [Fact]
@@ -61,6 +64,7 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
         await club.WaitForStageAsync(analysisId, "failed");
         var analysis = await ManagementSession.JsonAsync(await club.Coach.GetAsync($"/analyses/{analysisId}"));
         Assert.Equal(Analysis.DetectionFailedReason, analysis.GetProperty("failureReason").GetString());
+        Assert.Contains("Contact", analysis.GetProperty("failureReason").GetString(), StringComparison.Ordinal);
         Assert.DoesNotContain("model crashed", analysis.GetRawText(), StringComparison.Ordinal);
         Assert.Equal(0L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.job WHERE kind = 'render'"));
     }
