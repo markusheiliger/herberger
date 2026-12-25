@@ -5,11 +5,17 @@
                         `task` (next open task), `converge`, `test`, `stop`, or `skip` when the
                         issue is no longer implementing or its pull request was closed without
                         merging, which cancels implementation.
-                        Writes `action`, `spec`, `pull_request`, `open` and `reason` to GITHUB_OUTPUT.
+                        Writes `action`, `spec`, `pull_request`, `open`, `phase` and `reason` to
+                        GITHUB_OUTPUT. For `task` it posts the phase's comment on the pull request.
   implement.py finish   Act on the step's result: dispatch the next run, mark the spec Implemented and
                         the pull request ready for review, or stop with `speckit:status:failed`. After
                         a failed test it acts on the analysis: fix tasks or an environment failure
-                        dispatch the next run, which tests again once the tasks are done.
+                        dispatch the next run, which tests again once the tasks are done. After a
+                        `task` it updates the phase's comment: done with the agent's summary, or stopped.
+
+The pull request is the implementation log: each task is one commit, and each attempt at a phase has
+one comment, posted when the attempt starts so GitHub shows its commits underneath it. A phase that
+stops and is retried with /retry gets a new comment, so the log shows every attempt.
 
 Each workflow and script runs from the default branch; spec files are checked out from `BRANCH`.
 Each run does one step and dispatches the next run on the default branch. Standard library only.
@@ -19,13 +25,14 @@ GITHUB_RUN_ID, GITHUB_SERVER_URL, GITHUB_OUTPUT, and the workflow inputs ISSUE, 
 CONVERGE_ROUND, FIX_ROUND, PROOF_ROUND. `decide` reads SYNC_TOKEN (`app` when the checkout uses
 the Spec Kit app token, which can push workflow files; `failed` when the app is configured but its
 token could not be created) and BRANCH_CHECKOUT (the outcome of checking out the spec branch).
-`finish` also reads ACTION, OPEN, AGENT_RESULT, AGENT_OUTCOME, PUSHED,
+`finish` also reads ACTION, OPEN, PHASE, AGENT_RESULT, AGENT_OUTCOME, AGENT_REASON, PUSHED,
 TEST_RESULT, ANALYZE_RESULT, ANALYZE_OUTCOME and ANALYZE_PUSHED. The agent branches call
 agent.yml.
 """
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -56,6 +63,48 @@ APP_TOKEN_FAILED = ("The Spec Kit app token could not be created, so the run fel
 
 def env(name, default=""):
     return os.environ.get(name, default) or default
+
+
+def run_url(repository):
+    return f"{env('GITHUB_SERVER_URL', 'https://github.com')}/{repository}/actions/runs/{env('GITHUB_RUN_ID')}"
+
+
+def phase_marker(spec, number):
+    """Identifies the comment of one attempt at a phase: a retried phase gets a new comment."""
+    return f"<!-- speckit-phase: {spec} {number} run {env('GITHUB_RUN_ID')} -->"
+
+
+def tasks_url(repository, branch, spec, title):
+    """Link to a phase heading in the spec's tasks.md, with GitHub's heading anchor."""
+    anchor = re.sub(r"[^\w\- ]", "", title.strip().lower()).replace(" ", "-")
+    return f"{env('GITHUB_SERVER_URL', 'https://github.com')}/{repository}/blob/{branch}/specs/{spec}/tasks.md#{anchor}"
+
+
+def shorten(text, limit=160):
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "\u2026"
+
+
+def phase_comment(phase, state, url, text="", link=""):
+    """The pull request comment of a phase: `running`, `done` with the agent's summary (or partly done
+    when tasks of the phase remain for the next run), or `stopped` with the reason."""
+    _, title, items = phase
+    ids = [task_id for task_id, _, _ in items]
+    span = ids[0] if len(ids) == 1 else f"{ids[0]}\u2013{ids[-1]}"
+    count = f"{len(ids)} task{'' if len(ids) == 1 else 's'} ({span})"
+    done = sum(1 for _, checked, _ in items if checked)
+    if state == "done" and done < len(ids):
+        state, status = "partial", f"{done} of {count} done; the next run continues this phase."
+    icon, status = {
+        "running": ("\U0001F504", f"Implementing {count}, one commit per task underneath."),
+        "done": ("\u2705", f"{count} done."),
+        "partial": ("\u23F8\uFE0F", status if state == "partial" else ""),
+    }.get(state, ("\u26D4", f"Stopped with {done} of {count} done."))
+    lines = [f"### {icon} [{title}]({link})" if link else f"### {icon} {title}", ""]
+    if text:
+        lines += [*(f"> {line}" if line else ">" for line in text.splitlines()), ""]
+    lines += [f"{status} [Run]({url})", "", "<details><summary>Tasks</summary>", ""]
+    lines += [f"- [{'x' if checked else ' '}] {task_id} {shorten(description)}" for task_id, checked, description in items]
+    return "\n".join(lines + ["", "</details>"])
 
 
 def output(**values):
@@ -178,8 +227,16 @@ def decide():
     open_ids = tasks.open_tasks(tasks_text(spec)) if spec else []
     if not reason:
         action, reason = decide_action(open_ids, env("CONVERGED") == "true", int(env("CONVERGE_ROUND", "0")))
+    phase = tasks.current_phase(tasks_text(spec)) if action == "task" else None
+    if phase and pull:
+        try:
+            github.upsert_comment(pull["number"], phase_marker(spec, phase[0]),
+                                  phase_comment(phase, "running", run_url(github.repository), "",
+                                                tasks_url(github.repository, env("BRANCH"), spec, phase[1])))
+        except RuntimeError as error:
+            print(f"::warning::Could not post the phase comment: {error}")
     output(action=action, spec=spec, pull_request=(pull or {}).get("number", ""), open=len(open_ids),
-           reason=json.dumps(reason))
+           phase=phase[0] if phase else "", reason=json.dumps(reason))
     summary(f"Implement: {action}", [reason])
     return 0
 
@@ -191,7 +248,7 @@ class Run:
         self.default_branch = env("DEFAULT_BRANCH", "main")
         self.spec = self.branch[len("specs/"):]
         self.pull = int(env("PULL_REQUEST") or 0)
-        self.url = f"{env('GITHUB_SERVER_URL', 'https://github.com')}/{github.repository}/actions/runs/{env('GITHUB_RUN_ID')}"
+        self.url = run_url(github.repository)
         self.inputs = {"issue": self.issue, "branch": self.branch, "converged": env("CONVERGED", "false"),
                        "converge_round": int(env("CONVERGE_ROUND", "0")), "fix_round": int(env("FIX_ROUND", "0")),
                        "proof_round": int(env("PROOF_ROUND", "0"))}
@@ -208,6 +265,19 @@ class Run:
         inputs["reason"] = "stop" if action == "stop" else reason or planned
         self.github.dispatch(WORKFLOW, self.default_branch, inputs)
         self.log(f"Dispatched the next run: {inputs['reason']}.")
+
+    def report_phase(self, state, text=""):
+        """Update the comment that decide posted in this run when the phase started."""
+        number = env("PHASE")
+        phase = next((p for p in tasks.phases(tasks_text(self.spec)) if str(p[0]) == number), None)
+        if not (self.pull and phase and phase[2]):
+            return
+        try:
+            self.github.upsert_comment(self.pull, phase_marker(self.spec, number),
+                                       phase_comment(phase, state, self.url, text,
+                                                     tasks_url(self.github.repository, self.branch, self.spec, phase[1])))
+        except RuntimeError as error:
+            self.log(f"Could not update the phase comment: {error}")
 
     def fail(self, reason):
         issue = self.github.get(f"issues/{self.issue}")
@@ -303,9 +373,11 @@ def finish():
         elif action == "task":
             remaining = len(tasks.open_tasks(tasks_text(run.spec)))
             if not succeeded or not env("PUSHED") or remaining >= before:
+                run.report_phase("stopped", reason)
                 run.fail(with_reason("The agent did not complete the next task phase.", reason,
                                      "Its run explains what is missing."))
             else:
+                run.report_phase("done", reason)
                 run.next()
         elif action == "merge":
             if not succeeded or not env("PUSHED"):

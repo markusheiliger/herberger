@@ -3,11 +3,31 @@
 import re
 
 TASK = re.compile(r"^- \[( |x|X)\] (T(\d+))\b", re.MULTILINE)
+TASK_LINE = re.compile(r"^- \[( |x|X)\] (T\d+)\b[ \t]*(.*)$", re.MULTILINE)
 PHASE = re.compile(r"^## Phase (\d+)\b[^\n]*$", re.MULTILINE)
+SECTION = re.compile(r"^## ", re.MULTILINE)
 
 
 def open_tasks(text):
     return [m.group(2) for m in TASK.finditer(text) if m.group(1) == " "]
+
+
+def phases(text):
+    """[(number, title, [(task ID, done, description)])] for each `## Phase N` section, in file order.
+    A phase ends at the next `## ` heading."""
+    body = text.replace("\r\n", "\n")
+    result = []
+    for match in PHASE.finditer(body):
+        following = SECTION.search(body, match.end())
+        section = body[match.end():following.start() if following else len(body)]
+        items = [(task.group(2), task.group(1) != " ", task.group(3).strip()) for task in TASK_LINE.finditer(section)]
+        result.append((int(match.group(1)), match.group(0)[3:].strip(), items))
+    return result
+
+
+def current_phase(text):
+    """The first phase with an unchecked task, or None."""
+    return next((phase for phase in phases(text) if any(not done for _, done, _ in phase[2])), None)
 
 
 def next_id(text):

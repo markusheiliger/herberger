@@ -218,6 +218,96 @@ class TasksTests(unittest.TestCase):
         self.assertTrue(text.endswith("- [ ] T003 Fix `platform`\r\n- [ ] T004 Fix `client`\r\n"))
         self.assertEqual(["T002", "T003", "T004"], tasks.open_tasks(text))
 
+    def test_phases_end_at_the_next_heading_and_the_current_one_has_open_tasks(self):
+        text = TASKS + "\r\n## Phase 2: Story\r\n\r\n- [ ] T003 [P] Build it\r\n\r\n## Dependencies\r\n\r\n- [ ] T999 Not a task\r\n"
+        self.assertEqual([(1, "Phase 1: Setup", [("T001", True, "Create it"), ("T002", False, "Test it")]),
+                          (2, "Phase 2: Story", [("T003", False, "[P] Build it")])], tasks.phases(text))
+        self.assertEqual(1, tasks.current_phase(text)[0])
+        self.assertIsNone(tasks.current_phase(TASKS.replace("[ ] T002", "[X] T002")))
+
+
+class PhaseCommentTests(unittest.TestCase):
+    PHASE = (3, "Phase 3: User Story 1", [("T040", True, "Write the test"), ("T041", False, "Build " + "x" * 200)])
+
+    def test_title_links_to_the_phase_heading_in_tasks_md(self):
+        title = "Phase 3: User Story 1 - Operator Brings a Club Stamp Online Safely (Priority: P1) \U0001F3AF MVP"
+        with patch.dict(os.environ, {"GITHUB_SERVER_URL": "https://github.com"}, clear=True):
+            url = implement.tasks_url("o/r", "specs/example", "example", title)
+        self.assertEqual("https://github.com/o/r/blob/specs/example/specs/example/tasks.md"
+                         "#phase-3-user-story-1---operator-brings-a-club-stamp-online-safely-priority-p1--mvp", url)
+        self.assertTrue(implement.phase_comment(self.PHASE, "running", "https://run", "", url)
+                        .startswith(f"### \U0001F504 [Phase 3: User Story 1]({url})\n"))
+
+    def test_running_done_and_stopped_comments(self):
+        running = implement.phase_comment(self.PHASE, "running", "https://run")
+        self.assertTrue(running.startswith("### \U0001F504 Phase 3: User Story 1\n"))
+        self.assertIn("Implementing 2 tasks (T040\u2013T041), one commit per task underneath. [Run](https://run)", running)
+        self.assertIn("- [x] T040 Write the test", running)
+        self.assertIn("\u2026", running)
+        finished = (3, "Phase 3: User Story 1", [("T040", True, "Write the test"), ("T041", True, "Build it")])
+        done = implement.phase_comment(finished, "done", "https://run", "Built it.\n\nAll tests pass.")
+        self.assertIn("### \u2705 Phase 3", done)
+        self.assertIn("> Built it.\n>\n> All tests pass.\n\n2 tasks (T040\u2013T041) done.", done)
+        self.assertIn("Stopped with 1 of 2 tasks", implement.phase_comment(self.PHASE, "stopped", "https://run"))
+        partial = implement.phase_comment(self.PHASE, "done", "https://run", "Wrote the test.")
+        self.assertIn("1 of 2 tasks (T040\u2013T041) done; the next run continues this phase.", partial)
+        self.assertNotIn("\u2705", partial)
+
+    def test_each_run_of_a_phase_has_its_own_comment(self):
+        with patch.dict(os.environ, {"GITHUB_RUN_ID": "1"}, clear=True):
+            first = implement.phase_marker("example", 3)
+        with patch.dict(os.environ, {"GITHUB_RUN_ID": "2"}, clear=True):
+            self.assertNotEqual(first, implement.phase_marker("example", 3))
+
+    def test_upsert_edits_the_comment_with_the_marker(self):
+        github = sys.modules["github"]
+
+        class FakeGitHub(github.GitHub):
+            def __init__(self, comments):
+                super().__init__("t", "o/r")
+                self.comments, self.calls = comments, []
+
+            def paginate(self, path, key=None):
+                return self.comments
+
+            def request(self, method, path, data=None, accept_missing=False):
+                self.calls.append((method, path, data["body"]))
+                return {}, None
+
+        marker = implement.phase_marker("example", 3)
+        fake = FakeGitHub([{"id": 1, "body": "other"}, {"id": 2, "body": marker + "\nold"}])
+        fake.upsert_comment(9, marker, "new")
+        self.assertEqual([("PATCH", "issues/comments/2", marker + "\nnew")], fake.calls)
+        fake = FakeGitHub([{"id": 1, "body": "other"}])
+        fake.upsert_comment(9, marker, "new")
+        self.assertEqual([("POST", "issues/9/comments", marker + "\nnew")], fake.calls)
+
+    def test_finished_phase_updates_its_comment_with_the_summary(self):
+        class FakeGitHub:
+            repository = "o/r"
+
+            def __init__(self):
+                self.comments, self.dispatched = [], False
+
+            def upsert_comment(self, number, marker, body):
+                self.comments.append((number, marker, body))
+
+            def dispatch(self, *args):
+                self.dispatched = True
+
+        fake = FakeGitHub()
+        values = {"ISSUE": "7", "BRANCH": "specs/example", "DEFAULT_BRANCH": "main", "GITHUB_REF_NAME": "main",
+                  "GITHUB_RUN_ID": "55", "PULL_REQUEST": "9", "ACTION": "task", "OPEN": "1", "PHASE": "1", "PUSHED": "abc",
+                  "AGENT_RESULT": "success", "AGENT_OUTCOME": "committed", "AGENT_REASON": '"Tested it."'}
+        with patch.dict(os.environ, values, clear=True), patch.object(implement, "from_env", return_value=fake), \
+                patch.object(implement, "tasks_text", return_value=TASKS.replace("[ ] T002", "[X] T002")):
+            implement.finish()
+        number, marker, body = fake.comments[0]
+        self.assertEqual((9, "<!-- speckit-phase: example 1 run 55 -->"), (number, marker))
+        self.assertIn("> Tested it.", body)
+        self.assertIn("2 tasks (T001\u2013T002) done.", body)
+        self.assertTrue(fake.dispatched)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -140,6 +140,15 @@ class GitHub:
     def comment(self, number, body):
         self.request("POST", f"issues/{number}/comments", {"body": body})
 
+    def upsert_comment(self, number, marker, body):
+        """Edit the comment that starts with the hidden `marker`, or post it."""
+        text = f"{marker}\n{body}"
+        for item in self.paginate(f"issues/{number}/comments?per_page=100"):
+            if (item.get("body") or "").startswith(marker):
+                self.request("PATCH", f"issues/comments/{item['id']}", {"body": text})
+                return
+        self.comment(number, text)
+
     def request_reviews(self, number, reviewers, log=print):
         """Request each reviewer on its own, so one unavailable reviewer does not block the others."""
         requested = []

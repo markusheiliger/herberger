@@ -57,16 +57,18 @@ jobs:
     timeout-minutes: 5
     # contents: write pushes a clean merge of the default branch into the spec branch. When the
     # SPECKIT_APP_ID variable is set, that push uses the Spec Kit app token, which can also push the
-    # default branch's workflow changes; GITHUB_TOKEN cannot.
+    # default branch's workflow changes; GITHUB_TOKEN cannot. pull-requests: write posts the comment
+    # of the phase a task run starts.
     permissions:
       contents: write
       issues: read
-      pull-requests: read
+      pull-requests: write
     outputs:
       action: ${{ steps.decide.outputs.action }}
       spec: ${{ steps.decide.outputs.spec }}
       pull_request: ${{ steps.decide.outputs.pull_request }}
       open: ${{ steps.decide.outputs.open }}
+      phase: ${{ steps.decide.outputs.phase }}
       reason: ${{ steps.decide.outputs.reason }}
     steps:
       - name: Create the Spec Kit app token
@@ -229,6 +231,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ACTION: ${{ needs.decide.outputs.action }}
           OPEN: ${{ needs.decide.outputs.open }}
+          PHASE: ${{ needs.decide.outputs.phase }}
           REASON: ${{ needs.decide.outputs.reason }}
           PULL_REQUEST: ${{ needs.decide.outputs.pull_request }}
           # The agent branch that ran for this action; the others are skipped.
