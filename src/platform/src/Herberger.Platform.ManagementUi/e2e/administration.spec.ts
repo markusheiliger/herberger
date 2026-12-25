@@ -217,8 +217,14 @@ test('a keyboard user can review a stale rename and retry a coach save without l
   });
 
   await keyboardPress(page, page.getByRole('link', { name: 'Teams' }));
-  await keyboardPress(page, page.getByRole('button', { name: 'Rename Original team' }));
+  const renameOpener = page.getByRole('button', { name: 'Rename Original team' });
+  await keyboardPress(page, renameOpener);
   const rename = page.getByRole('dialog', { name: 'Rename Original team' });
+  await expect(rename).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(rename).toHaveCount(0);
+  await expect(renameOpener).toBeFocused();
+  await page.keyboard.press('Enter');
   const name = rename.getByLabel('New team name');
   await tabTo(page, name);
   await page.keyboard.press('ControlOrMeta+a');
@@ -232,8 +238,10 @@ test('a keyboard user can review a stale rename and retry a coach save without l
   await expect(name).toHaveValue('Draft team');
   await keyboardPress(page, saveName);
   await expect(rename).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Rename Draft team' })).toBeFocused();
 
-  await keyboardPress(page, page.getByRole('button', { name: 'Edit coaches of Draft team' }));
+  const coachesOpener = page.getByRole('button', { name: 'Edit coaches of Draft team' });
+  await keyboardPress(page, coachesOpener);
   const coaches = page.getByRole('dialog', { name: 'Coaches of Draft team' });
   const choice = coaches.getByLabel(coach.displayName);
   await tabTo(page, choice);
@@ -245,6 +253,35 @@ test('a keyboard user can review a stale rename and retry a coach save without l
   await expect(choice).toBeChecked();
   await page.keyboard.press('Enter');
   await expect(coaches).toHaveCount(0);
+  await expect(coachesOpener).toBeFocused();
+});
+
+test('closing Staff Manager dialogs returns keyboard focus to the action that opened them', async ({ page }) => {
+  const name = `Runner ${randomUUID()}`;
+  await signIn(page, administrator.email, administrator.password);
+  await keyboardPress(page, page.getByRole('link', { name: 'Staff Managers' }));
+  await keyboardFill(page, page.getByLabel('Name', { exact: true }), name);
+  await keyboardFill(page, page.getByLabel('Contact email'), 'runner@e2e.example.org');
+
+  const register = page.getByRole('button', { name: 'Register Staff Manager' });
+  await keyboardPress(page, register);
+  const secret = page.getByRole('dialog', { name: `Secret for ${name}` });
+  await keyboardPress(page, secret.getByRole('button', { name: 'I have stored the secret' }));
+  await expect(secret).toHaveCount(0);
+  await expect(register).toBeFocused();
+
+  const showJobs = page.getByRole('button', { name: `Show jobs of ${name}` });
+  await keyboardPress(page, showJobs);
+  const jobs = page.getByRole('dialog', { name: `Jobs of ${name}` });
+  await expect(jobs.getByRole('button', { name: 'Close' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(jobs).toHaveCount(0);
+  await expect(showJobs).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(jobs).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(jobs).toHaveCount(0);
+  await expect(showJobs).toBeFocused();
 });
 
 test('every page has no WCAG 2.2 AA violations', async ({ page }) => {

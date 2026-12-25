@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { api } from '../api/client';
 import type { ManagerAttempt, StaffManager, StaffManagerRegistered } from '../api/types';
 import { DataTable } from '../components/DataTable';
@@ -21,6 +21,7 @@ export function StaffManagers() {
   const [secret, setSecret] = useState<StaffManagerRegistered | null>(null);
   const [revoking, setRevoking] = useState<StaffManager | null>(null);
   const listHeading = useRef<HTMLHeadingElement>(null);
+  const registerButton = useRef<HTMLButtonElement>(null);
   const [inspecting, setInspecting] = useState<StaffManager | null>(null);
   const revoke = useAction();
 
@@ -47,6 +48,7 @@ export function StaffManagers() {
         jobs they claim, never members, teams or other club data.
       </p>
       <RegisterForm
+        submitButton={registerButton}
         onRegistered={(registered) => {
           list.prepend({ ...registered, revokedAt: null, lastSeenAt: null });
           setSecret(registered);
@@ -89,8 +91,17 @@ export function StaffManagers() {
           },
         ]}
       />
-      {secret === null ? null : <SecretDialog registered={secret} onClose={() => setSecret(null)} />}
-      {inspecting === null ? null : <AttemptsDialog manager={inspecting} onClose={() => setInspecting(null)} />}
+      {secret === null ? null : (
+        <SecretDialog
+          registered={secret}
+          onClose={() => setSecret(null)}
+          focusFallback={listHeading}
+          focusOpener={registerButton}
+        />
+      )}
+      {inspecting === null ? null : (
+        <AttemptsDialog manager={inspecting} onClose={() => setInspecting(null)} focusFallback={listHeading} />
+      )}
       <ConfirmDialog
         open={revoking !== null}
         focusFallback={listHeading}
@@ -163,7 +174,13 @@ function AttemptSettlement({ manager }: { manager: StaffManager }) {
   );
 }
 
-function RegisterForm({ onRegistered }: { onRegistered: (registered: StaffManagerRegistered) => void }) {
+function RegisterForm({
+  onRegistered,
+  submitButton,
+}: {
+  onRegistered: (registered: StaffManagerRegistered) => void;
+  submitButton: RefObject<HTMLButtonElement | null>;
+}) {
   const action = useAction();
   const [displayName, setDisplayName] = useState('');
   const [contactEmail, setContactEmail] = useState('');
@@ -207,7 +224,7 @@ function RegisterForm({ onRegistered }: { onRegistered: (registered: StaffManage
           error={action.error?.fieldError('contactEmail')}
           required
         />
-        <PendingButton type="submit" pending={action.pending} pendingLabel="Registering…">
+        <PendingButton ref={submitButton} type="submit" pending={action.pending} pendingLabel="Registering…">
           Register Staff Manager
         </PendingButton>
       </form>
@@ -216,7 +233,10 @@ function RegisterForm({ onRegistered }: { onRegistered: (registered: StaffManage
 }
 
 /** The secret exists only in this response; the Platform keeps a hash (research R3). */
-function SecretDialog({ registered, onClose }: { registered: StaffManagerRegistered; onClose: () => void }) {
+function SecretDialog({
+  registered,
+  ...dialog
+}: StaffDialogProps & { registered: StaffManagerRegistered; focusOpener: RefObject<HTMLButtonElement | null> }) {
   const [copied, setCopied] = useState<'idle' | 'copying' | 'copied' | 'failed'>('idle');
   const copying = useRef(false);
   const copy = async () => {
@@ -234,7 +254,7 @@ function SecretDialog({ registered, onClose }: { registered: StaffManagerRegiste
   };
 
   return (
-    <Dialog title={`Secret for ${registered.displayName}`} open onClose={onClose}>
+    <Dialog title={`Secret for ${registered.displayName}`} open {...dialog}>
       <p>
         Copy this secret into the Staff Manager&apos;s configuration now. It is shown only once; if it is lost, revoke
         the registration and register the Manager again.
@@ -259,7 +279,7 @@ function SecretDialog({ registered, onClose }: { registered: StaffManagerRegiste
         >
           Copy secret
         </PendingButton>
-        <button type="button" onClick={onClose}>
+        <button type="button" onClick={dialog.onClose}>
           I have stored the secret
         </button>
       </div>
@@ -269,10 +289,15 @@ function SecretDialog({ registered, onClose }: { registered: StaffManagerRegiste
 
 const attemptKey = (attempt: ManagerAttempt) => attempt.id;
 
-function AttemptsDialog({ manager, onClose }: { manager: StaffManager; onClose: () => void }) {
+interface StaffDialogProps {
+  onClose: () => void;
+  focusFallback: RefObject<HTMLHeadingElement | null>;
+}
+
+function AttemptsDialog({ manager, ...dialog }: StaffDialogProps & { manager: StaffManager }) {
   const list = usePagedList(`/staff-managers/${manager.id}/attempts`, { key: attemptKey, live: true });
   return (
-    <Dialog title={`Jobs of ${manager.displayName}`} open onClose={onClose}>
+    <Dialog title={`Jobs of ${manager.displayName}`} open {...dialog}>
       <DataTable
         caption={`Jobs claimed by ${manager.displayName}`}
         list={list}
@@ -291,7 +316,7 @@ function AttemptsDialog({ manager, onClose }: { manager: StaffManager; onClose: 
         ]}
       />
       <div className="dialog-actions">
-        <button type="button" data-initial-focus onClick={onClose}>
+        <button type="button" data-initial-focus onClick={dialog.onClose}>
           Close
         </button>
       </div>

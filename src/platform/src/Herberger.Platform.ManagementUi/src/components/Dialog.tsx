@@ -6,33 +6,40 @@ interface DialogProps {
   onClose: () => void;
   children: ReactNode;
   focusFallback?: RefObject<HTMLElement | null>;
+  focusOpener?: RefObject<HTMLElement | null>;
 }
 
 /** A modal dialog that restores focus to its opener or a nearby landmark. */
-export function Dialog({ title, open, onClose, children, focusFallback }: DialogProps) {
+export function Dialog({ title, open, onClose, children, focusFallback, focusOpener }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
-  const opener = useRef<HTMLElement | null>(null);
   const titleId = useId();
 
   useLayoutEffect(() => {
     const dialog = ref.current;
-    if (dialog === null) {
+    if (dialog === null || !open) {
       return;
     }
-    if (open && !dialog.open) {
-      opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      dialog.showModal();
-      dialog.querySelector<HTMLElement>('[data-initial-focus]')?.focus();
-    } else if (!open && dialog.open) {
+    const opener = focusOpener?.current ?? document.activeElement;
+    dialog.showModal();
+    dialog.querySelector<HTMLElement>('[data-initial-focus]')?.focus();
+    return () => {
       dialog.close();
-      if (opener.current?.isConnected && !opener.current.matches(':disabled')) {
-        opener.current.focus();
-      }
-      if (opener.current !== document.activeElement) {
+      // Wait for the commit to finish: the action may have removed the opener's row button.
+      queueMicrotask(() => {
+        if (dialog.open || document.activeElement?.closest('dialog[open]')) return;
+        if (
+          opener instanceof HTMLElement &&
+          opener !== document.body &&
+          opener.isConnected &&
+          !opener.matches(':disabled')
+        ) {
+          opener.focus();
+          if (opener === document.activeElement) return;
+        }
         focusFallback?.current?.focus();
-      }
-    }
-  }, [open, focusFallback]);
+      });
+    };
+  }, [open, focusFallback, focusOpener]);
 
   return (
     <dialog

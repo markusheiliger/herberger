@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { boundedRequest } from '../api/boundedRequest';
 import { api, pagePath, UnconfirmedMutation, type Page } from '../api/client';
 import { withRequestDeadline } from '../api/requestDeadline';
@@ -89,6 +89,7 @@ export function Teams() {
       {renaming === null ? null : (
         <RenameDialog
           team={renaming}
+          focusFallback={listHeading}
           onCurrent={(team) => list.replace(team, teamKey)}
           onDone={(team) => {
             if (team !== undefined) {
@@ -101,6 +102,7 @@ export function Teams() {
       {coaching === null ? null : (
         <CoachesDialog
           team={coaching}
+          focusFallback={listHeading}
           onCurrent={(team) => list.replace(team, teamKey)}
           onDone={(team) => {
             if (team !== undefined) {
@@ -162,6 +164,7 @@ function CreateTeamForm({ onCreated }: { onCreated: (team: Team) => void }) {
 
 interface TeamEditProps {
   team: Team;
+  focusFallback: RefObject<HTMLHeadingElement | null>;
   onDone: (team?: Team) => void;
   onCurrent: (team: Team) => void;
 }
@@ -306,7 +309,7 @@ function RenameDialog(props: TeamEditProps) {
   };
 
   return (
-    <Dialog title={`Rename ${team.name}`} open onClose={() => onDone()}>
+    <Dialog title={`Rename ${team.name}`} open onClose={() => onDone()} focusFallback={props.focusFallback}>
       <form onSubmit={(event) => void submit(event)} noValidate>
         <TextField
           label="New team name"
@@ -356,7 +359,7 @@ function CoachesDialog(props: TeamEditProps) {
   }, [attempt, team.id]);
 
   return (
-    <Dialog title={`Coaches of ${team.name}`} open onClose={() => onDone()}>
+    <Dialog title={`Coaches of ${team.name}`} open onClose={() => onDone()} focusFallback={props.focusFallback}>
       {assignments !== null ? (
         <CoachesForm {...props} assignments={assignments} />
       ) : (
