@@ -203,6 +203,8 @@ public static class JobEndpoints
         }
 
         var uploadIds = request.ArtifactUploadIds?.Distinct().ToList() ?? [];
+        var artifactKind = Job.ArtifactKindOf(EnumText.Parse<JobKind>(attempt.JobKind));
+        var expectedContentType = Job.ArtifactContentTypeOf(artifactKind);
         foreach (var uploadId in uploadIds)
         {
             var found = await uploads.GetAsync(uploadId, cancellationToken).ConfigureAwait(false);
@@ -211,6 +213,11 @@ public static class JobEndpoints
                 || upload.Session.OwnerJobAttemptId != attempt.Id)
             {
                 return ProblemMapping.Problem(ProblemTypes.Conflict, "An artifact upload doesn't belong to this job attempt. Report only uploads this attempt created.");
+            }
+
+            if (!string.Equals(upload.Session.ContentType, expectedContentType, StringComparison.OrdinalIgnoreCase))
+            {
+                return ProblemMapping.Problem(ProblemTypes.Conflict, $"An artifact upload doesn't match this job. Report only {artifactKind} uploaded as {expectedContentType}.");
             }
 
             if (upload.Session.Status != "completed")
