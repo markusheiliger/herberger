@@ -15,7 +15,7 @@ export function Media() {
   const list = usePagedList<ManagedVideo>('/videos');
   const [deleting, setDeleting] = useState<ManagedVideo | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const { submit, confirmed, tracked } = useMediaDeletions(list.reload);
+  const { submit, confirmed, blocked, retryId } = useMediaDeletions(list.reload);
   const remove = useAction();
 
   const confirmDelete = async () => {
@@ -25,7 +25,7 @@ export function Media() {
     }
     const ok = await remove.run(async () => {
       const label = video.originalFileName;
-      const id = crypto.randomUUID();
+      const id = retryId(video.id) ?? crypto.randomUUID();
       await submit(
         { kind: 'media', id, label, resourceId: video.id },
         () => api<MediaDeletion>(`/videos/${video.id}?operationId=${id}`, { method: 'DELETE', ifMatch: video.version }),
@@ -66,10 +66,10 @@ export function Media() {
                 type="button"
                 className="danger"
                 aria-label={`Delete video ${v.originalFileName} of ${v.matchTitle}`}
-                disabled={remove.pending || tracked(v.id)}
+                disabled={remove.pending || blocked(v.id)}
                 onClick={() => setDeleting(v)}
               >
-                Delete video
+                {retryId(v.id) ? 'Retry deletion' : 'Delete video'}
               </button>
             ),
           },

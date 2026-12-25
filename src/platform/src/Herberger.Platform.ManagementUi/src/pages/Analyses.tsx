@@ -26,7 +26,7 @@ export function Analyses() {
   const list = usePagedList(stage === '' ? '/analyses' : `/analyses?stage=${stage}`, { key: analysisKey, live: true });
   const [deleting, setDeleting] = useState<Deleting | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const { submit, confirmed, tracked } = useMediaDeletions(list.reload);
+  const { submit, confirmed, blocked, retryId } = useMediaDeletions(list.reload);
   const remove = useAction();
 
   const confirmDelete = async () => {
@@ -37,7 +37,7 @@ export function Analyses() {
     const { analysis, artifact } = target;
     const ok = await remove.run(async () => {
       const label = `${artifactKindLabel(artifact.kind)} of ${analysis.videoFileName}`;
-      const id = crypto.randomUUID();
+      const id = retryId(artifact.id) ?? crypto.randomUUID();
       await submit(
         { kind: 'media', id, label, resourceId: artifact.id },
         () =>
@@ -109,10 +109,10 @@ export function Analyses() {
                         type="button"
                         className="danger"
                         aria-label={`Delete ${artifactKindLabel(artifact.kind).toLowerCase()} of ${a.videoFileName}`}
-                        disabled={remove.pending || tracked(artifact.id)}
+                        disabled={remove.pending || blocked(artifact.id)}
                         onClick={() => setDeleting({ analysis: a, artifact })}
                       >
-                        Delete
+                        {retryId(artifact.id) ? 'Retry deletion' : 'Delete'}
                       </button>
                     </li>
                   ))}

@@ -45,7 +45,8 @@ export function EmailDeliveries() {
   const retryDelivery = async (delivery: EmailDelivery) => {
     setBusyId(delivery.id);
     await retry.run(async () => {
-      const retryId = crypto.randomUUID();
+      const retryId =
+        retries.find(({ id, receiptMissing }) => id === delivery.id && receiptMissing)?.retryId ?? crypto.randomUUID();
       const operation = {
         kind: 'email',
         id: delivery.id,
@@ -95,7 +96,9 @@ export function EmailDeliveries() {
             cell: (d) =>
               d.status === 'failed' &&
               ((retry.pending && busyId === d.id) ||
-                !retries.some(({ id, status }) => id === d.id && status === 'queued')) ? (
+                !retries.some(
+                  ({ id, status, receiptMissing }) => id === d.id && status === 'queued' && !receiptMissing,
+                )) ? (
                 <PendingButton
                   ref={retryButton}
                   type="button"
@@ -108,7 +111,9 @@ export function EmailDeliveries() {
                     void retryDelivery(d);
                   }}
                 >
-                  Retry
+                  {retries.some(({ id, receiptMissing }) => id === d.id && receiptMissing)
+                    ? 'Retry submission'
+                    : 'Retry'}
                 </PendingButton>
               ) : (
                 '—'

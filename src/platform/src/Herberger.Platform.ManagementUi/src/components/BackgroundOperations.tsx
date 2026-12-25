@@ -4,7 +4,14 @@ import type { EmailDelivery, MediaDeletion } from '../api/types';
 import { useSession } from '../session';
 import { useNotify } from './Notices';
 
-type Operation = { id: string; label: string; unavailable?: string; confirmBy?: number; unconfirmed?: true } & (
+type Operation = {
+  id: string;
+  label: string;
+  unavailable?: string;
+  confirmBy?: number;
+  unconfirmed?: true;
+  receiptMissing?: true;
+} & (
   | { kind: 'media'; progress?: MediaDeletion; missing?: true; resourceId?: string }
   | { kind: 'email'; status: 'queued' | 'sent' | 'failed' | 'missing'; retryId?: string }
 );
@@ -38,7 +45,8 @@ export function useMediaDeletions(reload: () => void) {
   return {
     submit,
     confirmed: (id: string) => deletions.some((op) => op.resourceId === id && op.progress !== undefined),
-    tracked: (id: string) => deletions.some((op) => op.resourceId === id),
+    blocked: (id: string) => deletions.some((op) => op.resourceId === id && !op.receiptMissing),
+    retryId: (id: string) => deletions.find((op) => op.resourceId === id && op.receiptMissing)?.id,
   };
 }
 
@@ -139,8 +147,29 @@ function OperationTracker({ children, storageKey }: { children: ReactNode; stora
   const dismiss = (operation: Operation) => {
     save(current.current.filter((op) => operationKey(op) !== operationKey(operation)));
   };
+  const updateStatus = useCallback(
+    (previous: Operation, next: Operation) => {
+      if (storageKey !== activeKey.current || !current.current.includes(previous)) return false;
+      track(next);
+      return true;
+    },
+    [storageKey, track],
+  );
   const submit: Tracking['submit'] = (operation, send, confirm) => {
-    const draft = { ...operation, confirmBy: Date.now() + 30_000 };
+    const previous = current.current.find((op) =>
+      operation.kind === 'media'
+        ? op.kind === 'media' && op.resourceId === operation.resourceId
+        : op.kind === 'email' && op.id === operation.id,
+    );
+    const retrying = previous?.confirmBy !== undefined;
+    if (
+      (retrying && (!previous.receiptMissing || submissionKey(previous) !== submissionKey(operation))) ||
+      (previous !== undefined && !retrying && !isFinished(previous)) ||
+      (previous?.kind === 'media' && previous.progress !== undefined)
+    ) {
+      return Promise.resolve();
+    }
+    const draft = { ...operation, confirmBy: Math.max(Date.now() + 30_000, (previous?.confirmBy ?? 0) + 1) };
     const key = submissionKey(draft);
     track(draft);
     const stillChecking = () =>
@@ -163,17 +192,24 @@ function OperationTracker({ children, storageKey }: { children: ReactNode; stora
           if (!stillChecking()) return;
           const awaiting = pending.current.delete(key);
           if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
-            dismiss(draft);
+            if (retrying && [404, 409, 412].includes(error.status)) {
+              // The original submission may have committed after the last receipt check.
+              track({ ...draft, unconfirmed: true });
+            } else {
+              dismiss(draft);
+            }
             if (awaiting) reject(error);
             else notify('error', error.message);
-          } else if (awaiting) {
-            reject(
-              new ApiError({
-                type: 'about:blank',
-                status: 0,
-                title: 'The Platform did not confirm the request. Check Background operations before trying again.',
-              }),
-            );
+          } else {
+            track({ ...draft, unconfirmed: true });
+            if (awaiting)
+              reject(
+                new ApiError({
+                  type: 'about:blank',
+                  status: 0,
+                  title: 'The Platform did not confirm the request. Check Background operations before trying again.',
+                }),
+              );
           }
         }
       })();
@@ -189,7 +225,7 @@ function OperationTracker({ children, storageKey }: { children: ReactNode; stora
           <ul>
             {state.operations.map((operation) => (
               <li key={operationKey(operation)}>
-                <OperationProgress operation={operation} update={track} />
+                <OperationProgress operation={operation} update={updateStatus} />
                 {isFinished(operation) ? (
                   <button
                     type="button"
@@ -208,7 +244,13 @@ function OperationTracker({ children, storageKey }: { children: ReactNode; stora
   );
 }
 
-function OperationProgress({ operation, update }: { operation: Operation; update: (operation: Operation) => void }) {
+function OperationProgress({
+  operation,
+  update,
+}: {
+  operation: Operation;
+  update: (previous: Operation, next: Operation) => boolean;
+}) {
   const notify = useNotify();
   useEffect(() => {
     if (isFinished(operation)) return;
@@ -224,7 +266,8 @@ function OperationProgress({ operation, update }: { operation: Operation; update
           delete next.unavailable;
           delete next.confirmBy;
           delete next.unconfirmed;
-          update(next);
+          delete next.receiptMissing;
+          if (!update(operation, next)) return;
           if (data.status === 'completed') {
             notify('success', `${label}: storage cleanup complete.`);
           } else if (data.status === 'retrying' && operation.progress?.status !== 'retrying') {
@@ -251,7 +294,8 @@ function OperationProgress({ operation, update }: { operation: Operation; update
           delete next.unavailable;
           delete next.confirmBy;
           delete next.unconfirmed;
-          update(next);
+          delete next.receiptMissing;
+          if (!update(operation, next)) return;
           if (status === 'sent') {
             notify('success', `The email to ${label} was sent.`);
           } else if (status === 'failed') {
@@ -266,20 +310,29 @@ function OperationProgress({ operation, update }: { operation: Operation; update
         if (stopped) return;
         const missing = error instanceof ApiError && error.status === 404;
         if (operation.confirmBy !== undefined) {
-          if (Date.now() >= operation.confirmBy) {
-            const unavailable =
-              'The request is still unconfirmed. This tab will keep checking automatically. If this persists, ask the Platform operator before trying again.';
-            update({ ...operation, unconfirmed: true, unavailable });
-            if (!operation.unconfirmed) {
+          if (operation.unconfirmed || Date.now() >= operation.confirmBy) {
+            const unavailable = missing
+              ? 'No receipt was found. You can retry the original submission. This tab will keep checking automatically.'
+              : 'The receipt check is unavailable. This tab will keep checking automatically.';
+            const next: Operation = { ...operation, unconfirmed: true, unavailable };
+            if (missing) next.receiptMissing = true;
+            else delete next.receiptMissing;
+            if (
+              update(operation, next) &&
+              operation.unavailable !== unavailable &&
+              (!operation.unconfirmed || missing)
+            ) {
               notify(
                 'error',
-                `${label}: The Platform has not confirmed the request. Check Background operations before trying again.`,
+                `${label}: ${missing ? unavailable : 'The Platform has not confirmed the request. Check Background operations before trying again.'}`,
               );
             }
             return;
           }
           if (missing) {
-            update({ ...operation });
+            const next = { ...operation };
+            delete next.unavailable;
+            update(operation, next);
             return;
           }
         }
@@ -290,14 +343,16 @@ function OperationProgress({ operation, update }: { operation: Operation; update
           const next = { ...operation, unavailable };
           if (missing) next.missing = true;
           else delete next.missing;
-          update(next);
-          if (operation.unavailable !== unavailable) notify('error', `${label}: ${unavailable}`);
+          if (update(operation, next) && operation.unavailable !== unavailable)
+            notify('error', `${label}: ${unavailable}`);
         } else {
           const unavailable = missing
             ? 'No longer listed. Check the delivery list.'
             : 'Delivery status is unavailable. It will be checked again automatically.';
-          update({ ...operation, status: missing ? 'missing' : operation.status, unavailable });
-          if (operation.unavailable !== unavailable) {
+          if (
+            update(operation, { ...operation, status: missing ? 'missing' : operation.status, unavailable }) &&
+            operation.unavailable !== unavailable
+          ) {
             notify('error', `Email to ${label}: ${unavailable}`);
           }
         }

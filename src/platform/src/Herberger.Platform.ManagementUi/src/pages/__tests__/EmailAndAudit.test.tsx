@@ -98,6 +98,7 @@ test.each(['before the deadline', 'after reload'])('the exact email retry is con
   await act(async () => vi.advanceTimersByTimeAsync(1000));
   expect(screen.getByText(/Checking whether the Platform accepted the request/)).toBeInTheDocument();
   if (recovery === 'after reload') {
+    routes.push({ path: `/email-deliveries/${failed.id}/retries/${id}`, status: 503 });
     vi.setSystemTime(Date.now() + 29_000);
     await act(async () => vi.advanceTimersByTimeAsync(1000));
     expect(screen.getByRole('alert')).toHaveTextContent('The Platform has not confirmed the request');
@@ -120,6 +121,34 @@ test.each(['before the deadline', 'after reload'])('the exact email retry is con
   await act(async () => vi.advanceTimersByTimeAsync(1000));
   expect(screen.getByText('The email to new@example.org was sent.')).toBeInTheDocument();
   expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1);
+});
+
+test('an email submission that never committed can be retried deliberately with the same ID', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  const target = `/email-deliveries/${failed.id}/retry`;
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/email-deliveries', body: page([failed]) },
+    { method: 'POST', path: target, failure: 'transport' },
+  ];
+  const calls = fakeApi(routes);
+  const posts = () => calls.filter(({ method }) => method === 'POST').map(({ path }) => path);
+  const clickRetry = () => fireEvent.click(screen.getByRole('button', { name: 'Retry email to new@example.org' }));
+  await act(async () => renderApp('/email-deliveries'));
+  await act(async () => {
+    clickRetry();
+  });
+  const original = posts()[0]!;
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(screen.getByRole('button', { name: 'Retry email to new@example.org' })).toHaveTextContent('Retry submission');
+  expect(posts()).toEqual([original]);
+
+  routes.push({ method: 'POST', path: target, status: 202 }, { path: /status=failed/, body: page([]) });
+  await act(async () => {
+    clickRetry();
+  });
+  expect(screen.getByText('Email to new@example.org: Queued for delivery.')).toBeInTheDocument();
+  expect(posts()).toEqual([original, original]);
 });
 
 test('access denials are listed with readable reasons', async () => {

@@ -139,6 +139,7 @@ test.each(['in place', 'after reload'])('a late video deletion receipt is recove
   const path = `/media-deletions/${id}`;
   await act(async () => vi.advanceTimersByTimeAsync(1000));
   expect(screen.getByText(/Checking whether the Platform accepted the request/)).toBeInTheDocument();
+  routes.push({ path, status: 503 });
   vi.setSystemTime(Date.now() + 29_000);
   await act(async () => vi.advanceTimersByTimeAsync(1000));
   expect(screen.getByRole('alert')).toHaveTextContent('The Platform has not confirmed the request');
@@ -169,4 +170,55 @@ test.each(['in place', 'after reload'])('a late video deletion receipt is recove
   await act(async () => vi.advanceTimersByTimeAsync(1000));
   expect(screen.getByText('game.mkv: storage cleanup complete.')).toBeInTheDocument();
   expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(1);
+});
+
+test('a missing video receipt permits a deliberate retry with the original ID after reload', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  const target = `/videos/${video.id}`;
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/videos', body: page([video]) },
+    { method: 'DELETE', path: target, failure: 'transport' },
+  ];
+  const calls = fakeApi(routes);
+  const started = await act(async () => renderApp('/media'));
+  const opener = () => screen.getByRole('button', { name: 'Delete video game.mkv of Home game' });
+  const confirm = () =>
+    within(screen.getByRole('dialog', { name: 'Delete video', hidden: true })).getByRole('button', {
+      name: 'Delete video',
+      hidden: true,
+    });
+  const deletions = () => calls.filter(({ method }) => method === 'DELETE').map(({ path }) => path);
+  await act(async () => {
+    fireEvent.click(opener());
+  });
+  await act(async () => {
+    fireEvent.click(confirm());
+  });
+  const original = deletions()[0]!;
+  const id = original.split('operationId=')[1];
+  const path = `/media-deletions/${id}`;
+  routes.push({ path, status: 503 });
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(screen.getByText(/The receipt check is unavailable/)).toBeInTheDocument();
+  expect(opener()).toBeDisabled();
+  routes.push({ path, status: 404 });
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(screen.getAllByText(/No receipt was found/).length).toBeGreaterThan(0);
+  expect(opener()).toBeEnabled();
+  started.unmount();
+  await act(async () => renderApp('/media'));
+  expect(deletions()).toEqual([original]);
+
+  routes.push({ method: 'DELETE', path: target, status: 404 });
+  fireEvent.click(opener());
+  await act(async () => {
+    fireEvent.click(confirm());
+  });
+  expect(deletions()).toEqual([original, original]);
+  expect(screen.queryByText(/storage cleanup complete/)).not.toBeInTheDocument();
+  routes.push({ path, body: { id, status: 'completed', totalObjects: 2, remainingObjects: 0 } });
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(screen.getByText('game.mkv: storage cleanup complete.')).toBeInTheDocument();
+  expect(deletions()).toEqual([original, original]);
 });
