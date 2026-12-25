@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +15,7 @@ export interface E2eState {
   rustfs: StartedTestContainer;
   smtp: SmtpCapture;
   platform: ChildProcess;
+  secrets: string;
 }
 
 declare global {
@@ -58,7 +59,6 @@ export default async function globalSetup(): Promise<void> {
   ]);
 
   const secrets = mkdtempSync(path.join(tmpdir(), 'herberger-e2e-'));
-  mkdirSync(secrets, { recursive: true });
   const certificatePassword = 'e2e-certificate';
   const certificate = path.join(secrets, 'tls_certificate');
   const exported = spawnSync('dotnet', ['dev-certs', 'https', '-ep', certificate, '-p', certificatePassword], {
@@ -74,7 +74,7 @@ export default async function globalSetup(): Promise<void> {
     smtp_password: '',
     tls_certificate_password: certificatePassword,
   })) {
-    writeFileSync(path.join(secrets, name), value);
+    writeFileSync(path.join(secrets, name), value, { mode: 0o600 });
   }
 
   const env: NodeJS.ProcessEnv = {
@@ -107,7 +107,7 @@ export default async function globalSetup(): Promise<void> {
   let output = '';
   platform.stdout.on('data', (chunk: Buffer) => (output += chunk.toString()));
   platform.stderr.on('data', (chunk: Buffer) => (output += chunk.toString()));
-  globalThis.herbergerE2e = { postgres, rustfs, smtp, platform };
+  globalThis.herbergerE2e = { postgres, rustfs, smtp, platform, secrets };
 
   await waitUntilReady(platform, () => output);
   await seed(smtp);
