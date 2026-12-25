@@ -91,6 +91,28 @@ public sealed class EmailOutboxTests(PostgresFixture postgres, RustFsFixture obj
 
         var message = Assert.Single(smtp.Messages);
         Assert.DoesNotContain("<script>", message.HtmlBody, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Recovery_email_is_sent_in_both_formats_when_notifications_are_off()
+    {
+        await using var relay = new SmtpCaptureServer();
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, relay.Port);
+        var member = await Seed.MemberAsync(factory, "Alex Coach", false);
+        await Seed.ExecuteAsync(factory, "UPDATE app.member SET notification_emails_enabled = false WHERE id = @Id", new { member.Id });
+        using var client = ManagementSession.Anonymous(factory);
+
+        var response = await client.SendAsync(HttpMethod.Post, "/auth/recovery", new { email = member.Email });
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        var token = await Seed.QueryAsync<string>(factory, "SELECT model->>'token' FROM app.email_delivery WHERE template = 'recovery'");
+        Assert.False(string.IsNullOrEmpty(token));
+        Assert.Equal(1, await factory.Services.GetRequiredService<EmailDispatcher>().DispatchDueAsync(TestContext.Current.CancellationToken));
+
+        var message = Assert.Single(relay.Messages);
+        Assert.Equal(member.Email, message.To.Mailboxes.Single().Address);
+        var link = $"https://club.example.org/recovery/{token}";
+        Assert.Contains(link, message.TextBody, StringComparison.Ordinal);
+        Assert.Contains($"href=\"{link}\"", message.HtmlBody, StringComparison.Ordinal);
         Assert.Contains("&lt;script&gt;", message.HtmlBody, StringComparison.Ordinal);
     }
 
