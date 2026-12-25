@@ -3,6 +3,8 @@ using Herberger.Platform.Api.Authorization;
 using Herberger.Platform.Api.Http;
 using Herberger.Platform.Api.Media;
 using Herberger.Platform.Api.Problems;
+using Herberger.Platform.Domain.Common;
+using Herberger.Platform.Domain.Media;
 using Herberger.Platform.Persistence.Analyses;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Videos;
