@@ -104,15 +104,16 @@ test.each([401, 403])('a stalled sign-out checks the session once without resubm
 });
 
 test.each([
-  { failure: 'transport', status: 200, message: 'You are signed out.' },
-  { failure: 'body', status: 200, message: 'You are signed out.' },
-  { failure: 'body', status: 503, message: 'Something went wrong. Try again' },
+  { response: { failure: 'transport' }, reconciles: true, message: 'You are signed out.' },
+  { response: { failure: 'body' }, reconciles: true, message: 'You are signed out.' },
+  { response: { status: 504, body: { title: 'Gateway Timeout' } }, reconciles: true, message: 'You are signed out.' },
+  { response: { status: 503, failure: 'body' }, reconciles: false, message: 'Something went wrong. Try again' },
 ] as const)(
-  'sign-out distinguishes a lost $failure response from an HTTP $status rejection',
-  async ({ failure, status, message }) => {
+  'sign-out distinguishes unconfirmed outcomes from confirmed rejections ($response)',
+  async ({ response, reconciles, message }) => {
     const routes: FakeRoute[] = [
       { path: '/me', status: 403 },
-      { method: 'POST', path: '/auth/sign-out', status, failure },
+      { method: 'POST', path: '/auth/sign-out', ...response },
     ];
     const calls = fakeApi(routes);
     const user = userEvent.setup();
@@ -122,7 +123,7 @@ test.each([
     await user.click(signOut);
     expect(await screen.findByText(message, { exact: false })).toBeInTheDocument();
     expect(calls.map(({ path }) => path)).toEqual(
-      status === 200 ? ['/me', '/auth/sign-out', '/me'] : ['/me', '/auth/sign-out'],
+      reconciles ? ['/me', '/auth/sign-out', '/me'] : ['/me', '/auth/sign-out'],
     );
   },
 );

@@ -110,7 +110,7 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
       new UnconfirmedMutation(),
     );
   } catch (error) {
-    // An HTTP rejection is definitive even if its problem document never finishes arriving.
+    // A definitive rejection still counts if its problem document never finishes arriving.
     if (error instanceof UnconfirmedMutation && rejectionStatus !== undefined) {
       throw new ApiError(rejectionProblem(rejectionStatus));
     }
@@ -153,6 +153,10 @@ async function send<T>(
   }
 
   if (!response.ok) {
+    // The upstream may have committed before the gateway lost its response.
+    if (method !== 'GET' && (response.status === 502 || response.status === 504)) {
+      throw new UnconfirmedMutation();
+    }
     onRejected?.(response.status);
     throw new ApiError(await readProblem(response));
   }
