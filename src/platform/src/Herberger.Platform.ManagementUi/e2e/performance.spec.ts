@@ -21,11 +21,11 @@ interface Signal {
 async function measure(
   control: Locator,
   result: Signal,
-  options: { pending?: Signal; value?: string; requirePending?: boolean } = {},
+  options: { pending?: Signal; transition?: Signal; value?: string; requirePending?: boolean } = {},
 ): Promise<Timing> {
   const value = options.value;
   const measurement = await control.evaluateHandle(
-    (element, { result, pending, event, requirePending }) => {
+    (element, { result, pending, transition, event, requirePending }) => {
       const done = new Promise<Timing>((resolve, reject) => {
         const visible = (target: Element) =>
           target.getClientRects().length > 0 && getComputedStyle(target).visibility === 'visible';
@@ -43,6 +43,7 @@ async function measure(
               return;
             }
             let acknowledgement = Number.POSITIVE_INFINITY;
+            let transitioned = transition === undefined;
             const sample = () => {
               const elapsed = performance.now() - started;
               if (
@@ -51,7 +52,14 @@ async function measure(
               ) {
                 acknowledgement = Math.min(acknowledgement, elapsed);
               }
+              if (transition !== undefined && Number.isFinite(acknowledgement) && shown(transition)) {
+                transitioned = true;
+              }
               if (shown(result)) {
+                if (!transitioned) {
+                  reject(new Error(`No visible pending transition: ${transition?.text}`));
+                  return;
+                }
                 resolve({
                   acknowledgement: requirePending ? acknowledgement : Math.min(acknowledgement, elapsed),
                   result: elapsed,
@@ -72,6 +80,7 @@ async function measure(
     {
       result,
       pending: options.pending,
+      transition: options.transition,
       event: value === undefined ? 'click' : 'change',
       requirePending: options.requirePending,
     },
@@ -400,8 +409,11 @@ function expectWithinBudget(timings: Array<Timing & { action: string }>) {
   ).toBeGreaterThanOrEqual(0.95);
 }
 
-test('reconciliation checks acknowledge within 100 ms and 95% finish within 1 s', async ({ page }) => {
+test('reconciliation checks and creation retries acknowledge within 100 ms and 95% finish within 1 s', async ({
+  page,
+}) => {
   const timings: Array<Timing & { action: string }> = [];
+  const retryTimings: typeof timings = [];
   const status = '[role="status"]';
   const alert = '[role="alert"]';
   const prefix = '/api/management/v1';
@@ -438,14 +450,14 @@ test('reconciliation checks acknowledge within 100 ms and 95% finish within 1 s'
   const mock = (method: string, path: string, reply: Reply | ((body: Record<string, string>) => Reply)) => {
     replies.set(`${method} ${path}`, typeof reply === 'function' ? reply : () => reply);
   };
-  let checkedPath: string | undefined;
+  const delayed = new Set<string>();
   await page.route(`**${prefix}/**`, async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname.slice(prefix.length);
     const method = request.method();
     const reply = replies.get(`${method} ${path}`);
     if (reply === undefined) throw new Error(`Unexpected reconciliation fixture request: ${method} ${path}`);
-    if (method === 'GET' && path === checkedPath) {
+    if (delayed.has(`${method} ${path}`)) {
       // Give the measurement a frame to observe the pending UI before allowing a fast mocked response.
       await page.evaluate(
         () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
@@ -457,11 +469,11 @@ test('reconciliation checks acknowledge within 100 ms and 95% finish within 1 s'
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   const check = async (action: string, control: Locator, path: string, reply: Reply, result: Signal) => {
     mock('GET', path, reply);
-    checkedPath = path;
+    delayed.add(`GET ${path}`);
     try {
       timings.push({ action, ...(await measure(control, result, { requirePending: true })) });
     } finally {
-      checkedPath = undefined;
+      delayed.delete(`GET ${path}`);
     }
   };
   const checkCreation = async (
@@ -472,19 +484,57 @@ test('reconciliation checks acknowledge within 100 ms and 95% finish within 1 s'
     record: object,
     failure: Signal['text'],
     result: Signal,
-    idField = 'creationId',
+    retry: { name: string; checking: string; registration?: string },
   ) => {
+    const idField = retry.registration === undefined ? 'creationId' : 'registrationId';
     let path = '';
-    mock('POST', postPath, (body) => {
-      if (!body[idField]) throw new Error(`Missing ${idField} in ${postPath}`);
-      path = `${collection}/${body[idField]}`;
-      mock('GET', path, missing);
-      return lost;
-    });
-    await begin();
-    await expect(page.getByRole('alert')).toContainText('The submission was not found yet.');
+    let original: Record<string, string>;
+    const beginUnconfirmed = async () => {
+      mock('POST', postPath, (body) => {
+        if (!body[idField]) throw new Error(`Missing ${idField} in ${postPath}`);
+        original = body;
+        path = `${collection}/${body[idField]}`;
+        mock('GET', path, missing);
+        return lost;
+      });
+      await begin();
+      await expect(page.getByRole('alert')).toContainText('The submission was not found yet.');
+    };
+    const created = () => ({ ...record, id: path.split('/').at(-1) });
+    await beginUnconfirmed();
     await check(`${checkName} unavailable`, button(checkName), path, unavailable, { selector: alert, text: failure });
-    await check(checkName, button(checkName), path, { json: { ...record, id: path.split('/').at(-1) } }, result);
+    await check(checkName, button(checkName), path, { json: created() }, result);
+
+    for (const lateCommit of [false, true]) {
+      await page.reload();
+      await beginUnconfirmed();
+      mock('POST', postPath, (body) => {
+        expect(body).toEqual(original);
+        return lateCommit ? { status: 409 } : { status: 201, json: { ...created(), secret: 'mock-one-time-secret' } };
+      });
+      mock('GET', path, { json: created() });
+      const retryResult =
+        lateCommit || retry.registration === undefined
+          ? result
+          : { selector: 'dialog[open] h2', text: `Secret for ${retry.registration}` };
+      delayed.add(`POST ${postPath}`);
+      delayed.add(`GET ${path}`);
+      try {
+        retryTimings.push({
+          action: `${retry.name}${lateCommit ? ' after late commit' : ''}`,
+          ...(await measure(button(retry.name), retryResult, {
+            requirePending: true,
+            transition: lateCommit ? { selector: 'button[aria-busy="true"]', text: retry.checking } : undefined,
+          })),
+        });
+      } finally {
+        delayed.delete(`POST ${postPath}`);
+        delayed.delete(`GET ${path}`);
+      }
+      if (retry.registration !== undefined && !lateCommit) {
+        await button('I have stored the secret').click();
+      }
+    }
   };
 
   for (let sample = 0; sample < timingSamples; sample++) {
@@ -508,6 +558,7 @@ test('reconciliation checks acknowledge within 100 ms and 95% finish within 1 s'
       invited,
       /The check is unavailable.*try checking again/,
       { selector: status, text: `Invitation email queued for ${invited.email}.` },
+      { name: 'Retry invitation', checking: 'Checking invitation…' },
     );
 
     const memberPath = `/members/${member.id}`;
@@ -536,6 +587,7 @@ test('reconciliation checks acknowledge within 100 ms and 95% finish within 1 s'
       createdTeam,
       /The check is unavailable.*try checking again/,
       { selector: status, text: `${createdTeam.name} is created.` },
+      { name: 'Retry team creation', checking: 'Checking team…' },
     );
 
     const teamPath = `/teams/${team.id}`;
@@ -594,7 +646,7 @@ test('reconciliation checks acknowledge within 100 ms and 95% finish within 1 s'
         selector: alert,
         text: /Timing Registration was registered.*Use Revoke recovered registration/,
       },
-      'registrationId',
+      { name: 'Retry registration', checking: 'Checking registration…', registration: registered.displayName },
     );
 
     const managerPath = `/staff-managers/${manager.id}`;
@@ -630,4 +682,5 @@ test('reconciliation checks acknowledge within 100 ms and 95% finish within 1 s'
     );
   }
   expectWithinBudget(timings);
+  expectWithinBudget(retryTimings);
 });
