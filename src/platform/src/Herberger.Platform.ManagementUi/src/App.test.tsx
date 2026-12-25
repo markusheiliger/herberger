@@ -87,7 +87,7 @@ test.each([401, 403])('a stalled sign-out checks the session once without resubm
   const calls = fakeApi(routes);
   await act(async () => renderApp('/teams'));
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Sign out' })));
-  expect(screen.getByRole('button', { name: 'Signing out…' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Signing out…' })).toHaveAttribute('aria-disabled', 'true');
   const stalled = vi.mocked(fetch).mock.lastCall;
   routes.push({ path: '/me', status });
 

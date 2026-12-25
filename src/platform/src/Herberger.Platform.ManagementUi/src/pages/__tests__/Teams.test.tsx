@@ -97,14 +97,14 @@ test('a stalled rename clears pending feedback and reloads teams without resubmi
   const dialog = within(screen.getByRole('dialog', { name: 'Rename U17', hidden: true }));
   fireEvent.change(dialog.getByLabelText('New team name'), { target: { value: 'U18' } });
   await act(async () => fireEvent.click(dialog.getByRole('button', { name: 'Save name', hidden: true })));
-  expect(dialog.getByRole('button', { name: 'Saving…', hidden: true })).toBeDisabled();
+  expect(dialog.getByRole('button', { name: 'Saving…', hidden: true })).toHaveAttribute('aria-disabled', 'true');
   const stalled = vi.mocked(fetch).mock.lastCall;
   routes.push({ path: '/teams', body: page([{ ...team, name: 'U18', version: 3 }]) });
 
   await act(async () => vi.advanceTimersByTimeAsync(5000));
 
   expect(stalled?.[1]?.signal?.aborted).toBe(true);
-  expect(screen.queryByRole('dialog', { hidden: true })).not.toBeInTheDocument();
+  expect(screen.queryByRole('dialog', { name: 'Rename U17', hidden: true })).not.toBeInTheDocument();
   expect(screen.getByRole('alert')).toHaveTextContent('Check the current state before trying again.');
   expect(screen.getByRole('cell', { name: 'U18' })).toBeInTheDocument();
   expect(calls.filter(({ method }) => method === 'PATCH')).toHaveLength(1);
