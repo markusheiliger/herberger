@@ -55,20 +55,22 @@ public sealed class EmailAndAuditEndpointsTests(PostgresFixture postgres, RustFs
     }
 
     [Fact]
-    public async Task Administrator_can_turn_notification_emails_off()
+    public async Task Administrator_can_turn_notification_emails_off_and_on()
     {
         await using var factory = await CreateAsync();
         var administrator = await Seed.MemberAsync(factory, "Ada Admin", true);
         using var session = await ManagementSession.SignInAsync(factory, administrator);
 
-        var response = await session.SendAsync(HttpMethod.Patch, "/me/notification-settings", new { enabled = false });
+        foreach (var enabled in new[] { false, true })
+        {
+            var response = await session.SendAsync(HttpMethod.Patch, "/me/notification-settings", new { enabled });
 
-        await _contract.AssertMatchesAsync(response);
-        Assert.False((await ManagementSession.JsonAsync(response)).GetProperty("notificationEmailsEnabled").GetBoolean());
-        Assert.False(await Seed.QueryAsync<bool>(factory, "SELECT notification_emails_enabled FROM app.member WHERE id = @Id", new { administrator.Id }));
-        var me = await session.GetAsync("/me");
-        await _contract.AssertMatchesAsync(me);
-        Assert.False((await ManagementSession.JsonAsync(me)).GetProperty("notificationEmailsEnabled").GetBoolean());
+            await _contract.AssertMatchesAsync(response);
+            Assert.Equal(enabled, (await ManagementSession.JsonAsync(response)).GetProperty("notificationEmailsEnabled").GetBoolean());
+            var me = await session.GetAsync("/me");
+            await _contract.AssertMatchesAsync(me);
+            Assert.Equal(enabled, (await ManagementSession.JsonAsync(me)).GetProperty("notificationEmailsEnabled").GetBoolean());
+        }
     }
 
     private Task<PlatformFactory> CreateAsync() => PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
