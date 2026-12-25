@@ -81,7 +81,8 @@ public static class AnalysesEndpoints
         var (result, artifacts) = await database.ReadAsync(
             async s =>
             {
-                var analyses = await new ListMatchAnalysesQuery(matchId, page).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+                var analyses = await new ListMatchAnalysesQuery(matchId, http.GetCurrentMember().Id, page).ExecuteAsync(s, cancellationToken)
+                    .ConfigureAwait(false);
                 var artifacts = await new ListAnalysisArtifactsQuery([.. analyses.Items.Select(a => a.Id)]).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
                 return (analyses, artifacts);
             },
