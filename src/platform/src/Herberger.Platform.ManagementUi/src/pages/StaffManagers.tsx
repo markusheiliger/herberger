@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
-import { api } from '../api/client';
+import { api, UnconfirmedMutation } from '../api/client';
+import { withRequestDeadline } from '../api/requestDeadline';
 import type { ManagerAttempt, StaffManager, StaffManagerRegistered } from '../api/types';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog, Dialog } from '../components/Dialog';
+import { useNotify } from '../components/Notices';
 import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
 import { TextField } from '../components/TextField';
@@ -24,20 +26,79 @@ export function StaffManagers() {
   const registerButton = useRef<HTMLButtonElement>(null);
   const [inspecting, setInspecting] = useState<StaffManager | null>(null);
   const revoke = useAction();
+  const notify = useNotify();
+  const [unconfirmed, setUnconfirmed] = useState(new Set<string>());
+  const [checking, setChecking] = useState(new Set<string>());
+  const checks = useRef(new Map<string, AbortController>());
+
+  useEffect(() => {
+    const active = checks.current;
+    return () => {
+      for (const request of active.values()) request.abort();
+      active.clear();
+    };
+  }, []);
+
+  const revokedMessage = (manager: StaffManager) =>
+    `${manager.displayName} lost access immediately. Open job attempts will be closed in the background. The revocation email is queued.`;
+
+  const checkRevocation = async (manager: StaffManager) => {
+    if (checks.current.has(manager.id)) return;
+    const controller = new AbortController();
+    checks.current.set(manager.id, controller);
+    setChecking((current) => new Set(current).add(manager.id));
+    try {
+      const { data } = await withRequestDeadline(
+        (signal) => api<StaffManager>(`/staff-managers/${manager.id}`, { signal }),
+        controller,
+        new Error('Checking the registration timed out.'),
+      );
+      list.replace(data, managerKey);
+      setUnconfirmed((current) => {
+        const next = new Set(current);
+        next.delete(manager.id);
+        return next;
+      });
+      if (data.status === 'revoked') {
+        notify('success', revokedMessage(manager));
+      } else {
+        notify(
+          'error',
+          `${manager.displayName} is still active. The current registration does not confirm revocation. Review it before trying again.`,
+        );
+      }
+    } catch {
+      if (!checks.current.has(manager.id)) return;
+      setUnconfirmed((current) => new Set(current).add(manager.id));
+      notify(
+        'error',
+        `Revocation of ${manager.displayName} could not be confirmed. Use Check registration to try again. Do not repeat the revocation until its status is known.`,
+      );
+    } finally {
+      checks.current.delete(manager.id);
+      setChecking((current) => {
+        const next = new Set(current);
+        next.delete(manager.id);
+        return next;
+      });
+    }
+  };
 
   const confirmRevoke = async () => {
     const manager = revoking;
     if (manager === null) {
       return;
     }
-    const ok = await revoke.run(async () => {
-      const { data } = await api<StaffManager>(`/staff-managers/${manager.id}/revoke`, { method: 'POST' });
-      list.replace(data, managerKey);
-      return `${manager.displayName} lost access immediately. Open job attempts will be closed in the background. The revocation email is queued.`;
+    await revoke.run(async () => {
+      try {
+        const { data } = await api<StaffManager>(`/staff-managers/${manager.id}/revoke`, { method: 'POST' });
+        list.replace(data, managerKey);
+        return revokedMessage(manager);
+      } catch (error) {
+        if (!(error instanceof UnconfirmedMutation)) throw error;
+        await checkRevocation(manager);
+      }
     });
-    if (!ok) {
-      list.reload();
-    }
   };
 
   return (
@@ -76,7 +137,23 @@ export function StaffManagers() {
                 <button type="button" aria-label={`Show jobs of ${m.displayName}`} onClick={() => setInspecting(m)}>
                   Show jobs
                 </button>
-                {m.status === 'active' ? (
+                {unconfirmed.has(m.id) ? (
+                  <PendingButton
+                    type="button"
+                    pending={checking.has(m.id)}
+                    pendingLabel="Checking registration…"
+                    aria-label={`Check registration: ${m.displayName}`}
+                    onClick={(event) => {
+                      const button = event.currentTarget;
+                      void checkRevocation(m).then(() => {
+                        if (!button.isConnected && document.activeElement === document.body)
+                          listHeading.current?.focus();
+                      });
+                    }}
+                  >
+                    Check registration
+                  </PendingButton>
+                ) : m.status === 'active' ? (
                   <button
                     type="button"
                     className="danger"
