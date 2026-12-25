@@ -34,12 +34,12 @@ public sealed class InitializationTests(PostgresFixture postgres, RustFsFixture 
     {
         await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(), migrate: false);
         Assert.Equal(0, (await factory.InitializeAsync()).ExitCode);
-        var before = await ReadStateAsync(factory);
+        var before = await ReadBootstrapRowsAsync(factory);
 
         var again = await factory.InitializeAsync();
 
         Assert.Equal(InitializeResult.Success, again);
-        Assert.Equal(before, await ReadStateAsync(factory));
+        Assert.Equal(before, await ReadBootstrapRowsAsync(factory));
     }
 
     [Fact]
@@ -105,6 +105,18 @@ public sealed class InitializationTests(PostgresFixture postgres, RustFsFixture 
                    (SELECT recipient::text FROM app.email_delivery WHERE template = 'invitation' LIMIT 1)
             """);
         return new StampState(version, row.Item1, row.Item2, row.Item3, row.Item4, row.Item5);
+    }
+
+    private static async Task<string> ReadBootstrapRowsAsync(PlatformFactory factory)
+    {
+        await using var connection = await factory.Services.GetRequiredService<PlatformDatabase>().DataSource.OpenConnectionAsync();
+        return await connection.QuerySingleAsync<string>("""
+            SELECT jsonb_build_array(
+                (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.id) FROM app.club c),
+                (SELECT jsonb_agg(to_jsonb(m) ORDER BY m.id) FROM app.member m),
+                (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM app.member_token t),
+                (SELECT jsonb_agg(to_jsonb(e) ORDER BY e.id) FROM app.email_delivery e))::text
+            """);
     }
 
     private sealed record StampState(long? Version, string? ClubName, long Administrators, long Tokens, long QueuedInvitations, string? InvitationRecipient);
