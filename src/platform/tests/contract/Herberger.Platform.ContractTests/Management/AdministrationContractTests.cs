@@ -122,6 +122,31 @@ public sealed class AdministrationContractTests(PostgresFixture postgres, RustFs
     }
 
     [Fact]
+    public async Task Lost_registration_response_can_be_checked_without_receiving_the_secret_again()
+    {
+        await using var factory = await CreateAsync();
+        using var admin = await AdministratorAsync(factory);
+        var registrationId = Guid.NewGuid();
+        var path = $"/staff-managers/{registrationId}";
+        var request = new { registrationId, displayName = "Compute Host", contactEmail = "compute@example.test" };
+        await SendAsync(admin, HttpMethod.Get, path, HttpStatusCode.NotFound);
+        using (var response = await admin.SendAsync(HttpMethod.Post, "/staff-managers", request))
+        {
+            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+            Assert.Equal(ManagementSession.Prefix + path, response.Headers.Location?.OriginalString);
+        }
+
+        var manager = await SendAsync(admin, HttpMethod.Get, path, HttpStatusCode.OK);
+        Assert.Equal(registrationId, manager.GetProperty("id").GetGuid());
+        Assert.Equal(request.displayName, manager.GetProperty("displayName").GetString());
+        Assert.Equal("active", manager.GetProperty("status").GetString());
+        Assert.False(manager.TryGetProperty("secret", out _));
+        var conflict = await SendAsync(admin, HttpMethod.Post, "/staff-managers", HttpStatusCode.Conflict, request);
+        Assert.False(conflict.TryGetProperty("secret", out _));
+        await SendAsync(admin, HttpMethod.Post, path + "/revoke", HttpStatusCode.OK);
+    }
+
+    [Fact]
     public async Task Analysis_listing_and_media_deletion_match_the_contract()
     {
         var ct = TestContext.Current.CancellationToken;

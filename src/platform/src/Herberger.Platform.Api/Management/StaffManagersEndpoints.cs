@@ -10,7 +10,7 @@ using Herberger.Platform.Processing.Jobs;
 
 namespace Herberger.Platform.Api.Management;
 
-public sealed record StaffManagerRequest(string? DisplayName, string? ContactEmail);
+public sealed record StaffManagerRequest(string? DisplayName, string? ContactEmail, Guid? RegistrationId);
 
 public sealed record StaffManagerResponse(
     Guid Id, string DisplayName, string ContactEmail, string Status, DateTimeOffset RegisteredAt, DateTimeOffset? RevokedAt,
@@ -50,7 +50,8 @@ public static class StaffManagersEndpoints
         ArgumentNullException.ThrowIfNull(group);
         group.MapGet("/staff-managers", ListAsync).Produces<PageResponse<StaffManagerResponse>>();
         group.MapGet("/staff-managers/{id:guid}", GetAsync).Produces<StaffManagerResponse>();
-        group.MapPost("/staff-managers", RegisterAsync).Produces<StaffManagerRegisteredResponse>(StatusCodes.Status201Created);
+        group.MapPost("/staff-managers", RegisterAsync).Produces<StaffManagerRegisteredResponse>(StatusCodes.Status201Created)
+            .ProducesProblem(StatusCodes.Status409Conflict);
         group.MapPost("/staff-managers/{id:guid}/revoke", RevokeAsync).Produces<StaffManagerResponse>();
         group.MapGet("/staff-managers/{id:guid}/attempts", ListAttemptsAsync).Produces<PageResponse<ManagerAttemptResponse>>();
         return group;
@@ -80,24 +81,28 @@ public static class StaffManagersEndpoints
     {
         if (FieldErrors.From(
             ("displayName", TextRules.RequireLength(request.DisplayName, 1, Member.DisplayNameMaxLength, "The display name")),
-            ("contactEmail", Member.ValidateEmail(request.ContactEmail))) is { } invalid)
+            ("contactEmail", Member.ValidateEmail(request.ContactEmail)),
+            ("registrationId", request.RegistrationId == Guid.Empty ? "Use a non-empty registration ID." : null)) is { } invalid)
         {
             return invalid;
         }
 
-        var id = Ids.New(time);
+        var id = request.RegistrationId ?? Ids.New(time);
         var (secret, hash) = StaffCredentials.NewManagerSecret();
+        var command = new RegisterManagerCommand(id, request.DisplayName!.Trim(), request.ContactEmail!.Trim(), hash, http.GetCurrentMember().Id, time.GetUtcNow());
         var row = await database.WriteAsync(
-            async s =>
-            {
-                await new RegisterManagerCommand(id, request.DisplayName!.Trim(), request.ContactEmail!.Trim(), hash, http.GetCurrentMember().Id, time.GetUtcNow())
-                    .ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
-                return await new GetManagerQuery(id).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
-            },
+            async s => await command.ExecuteAsync(s, cancellationToken).ConfigureAwait(false) == 0
+                ? null
+                : await new GetManagerQuery(id).ExecuteAsync(s, cancellationToken).ConfigureAwait(false),
             cancellationToken).ConfigureAwait(false);
+        if (row is null)
+        {
+            return ProblemMapping.Problem(ProblemTypes.Conflict, "This registration already exists. Check its status without submitting it again.");
+        }
+
         return TypedResults.Created(
             new Uri($"{Routing.ApiRoutes.Management}/staff-managers/{id}", UriKind.Relative),
-            new StaffManagerRegisteredResponse(row!.Id, row.DisplayName, row.ContactEmail, row.Status, row.RegisteredAt, secret));
+            new StaffManagerRegisteredResponse(row.Id, row.DisplayName, row.ContactEmail, row.Status, row.RegisteredAt, secret));
     }
 
     private static async Task<IResult> RevokeAsync(

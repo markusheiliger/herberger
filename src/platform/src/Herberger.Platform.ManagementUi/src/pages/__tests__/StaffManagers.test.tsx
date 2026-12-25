@@ -53,6 +53,7 @@ test.each([
   expect(calls.find((c) => c.method === 'POST')?.body).toEqual({
     displayName: 'Attic rig',
     contactEmail: 'attic@example.net',
+    registrationId: expect.stringMatching(/^[\da-f-]{36}$/),
   });
 
   const button = within(dialog).getByRole('button', { name: 'Copy secret', hidden: true });
@@ -74,6 +75,60 @@ test.each([
   expect(screen.queryByDisplayValue('hm_secret-value')).not.toBeInTheDocument();
   expect(await screen.findByRole('cell', { name: 'Attic rig' })).toBeInTheDocument();
 });
+
+test.each(['committed', 'unavailable'])(
+  'a lost creation response is checked by exact ID when the status is %s',
+  async (result) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const id = '00000000-0000-4000-8000-000000000089';
+    const uuid = vi.spyOn(crypto, 'randomUUID').mockReturnValue(id);
+    const path = `/staff-managers/${id}`;
+    const manager = { ...rig, id };
+    const routes: FakeRoute[] = [
+      { path: '/me', body: administrator },
+      { path: '/staff-managers', body: page([rig]) },
+      { method: 'POST', path: '/staff-managers', failure: 'body' },
+      result === 'unavailable' ? { path, delay: deferred().promise } : { path, body: manager },
+    ];
+    const calls = fakeApi(routes);
+    await act(async () => renderApp('/staff-managers'));
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: manager.displayName } });
+    fireEvent.change(screen.getByLabelText(/^Contact email/), { target: { value: manager.contactEmail } });
+    const register = screen.getByRole('button', { name: 'Register Staff Manager' });
+    try {
+      await act(async () => fireEvent.click(register));
+    } finally {
+      uuid.mockRestore();
+    }
+    if (result === 'unavailable') {
+      const signal = vi.mocked(fetch).mock.lastCall?.[1]?.signal;
+      expect(screen.getByRole('button', { name: 'Checking registration…' })).toHaveAttribute('aria-busy', 'true');
+      await act(async () => vi.advanceTimersByTimeAsync(5000));
+      expect(signal?.aborted).toBe(true);
+      expect(screen.getByRole('alert')).toHaveTextContent('Registration could not be confirmed.');
+      expect(register).toHaveAttribute('aria-disabled', 'true');
+      await act(async () => fireEvent.click(register));
+      routes.push({ path, body: manager });
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Check new registration' })));
+    }
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Use Revoke recovered registration, then register a replacement.',
+    );
+    expect(screen.getAllByRole('button', { name: 'Revoke Garage rig' })).toHaveLength(2);
+    expect(screen.queryByRole('dialog', { name: /^Secret for/ })).not.toBeInTheDocument();
+    expect(calls.filter((c) => c.path === path)).toHaveLength(result === 'unavailable' ? 2 : 1);
+    expect(calls.filter((c) => c.method === 'POST')).toEqual([
+      expect.objectContaining({
+        body: { displayName: manager.displayName, contactEmail: manager.contactEmail, registrationId: id },
+      }),
+    ]);
+    routes.push({ method: 'POST', path: `${path}/revoke`, body: { ...manager, status: 'revoked' } });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Revoke recovered registration' })));
+    const dialog = within(screen.getByRole('dialog', { name: 'Revoke Staff Manager' }));
+    await act(async () => fireEvent.click(dialog.getByRole('button', { name: 'Revoke' })));
+    expect(calls.at(-1)).toMatchObject({ method: 'POST', path: `${path}/revoke` });
+  },
+);
 
 test('field errors appear next to their fields', async () => {
   fakeApi([

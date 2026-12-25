@@ -21,6 +21,7 @@ const managerKey = (manager: StaffManager) => manager.id;
 export function StaffManagers() {
   const list = usePagedList('/staff-managers', { key: managerKey });
   const [secret, setSecret] = useState<StaffManagerRegistered | null>(null);
+  const [recovered, setRecovered] = useState<StaffManager | null>(null);
   const [revoking, setRevoking] = useState<StaffManager | null>(null);
   const listHeading = useRef<HTMLHeadingElement>(null);
   const registerButton = useRef<HTMLButtonElement>(null);
@@ -60,6 +61,7 @@ export function StaffManagers() {
         return next;
       });
       if (data.status === 'revoked') {
+        setRecovered((current) => (current?.id === data.id ? null : current));
         notify('success', revokedMessage(manager));
       } else {
         notify(
@@ -93,6 +95,7 @@ export function StaffManagers() {
       try {
         const { data } = await api<StaffManager>(`/staff-managers/${manager.id}/revoke`, { method: 'POST' });
         list.replace(data, managerKey);
+        setRecovered((current) => (current?.id === data.id ? null : current));
         return revokedMessage(manager);
       } catch (error) {
         if (!(error instanceof UnconfirmedMutation)) throw error;
@@ -110,11 +113,39 @@ export function StaffManagers() {
       </p>
       <RegisterForm
         submitButton={registerButton}
+        onRecovered={(manager) => {
+          list.prepend(manager);
+          setRecovered(manager.status === 'active' ? manager : null);
+        }}
         onRegistered={(registered) => {
           list.prepend({ ...registered, revokedAt: null, lastSeenAt: null });
           setSecret(registered);
         }}
       />
+      {recovered !== null && (
+        <p>
+          The secret for the recovered registration of {recovered.displayName} ({recovered.contactEmail}) was not
+          received. Revoke it before registering a replacement.{' '}
+          <button
+            type="button"
+            className="danger"
+            onClick={() => {
+              if (unconfirmed.has(recovered.id)) {
+                void checkRevocation(recovered);
+              } else {
+                setRevoking(recovered);
+              }
+            }}
+            disabled={checking.has(recovered.id)}
+          >
+            {checking.has(recovered.id)
+              ? 'Checking registration…'
+              : unconfirmed.has(recovered.id)
+                ? 'Check recovered registration'
+                : 'Revoke recovered registration'}
+          </button>
+        </p>
+      )}
       <h2 ref={listHeading} tabIndex={-1}>
         All registrations
       </h2>
@@ -253,29 +284,88 @@ function AttemptSettlement({ manager }: { manager: StaffManager }) {
 
 function RegisterForm({
   onRegistered,
+  onRecovered,
   submitButton,
 }: {
   onRegistered: (registered: StaffManagerRegistered) => void;
+  onRecovered: (manager: StaffManager) => void;
   submitButton: RefObject<HTMLButtonElement | null>;
 }) {
   const action = useAction();
+  const notify = useNotify();
   const [displayName, setDisplayName] = useState('');
   const [contactEmail, setContactEmail] = useState('');
+  const [unconfirmedId, setUnconfirmedId] = useState<string | null>(null);
+  const checkRequest = useRef<AbortController | null>(null);
+  const [checking, setChecking] = useState(false);
+
+  useEffect(
+    () => () => {
+      const active = checkRequest.current;
+      checkRequest.current = null;
+      active?.abort();
+    },
+    [],
+  );
+
+  const resetFields = () => {
+    setDisplayName('');
+    setContactEmail('');
+  };
+
+  const checkRegistration = async (id: string) => {
+    if (checkRequest.current !== null) return;
+    const controller = new AbortController();
+    checkRequest.current = controller;
+    setChecking(true);
+    try {
+      const { data } = await withRequestDeadline(
+        (signal) => api<StaffManager>(`/staff-managers/${id}`, { signal }),
+        controller,
+        new Error('Checking the registration timed out.'),
+      );
+      onRecovered(data);
+      setUnconfirmedId(null);
+      resetFields();
+      notify(
+        'error',
+        data.status === 'revoked'
+          ? `${data.displayName} was registered and has already been revoked. Register a replacement to get a new secret.`
+          : `${data.displayName} was registered, but its one-time secret was not received. Use Revoke recovered registration, then register a replacement.`,
+      );
+    } catch {
+      if (checkRequest.current !== controller) return;
+      notify(
+        'error',
+        'Registration could not be confirmed. Use Check new registration to try again. Do not register a replacement until its status is known.',
+      );
+    } finally {
+      if (checkRequest.current === controller) {
+        checkRequest.current = null;
+        setChecking(false);
+      }
+    }
+  };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const registered = await action.run(async () => {
-      const { data } = await api<StaffManagerRegistered>('/staff-managers', {
-        method: 'POST',
-        body: { displayName, contactEmail },
-      });
-      onRegistered(data);
-      return `${data.displayName} is registered. Copy its secret now.`;
+    if (action.pending || unconfirmedId !== null) return;
+    await action.run(async () => {
+      const registrationId = crypto.randomUUID();
+      try {
+        const { data } = await api<StaffManagerRegistered>('/staff-managers', {
+          method: 'POST',
+          body: { displayName, contactEmail, registrationId },
+        });
+        onRegistered(data);
+        resetFields();
+        return `${data.displayName} is registered. Copy its secret now.`;
+      } catch (error) {
+        if (!(error instanceof UnconfirmedMutation)) throw error;
+        setUnconfirmedId(registrationId);
+        await checkRegistration(registrationId);
+      }
     });
-    if (registered) {
-      setDisplayName('');
-      setContactEmail('');
-    }
   };
 
   return (
@@ -287,6 +377,7 @@ function RegisterForm({
           hint="For example the contributor's name and computer."
           value={displayName}
           maxLength={120}
+          readOnly={action.pending || unconfirmedId !== null}
           onChange={(e) => setDisplayName(e.target.value)}
           error={action.error?.fieldError('displayName')}
           required
@@ -297,13 +388,35 @@ function RegisterForm({
           type="email"
           value={contactEmail}
           maxLength={254}
+          readOnly={action.pending || unconfirmedId !== null}
           onChange={(e) => setContactEmail(e.target.value)}
           error={action.error?.fieldError('contactEmail')}
           required
         />
-        <PendingButton ref={submitButton} type="submit" pending={action.pending} pendingLabel="Registering…">
+        <PendingButton
+          ref={submitButton}
+          type="submit"
+          pending={action.pending && unconfirmedId === null}
+          aria-disabled={unconfirmedId !== null}
+          pendingLabel="Registering…"
+        >
           Register Staff Manager
         </PendingButton>
+        {unconfirmedId !== null && (
+          <PendingButton
+            type="button"
+            pending={checking}
+            pendingLabel="Checking registration…"
+            onClick={(event) => {
+              const button = event.currentTarget;
+              void checkRegistration(unconfirmedId).then(() => {
+                if (!button.isConnected && document.activeElement === document.body) submitButton.current?.focus();
+              });
+            }}
+          >
+            Check new registration
+          </PendingButton>
+        )}
       </form>
     </section>
   );

@@ -626,6 +626,7 @@ paths:
     post:
       operationId: registerStaffManager
       summary: Register a Staff Manager. The secret is returned only in this response.
+      description: Supply a fresh registrationId to check the exact registration with GET /staff-managers/{id} if this response is lost.
       requestBody:
         required: true
         content:
@@ -645,10 +646,13 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /staff-managers/{id}:
     get:
       operationId: getStaffManager
       summary: Read a Staff Manager registration, including progress closing any attempts after revocation.
+      description: Never returns a secret. If a registration is not found after a lost creation response, the original request may still be in progress; check again rather than replaying it.
       parameters:
         - $ref: "#/components/parameters/Id"
       responses:
@@ -878,6 +882,10 @@ components:
       type: object
       required: [displayName, contactEmail]
       properties:
+        registrationId:
+          type: string
+          format: uuid
+          description: Optional fresh, non-empty UUID for this submission. If omitted, the Platform assigns the ID.
         displayName:
           type: string
           minLength: 1
