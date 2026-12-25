@@ -428,7 +428,7 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         {
             if (archiveTeam)
             {
-                Assert.NotNull(await new ArchiveTeamCommand(teamId, PlatformFactory.Start, version).ExecuteAsync(session, ct));
+                Assert.True(await new ArchiveTeamCommand(teamId, PlatformFactory.Start, version).ExecuteAsync(session, ct));
             }
             else
             {

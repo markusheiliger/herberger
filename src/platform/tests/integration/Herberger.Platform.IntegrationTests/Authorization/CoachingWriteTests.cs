@@ -40,7 +40,7 @@ public sealed class CoachingWriteTests(PostgresFixture postgres, RustFsFixture o
         {
             if (archiveTeam)
             {
-                Assert.NotNull(await new ArchiveTeamCommand(teamId, PlatformFactory.Start, teamVersion).ExecuteAsync(session, ct));
+                Assert.True(await new ArchiveTeamCommand(teamId, PlatformFactory.Start, teamVersion).ExecuteAsync(session, ct));
             }
             else
             {
