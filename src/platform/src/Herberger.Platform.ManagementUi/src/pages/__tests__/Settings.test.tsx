@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import { administrator, deferred, fakeApi, type FakeRoute } from '../../test/fakeApi';
@@ -26,41 +26,6 @@ test.each(['committed', 'unavailable', 'different value'] as const)(
           : { path: '/me', body: administrator },
     );
 
-    test('accepting a persistently different saved preference keeps a newer draft for a deliberate save', async () => {
-      const response = deferred();
-      const routes: FakeRoute[] = [
-        { path: '/me', body: administrator },
-        { method: 'PATCH', path: '/me/notification-settings', status: 504, delay: response.promise },
-      ];
-      const calls = fakeApi(routes);
-      const user = userEvent.setup();
-      renderApp('/settings');
-      const draft = await screen.findByRole('checkbox', { name: 'Send me notification emails' });
-      const save = screen.getByRole('button', { name: 'Save settings' });
-      await user.click(draft);
-      await user.click(save);
-      await user.click(draft);
-      response.resolve();
-
-      expect(await screen.findByRole('alert')).toHaveTextContent('does not match your submission');
-      await user.click(screen.getByRole('button', { name: 'Check saved preference' }));
-      await user.click(await screen.findByRole('button', { name: 'Use checked preference (On)' }));
-
-      expect(draft).toBeChecked();
-      expect(save).toHaveFocus();
-      expect(save).toHaveAttribute('aria-disabled', 'false');
-      expect(screen.queryByText(/not yet confirmed/)).not.toBeInTheDocument();
-      expect(await screen.findByRole('status')).toHaveTextContent('Your draft is unchanged.');
-      expect(calls.filter(({ method }) => method === 'PATCH').map(({ body }) => body)).toEqual([{ enabled: false }]);
-
-      routes.push({ method: 'PATCH', path: '/me/notification-settings', body: administrator });
-      await user.keyboard('{Enter}');
-      expect(await screen.findByText('You will receive notification emails.')).toBeVisible();
-      expect(calls.filter(({ method }) => method === 'PATCH').map(({ body }) => body)).toEqual([
-        { enabled: false },
-        { enabled: true },
-      ]);
-    });
     await user.click(draft);
     await user.click(screen.getByRole('button', { name: 'Save settings' }));
 
@@ -85,3 +50,39 @@ test.each(['committed', 'unavailable', 'different value'] as const)(
     expect(calls.filter(({ path }) => path === '/me')).toHaveLength(firstCheck === 'committed' ? 2 : 3);
   },
 );
+
+test('accepting a persistently different saved preference keeps a newer draft for a deliberate save', async () => {
+  const response = deferred();
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { method: 'PATCH', path: '/me/notification-settings', status: 504, delay: response.promise },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/settings');
+  const draft = await screen.findByRole('checkbox', { name: 'Send me notification emails' });
+  const save = screen.getByRole('button', { name: 'Save settings' });
+  await user.click(draft);
+  await user.click(save);
+  await user.click(draft);
+  response.resolve();
+
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('does not match your submission'));
+  await user.click(screen.getByRole('button', { name: 'Check saved preference' }));
+  await user.click(await screen.findByRole('button', { name: 'Use checked preference (On)' }));
+
+  expect(draft).toBeChecked();
+  expect(save).toHaveFocus();
+  expect(save).toHaveAttribute('aria-disabled', 'false');
+  expect(screen.queryByText(/not yet confirmed/)).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Your draft is unchanged.'));
+  expect(calls.filter(({ method }) => method === 'PATCH').map(({ body }) => body)).toEqual([{ enabled: false }]);
+
+  routes.push({ method: 'PATCH', path: '/me/notification-settings', body: administrator });
+  await user.keyboard('{Enter}');
+  expect(await screen.findByText('You will receive notification emails.')).toBeVisible();
+  expect(calls.filter(({ method }) => method === 'PATCH').map(({ body }) => body)).toEqual([
+    { enabled: false },
+    { enabled: true },
+  ]);
+});
