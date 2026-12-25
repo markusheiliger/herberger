@@ -16,6 +16,9 @@ public sealed class RustFsFixture : IAsyncLifetime
         .WithEnvironment("RUSTFS_ACCESS_KEY", AccessKey)
         .WithEnvironment("RUSTFS_SECRET_KEY", SecretKey)
         .WithEnvironment("RUSTFS_VOLUMES", "/data")
+        // Test objects are throwaway; keeping them in memory stops multi-GiB fixtures from filling the runner's disk.
+        // The image runs as a non-root user, so the mount must be writable by everyone.
+        .WithCreateParameterModifier(parameters => (parameters.HostConfig ??= new()).Tmpfs = new Dictionary<string, string> { ["/data"] = "rw,mode=1777" })
         .WithPortBinding(Port, true)
         .WithWaitStrategy(Wait.ForUnixContainer().UntilInternalTcpPortIsAvailable(Port))
         .Build();
