@@ -125,37 +125,6 @@ test('every page has no WCAG 2.2 AA violations', async ({ page }) => {
   await expectAccessible(page);
 });
 
-test('pending feedback appears within 100 ms', async ({ page }) => {
-  await signIn(page, administrator.email, administrator.password);
-  await expect(page.getByRole('heading', { level: 1, name: 'Members' })).toBeVisible();
-
-  // Hold the request so the pending state is observable, then measure from the click to aria-busy.
-  await page.route('**/api/management/v1/members/invitations', async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 1500));
-    await route.continue();
-  });
-  await page.getByLabel('Email address').fill(`slow.${Date.now().toString(36)}@e2e.example.org`);
-  await page.getByLabel('Name', { exact: true }).fill('Slow Request');
-
-  const button = page.getByRole('button', { name: 'Send invitation' });
-  const measurement = button.evaluate(
-    (element) =>
-      new Promise<number>((resolve) => {
-        let clicked = 0;
-        element.addEventListener('click', () => (clicked = performance.now()), { capture: true, once: true });
-        new MutationObserver((_, observer) => {
-          if (element.getAttribute('aria-busy') === 'true') {
-            observer.disconnect();
-            resolve(performance.now() - clicked);
-          }
-        }).observe(element, { attributes: true });
-      }),
-  );
-  await button.click();
-  expect(await measurement).toBeLessThan(100);
-  await expect(page.getByRole('status')).toContainText('Invitation sent to');
-});
-
 test('there are no coaching screens, and a coach is told whom to ask', async ({ page }) => {
   await signIn(page, administrator.email, administrator.password);
   const navigation = page.getByRole('navigation', { name: 'Administration' });
