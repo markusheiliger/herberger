@@ -193,6 +193,14 @@ function OperationTracker({ children, storageKey }: { children: ReactNode; stora
   const dismiss = (operation: Operation) => {
     save(current.current.filter((op) => operationKey(op) !== operationKey(operation)));
   };
+  const dismissResult = (operation: Operation, button: HTMLButtonElement) => {
+    if (document.activeElement === button) {
+      const controls = Array.from(button.closest('ul')?.querySelectorAll<HTMLButtonElement>('li > button') ?? []);
+      const index = controls.indexOf(button);
+      (controls[index + 1] ?? controls[index - 1] ?? document.getElementById('page-title'))?.focus();
+    }
+    dismiss(operation);
+  };
   const updateStatus = useCallback(
     (previous: Operation, next: Operation) => {
       if (storageKey !== activeKey.current || !current.current.includes(previous)) return false;
@@ -278,7 +286,7 @@ function OperationTracker({ children, storageKey }: { children: ReactNode; stora
                 {isFinished(operation) ? (
                   <button
                     type="button"
-                    onClick={() => dismiss(operation)}
+                    onClick={(event) => dismissResult(operation, event.currentTarget)}
                     aria-label={`Dismiss result for ${operation.label}`}
                   >
                     Dismiss

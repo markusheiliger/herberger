@@ -199,6 +199,69 @@ for (const moveAway of [false, true]) {
   });
 }
 
+test('dismissing background results continues at the next result and then the page heading', async ({ page }) => {
+  const delivery = {
+    id: randomUUID(),
+    template: 'invitation',
+    recipient: 'dismiss@example.org',
+    status: 'failed',
+    attemptCount: 3,
+    createdAt: '2026-01-01T10:00:00Z',
+  };
+  const video = {
+    id: randomUUID(),
+    originalFileName: 'dismiss.mp4',
+    matchTitle: 'Home game',
+    teamName: 'U17',
+    sizeBytes: 100,
+    createdAt: delivery.createdAt,
+    inspectionState: 'accepted',
+    version: 1,
+  };
+  let queued = false;
+  let removed = false;
+  await signIn(page, administrator.email, administrator.password);
+  await page.route('**/api/management/v1/email-deliveries?*', (route) =>
+    route.fulfill({ json: { items: queued ? [] : [delivery], nextCursor: null } }),
+  );
+  await page.route(`**/api/management/v1/email-deliveries/${delivery.id}/retry?*`, (route) => {
+    queued = true;
+    return route.fulfill({ status: 202 });
+  });
+  await page.route(`**/api/management/v1/email-deliveries/${delivery.id}/retries/*`, (route) =>
+    route.fulfill({ json: { status: 'sent' } }),
+  );
+  await page.route('**/api/management/v1/videos?*', (route) =>
+    route.fulfill({ json: { items: removed ? [] : [video], nextCursor: null } }),
+  );
+  await page.route(`**/api/management/v1/videos/${video.id}?*`, (route) => {
+    removed = true;
+    return route.fulfill({
+      status: 202,
+      json: { status: 'completed', totalObjects: 1, remainingObjects: 0, discovering: false },
+    });
+  });
+
+  await keyboardPress(page, page.getByRole('link', { name: 'Email deliveries' }));
+  await keyboardPress(page, page.getByRole('button', { name: `Retry email to ${delivery.recipient}` }));
+  const emailResult = page.getByRole('button', { name: `Dismiss result for ${delivery.recipient}` });
+  await expect(emailResult).toBeVisible();
+
+  await keyboardPress(page, page.getByRole('link', { name: 'Media' }));
+  await keyboardPress(page, page.getByRole('button', { name: `Delete video ${video.originalFileName} of Home game` }));
+  const dialog = page.getByRole('dialog', { name: 'Delete video' });
+  await keyboardPress(page, dialog.getByRole('button', { name: 'Delete video' }));
+  const videoResult = page.getByRole('button', { name: `Dismiss result for ${video.originalFileName}` });
+  await expect(videoResult).toBeVisible();
+
+  await keyboardPress(page, emailResult);
+  await expect(emailResult).toHaveCount(0);
+  await expect(videoResult).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(videoResult).toHaveCount(0);
+  await expect(page.getByRole('heading', { level: 1, name: 'Media' })).toBeFocused();
+});
+
 test('a submitted archive cannot be cancelled or submitted again while the response is pending', async ({ page }) => {
   await signIn(page, administrator.email, administrator.password);
   const first = { id: randomUUID(), name: 'First team', archived: false, version: 1 };
