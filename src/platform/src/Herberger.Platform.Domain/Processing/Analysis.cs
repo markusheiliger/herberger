@@ -21,8 +21,8 @@ public enum AnalysisStage
 /// </summary>
 public sealed class Analysis
 {
-    public const string DetectionFailedReason = "Detection didn't succeed after 3 attempts. The club's administrators were notified.";
-    public const string RenderingFailedReason = "Rendering the results didn't succeed after 3 attempts. The club's administrators were notified.";
+    public const string DetectionFailedReason = "Detection didn't succeed after 3 attempts. Contact a club administrator before requesting another analysis.";
+    public const string RenderingFailedReason = "Rendering didn't succeed after 3 attempts. Contact a club administrator before requesting another analysis.";
 
     public required Guid Id { get; init; }
 
@@ -56,7 +56,8 @@ public sealed class Analysis
         AnalysisStage.Detecting => [AnalysisStage.Waiting],
         AnalysisStage.Rendering => [AnalysisStage.Waiting, AnalysisStage.Detecting, AnalysisStage.Rendering],
         AnalysisStage.Completed => [AnalysisStage.Rendering],
-        _ => [AnalysisStage.Waiting, AnalysisStage.Detecting, AnalysisStage.Rendering],
+        AnalysisStage.Failed or AnalysisStage.Withdrawn => [AnalysisStage.Waiting, AnalysisStage.Detecting, AnalysisStage.Rendering],
+        _ => throw new ArgumentOutOfRangeException(nameof(target)),
     };
 
     public Result MoveTo(AnalysisStage target, DateTimeOffset now) =>
