@@ -1,6 +1,7 @@
 using Dapper;
 using Herberger.Platform.Persistence.Analyses;
 using Herberger.Platform.Persistence.Sql;
+using Herberger.Platform.Persistence.Teams;
 
 namespace Herberger.Platform.Persistence.Matches;
 
@@ -10,6 +11,11 @@ public sealed record ArchiveMatchCommand(Guid Id, Guid MemberId, DateTimeOffset 
     public async Task<bool> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
+        if (!await CoachWriteAccess.LockAsync(session, MemberId, null, Id, cancellationToken).ConfigureAwait(false))
+        {
+            return false;
+        }
+
         var (authorized, changed) = await session.Connection.QuerySingleAsync<(bool Authorized, bool Changed)>(new CommandDefinition(
             SqlResource.For<ArchiveMatchCommand>(),
             new { Id, MemberId, Now },
