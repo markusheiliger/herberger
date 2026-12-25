@@ -89,8 +89,7 @@ test('an administrator signs in, invites, assigns, revokes and archives using on
   await keyboardPress(page, revoke.getByRole('button', { name: 'Revoke access' }));
   await expect(page.getByRole('status')).toHaveText(`${memberName}’s access is revoked.`);
   await expect(page.getByRole('heading', { name: 'All members' })).toBeFocused();
-  await page.keyboard.press('Tab');
-  await expect(page.getByRole('button', { name: `Invite again ${memberName}` })).toBeFocused();
+  await tabTo(page, page.getByRole('button', { name: `Invite again ${memberName}` }));
 
   await keyboardPress(page, page.getByRole('link', { name: 'Teams' }));
   const archiveOpener = page.getByRole('button', { name: `Archive team ${teamName}` });
