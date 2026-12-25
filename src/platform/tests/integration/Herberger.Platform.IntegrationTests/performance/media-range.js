@@ -2,21 +2,36 @@
 // Seeks are random 1 MiB ranges through the Platform's authenticated playback endpoint.
 import http from 'k6/http';
 import { check, sleep } from 'k6';
-import { Trend } from 'k6/metrics';
-import { client, expect, json, management, signIn } from './seed.js';
+import { browser } from 'k6/browser';
+import { Rate, Trend } from 'k6/metrics';
+import { base, client, expect, json, management, signIn } from './seed.js';
 
 const video = open(__ENV.HERBERGER_VIDEO_FILE, 'b');
 const chunk = 1024 * 1024;
 const firstByte = new Trend('range_first_byte_ms', true);
+const playbackStart = new Trend('playback_start_ms', true);
+const playbackSeek = new Trend('playback_seek_ms', true);
+const playbackOk = new Rate('playback_ok');
 
 export const options = {
   insecureSkipTLSVerify: __ENV.HERBERGER_INSECURE_TLS === 'true',
   setupTimeout: '2m',
   scenarios: {
     coaches: { executor: 'constant-vus', vus: Number(__ENV.VUS || 5), duration: __ENV.DURATION || '2m' },
+    playback: {
+      executor: 'shared-iterations',
+      exec: 'measurePlayback',
+      vus: 1,
+      iterations: 1,
+      maxDuration: '30s',
+      options: { browser: { type: 'chromium' } },
+    },
   },
   thresholds: {
     range_first_byte_ms: ['max<=500'],
+    playback_start_ms: ['max<=2000'],
+    playback_seek_ms: ['max<=2000'],
+    playback_ok: ['rate==1'],
     checks: ['rate==1'],
   },
 };
@@ -75,4 +90,61 @@ export default function ({ auth, size, videoId }) {
     'requested partial content': (r) =>
       r.status === 206 && r.headers['Content-Range'] === `bytes ${start}-${end}/${size}`,
   });
+}
+
+export async function measurePlayback({ auth, videoId }) {
+  let page;
+  let measured = false;
+  try {
+    page = await browser.newPage({ ignoreHTTPSErrors: __ENV.HERBERGER_INSECURE_TLS === 'true' });
+    await page.goto(`${base}/health/live`);
+    await page.setExtraHTTPHeaders(auth);
+    const metrics = await page.evaluate(async (playbackUrl) => {
+      const video = document.createElement('video');
+      video.muted = true;
+      video.preload = 'none';
+      document.body.append(video);
+
+      const measure = (name, begin) => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => settle(new Error(`Timed out waiting for '${name}'.`)), 5000);
+        const started = performance.now();
+        const ready = () => settle();
+        const failed = () => settle(new Error(`Video playback failed (media error ${video.error?.code}).`));
+        function settle(error) {
+          clearTimeout(timer);
+          video.removeEventListener(name, ready);
+          video.removeEventListener('error', failed);
+          if (error) reject(error);
+          else resolve(performance.now() - started);
+        }
+        video.addEventListener(name, ready);
+        video.addEventListener('error', failed);
+        Promise.resolve().then(begin).catch(settle);
+      });
+
+      const start = await measure('playing', () => {
+        video.src = playbackUrl;
+        return video.play();
+      });
+      if (!Number.isFinite(video.duration) || video.duration < 10) {
+        throw new Error('Expected an accepted video at least ten seconds long.');
+      }
+      video.pause();
+      const target = video.duration * 0.8;
+      const seek = await measure('seeked', () => {
+        video.currentTime = target;
+      });
+      if (Math.abs(video.currentTime - target) > 0.1 || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+        throw new Error('Seeking did not make the requested video frame available.');
+      }
+      return { start, seek };
+    }, `${client}/videos/${videoId}/playback`);
+    playbackStart.add(metrics.start);
+    playbackSeek.add(metrics.seek);
+    console.log(`Authenticated playback started in ${metrics.start.toFixed(1)} ms; seek completed in ${metrics.seek.toFixed(1)} ms.`);
+    measured = true;
+  } finally {
+    playbackOk.add(measured);
+    if (page) await page.close();
+  }
 }

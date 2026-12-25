@@ -7,11 +7,11 @@ of `dotnet test`.
 | Script | Budget |
 |--------|--------|
 | `management-ui.js` | 95% of Management API reads complete within 1 s; Playwright measures the full UI actions (SC-006) |
-| `media-range.js` | Video range reads return their first byte within 500 ms (SC-005) |
+| `media-range.js` | Video range reads return their first byte within 500 ms; Chromium starts authenticated playback and seeks within 2 s each (SC-005) |
 
 ## Run
 
-Use a disposable stamp with an activated administrator and FFmpeg on the test host. The
+Use a disposable stamp with an activated administrator, FFmpeg, and Chromium or Chrome on the test host. The
 scripts create teams through the Management API; the media script assigns the administrator as
 coach, creates a match and uploads a fixture through the Client API, and waits for inspection.
 Run from the repository root:
