@@ -1,3 +1,4 @@
+using System.Net;
 using Dapper;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.Email.Dispatch;
@@ -13,6 +14,7 @@ namespace Herberger.Platform.IntegrationTests.Email;
 [Collection(DependenciesCollection.Name)]
 public sealed class EmailOutboxTests(PostgresFixture postgres, RustFsFixture objectStore)
 {
+    private static readonly int[] _retryMinutes = [1, 5, 15];
     private static readonly Dictionary<string, string?> _invitationModel = new()
     {
         ["displayName"] = "Alex Coach",
@@ -88,23 +90,27 @@ public sealed class EmailOutboxTests(PostgresFixture postgres, RustFsFixture obj
         Assert.Contains("&lt;script&gt;", message.HtmlBody, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task Unreachable_relay_retries_after_1_5_and_15_minutes_then_fails()
+    [Theory]
+    [InlineData(false, "The mail relay could not be reached.")]
+    [InlineData(true, "The mail relay rejected the message (554).")]
+    public async Task Recovery_succeeds_when_relay_fails_and_delivery_retries_then_stops(bool rejectMessages, string expectedError)
     {
-        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
+        await using var smtp = rejectMessages ? new SmtpCaptureServer(rejectMessages: true) : null;
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, smtp?.Port ?? SmtpCaptureServer.UnreachablePort());
         var services = factory.Services;
         var ct = TestContext.Current.CancellationToken;
         var database = services.GetRequiredService<PlatformDatabase>();
         var dispatcher = services.GetRequiredService<EmailDispatcher>();
 
-        await database.WriteAsync(
-            s => services.GetRequiredService<EmailOutbox>().EnqueueAsync(s, EmailTemplate.Invitation, "alex@example.org", _invitationModel, ct),
-            ct);
+        var member = await Seed.MemberAsync(factory, "Alex Coach", false);
+        using var anonymous = ManagementSession.Anonymous(factory);
+        using var response = await anonymous.SendAsync(HttpMethod.Post, "/auth/recovery", new { email = member.Email });
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
 
         Assert.Equal(1, await dispatcher.DispatchDueAsync(ct));
-        foreach (var delay in EmailDispatcher.RetryDelays)
+        foreach (var minutes in _retryMinutes)
         {
-            factory.Time.Advance(delay - TimeSpan.FromSeconds(1));
+            factory.Time.Advance(TimeSpan.FromMinutes(minutes) - TimeSpan.FromSeconds(1));
             Assert.Equal(0, await dispatcher.DispatchDueAsync(ct));
             factory.Time.Advance(TimeSpan.FromSeconds(1));
             Assert.Equal(1, await dispatcher.DispatchDueAsync(ct));
@@ -114,11 +120,16 @@ public sealed class EmailOutboxTests(PostgresFixture postgres, RustFsFixture obj
         var row = await connection.QuerySingleAsync<(string Status, int AttemptCount, string LastError)>(
             "SELECT status, attempt_count, last_error FROM app.email_delivery");
         Assert.Equal("failed", row.Status);
-        Assert.Equal(1 + EmailDispatcher.RetryDelays.Count, row.AttemptCount);
-        Assert.Equal("The mail relay could not be reached.", row.LastError);
+        Assert.Equal(4, row.AttemptCount);
+        Assert.Equal(expectedError, row.LastError);
 
         factory.Time.Advance(TimeSpan.FromHours(1));
         Assert.Equal(0, await dispatcher.DispatchDueAsync(ct));
+        Assert.Equal(1, await CountAsync(database, "SELECT count(*) FROM app.email_delivery"));
+        if (smtp is not null)
+        {
+            Assert.Empty(smtp.Messages);
+        }
     }
 
     private static async Task<long> CountAsync(PlatformDatabase database, string sql)
