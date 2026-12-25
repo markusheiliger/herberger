@@ -53,7 +53,7 @@ public static class ProblemMapping
             Type = type.Type,
             Title = type.Title,
             Status = type.Status,
-            Detail = detail,
+            Detail = string.IsNullOrWhiteSpace(detail) ? NextStep(type) : detail,
         };
         if (Activity.Current?.Id is { } traceId)
         {
@@ -84,9 +84,7 @@ public static class ProblemMapping
             };
             problem.Type = type.Type;
             problem.Title = type.Title;
-            problem.Detail = type == ProblemTypes.Unexpected
-                ? "Try again. If it keeps happening, tell the club's administrators and include the trace ID."
-                : null;
+            problem.Detail = NextStep(type);
         }
 
         problem.Instance = null;
@@ -94,4 +92,19 @@ public static class ProblemMapping
         problem.Extensions.Remove("requestId");
         problem.Extensions["traceId"] = Activity.Current?.Id ?? context.HttpContext.TraceIdentifier;
     }
+
+    private static string NextStep(ProblemType type) => type.Slug switch
+    {
+        "validation-failed" => "Check the request and try again.",
+        "unsupported-version" => "Update the application to use a supported version.",
+        "unauthenticated" => "Sign in again to continue.",
+        "forbidden" => "Ask one of the club's administrators for access.",
+        "not-found" => "Check the address or ask one of the club's administrators for access.",
+        "conflict" => "Reload the current state before trying again.",
+        "last-administrator" => "Grant administrator access to another active member before trying again.",
+        "too-large" => "Choose a smaller file and try again.",
+        "precondition-required" => "Reload the item to get its current version before trying again.",
+        "not-ready" or "dependency-unavailable" => "Wait a moment and try again. If it persists, contact the club's administrators.",
+        _ => "Try again. If it keeps happening, tell the club's administrators and include the trace ID.",
+    };
 }
