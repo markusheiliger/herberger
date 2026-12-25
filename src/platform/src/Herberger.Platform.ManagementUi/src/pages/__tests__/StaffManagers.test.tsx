@@ -238,8 +238,13 @@ test('open job attempts refresh through progress, a temporary error and a final 
   routes.push({ path, body: page([{ ...attempt, progressPercent: 65 }]) });
   await act(async () => vi.advanceTimersByTimeAsync(1500));
   expect(dialog.getByText('65 %')).toBeInTheDocument();
-  routes.push({ path, status: 503 });
+  const stalled = deferred();
+  routes.push({ path, delay: stalled.promise, body: page([attempt]) });
   await act(async () => vi.advanceTimersByTimeAsync(1500));
+  const signal = vi.mocked(fetch).mock.calls.at(-1)?.[1]?.signal;
+  expect(signal?.aborted).toBe(false);
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(signal?.aborted).toBe(true);
   expect(dialog.getByText(/Could not refresh this list/)).toBeInTheDocument();
   expect(dialog.getByText('65 %')).toBeInTheDocument();
 
@@ -248,6 +253,7 @@ test('open job attempts refresh through progress, a temporary error and a final 
     body: page([{ ...attempt, progressPercent: 65, result: 'failed', failureReason: 'Worker stopped.' }]),
   });
   await act(async () => vi.advanceTimersByTimeAsync(1500));
+  await act(async () => stalled.resolve());
   expect(dialog.getByText('Failed')).toBeInTheDocument();
   expect(dialog.getByText('Worker stopped.')).toBeInTheDocument();
   expect(dialog.queryByText(/Could not refresh this list/)).not.toBeInTheDocument();

@@ -109,6 +109,47 @@ test('processing refreshes loaded pages in place and keeps the filter and keyboa
   expect(calls.at(-1)?.path).toContain('stage=detecting');
 });
 
+test('stalled initial and next pages can be retried without losing rows or focus', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const stalled = deferred();
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/analyses', delay: stalled.promise, body: page([]) },
+  ];
+  fakeApi(routes);
+  await act(async () => {
+    renderApp('/analyses');
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(screen.getByRole('alert')).toHaveTextContent('Loading the list timed out. Try again.');
+  routes.push(
+    { path: '/analyses', body: page([failed], 'next') },
+    { path: /cursor=next/, delay: stalled.promise, body: page([]) },
+  );
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  });
+  const loadMore = screen.getByRole('button', { name: 'Load more' });
+  loadMore.focus();
+  await act(async () => {
+    fireEvent.click(loadMore);
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(screen.getByRole('alert')).toHaveTextContent('Loading the list timed out. Try again.');
+  expect(screen.getByRole('cell', { name: 'derby.mp4' })).toBeInTheDocument();
+  const retry = screen.getByRole('button', { name: 'Retry loading more' });
+  expect(retry).toHaveFocus();
+
+  routes.push({ path: /cursor=next/, body: page([completed], 'third') });
+  await act(async () => {
+    fireEvent.click(retry);
+    stalled.resolve();
+  });
+  expect(screen.getByRole('cell', { name: 'final.mp4' })).toBeInTheDocument();
+  expect(screen.getByRole('cell', { name: 'derby.mp4' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Load more' })).toHaveFocus();
+});
+
 test('deleting results needs confirmation and sends If-Match', async () => {
   const deletion = {
     id: '00000000-0000-4000-8000-000000000003',

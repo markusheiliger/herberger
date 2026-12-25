@@ -33,16 +33,30 @@ interface Refresh<T> {
   controller: AbortController;
 }
 
-async function load<T>(path: string, cursor: string | null, signal?: AbortSignal): Promise<Loaded<T>> {
+async function load<T>(path: string, cursor: string | null, controller: AbortController): Promise<Loaded<T>> {
+  const timedOut = new ApiError({ type: 'about:blank', status: 0, title: 'Loading the list timed out. Try again.' });
+  const timer = setTimeout(() => controller.abort(timedOut), 5000);
+  const { signal } = controller;
+  let cancel: (() => void) | undefined;
   try {
-    return { page: (await api<Page<T>>(pagePath(path, cursor), signal === undefined ? {} : { signal })).data };
+    const cancelled = new Promise<never>((_, reject) => {
+      cancel = () => reject(signal.reason);
+      signal.addEventListener('abort', cancel, { once: true });
+    });
+    const result = await Promise.race([api<Page<T>>(pagePath(path, cursor), { signal }), cancelled]);
+    return { page: result.data };
   } catch (caught) {
     return {
       error:
-        caught instanceof ApiError
-          ? caught
-          : new ApiError({ type: 'about:blank', status: 0, title: 'The list could not be loaded. Try again.' }),
+        signal.reason === timedOut
+          ? timedOut
+          : caught instanceof ApiError
+            ? caught
+            : new ApiError({ type: 'about:blank', status: 0, title: 'The list could not be loaded. Try again.' }),
     };
+  } finally {
+    clearTimeout(timer);
+    if (cancel !== undefined) signal.removeEventListener('abort', cancel);
   }
 }
 
@@ -89,6 +103,7 @@ export function usePagedList<T>(path: string, liveKey?: (item: T) => string): Pa
     cursor: string | null;
     depth: number;
     busy: boolean;
+    foreground: AbortController;
     refresh: Refresh<T> | null;
   } | null>(null);
 
@@ -98,9 +113,16 @@ export function usePagedList<T>(path: string, liveKey?: (item: T) => string): Pa
   }
 
   useEffect(() => {
-    const request = { source, cursor: null as string | null, depth: 0, busy: true, refresh: null as Refresh<T> | null };
+    const request = {
+      source,
+      cursor: null as string | null,
+      depth: 0,
+      busy: true,
+      foreground: new AbortController(),
+      refresh: null as Refresh<T> | null,
+    };
     active.current = request;
-    void load<T>(path, null).then((loaded) => {
+    void load<T>(path, null, request.foreground).then((loaded) => {
       if (active.current === request) {
         request.cursor = 'page' in loaded ? loaded.page.nextCursor : null;
         if ('page' in loaded) request.depth = 1;
@@ -112,6 +134,7 @@ export function usePagedList<T>(path: string, liveKey?: (item: T) => string): Pa
       if (active.current === request) {
         active.current = null;
       }
+      request.foreground.abort();
     };
   }, [path, source]);
 
@@ -124,7 +147,7 @@ export function usePagedList<T>(path: string, liveKey?: (item: T) => string): Pa
       if (!request.busy && request.depth > 0) {
         // Walk fresh cursors from the head, one request per tick, and publish the prefix together.
         const draft = (request.refresh ??= { pages: [], cursor: null, controller: new AbortController() });
-        const loaded = await load<T>(path, draft.cursor, draft.controller.signal);
+        const loaded = await load<T>(path, draft.cursor, draft.controller);
         if (stopped || active.current !== request) return;
         if (request.refresh === draft) {
           if ('page' in loaded) {
@@ -179,10 +202,11 @@ export function usePagedList<T>(path: string, liveKey?: (item: T) => string): Pa
     }
     const cursor = request.cursor;
     request.busy = true;
+    request.foreground = new AbortController();
     request.refresh?.controller.abort();
     request.refresh = null;
     setState((current) => ({ ...current, loading: true, error: null, appended: null }));
-    void load<T>(path, cursor).then((loaded) => {
+    void load<T>(path, cursor, request.foreground).then((loaded) => {
       if (active.current === request) {
         if ('page' in loaded) {
           request.cursor = loaded.page.nextCursor;
