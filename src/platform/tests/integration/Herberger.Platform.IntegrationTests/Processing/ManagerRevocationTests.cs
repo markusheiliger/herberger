@@ -1,8 +1,13 @@
 using System.Net;
 using System.Text.Json;
+using Herberger.Platform.Api.Authentication;
+using Herberger.Platform.Api.Authorization;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Processing.Jobs;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization.Policy;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
@@ -161,4 +166,54 @@ public sealed class ManagerRevocationTests(PostgresFixture postgres, RustFsFixtu
         ["Herberger:Jobs:ExpirySweepEnabled"] = "false",
         ["Herberger:Jobs:MaintenanceEnabled"] = "false",
     };
+
+    [Fact]
+    public async Task Revocation_between_authentication_and_claim_records_one_denial_without_creating_an_attempt()
+    {
+        await using var prepared = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(), ManualMaintenance());
+        var boundary = new RevokeBeforeClaimHandler();
+        await using var factory = new PlatformFactory(prepared.Dependencies, ManualMaintenance(),
+            services => services.AddSingleton<IAuthorizationMiddlewareResultHandler>(boundary));
+        var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
+        var (_, jobId) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id);
+        var registration = await StaffSeed.ManagerAsync(factory, club.Administrator.Id);
+        boundary.RevokedBy = club.Administrator.Id;
+        using var manager = StaffSession.For(factory, registration.Secret);
+        using var response = await manager.SendAsync(HttpMethod.Post, $"/manager/jobs/{jobId}/claims");
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        await ResponseSchemaValidator.Staff.AssertMatchesAsync(response);
+        var problem = await ManagementSession.JsonAsync(response);
+        Assert.Contains("Ask a club administrator", problem.GetProperty("detail").GetString(), StringComparison.Ordinal);
+        Assert.Equal(1, boundary.Revocations);
+        Assert.Equal(0L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.job_attempt WHERE job_id = @jobId", new { jobId }));
+        Assert.Equal("available", await Seed.QueryAsync<string>(factory, "SELECT state FROM app.job WHERE id = @jobId", new { jobId }));
+        Assert.Equal(1L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.access_denial"));
+        var denial = await Seed.QueryAsync<(string Kind, Guid CallerId, string Operation, string Reason)>(
+            factory, "SELECT caller_kind, caller_id, operation, reason FROM app.access_denial");
+        Assert.Equal(("manager", registration.Id, "POST /api/staff/v1/manager/jobs/{jobId:guid}/claims", "unauthenticated"), denial);
+    }
+
+    private sealed class RevokeBeforeClaimHandler : IAuthorizationMiddlewareResultHandler
+    {
+        public Guid RevokedBy { get; set; }
+
+        public int Revocations { get; private set; }
+
+        public async Task HandleAsync(RequestDelegate next, HttpContext context, AuthorizationPolicy policy, PolicyAuthorizationResult authorizeResult)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            ArgumentNullException.ThrowIfNull(authorizeResult);
+            if (HttpMethods.IsPost(context.Request.Method) && context.Request.Path.Value!.EndsWith("/claims", StringComparison.Ordinal))
+            {
+                Assert.True(authorizeResult.Succeeded);
+                Assert.True(context.User.Identity!.IsAuthenticated);
+                Assert.True(await context.RequestServices.GetRequiredService<JobCoordinator>()
+                    .RevokeManagerAsync(context.GetCurrentManager().Id, RevokedBy, context.RequestAborted));
+                Revocations++;
+            }
+
+            await new DenialResultHandler(context.RequestServices.GetRequiredService<AccessDenialRecorder>())
+                .HandleAsync(next, context, policy, authorizeResult);
+        }
+    }
 }
