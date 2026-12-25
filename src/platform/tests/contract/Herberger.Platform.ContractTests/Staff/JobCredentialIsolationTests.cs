@@ -49,6 +49,7 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
         using var rangeRequest = new HttpRequestMessage(HttpMethod.Get, $"{StaffSession.Prefix}/job/inputs/{club.VideoId}");
         rangeRequest.Headers.Range = new RangeHeaderValue(100, 199);
         var range = await a.Client.SendAsync(rangeRequest, TestContext.Current.CancellationToken);
+        await _contract.AssertMatchesAsync(range);
         Assert.Equal(HttpStatusCode.PartialContent, range.StatusCode);
         Assert.Equal(content[100..200], await range.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
 
@@ -81,6 +82,7 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
         var uploadB = await b.UploadArtifactAsync("detection-results", [5, 6]);
         var progressA = await a.GetAsync($"/job/artifacts/uploads/{uploadA}");
         await _contract.AssertMatchesAsync(progressA);
+        Assert.Equal(HttpStatusCode.OK, progressA.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await a.GetAsync($"/job/artifacts/uploads/{uploadB}")).StatusCode);
 
         var foreign = await a.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded", artifactUploadIds = new[] { uploadB } });
@@ -93,7 +95,13 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
         var stored = await outcome.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         Assert.Equal("succeeded", await Seed.QueryAsync<string>(factory, "SELECT state FROM app.job WHERE id = @jobA", new { jobA }));
 
-        foreach (var ended in new[] { await a.GetAsync("/job"), await a.GetAsync($"/job/inputs/{club.VideoId}"), await a.SendAsync(HttpMethod.Post, "/job/progress", new { percent = 50 }) })
+        foreach (var ended in new[]
+        {
+            await a.GetAsync("/job"),
+            await a.GetAsync($"/job/inputs/{club.VideoId}"),
+            await a.GetAsync($"/job/artifacts/uploads/{uploadA}"),
+            await a.SendAsync(HttpMethod.Post, "/job/progress", new { percent = 50 }),
+        })
         {
             await _contract.AssertMatchesAsync(ended);
             Assert.Equal(HttpStatusCode.Unauthorized, ended.StatusCode);
