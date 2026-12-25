@@ -32,7 +32,11 @@ export function Analyses() {
     const { analysis, artifact } = target;
     const ok = await remove.run(async () => {
       await api(`/artifacts/${artifact.id}`, { method: 'DELETE', ifMatch: artifact.version });
-      list.replace({ ...analysis, artifacts: analysis.artifacts.filter((a) => a.id !== artifact.id) }, (a) => a.id);
+      if (analysis.stage === 'waiting' || analysis.stage === 'detecting' || analysis.stage === 'rendering') {
+        list.reload();
+      } else {
+        list.replace({ ...analysis, artifacts: analysis.artifacts.filter((a) => a.id !== artifact.id) }, (a) => a.id);
+      }
       return `Deleted the ${artifactKindLabel(artifact.kind).toLowerCase()} of ${analysis.videoFileName}.`;
     });
     setDeleting(null);
@@ -45,7 +49,7 @@ export function Analyses() {
     <>
       <PageTitle title="Processing status" />
       <p>
-        Processing that coaches requested in the Client. Staff Managers do the work; a failed step is retried up to
+        Processing that coaches requested in the Client. Staff Managers do the work. Each job can be attempted up to
         three times before it is reported as failed.
       </p>
       <div className="field">
