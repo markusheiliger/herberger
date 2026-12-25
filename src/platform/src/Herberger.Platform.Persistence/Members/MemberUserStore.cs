@@ -40,7 +40,7 @@ public sealed class MemberUserStore(PlatformDatabase database) :
         var saved = await database.WriteAsync(
             session => new SaveMemberAuthCommand(Require(user)).ExecuteAsync(session, cancellationToken),
             cancellationToken).ConfigureAwait(false);
-        return saved ? IdentityResult.Success : IdentityResult.Failed(new IdentityError { Code = "NotFound", Description = "The member no longer exists." });
+        return saved ? IdentityResult.Success : IdentityResult.Failed(new IdentityErrorDescriber().ConcurrencyFailure());
     }
 
     public Task<IdentityResult> DeleteAsync(Member user, CancellationToken cancellationToken) =>

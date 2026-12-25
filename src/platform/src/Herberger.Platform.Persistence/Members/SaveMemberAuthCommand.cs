@@ -11,7 +11,7 @@ public sealed record SaveMemberAuthCommand(Member Member)
     public async Task<bool> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
-        var affected = await session.Connection.ExecuteAsync(new CommandDefinition(
+        var version = await session.Connection.QuerySingleOrDefaultAsync<int?>(new CommandDefinition(
             SqlResource.For<SaveMemberAuthCommand>(),
             new
             {
@@ -23,9 +23,16 @@ public sealed record SaveMemberAuthCommand(Member Member)
                 Member.LockoutEnd,
                 Status = EnumText.ToText(Member.Status),
                 Member.ActivatedAt,
+                Member.Version,
             },
             session.Transaction,
             cancellationToken: cancellationToken)).ConfigureAwait(false);
-        return affected == 1;
+        if (version is null)
+        {
+            return false;
+        }
+
+        Member.Version = version.Value;
+        return true;
     }
 }

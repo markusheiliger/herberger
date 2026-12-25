@@ -1,8 +1,11 @@
 using System.Net;
 using System.Text.Json;
 using Herberger.Platform.ContractTests.Infrastructure;
+using Herberger.Platform.Domain.Members;
 using Herberger.Platform.Email.Dispatch;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.Persistence.Members;
+using Herberger.Platform.Persistence.Sql;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Herberger.Platform.IntegrationTests.Management;
@@ -113,6 +116,25 @@ public sealed class MembersEndpointsTests(PostgresFixture postgres, RustFsFixtur
         await _contract.AssertMatchesAsync(demoted);
         Assert.False((await ManagementSession.JsonAsync(demoted)).GetProperty("isAdministrator").GetBoolean());
         Assert.Equal(HttpStatusCode.Unauthorized, (await otherSession.GetAsync("/members")).StatusCode);
+    }
+
+    [Fact]
+    public async Task An_authentication_write_cannot_overwrite_a_newer_revocation()
+    {
+        await using var factory = await CreateAsync();
+        var administrator = await Seed.MemberAsync(factory, "Ada Admin", true);
+        var coach = await Seed.MemberAsync(factory, "Carl Coach", false);
+        using var session = await ManagementSession.SignInAsync(factory, administrator);
+        var database = factory.Services.GetRequiredService<PlatformDatabase>();
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var member = await database.ReadAsync(s => GetMemberForAuthQuery.ById(coach.Id).ExecuteAsync(s, cancellationToken), cancellationToken);
+        Assert.NotNull(member);
+        var revoked = await session.SendAsync(HttpMethod.Post, $"/members/{coach.Id}/revoke", ifMatch: member.Version);
+        Assert.Equal(HttpStatusCode.OK, revoked.StatusCode);
+
+        Assert.False(await database.WriteAsync(s => new SaveMemberAuthCommand(member).ExecuteAsync(s, cancellationToken), cancellationToken));
+        var saved = await database.ReadAsync(s => GetMemberForAuthQuery.ById(coach.Id).ExecuteAsync(s, cancellationToken), cancellationToken);
+        Assert.Equal(MemberStatus.Revoked, saved?.Status);
     }
 
     [Fact]
