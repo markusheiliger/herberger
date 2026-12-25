@@ -2,4 +2,6 @@ SELECT a.id, a.job_id, a.attempt_number, a.manager_id, a.claimed_at, a.last_prog
        a.failure_reason, a.outcome_payload::text AS outcome_payload, j.kind AS job_kind, j.analysis_id
 FROM app.job_attempt a
 JOIN app.job j ON j.id = a.job_id
-WHERE a.credential_hash = @CredentialHash;
+JOIN app.staff_manager m ON m.id = a.manager_id
+JOIN app.analysis n ON n.id = j.analysis_id
+WHERE a.credential_hash = @CredentialHash AND m.status = 'active' AND n.stage <> 'withdrawn';
