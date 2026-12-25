@@ -4,8 +4,8 @@ namespace Herberger.Platform.ContractTests.Infrastructure;
 
 /// <summary>
 /// The OpenAPI document the Platform generates for each interface must match its committed, contract-first
-/// file (FR-041). The comparison covers every operation (path and method) and its success status codes;
-/// response bodies are checked against the committed schemas by <see cref="ResponseSchemaValidator"/>.
+/// file (FR-041). Live response bodies are also checked against the committed schemas by
+/// <see cref="ResponseSchemaValidator"/>.
 /// </summary>
 public sealed class OpenApiDriftTests(ContractTestFactory factory) : IClassFixture<ContractTestFactory>
 {
@@ -40,6 +40,22 @@ public sealed class OpenApiDriftTests(ContractTestFactory factory) : IClassFixtu
             Documented but not implemented: {string.Join(", ", missing)}
             Implemented but not documented: {string.Join(", ", undocumented)}
             """);
+
+        // The committed document factors the API prefix into its server URL.
+        var generatedPaths = Assert.IsType<JsonObject>(generated["paths"]);
+        generated["paths"] = new JsonObject(generatedPaths.Select(path =>
+            KeyValuePair.Create(RelativePath(path.Key, prefix), path.Value?.DeepClone())));
+
+        var committedObject = Assert.IsType<JsonObject>(committed);
+        var generatedObject = Assert.IsType<JsonObject>(generated);
+        var differentSections = committedObject.Select(entry => entry.Key)
+            .Union(generatedObject.Select(entry => entry.Key), StringComparer.Ordinal)
+            .Where(key => !committedObject.ContainsKey(key) || !generatedObject.ContainsKey(key)
+                || !JsonNode.DeepEquals(committedObject[key], generatedObject[key]))
+            .Order(StringComparer.Ordinal);
+        Assert.True(
+            JsonNode.DeepEquals(committed, generated),
+            $"The generated {documentName} OpenAPI document differs from {Path.GetFileName(committedPath)} in: {string.Join(", ", differentSections)}.");
     }
 
     /// <summary>"METHOD /path STATUS" for every 2xx response, with the server prefix removed.</summary>
@@ -48,9 +64,7 @@ public sealed class OpenApiDriftTests(ContractTestFactory factory) : IClassFixtu
         var result = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (path, item) in document["paths"] as JsonObject ?? [])
         {
-            var relative = prefixToStrip.Length > 0 && path.StartsWith(prefixToStrip, StringComparison.Ordinal)
-                ? path[prefixToStrip.Length..]
-                : path;
+            var relative = RelativePath(path, prefixToStrip);
             foreach (var (method, operation) in item as JsonObject ?? [])
             {
                 if (method is "parameters" or "summary" or "description" or "servers")
@@ -70,4 +84,7 @@ public sealed class OpenApiDriftTests(ContractTestFactory factory) : IClassFixtu
 
         return result;
     }
+
+    private static string RelativePath(string path, string prefix) =>
+        prefix.Length > 0 && path.StartsWith(prefix + "/", StringComparison.Ordinal) ? path[prefix.Length..] : path;
 }
