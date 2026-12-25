@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { boundedRequest } from './api/boundedRequest';
-import { api, ApiError } from './api/client';
+import { api, ApiError, UnconfirmedMutation } from './api/client';
 import type { Me } from './api/types';
 
 export type SessionState =
@@ -47,22 +47,35 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     active.current = null;
   }, []);
 
+  const checkSession = useCallback(
+    async (confirmSignOut = false) => {
+      invalidate();
+      const request = new AbortController();
+      active.current = request;
+      const loaded = await loadSession(request);
+      if (active.current === request) {
+        active.current = null;
+        setState(confirmSignOut && loaded.kind === 'signed-out' ? { kind: 'signed-out', confirmed: true } : loaded);
+        return loaded;
+      }
+    },
+    [invalidate],
+  );
+
   const refresh = useCallback(async () => {
-    invalidate();
-    const request = new AbortController();
-    active.current = request;
-    const loaded = await loadSession(request);
-    if (active.current === request) {
-      active.current = null;
-      setState(loaded);
-    }
-  }, [invalidate]);
+    await checkSession();
+  }, [checkSession]);
 
   const signOut = useCallback(async () => {
-    await api('/auth/sign-out', { method: 'POST' });
+    try {
+      await api('/auth/sign-out', { method: 'POST' });
+    } catch (error) {
+      if (error instanceof UnconfirmedMutation && (await checkSession(true))?.kind === 'signed-out') return;
+      throw error;
+    }
     invalidate();
     setState({ kind: 'signed-out', confirmed: true });
-  }, [invalidate]);
+  }, [checkSession, invalidate]);
 
   const acknowledgeSignOut = useCallback(() => {
     setState((current) => (current.kind === 'signed-out' && current.confirmed ? { kind: 'signed-out' } : current));

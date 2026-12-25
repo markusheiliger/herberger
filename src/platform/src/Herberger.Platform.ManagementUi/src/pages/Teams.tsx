@@ -27,7 +27,7 @@ export function Teams() {
       const { data } = await api<Team>(`/teams/${team.id}/archive`, { method: 'POST', ifMatch: team.version });
       list.replace(data, (t) => t.id);
       return `${team.name} is archived.`;
-    });
+    }, list.reload);
     setArchiving(null);
   };
 
@@ -73,6 +73,10 @@ export function Teams() {
       {renaming === null ? null : (
         <RenameDialog
           team={renaming}
+          onUnconfirmed={() => {
+            setRenaming(null);
+            list.reload();
+          }}
           onDone={(team) => {
             if (team !== undefined) {
               list.replace(team, (t) => t.id);
@@ -84,6 +88,10 @@ export function Teams() {
       {coaching === null ? null : (
         <CoachesDialog
           team={coaching}
+          onUnconfirmed={() => {
+            setCoaching(null);
+            list.reload();
+          }}
           onDone={(team) => {
             if (team !== undefined) {
               list.replace(team, (t) => t.id);
@@ -142,7 +150,15 @@ function CreateTeamForm({ onCreated }: { onCreated: (team: Team) => void }) {
   );
 }
 
-function RenameDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => void }) {
+function RenameDialog({
+  team,
+  onDone,
+  onUnconfirmed,
+}: {
+  team: Team;
+  onDone: (team?: Team) => void;
+  onUnconfirmed: () => void;
+}) {
   const action = useAction();
   const [name, setName] = useState(team.name);
 
@@ -152,7 +168,7 @@ function RenameDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => v
     const ok = await action.run(async () => {
       renamed = (await api<Team>(`/teams/${team.id}`, { method: 'PATCH', body: { name }, ifMatch: team.version })).data;
       return `The team is now called ${renamed.name}.`;
-    });
+    }, onUnconfirmed);
     if (ok) {
       onDone(renamed);
     }
@@ -182,7 +198,15 @@ function RenameDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => v
   );
 }
 
-function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => void }) {
+function CoachesDialog({
+  team,
+  onDone,
+  onUnconfirmed,
+}: {
+  team: Team;
+  onDone: (team?: Team) => void;
+  onUnconfirmed: () => void;
+}) {
   const [assignments, setAssignments] = useState<TeamCoach[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -218,7 +242,7 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
   return (
     <Dialog title={`Coaches of ${team.name}`} open onClose={() => onDone()}>
       {assignments !== null ? (
-        <CoachesForm team={team} assignments={assignments} onDone={onDone} />
+        <CoachesForm team={team} assignments={assignments} onDone={onDone} onUnconfirmed={onUnconfirmed} />
       ) : (
         <>
           {failed ? (
@@ -255,10 +279,12 @@ function CoachesForm({
   team,
   assignments,
   onDone,
+  onUnconfirmed,
 }: {
   team: Team;
   assignments: TeamCoach[];
   onDone: (team?: Team) => void;
+  onUnconfirmed: () => void;
 }) {
   const action = useAction();
   const members = usePagedList<Member>('/members?eligibleForCoaching=true');
@@ -294,7 +320,7 @@ function CoachesForm({
         })
       ).data;
       return `The coaches of ${team.name} are saved.`;
-    });
+    }, onUnconfirmed);
     if (ok) {
       onDone(updated);
     }

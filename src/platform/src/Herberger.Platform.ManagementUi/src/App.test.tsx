@@ -78,6 +78,31 @@ test('a denied member sees pending, failed and successful sign-out feedback', as
   expect(screen.getByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
 });
 
+test.each([401, 403])('a stalled sign-out checks the session once without resubmitting (%s)', async (status) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const routes: FakeRoute[] = [
+    { path: '/me', status: 403 },
+    { method: 'POST', path: '/auth/sign-out', delay: deferred().promise },
+  ];
+  const calls = fakeApi(routes);
+  await act(async () => renderApp('/teams'));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Sign out' })));
+  expect(screen.getByRole('button', { name: 'Signing out…' })).toBeDisabled();
+  const stalled = vi.mocked(fetch).mock.lastCall;
+  routes.push({ path: '/me', status });
+
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+
+  expect(stalled?.[1]?.signal?.aborted).toBe(true);
+  if (status === 401) {
+    expect(screen.getByText('You are signed out.')).toBeInTheDocument();
+  } else {
+    expect(screen.getByRole('alert')).toHaveTextContent('The Platform did not confirm the change.');
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeEnabled();
+  }
+  expect(calls.map(({ path }) => path)).toEqual(['/me', '/auth/sign-out', '/me']);
+});
+
 test.each(['initial load', 'sign-in'])('a failed session check after %s can be retried', async (when) => {
   const routes: FakeRoute[] = [
     { path: '/me', status: when === 'sign-in' ? 401 : 503 },

@@ -84,6 +84,32 @@ test('archiving needs confirmation', async () => {
   expect(screen.getByRole('cell', { name: 'Archived' })).toBeInTheDocument();
 });
 
+test('a stalled rename clears pending feedback and reloads teams without resubmitting', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team]) },
+    { method: 'PATCH', path: `/teams/${team.id}`, delay: deferred().promise },
+  ];
+  const calls = fakeApi(routes);
+  await act(async () => renderApp('/teams'));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Rename U17' })));
+  const dialog = within(screen.getByRole('dialog', { name: 'Rename U17', hidden: true }));
+  fireEvent.change(dialog.getByLabelText('New team name'), { target: { value: 'U18' } });
+  await act(async () => fireEvent.click(dialog.getByRole('button', { name: 'Save name', hidden: true })));
+  expect(dialog.getByRole('button', { name: 'Saving…', hidden: true })).toBeDisabled();
+  const stalled = vi.mocked(fetch).mock.lastCall;
+  routes.push({ path: '/teams', body: page([{ ...team, name: 'U18', version: 3 }]) });
+
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+
+  expect(stalled?.[1]?.signal?.aborted).toBe(true);
+  expect(screen.queryByRole('dialog', { hidden: true })).not.toBeInTheDocument();
+  expect(screen.getByRole('alert')).toHaveTextContent('Check the current state before trying again.');
+  expect(screen.getByRole('cell', { name: 'U18' })).toBeInTheDocument();
+  expect(calls.filter(({ method }) => method === 'PATCH')).toHaveLength(1);
+});
+
 test('coach picker retries a failed load and preserves choices across member pages', async () => {
   let finish = () => {};
   const delay = new Promise<void>((resolve) => {

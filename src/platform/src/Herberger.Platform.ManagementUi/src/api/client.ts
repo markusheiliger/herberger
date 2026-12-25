@@ -1,4 +1,5 @@
 /** The Management API client: cookie session, antiforgery header, ETags and problem documents. */
+import { withRequestDeadline } from './requestDeadline';
 
 export const apiBase = '/api/management/v1';
 
@@ -27,6 +28,18 @@ export class ApiError extends Error {
   /** The message for one form field, if the server reported one. */
   fieldError(field: string): string | undefined {
     return this.problem.errors?.[field]?.[0];
+  }
+}
+
+export class UnconfirmedMutation extends ApiError {
+  constructor() {
+    super({
+      type: 'about:blank',
+      title: 'The Platform did not confirm the change.',
+      status: 0,
+      detail: 'The Platform did not confirm the change. Check the current state before trying again.',
+    });
+    this.name = 'UnconfirmedMutation';
   }
 }
 
@@ -79,6 +92,16 @@ async function readProblem(response: Response): Promise<Problem> {
 }
 
 export async function api<T>(path: string, options: RequestOptions = {}): Promise<ApiResponse<T>> {
+  if (options.method === undefined || options.method === 'GET') return send<T>(path, options);
+  return withRequestDeadline(
+    (deadline) =>
+      send<T>(path, { ...options, signal: options.signal ? AbortSignal.any([options.signal, deadline]) : deadline }),
+    new AbortController(),
+    new UnconfirmedMutation(),
+  );
+}
+
+async function send<T>(path: string, options: RequestOptions): Promise<ApiResponse<T>> {
   const method = options.method ?? 'GET';
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (options.body !== undefined) {
