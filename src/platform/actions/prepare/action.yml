@@ -1,5 +1,5 @@
 name: Prepare Platform
-description: Install the Platform toolchains and dependencies (.NET, Node, FFmpeg, NuGet and npm packages).
+description: Install the Platform toolchains and dependencies (.NET, Node, FFmpeg, k6, Playwright, NuGet and npm packages).
 
 runs:
   using: composite
@@ -37,6 +37,8 @@ runs:
         path: ${{ runner.temp }}/ffmpeg-cache
         key: ${{ steps.ffmpeg-key.outputs.key }}
 
+    - uses: grafana/setup-k6-action@v1
+
     - name: Restore .NET packages
       shell: bash
       working-directory: src/platform
@@ -46,3 +48,8 @@ runs:
       shell: bash
       working-directory: src/platform/src/Herberger.Platform.ManagementUi
       run: npm ci
+
+    - name: Install Playwright Chromium and system dependencies
+      shell: bash
+      working-directory: src/platform/src/Herberger.Platform.ManagementUi
+      run: npx playwright install --with-deps chromium
