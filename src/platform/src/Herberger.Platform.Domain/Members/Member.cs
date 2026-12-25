@@ -84,6 +84,22 @@ public sealed class Member
         return Result.Success();
     }
 
+    /// <summary>Replaces an active member's password and invalidates their existing sessions.</summary>
+    public Result ChangePassword(string passwordHash)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(passwordHash);
+        if (Status != MemberStatus.Active)
+        {
+            return Result.Failure(DomainError.Conflict("Only active members can change their password."));
+        }
+
+        PasswordHash = passwordHash;
+        SecurityStamp = NewSecurityStamp();
+        AccessFailedCount = 0;
+        LockoutEnd = null;
+        return Result.Success();
+    }
+
     /// <summary>
     /// <c>invited → revoked</c> or <c>active → revoked</c>. Revocation takes effect on the member's next request
     /// because the security stamp changes (FR-008).
@@ -117,8 +133,11 @@ public sealed class Member
         Status = MemberStatus.Invited;
         InvitedBy = invitedBy;
         InvitedAt = now;
+        ActivatedAt = null;
         RevokedAt = null;
         PasswordHash = null;
+        AccessFailedCount = 0;
+        LockoutEnd = null;
         SecurityStamp = NewSecurityStamp();
         return Result.Success();
     }
