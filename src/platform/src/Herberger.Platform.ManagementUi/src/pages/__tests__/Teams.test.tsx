@@ -76,6 +76,42 @@ test('a team stays actionable and focused when its authoritative page arrives', 
   expect(await screen.findByRole('row', { name: /^Last team / })).toHaveFocus();
 });
 
+test.each([false, true])('an unconfirmed team creation checks the original ID (retry: %s)', async (retry) => {
+  const id = '00000000-0000-4000-8000-0000000000a2';
+  const random = vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce(id);
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([{ ...team, archived: true }]) },
+    { method: 'POST', path: '/teams', status: 502 },
+  ];
+  const calls = fakeApi(routes);
+  const created = { ...team, id, version: 1 };
+  const later = { path: /\/teams\?.*cursor=next$/, body: page([created]) };
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await screen.findByRole('cell', { name: team.name });
+  routes.push(
+    { path: '/teams', body: page([{ ...team, archived: true }], 'next') },
+    retry ? { path: later.path, status: 503 } : later,
+  );
+  const name = screen.getByLabelText('Team name');
+  await user.type(name, team.name);
+  await user.click(screen.getByRole('button', { name: 'Create team' }));
+  if (retry) {
+    expect(await screen.findByRole('alert')).toHaveTextContent('The check is unavailable');
+    expect(name).toHaveValue(team.name);
+    expect(screen.queryByRole('button', { name: `Rename ${team.name}` })).not.toBeInTheDocument();
+    routes.push(later);
+    await user.click(screen.getByRole('button', { name: 'Check team' }));
+  }
+  expect(await screen.findByRole('button', { name: `Rename ${team.name}` })).toBeInTheDocument();
+  expect(name).toHaveValue('');
+  expect(calls.filter(({ method }) => method === 'POST').map(({ body }) => body)).toEqual([
+    { creationId: id, name: team.name },
+  ]);
+  random.mockRestore();
+});
+
 test('assigning a coach sends the selection with If-Match', async () => {
   const calls = fakeApi([
     { path: '/me', body: administrator },

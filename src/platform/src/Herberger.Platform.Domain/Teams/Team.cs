@@ -19,13 +19,13 @@ public sealed class Team
 
     public bool IsArchived => ArchivedAt is not null;
 
-    public static Result<Team> Create(string name, TimeProvider time)
+    public static Result<Team> Create(string name, TimeProvider time, Guid? id = null)
     {
         ArgumentNullException.ThrowIfNull(time);
         var error = ValidateName(name);
         return error is not null
             ? Result.Failure<Team>(error)
-            : Result.Success<Team>(new Team { Id = Ids.New(time), Name = name.Trim(), CreatedAt = time.GetUtcNow() });
+            : Result.Success<Team>(new Team { Id = id ?? Ids.New(time), Name = name.Trim(), CreatedAt = time.GetUtcNow() });
     }
 
     public Result Rename(string name)

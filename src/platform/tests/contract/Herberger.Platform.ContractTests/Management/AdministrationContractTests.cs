@@ -34,19 +34,24 @@ public sealed class AdministrationContractTests(PostgresFixture postgres, RustFs
     {
         await using var factory = await CreateAsync();
         using var admin = await AdministratorAsync(factory);
-        var invitation = new { email = "coach@example.test", displayName = "New Coach", isAdministrator = false };
+        var invitation = new { email = "coach@example.test", displayName = "New Coach", isAdministrator = false, creationId = Guid.NewGuid() };
         var member = await SendAsync(admin, HttpMethod.Post, "/members/invitations", HttpStatusCode.Created, invitation, etag: true);
         var memberId = member.GetProperty("id").GetGuid();
+        Assert.Equal(invitation.creationId, memberId);
         var path = $"/members/{memberId}";
-        await SendAsync(admin, HttpMethod.Post, "/members/invitations", HttpStatusCode.Conflict, invitation);
+        await SendAsync(admin, HttpMethod.Post, "/members/invitations", HttpStatusCode.Conflict,
+            new { email = "different@example.test", invitation.displayName, invitation.creationId });
         var eligible = await SendAsync(admin, HttpMethod.Get, "/members?eligibleForCoaching=true", HttpStatusCode.OK);
         Assert.Contains(eligible.GetProperty("items").EnumerateArray(), item => item.GetProperty("id").GetGuid() == memberId);
         await SendAsync(admin, HttpMethod.Patch, path, HttpStatusCode.PreconditionRequired, new { isAdministrator = true });
         member = await SendAsync(admin, HttpMethod.Patch, path, HttpStatusCode.OK, new { isAdministrator = true },
             Version(member), etag: true);
 
-        var team = await SendAsync(admin, HttpMethod.Post, "/teams", HttpStatusCode.Created, new { name = "Under 12" }, etag: true);
+        var creationId = Guid.NewGuid();
+        var team = await SendAsync(admin, HttpMethod.Post, "/teams", HttpStatusCode.Created, new { name = "Under 12", creationId }, etag: true);
         var teamId = team.GetProperty("id").GetGuid();
+        Assert.Equal(creationId, teamId);
+        await SendAsync(admin, HttpMethod.Post, "/teams", HttpStatusCode.Conflict, new { name = "Different team", creationId });
         var teamPath = $"/teams/{teamId}";
         await SendAsync(admin, HttpMethod.Patch, teamPath, HttpStatusCode.Conflict, new { name = "Under 13" }, Version(team) + 1);
         team = await SendAsync(admin, HttpMethod.Patch, teamPath, HttpStatusCode.OK, new { name = "Under 13" }, Version(team), etag: true);
@@ -54,7 +59,8 @@ public sealed class AdministrationContractTests(PostgresFixture postgres, RustFs
             new { memberIds = new[] { memberId } }, Version(team), etag: true);
         var coaches = await SendAsync(admin, HttpMethod.Get, teamPath + "/coaches", HttpStatusCode.OK);
         Assert.Equal(memberId, Assert.Single(coaches.GetProperty("items").EnumerateArray()).GetProperty("memberId").GetGuid());
-        await SendAsync(admin, HttpMethod.Get, "/teams", HttpStatusCode.OK);
+        var teams = await SendAsync(admin, HttpMethod.Get, "/teams", HttpStatusCode.OK);
+        Assert.Equal(teamId, Assert.Single(teams.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
         await SendAsync(admin, HttpMethod.Post, teamPath + "/archive", HttpStatusCode.OK, version: Version(team), etag: true);
 
         member = await SendAsync(admin, HttpMethod.Post, path + "/revoke", HttpStatusCode.OK, version: Version(member), etag: true);

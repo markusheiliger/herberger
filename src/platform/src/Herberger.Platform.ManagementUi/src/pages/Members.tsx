@@ -9,6 +9,7 @@ import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
 import { TextField } from '../components/TextField';
 import { useAction } from '../components/useAction';
+import { useCreation } from '../components/useCreation';
 import { usePagedList } from '../components/usePagedList';
 import { formatDateTime, memberStatusLabel } from '../format';
 
@@ -297,46 +298,38 @@ export function Members() {
   );
 }
 
-function InviteForm({ onInvited }: { onInvited: (member: Member) => void }) {
-  const action = useAction();
-  const [email, setEmail] = useState('');
-  const [displayName, setDisplayName] = useState('');
-  const [isAdministrator, setIsAdministrator] = useState(false);
+const emptyInvitation = { email: '', displayName: '', isAdministrator: false };
 
-  const submit = async (event: FormEvent) => {
+function InviteForm({ onInvited }: { onInvited: (member: Member) => void }) {
+  const [draft, setDraft] = useState(emptyInvitation);
+  const action = useCreation('/members/invitations', '/members', (member: Member, submitted: typeof draft) => {
+    onInvited(member);
+    setDraft((current) => (current === submitted ? emptyInvitation : current));
+    return `Invitation email queued for ${member.email}.`;
+  });
+
+  const submit = (event: FormEvent) => {
     event.preventDefault();
-    const invited = await action.run(async () => {
-      const { data } = await api<Member>('/members/invitations', {
-        method: 'POST',
-        body: { email, displayName, isAdministrator },
-      });
-      onInvited(data);
-      return `Invitation email queued for ${data.email}.`;
-    });
-    if (invited) {
-      setEmail('');
-      setDisplayName('');
-      setIsAdministrator(false);
-    }
+    action.submit(draft);
   };
 
   return (
     <section aria-labelledby="invite-heading">
       <h2 id="invite-heading">Invite a member</h2>
-      <form onSubmit={(event) => void submit(event)} noValidate>
+      <form onSubmit={submit} noValidate>
         <TextField
           label="Email address"
           type="email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          value={draft.email}
+          onChange={(e) => setDraft({ ...draft, email: e.target.value })}
           error={action.error?.fieldError('email')}
           required
         />
         <TextField
           label="Name"
-          value={displayName}
+          value={draft.displayName}
           maxLength={120}
-          onChange={(e) => setDisplayName(e.target.value)}
+          onChange={(e) => setDraft({ ...draft, displayName: e.target.value })}
           error={action.error?.fieldError('displayName')}
           required
         />
@@ -344,14 +337,29 @@ function InviteForm({ onInvited }: { onInvited: (member: Member) => void }) {
           <input
             id="invite-administrator"
             type="checkbox"
-            checked={isAdministrator}
-            onChange={(e) => setIsAdministrator(e.target.checked)}
+            checked={draft.isAdministrator}
+            onChange={(e) => setDraft({ ...draft, isAdministrator: e.target.checked })}
           />
           <label htmlFor="invite-administrator">Administrator access</label>
         </div>
-        <PendingButton type="submit" pending={action.pending} pendingLabel="Queueing…">
+        <PendingButton
+          type="submit"
+          pending={action.pending && !action.unconfirmed}
+          pendingLabel="Queueing…"
+          aria-disabled={action.unconfirmed}
+        >
           Send invitation
         </PendingButton>
+        {action.unconfirmed && (
+          <PendingButton
+            type="button"
+            pending={action.pending}
+            pendingLabel="Checking invitation…"
+            onClick={action.retry}
+          >
+            Check invitation
+          </PendingButton>
+        )}
       </form>
     </section>
   );

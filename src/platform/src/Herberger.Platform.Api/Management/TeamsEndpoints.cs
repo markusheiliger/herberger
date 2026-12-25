@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Herberger.Platform.Api.Http;
 using Herberger.Platform.Api.Problems;
+using Herberger.Platform.Domain.Common;
 using Herberger.Platform.Domain.Teams;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Teams;
@@ -63,15 +64,16 @@ public static class TeamsEndpoints
             : TypedResults.Ok(result.ToResponse(static row => row));
     }
 
-    private static async Task<IResult> CreateAsync(TeamNameRequest request, HttpContext http, PlatformDatabase database, TimeProvider time, CancellationToken cancellationToken)
+    private static async Task<IResult> CreateAsync(CreateTeamRequest request, HttpContext http, PlatformDatabase database, TimeProvider time, CancellationToken cancellationToken)
     {
-        var created = Team.Create(request.Name!, time);
-        if (FieldErrors.From(("name", Team.ValidateName(request.Name))) is { } invalid)
+        if (FieldErrors.From(
+            ("name", Team.ValidateName(request.Name)),
+            ("creationId", request.CreationId == Guid.Empty ? DomainError.Validation("Use a non-empty creation ID.") : null)) is { } invalid)
         {
             return invalid;
         }
 
-        var team = created.Value!;
+        var team = Team.Create(request.Name!, time, request.CreationId).Value!;
         var row = await database.WriteAsync(
             async session => await new CreateTeamCommand(team).ExecuteAsync(session, cancellationToken).ConfigureAwait(false)
                 ? await new GetTeamQuery(team.Id).ExecuteAsync(session, cancellationToken).ConfigureAwait(false)

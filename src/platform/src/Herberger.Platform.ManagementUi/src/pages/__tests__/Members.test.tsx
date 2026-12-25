@@ -57,7 +57,7 @@ test('an invitation sends the antiforgery token and reconciles with later member
   expect(screen.getByRole('cell', { name: 'New Member' })).toBeInTheDocument();
   const post = calls.find((c) => c.method === 'POST');
   expect(post?.headers['X-XSRF-TOKEN']).toBe('token-1');
-  expect(post?.body).toEqual({ email: 'new@example.org', displayName: 'New Member', isAdministrator: false });
+  expect(post?.body).toMatchObject({ email: 'new@example.org', displayName: 'New Member', isAdministrator: false });
 
   const more = screen.getByRole('button', { name: 'Load more' });
   await user.click(more);
@@ -68,6 +68,49 @@ test('an invitation sends the antiforgery token and reconciles with later member
   await user.keyboard('{Enter}');
   expect(await screen.findByRole('row', { name: /^Last member / })).toHaveFocus();
 });
+
+test.each(['committed', 'unavailable', 'pre-existing'] as const)(
+  'an unconfirmed invitation checks the original creation ID (%s)',
+  async (firstCheck) => {
+    const id = '00000000-0000-4000-8000-000000000003';
+    const random = vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce(id);
+    const invited = { ...coach, id, status: 'invited', version: 1 };
+    const routes: FakeRoute[] = [
+      { path: '/me', body: administrator },
+      { path: '/members', body: page([]) },
+      { method: 'POST', path: '/members/invitations', status: 201, failure: 'body' },
+    ];
+    const calls = fakeApi(routes);
+    const user = userEvent.setup();
+    renderApp('/members');
+    await screen.findByText(/There are no members yet/);
+    routes.push(
+      firstCheck === 'unavailable'
+        ? { path: '/members', status: 503 }
+        : { path: '/members', body: page([firstCheck === 'committed' ? invited : { ...invited, id: coach.id }]) },
+    );
+    const email = screen.getByLabelText('Email address');
+    await user.type(email, coach.email);
+    await user.type(screen.getByLabelText('Name'), coach.displayName);
+    await user.click(screen.getByRole('button', { name: 'Send invitation' }));
+
+    if (firstCheck !== 'committed') {
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        firstCheck === 'unavailable' ? 'The check is unavailable' : 'The submission was not found yet',
+      );
+      expect(email).toHaveValue(coach.email);
+      await user.type(email, '.uk');
+      routes.push({ path: '/members', body: page([invited]) });
+      await user.click(screen.getByRole('button', { name: 'Check invitation' }));
+    }
+    expect(await screen.findByText(`Invitation email queued for ${coach.email}.`)).toBeInTheDocument();
+    expect(email).toHaveValue(firstCheck === 'committed' ? '' : `${coach.email}.uk`);
+    expect(calls.filter(({ method }) => method === 'POST').map(({ body }) => body)).toEqual([
+      { creationId: id, email: coach.email, displayName: coach.displayName, isAdministrator: false },
+    ]);
+    random.mockRestore();
+  },
+);
 
 test('a field error is shown next to its field', async () => {
   fakeApi([

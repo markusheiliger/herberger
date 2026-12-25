@@ -35,6 +35,11 @@ scenario 4).
 | Audit | `GET /access-denials` | FR-005 |
 | Settings | `GET /me`; `PATCH /me/notification-settings` | FR-038b |
 
+The UI supplies a fresh `creationId` UUID when inviting a member or creating a team. The
+Platform uses it as the record ID and rejects a duplicate ID without changing the existing
+record. If the response is lost, the UI checks the respective paged list for that exact ID,
+not an email or team name. An unavailable check or missing ID is not proof of failure.
+
 Media deletion status includes the operation ID, `totalObjects`, `remainingObjects`, and
 `discovering`. While `discovering` is true, the counts cover only files found so far, and
 `remainingObjects` can reach zero before more files are found. Status is `pending` while cleanup

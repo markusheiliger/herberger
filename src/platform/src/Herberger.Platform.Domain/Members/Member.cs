@@ -46,7 +46,7 @@ public sealed class Member
 
     /// <summary>Creates an invited member (FR-008).</summary>
     public static Result<Member> Invite(
-        string email, string displayName, bool isAdministrator, Guid? invitedBy, TimeProvider time)
+        string email, string displayName, bool isAdministrator, Guid? invitedBy, TimeProvider time, Guid? id = null)
     {
         ArgumentNullException.ThrowIfNull(time);
         var error = ValidateEmail(email) ?? ValidateDisplayName(displayName);
@@ -57,7 +57,7 @@ public sealed class Member
 
         return Result.Success<Member>(new Member
         {
-            Id = Ids.New(time),
+            Id = id ?? Ids.New(time),
             Email = email.Trim(),
             DisplayName = displayName.Trim(),
             IsAdministrator = isAdministrator,

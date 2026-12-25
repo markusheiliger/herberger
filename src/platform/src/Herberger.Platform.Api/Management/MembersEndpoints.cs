@@ -45,13 +45,16 @@ public static class MembersEndpoints
         InviteMemberRequest request, HttpContext http, PlatformDatabase database, MemberTokenService tokens, EmailOutbox outbox,
         TimeProvider time, CancellationToken cancellationToken)
     {
-        var invalid = FieldErrors.From(("email", Member.ValidateEmail(request.Email)), ("displayName", Member.ValidateDisplayName(request.DisplayName)));
+        var invalid = FieldErrors.From(
+            ("email", Member.ValidateEmail(request.Email)),
+            ("displayName", Member.ValidateDisplayName(request.DisplayName)),
+            ("creationId", request.CreationId == Guid.Empty ? DomainError.Validation("Use a non-empty creation ID.") : null));
         if (invalid is not null)
         {
             return invalid;
         }
 
-        var member = Member.Invite(request.Email!, request.DisplayName!, request.IsAdministrator, http.GetCurrentMember().Id, time).Value!;
+        var member = Member.Invite(request.Email!, request.DisplayName!, request.IsAdministrator, http.GetCurrentMember().Id, time, request.CreationId).Value!;
         var created = await database.WriteAsync(
             async session =>
             {
@@ -66,7 +69,7 @@ public static class MembersEndpoints
             cancellationToken).ConfigureAwait(false);
         if (!created)
         {
-            return ProblemMapping.Problem(ProblemTypes.Conflict, "A member with this email address already exists. Find them in the member list instead.");
+            return ProblemMapping.Problem(ProblemTypes.Conflict, "This invitation conflicts with an existing member. Find them in the member list instead.");
         }
 
         ETags.Set(http.Response, member.Version);

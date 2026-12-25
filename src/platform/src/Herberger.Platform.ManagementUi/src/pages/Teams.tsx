@@ -10,6 +10,7 @@ import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
 import { TextField } from '../components/TextField';
 import { useAction } from '../components/useAction';
+import { useCreation } from '../components/useCreation';
 import { usePagedList } from '../components/usePagedList';
 
 const teamKey = (team: Team) => team.id;
@@ -131,25 +132,22 @@ export function Teams() {
 }
 
 function CreateTeamForm({ onCreated }: { onCreated: (team: Team) => void }) {
-  const action = useAction();
   const [name, setName] = useState('');
+  const action = useCreation('/teams', '/teams', (team: Team, submitted: { name: string }) => {
+    onCreated(team);
+    setName((current) => (current === submitted.name ? '' : current));
+    return `${team.name} is created.`;
+  });
 
-  const submit = async (event: FormEvent) => {
+  const submit = (event: FormEvent) => {
     event.preventDefault();
-    const created = await action.run(async () => {
-      const { data } = await api<Team>('/teams', { method: 'POST', body: { name } });
-      onCreated(data);
-      return `${data.name} is created.`;
-    });
-    if (created) {
-      setName('');
-    }
+    action.submit({ name });
   };
 
   return (
     <section aria-labelledby="create-team-heading">
       <h2 id="create-team-heading">Create a team</h2>
-      <form onSubmit={(event) => void submit(event)} noValidate>
+      <form onSubmit={submit} noValidate>
         <TextField
           label="Team name"
           value={name}
@@ -158,9 +156,19 @@ function CreateTeamForm({ onCreated }: { onCreated: (team: Team) => void }) {
           error={action.error?.fieldError('name') ?? (action.error?.status === 409 ? action.error.message : undefined)}
           required
         />
-        <PendingButton type="submit" pending={action.pending} pendingLabel="Creating…">
+        <PendingButton
+          type="submit"
+          pending={action.pending && !action.unconfirmed}
+          pendingLabel="Creating…"
+          aria-disabled={action.unconfirmed}
+        >
           Create team
         </PendingButton>
+        {action.unconfirmed && (
+          <PendingButton type="button" pending={action.pending} pendingLabel="Checking team…" onClick={action.retry}>
+            Check team
+          </PendingButton>
+        )}
       </form>
     </section>
   );

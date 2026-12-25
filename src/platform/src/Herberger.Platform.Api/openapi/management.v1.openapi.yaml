@@ -278,7 +278,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/TeamNameRequest"
+              $ref: "#/components/schemas/CreateTeamRequest"
       responses:
         "201":
           description: Created
@@ -1291,6 +1291,10 @@ components:
         isAdministrator:
           type: boolean
           default: false
+        creationId:
+          type: string
+          format: uuid
+          description: A fresh non-empty UUID to use as the member ID when checking an unconfirmed invitation.
     UpdateMemberRequest:
       type: object
       required: [isAdministrator]
@@ -1304,6 +1308,17 @@ components:
         name:
           type: string
           maxLength: 120
+    CreateTeamRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 120
+        creationId:
+          type: string
+          format: uuid
+          description: A fresh non-empty UUID to use as the team ID when checking an unconfirmed creation.
     SetCoachesRequest:
       type: object
       required: [memberIds]
