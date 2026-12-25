@@ -20,7 +20,11 @@ export function useCreation<TDraft extends object, TRecord, TCreated = TRecord>(
 }) {
   const action = useAction();
   type Submission = { id: string; draft: TDraft };
-  const [recovery, setRecovery] = useState<{ submission: Submission; notFound: boolean } | null>(null);
+  const [recovery, setRecovery] = useState<{
+    submission: Submission;
+    notFound: boolean;
+    conflict?: ApiError;
+  } | null>(null);
   const [operation, setOperation] = useState<'submit' | 'check' | 'retry'>('submit');
   const lifetime = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -29,7 +33,7 @@ export function useCreation<TDraft extends object, TRecord, TCreated = TRecord>(
     return () => controller.abort();
   }, []);
 
-  const check = async (submission: Submission) => {
+  const check = async (submission: Submission, conflict?: ApiError) => {
     const view = lifetime.current?.signal;
     if (!view || view.aborted) return;
     const record = await withRequestDeadline(
@@ -38,11 +42,15 @@ export function useCreation<TDraft extends object, TRecord, TCreated = TRecord>(
       new Error('Checking the submission timed out.'),
     ).catch((error) => {
       if (view.aborted || (error instanceof ApiError && error.status === 404)) return undefined;
-      setRecovery({ submission, notFound: false });
+      setRecovery({ submission, notFound: false, conflict });
       throw new UnconfirmedMutation(unavailable);
     });
     if (view.aborted) return;
     if (record === undefined) {
+      if (conflict !== undefined) {
+        setRecovery(null);
+        throw conflict;
+      }
       setRecovery({ submission, notFound: true });
       throw new UnconfirmedMutation('The submission was not found yet. Check again or retry the original submission.');
     }
@@ -58,12 +66,11 @@ export function useCreation<TDraft extends object, TRecord, TCreated = TRecord>(
         body: { ...submission.draft, [idField]: submission.id },
       }));
     } catch (error) {
-      if (!(error instanceof UnconfirmedMutation) && !(retrying && error instanceof ApiError && error.status === 409)) {
-        throw error;
-      }
+      const conflict = retrying && error instanceof ApiError && error.status === 409 ? error : undefined;
+      if (!(error instanceof UnconfirmedMutation) && conflict === undefined) throw error;
       setRecovery({ submission, notFound: retrying });
       setOperation('check');
-      return check(submission);
+      return check(submission, conflict);
     }
     setRecovery(null);
     return onCreated(record, submission.draft);
@@ -82,7 +89,7 @@ export function useCreation<TDraft extends object, TRecord, TCreated = TRecord>(
     check: () => {
       if (action.pending || recovery === null) return;
       setOperation('check');
-      void action.run(() => check(recovery.submission));
+      void action.run(() => check(recovery.submission, recovery.conflict));
     },
     retry: () => {
       if (action.pending || !recovery?.notFound) return;

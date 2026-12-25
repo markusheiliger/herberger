@@ -127,6 +127,45 @@ test.each(['committed', 'unavailable', 'late'])(
   },
 );
 
+test('a retry conflict after a by-ID miss allows a corrected team submission', async () => {
+  const id = '00000000-0000-4000-8000-0000000000a2';
+  const corrected = { ...team, id: '00000000-0000-4000-8000-0000000000a3', name: 'U18' };
+  const random = vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce(id).mockReturnValueOnce(corrected.id);
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team]) },
+    { method: 'POST', path: '/teams', status: 502 },
+    { path: `/teams/${id}`, status: 404 },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  const name = await screen.findByLabelText('Team name');
+  await user.type(name, team.name);
+  const submit = screen.getByRole('button', { name: 'Create team' });
+  await user.click(submit);
+  const retry = await screen.findByRole('button', { name: 'Retry team creation' });
+  routes.push({ method: 'POST', path: '/teams', status: 409, body: { status: 409, detail: 'Choose another name.' } });
+  retry.focus();
+  await user.keyboard('{Enter}');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Choose another name.');
+  expect(name).toHaveValue(team.name);
+  expect(name).toHaveAttribute('aria-invalid', 'true');
+  expect(submit).toHaveFocus();
+  expect(submit).toHaveAttribute('aria-disabled', 'false');
+  expect(screen.queryByRole('button', { name: 'Check team' })).not.toBeInTheDocument();
+  await user.clear(name);
+  await user.type(name, corrected.name);
+  const posts = () => calls.filter(({ method }) => method === 'POST').map(({ body }) => body);
+  const original = { creationId: id, name: team.name };
+  expect(posts()).toEqual([original, original]);
+  routes.push({ method: 'POST', path: '/teams', status: 201, body: corrected });
+  await user.click(submit);
+  expect(await screen.findByRole('cell', { name: corrected.name })).toBeInTheDocument();
+  expect(posts()).toEqual([original, original, { creationId: corrected.id, name: corrected.name }]);
+  random.mockRestore();
+});
+
 test('assigning a coach sends the selection with If-Match', async () => {
   const calls = fakeApi([
     { path: '/me', body: administrator },

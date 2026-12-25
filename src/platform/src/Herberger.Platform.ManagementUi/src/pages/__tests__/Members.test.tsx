@@ -126,6 +126,62 @@ test.each(['committed', 'unavailable', 'pre-existing', 'dropped'] as const)(
   },
 );
 
+test('an invitation retry conflict stays recoverable until a check confirms the miss', async () => {
+  const id = '00000000-0000-4000-8000-000000000003';
+  const corrected = { ...coach, id: '00000000-0000-4000-8000-000000000004', email: 'new@example.org' };
+  const random = vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce(id).mockReturnValueOnce(corrected.id);
+  const conflict = 'A member already uses this email address.';
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/members', body: page([coach]) },
+    { method: 'POST', path: '/members/invitations', status: 502 },
+    { path: `/members/${id}`, status: 404 },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/members');
+  const email = await screen.findByLabelText('Email address');
+  await user.type(email, coach.email);
+  const name = screen.getByLabelText('Name');
+  await user.type(name, coach.displayName);
+  const submit = screen.getByRole('button', { name: 'Send invitation' });
+  await user.click(submit);
+  const retry = await screen.findByRole('button', { name: 'Retry invitation' });
+  routes.push(
+    {
+      method: 'POST',
+      path: '/members/invitations',
+      status: 409,
+      body: { status: 409, detail: conflict, errors: { email: [conflict] } },
+    },
+    { path: `/members/${id}`, status: 503 },
+  );
+  retry.focus();
+  await user.keyboard('{Enter}');
+  expect(await screen.findByRole('alert')).toHaveTextContent('The check is unavailable');
+  const check = screen.getByRole('button', { name: 'Check invitation' });
+  expect(check).toHaveFocus();
+  expect(submit).toHaveAttribute('aria-disabled', 'true');
+  expect(screen.queryByRole('button', { name: 'Retry invitation' })).not.toBeInTheDocument();
+  routes.push({ path: `/members/${id}`, status: 404 });
+  await user.keyboard('{Enter}');
+  expect(await screen.findByRole('alert')).toHaveTextContent(conflict);
+  expect(email).toHaveValue(coach.email);
+  expect(email).toHaveAttribute('aria-invalid', 'true');
+  expect(name).toHaveValue(coach.displayName);
+  expect(submit).toHaveFocus();
+  await user.clear(email);
+  await user.type(email, corrected.email);
+  const posts = () => calls.filter(({ method }) => method === 'POST').map(({ body }) => body);
+  const original = { creationId: id, email: coach.email, displayName: coach.displayName, isAdministrator: false };
+  expect(posts()).toEqual([original, original]);
+  routes.push({ method: 'POST', path: '/members/invitations', status: 201, body: corrected });
+  await user.click(submit);
+  expect(await screen.findByRole('cell', { name: corrected.email })).toBeInTheDocument();
+  expect(posts()).toEqual([original, original, { ...original, creationId: corrected.id, email: corrected.email }]);
+  random.mockRestore();
+});
+
 test('a field error is shown next to its field', async () => {
   fakeApi([
     { path: '/me', body: administrator },

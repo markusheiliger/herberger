@@ -28,11 +28,11 @@ export function CreationButtons({
   const localSubmit = useRef<HTMLButtonElement>(null);
   const submit = submitRef ?? localSubmit;
   const check = useRef<HTMLButtonElement>(null);
-  const activated = useRef<HTMLButtonElement | null>(null);
+  const focusedRecovery = useRef<HTMLButtonElement | null>(null);
   useLayoutEffect(() => {
-    const button = activated.current;
+    const button = focusedRecovery.current;
     if (button && !button.isConnected) {
-      activated.current = null;
+      focusedRecovery.current = null;
       if (document.activeElement === document.body) (check.current ?? submit.current)?.focus();
     }
   }, [action.unconfirmed, action.canRetry, submit]);
@@ -55,10 +55,8 @@ export function CreationButtons({
           pending={action.pending && action.operation === 'check'}
           aria-disabled={action.pending}
           pendingLabel={checkingLabel}
-          onClick={(event) => {
-            activated.current = event.currentTarget;
-            action.check();
-          }}
+          onFocus={(event) => (focusedRecovery.current = event.currentTarget)}
+          onClick={action.check}
         >
           {checkLabel}
         </PendingButton>
@@ -69,10 +67,8 @@ export function CreationButtons({
           pending={action.pending && action.operation === 'retry'}
           aria-disabled={action.pending}
           pendingLabel={pendingLabel}
-          onClick={(event) => {
-            activated.current = event.currentTarget;
-            action.retry();
-          }}
+          onFocus={(event) => (focusedRecovery.current = event.currentTarget)}
+          onClick={action.retry}
         >
           {retryLabel}
         </PendingButton>
