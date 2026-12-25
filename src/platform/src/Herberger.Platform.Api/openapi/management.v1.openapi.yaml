@@ -736,13 +736,6 @@ paths:
       operationId: getMediaDeletion
       summary: Check physical cleanup after an administrator has removed a video or artifact from coach access.
       parameters:
-        OperationId:
-          name: operationId
-          in: query
-          description: Caller-generated UUID recorded with the committed operation so its status can be recovered without replaying the mutation.
-          schema:
-            type: string
-            format: uuid
         - $ref: "#/components/parameters/Id"
       responses:
         "200":
@@ -1347,6 +1340,14 @@ components:
       description: The record's current ETag. Missing returns 428; stale returns 409.
       schema:
         type: string
+    OperationId:
+      name: operationId
+      in: query
+      required: false
+      description: Caller-generated UUID recorded with the committed operation so its status can be recovered without replaying the mutation.
+      schema:
+        type: string
+        format: uuid
   responses:
     MediaDeletionAccepted:
       description: Removed from coach access; physical deletion is queued.
