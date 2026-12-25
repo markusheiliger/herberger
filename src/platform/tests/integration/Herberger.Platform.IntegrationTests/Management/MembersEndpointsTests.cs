@@ -246,6 +246,7 @@ public sealed class MembersEndpointsTests(PostgresFixture postgres, RustFsFixtur
     {
         await using var factory = await CreateAsync();
         var coach = await Seed.MemberAsync(factory, "Carl Coach", false);
+        using var existing = await ClientSession.SignInAsync(factory, coach);
         using var anonymous = ManagementSession.Anonymous(factory);
 
         var unknown = await anonymous.SendAsync(HttpMethod.Post, "/auth/recovery", new { email = "nobody@example.org" });
@@ -253,11 +254,17 @@ public sealed class MembersEndpointsTests(PostgresFixture postgres, RustFsFixtur
 
         Assert.Equal(HttpStatusCode.Accepted, unknown.StatusCode);
         Assert.Equal(HttpStatusCode.Accepted, known.StatusCode);
+        await _contract.AssertMatchesAsync(unknown);
+        await _contract.AssertMatchesAsync(known);
         Assert.Equal(1, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.email_delivery WHERE template = 'recovery'"));
 
         var token = await Seed.QueryAsync<string>(factory, "SELECT model->>'token' FROM app.email_delivery WHERE template = 'recovery'");
         var reset = await anonymous.SendAsync(HttpMethod.Post, $"/auth/recovery/{token}", new { password = "a brand new long password" });
         Assert.Equal(HttpStatusCode.NoContent, reset.StatusCode);
+        await _contract.AssertMatchesAsync(reset);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await existing.GetAsync("/me")).StatusCode);
+        var refresh = await existing.SendAsync(HttpMethod.Post, "/auth/refresh", new { refreshToken = existing.RefreshToken });
+        Assert.Equal(HttpStatusCode.Unauthorized, refresh.StatusCode);
         var signIn = await anonymous.SendAsync(HttpMethod.Post, "/auth/sign-in", new { email = coach.Email, password = "a brand new long password" });
         Assert.Equal(HttpStatusCode.OK, signIn.StatusCode);
     }

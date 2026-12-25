@@ -147,11 +147,8 @@ public static class AuthEndpoints
                     return false;
                 }
 
-                member.PasswordHash = users.PasswordHasher.HashPassword(member, request.Password!);
-                member.SecurityStamp = Member.NewSecurityStamp();
-                member.AccessFailedCount = 0;
-                member.LockoutEnd = null;
-                if (!await new SaveMemberAuthCommand(member).ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
+                var change = member.ChangePassword(users.PasswordHasher.HashPassword(member, request.Password!));
+                if (!change.IsSuccess || !await new SaveMemberAuthCommand(member).ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
                 {
                     return false;
                 }
