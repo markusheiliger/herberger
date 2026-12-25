@@ -92,6 +92,8 @@ public sealed record JobAttemptRow
     public Guid AnalysisId { get; init; }
 
     public DateTimeOffset ClaimExpiresAt => JobAttempt.ExpiresAt(ClaimedAt, LastProgressAt);
+
+    public string? AnalysisStage { get; init; }
 }
 
 /// <summary>An input a job may read.</summary>

@@ -1,11 +1,89 @@
 using System.Net;
+using Dapper;
 using Herberger.Platform.ContractTests.Infrastructure;
+using Herberger.Platform.Persistence.Sql;
+using Herberger.Platform.Persistence.Staff;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Herberger.Platform.ContractTests.Staff;
 
 [Collection(ContractDependenciesCollection.Name)]
 public sealed class ArtifactUploadContractTests(PostgresFixture postgres, RustFsFixture objectStore)
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Artifact_mutation_rechecks_claim_after_authentication(bool complete)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
+            new Dictionary<string, string?> { ["Herberger:Jobs:ExpirySweepEnabled"] = "false" });
+        var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
+        var (_, jobId) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id);
+        using var manager = StaffSession.For(factory, (await StaffSeed.ManagerAsync(factory, club.Administrator.Id)).Secret);
+        var (attemptId, credential) = await manager.ClaimAsync(jobId);
+        using var job = StaffSession.For(factory, credential);
+        using var created = await job.SendAsync(HttpMethod.Post, "/job/artifacts/uploads",
+            new { fileName = "result.json", sizeBytes = 2, contentType = "application/json", kind = "detection-results" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var uploadId = (await ManagementSession.JsonAsync(created)).GetProperty("uploadId").GetGuid();
+        if (complete)
+        {
+            using var part = await job.PutPartAsync(uploadId, 1, "{}"u8.ToArray());
+            Assert.Equal(HttpStatusCode.NoContent, part.StatusCode);
+        }
+
+        var locked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var unblock = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var transaction = factory.Services.GetRequiredService<PlatformDatabase>().WriteAsync(async session =>
+        {
+            await new LockJobAttemptQuery(attemptId).ExecuteAsync(session, ct);
+            locked.SetResult();
+            await unblock.Task.WaitAsync(ct);
+            if (complete)
+            {
+                await session.Connection.ExecuteAsync(new CommandDefinition(
+                    "UPDATE app.job_attempt SET ended_at = @Now, result = 'failed' WHERE id = @attemptId",
+                    new { Now = factory.Time.GetUtcNow(), attemptId }, session.Transaction, cancellationToken: ct));
+            }
+        }, ct);
+        Task<HttpResponseMessage> response;
+        try
+        {
+            await locked.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            response = complete
+                ? job.SendAsync(HttpMethod.Post, $"/job/artifacts/uploads/{uploadId}/complete")
+                : job.PutPartAsync(uploadId, 1, "{}"u8.ToArray());
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            while (!await Seed.QueryAsync<bool>(factory,
+                """
+                SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+                    AND wait_event_type = 'Lock' AND query LIKE '%SELECT 1 FROM app.job_attempt%')
+                """))
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(20), timeout.Token);
+            }
+
+            if (!complete)
+            {
+                factory.Time.Advance(TimeSpan.FromMinutes(5));
+            }
+        }
+        finally
+        {
+            unblock.TrySetResult();
+            await transaction;
+        }
+
+        using var denied = await response;
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        await ResponseSchemaValidator.Staff.AssertMatchesAsync(denied);
+        Assert.Equal("open", await Seed.QueryAsync<string>(factory, "SELECT status FROM app.upload_session WHERE id = @uploadId", new { uploadId }));
+        Assert.Equal(complete ? 1 : 0, await Seed.QueryAsync<int>(factory,
+            "SELECT count(*) FROM app.upload_part WHERE upload_session_id = @uploadId", new { uploadId }));
+    }
+
     [Fact]
     public async Task Artifact_upload_accepts_replacement_parts_completion_and_cancellation()
     {

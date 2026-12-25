@@ -169,7 +169,7 @@ public static class JobEndpoints
             return await Denials.NotFoundAsync(http).ConfigureAwait(false);
         }
 
-        // The artifact record is created by the analysis workflow from the reported outcome.
+        // Completion revalidates the owning claim before the analysis workflow can use the upload.
         var completion = await uploads.CompleteAsync(uploadId, (_, _, _) => Task.CompletedTask, cancellationToken).ConfigureAwait(false);
         if (completion.Problem is not null)
         {

@@ -3,6 +3,7 @@ using Herberger.Platform.Api.Management;
 using Herberger.Platform.Api.Problems;
 using Herberger.Platform.Domain.Common;
 using Herberger.Platform.Persistence.Sql;
+using Herberger.Platform.Persistence.Staff;
 using Herberger.Platform.Persistence.Uploads;
 using Herberger.Platform.Storage;
 using Microsoft.AspNetCore.Http.Features;
@@ -102,7 +103,22 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
             CreatedAt = time.GetUtcNow(),
             LastActivityAt = time.GetUtcNow(),
         };
-        await database.WriteAsync(s => new CreateUploadSessionCommand(session).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var authorized = await database.WriteAsync(async s =>
+        {
+            if (!await CanWriteAsync(s, session, cancellationToken).ConfigureAwait(false))
+            {
+                return false;
+            }
+
+            await new CreateUploadSessionCommand(session).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+            return true;
+        }, cancellationToken).ConfigureAwait(false);
+        if (!authorized)
+        {
+            await objectStore.AbortMultipartUploadAsync(key, s3UploadId, CancellationToken.None).ConfigureAwait(false);
+            return (null, InactiveClaim());
+        }
+
         return (session, null);
     }
 
@@ -137,10 +153,18 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
 
         var stored = await objectStore.UploadPartAsync(session.TargetKey, session.S3UploadId, partNumber, request.Body, expected, cancellationToken)
             .ConfigureAwait(false);
-        var recorded = await database.WriteAsync(
-            s => new RecordUploadPartCommand(session.Id, partNumber, stored.ETag, expected, time.GetUtcNow()).ExecuteAsync(s, cancellationToken),
-            cancellationToken).ConfigureAwait(false);
-        return recorded ? null : Closed(session with { Status = "aborted" });
+        return await database.WriteAsync<IResult?>(async s =>
+        {
+            await new LockUploadSessionQuery(session.Id).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+            if (!await CanWriteAsync(s, session, cancellationToken).ConfigureAwait(false))
+            {
+                return InactiveClaim();
+            }
+
+            return await new RecordUploadPartCommand(session.Id, partNumber, stored.ETag, expected, time.GetUtcNow())
+                .ExecuteAsync(s, cancellationToken).ConfigureAwait(false)
+                ? null : Closed(session with { Status = "aborted" });
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -193,18 +217,29 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         }
 
         var resultId = Ids.New(time);
-        var claimed = await database.WriteAsync(
+        var (claimed, authorized) = await database.WriteAsync(
             async s =>
             {
+                await new LockUploadSessionQuery(session.Id).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+                if (!await CanWriteAsync(s, session, cancellationToken).ConfigureAwait(false))
+                {
+                    return (false, false);
+                }
+
                 if (!await new CompleteUploadSessionCommand(session.Id, resultId, time.GetUtcNow()).ExecuteAsync(s, cancellationToken).ConfigureAwait(false))
                 {
-                    return false;
+                    return (false, true);
                 }
 
                 await createResult(s, session, resultId).ConfigureAwait(false);
-                return true;
+                return (true, true);
             },
             cancellationToken).ConfigureAwait(false);
+        if (!authorized)
+        {
+            return new UploadCompletion(null, InactiveClaim());
+        }
+
         if (claimed)
         {
             return new UploadCompletion(resultId, null);
@@ -225,20 +260,55 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
             return Closed(session);
         }
 
-        await AbortAsync(session.Id, cancellationToken).ConfigureAwait(false);
-        return null;
+        return await AbortCoreAsync(session.Id, session, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task AbortAsync(Guid sessionId, CancellationToken cancellationToken)
+    public Task AbortAsync(Guid sessionId, CancellationToken cancellationToken) =>
+        AbortCoreAsync(sessionId, null, cancellationToken);
+
+    private async Task<IResult?> AbortCoreAsync(Guid sessionId, UploadSessionRow? owned, CancellationToken cancellationToken)
     {
-        var aborted = await database.WriteAsync(
-            s => new AbortUploadSessionCommand(sessionId, time.GetUtcNow()).ExecuteAsync(s, cancellationToken),
-            cancellationToken).ConfigureAwait(false);
+        var (aborted, authorized) = await database.WriteAsync(async s =>
+        {
+            await new LockUploadSessionQuery(sessionId).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+            if (owned is not null && !await CanWriteAsync(s, owned, cancellationToken).ConfigureAwait(false))
+            {
+                return ((UploadSessionRow?)null, false);
+            }
+
+            return (await new AbortUploadSessionCommand(sessionId, time.GetUtcNow())
+                .ExecuteAsync(s, cancellationToken).ConfigureAwait(false), true);
+        }, cancellationToken).ConfigureAwait(false);
         if (aborted is not null)
         {
             await objectStore.AbortMultipartUploadAsync(aborted.TargetKey, aborted.S3UploadId, cancellationToken).ConfigureAwait(false);
         }
+
+        return authorized ? null : InactiveClaim();
     }
+
+    private async Task<bool> CanWriteAsync(DbSession session, UploadSessionRow upload, CancellationToken cancellationToken)
+    {
+        if (upload.OwnerJobAttemptId is not { } attemptId)
+        {
+            return true;
+        }
+
+        var owner = await new GetJobAttemptQuery(attemptId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+        if (owner is null || await new GetActiveManagerForUpdateQuery(owner.ManagerId)
+                .ExecuteAsync(session, cancellationToken).ConfigureAwait(false) is null)
+        {
+            return false;
+        }
+
+        // Release and withdrawal both update open attempts; sample the clock and read their state after the lock.
+        await new LockJobAttemptQuery(attemptId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+        var current = await new GetJobAttemptQuery(attemptId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+        return current is { EndedAt: null, AnalysisStage: not "withdrawn" } && time.GetUtcNow() < current.ClaimExpiresAt;
+    }
+
+    private static IResult InactiveClaim() =>
+        ProblemMapping.Problem(ProblemTypes.Unauthenticated, "This job attempt has ended. The job credential is no longer valid.");
 
     private static IResult Closed(UploadSessionRow session) => ProblemMapping.Problem(
         ProblemTypes.Conflict,
