@@ -409,11 +409,10 @@ function expectWithinBudget(timings: Array<Timing & { action: string }>) {
   ).toBeGreaterThanOrEqual(0.95);
 }
 
-test('reconciliation checks and creation retries acknowledge within 100 ms and 95% finish within 1 s', async ({
-  page,
-}) => {
+test('reconciliation checks and retries acknowledge within 100 ms and 95% finish within 1 s', async ({ page }) => {
   const timings: Array<Timing & { action: string }> = [];
   const retryTimings: typeof timings = [];
+  const assignmentTimings: typeof timings = [];
   const status = '[role="status"]';
   const alert = '[role="alert"]';
   const prefix = '/api/management/v1';
@@ -591,6 +590,40 @@ test('reconciliation checks and creation retries acknowledge within 100 ms and 9
     );
 
     const teamPath = `/teams/${team.id}`;
+    const assignmentsPath = `${teamPath}/coaches`;
+    for (const changesDuringRetry of [false, true]) {
+      let current = team;
+      mock('GET', teamPath, () => ({ json: current }));
+      mock('GET', assignmentsPath, unavailable);
+      await button(`Edit coaches of ${team.name}`).click();
+      const editor = page.getByRole('dialog', { name: `Coaches of ${team.name}` });
+      await expect(editor.getByRole('alert')).toHaveText(
+        'The assigned coaches could not be loaded. Try again before editing them.',
+      );
+      mock('GET', assignmentsPath, () => {
+        if (changesDuringRetry) current = { ...team, version: team.version + 1 };
+        return list([{ memberId: member.id, displayName: member.displayName }]);
+      });
+      const result = changesDuringRetry
+        ? {
+            selector: 'dialog[open] [role="alert"]',
+            text: 'The team changed while assignments were loading. Retry assignments to load the current roster.',
+          }
+        : { selector: 'dialog[open] input:checked + label', text: member.displayName };
+      delayed.add(`GET ${assignmentsPath}`);
+      try {
+        assignmentTimings.push({
+          action: changesDuringRetry ? 'Retry assignments with a changed roster' : 'Retry assignments successfully',
+          ...(await measure(editor.getByRole('button', { name: 'Retry assignments' }), result, {
+            pending: { selector: 'dialog[open] [role="status"]', text: 'Loading assigned coaches…' },
+            requirePending: true,
+          })),
+        });
+      } finally {
+        delayed.delete(`GET ${assignmentsPath}`);
+      }
+      await editor.getByRole('button', { name: 'Cancel' }).click();
+    }
     mock('PATCH', teamPath, { status: 409, json: { title: 'Someone else changed this team.' } });
     await button(`Rename ${team.name}`).click();
     await page.getByLabel('New team name').fill('Draft name');
@@ -683,4 +716,5 @@ test('reconciliation checks and creation retries acknowledge within 100 ms and 9
   }
   expectWithinBudget(timings);
   expectWithinBudget(retryTimings);
+  expectWithinBudget(assignmentTimings);
 });
