@@ -103,23 +103,31 @@ export function StaffManagers() {
 
 function AttemptSettlement({ manager }: { manager: StaffManager }) {
   const [observed, setObserved] = useState<StaffManager['settlementStatus']>();
-  const [unavailable, setUnavailable] = useState(false);
+  const [refreshError, setRefreshError] = useState<'timeout' | 'unavailable'>();
   const status = observed ?? manager.settlementStatus;
+  const checking = status === 'pending' || status === 'retrying';
   const { id } = manager;
   useEffect(() => {
-    if (status !== 'pending' && status !== 'retrying') return;
+    if (!checking) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
+    let active: AbortController | undefined;
     const refresh = async () => {
+      const request = new AbortController();
+      active = request;
+      const deadline = setTimeout(() => request.abort(), 5000);
       try {
-        const { data } = await api<StaffManager>(`/staff-managers/${id}`);
+        const { data } = await api<StaffManager>(`/staff-managers/${id}`, { signal: request.signal });
         if (stopped) return;
         setObserved(data.settlementStatus);
-        setUnavailable(false);
+        setRefreshError(undefined);
         if (data.settlementStatus === 'completed') return;
       } catch {
         if (stopped) return;
-        setUnavailable(true);
+        setRefreshError(request.signal.aborted ? 'timeout' : 'unavailable');
+      } finally {
+        clearTimeout(deadline);
+        active = undefined;
       }
       timer = setTimeout(() => void refresh(), 1000);
     };
@@ -127,8 +135,9 @@ function AttemptSettlement({ manager }: { manager: StaffManager }) {
     return () => {
       stopped = true;
       clearTimeout(timer);
+      active?.abort();
     };
-  }, [id, status]);
+  }, [checking, id]);
 
   const label =
     status === 'pending'
@@ -141,7 +150,11 @@ function AttemptSettlement({ manager }: { manager: StaffManager }) {
   return (
     <span aria-live="polite">
       {label}
-      {unavailable ? ' Could not refresh settlement status. Checking again automatically.' : null}
+      {refreshError === 'timeout'
+        ? ' The settlement status check timed out. Access remains revoked. Checking again automatically.'
+        : refreshError === 'unavailable'
+          ? ' Could not refresh settlement status. Checking again automatically.'
+          : null}
     </span>
   );
 }

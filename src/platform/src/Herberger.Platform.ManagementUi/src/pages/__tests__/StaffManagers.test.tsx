@@ -130,6 +130,52 @@ test('revoking needs confirmation that names the consequences', async () => {
   expect(screen.getByRole('status')).toHaveTextContent('The revocation email is queued.');
 });
 
+test('a stalled settlement check is cancelled before polling continues to completion', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const revoked = { ...rig, status: 'revoked', revokedAt: '2026-01-02T10:00:00Z', settlementStatus: 'pending' };
+  const path = `/staff-managers/${rig.id}`;
+  const calls = fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/staff-managers', body: page([revoked]) },
+    { path, body: { ...revoked, settlementStatus: 'completed' } },
+  ]);
+  const respond = globalThis.fetch;
+  const aborted = vi.fn();
+  let polls = 0;
+  vi.stubGlobal('fetch', (input: string, init: RequestInit) => {
+    if (input.endsWith(path) && ++polls === 1) {
+      return new Promise<Response>((_, reject) => {
+        init.signal?.addEventListener(
+          'abort',
+          () => {
+            aborted();
+            reject(init.signal?.reason);
+          },
+          { once: true },
+        );
+      });
+    }
+    return respond(input, init);
+  });
+  await act(async () => {
+    renderApp('/staff-managers');
+  });
+
+  await act(async () => vi.advanceTimersByTimeAsync(5999));
+  expect(polls).toBe(1);
+  expect(aborted).not.toHaveBeenCalled();
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(aborted).toHaveBeenCalledTimes(1);
+  expect(screen.getByText(/timed out.*Checking again automatically/)).toBeInTheDocument();
+  expect(polls).toBe(1);
+
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(screen.getByText('All open attempts closed.')).toBeInTheDocument();
+  expect(screen.queryByText(/timed out/)).not.toBeInTheDocument();
+  await act(async () => vi.advanceTimersByTimeAsync(10000));
+  expect(calls.filter((call) => call.path === path)).toHaveLength(1);
+});
+
 test('a registration lists the jobs it claimed', async () => {
   fakeApi([
     { path: '/me', body: administrator },
