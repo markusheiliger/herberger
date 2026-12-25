@@ -62,6 +62,7 @@ public sealed class ClientVideosContractTests(PostgresFixture postgres, RustFsFi
         var playback = await client.GetAsync($"/videos/{accepted.Id}/playback");
         await _contract.AssertMatchesAsync(playback);
         Assert.Equal(content, await playback.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+        await MediaHeadContract.AssertReadableAsync(_contract, client.Client, $"{ClientSession.Prefix}/videos/{accepted.Id}/playback", content.LongLength);
 
         var cancelled = await client.SendAsync(
             HttpMethod.Post, $"/matches/{matchId}/videos/uploads", new { fileName = "other.mkv", sizeBytes = 10L, contentType = "video/x-matroska" });
@@ -122,9 +123,9 @@ public sealed class ClientVideosContractTests(PostgresFixture postgres, RustFsFi
                     ? await caller.PutPartAsync(matchId, uploadId, 1, [1, 2, 3])
                     : await caller.SendAsync(method, path, body);
                 Assert.True(expected == response.StatusCode, $"{method} {path}: expected {expected}, got {response.StatusCode}.");
+                await _contract.AssertMatchesAsync(response);
                 if (method != HttpMethod.Head)
                 {
-                    await _contract.AssertMatchesAsync(response);
                     var problem = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
                     Assert.DoesNotContain(video.Id.ToString(), problem, StringComparison.Ordinal);
                     Assert.DoesNotContain(uploadId.ToString(), problem, StringComparison.Ordinal);

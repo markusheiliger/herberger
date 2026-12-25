@@ -63,6 +63,11 @@ public sealed class ResponseSchemaValidator
             return [$"{method} {template} does not _document status {status}."];
         }
 
+        if (method == HttpMethod.Head)
+        {
+            return body.Length == 0 ? [] : [$"{method} {template} {status} must not return a body."];
+        }
+
         var media = (contentType ?? string.Empty).Split(';')[0].Trim();
         var content = response["content"] as JsonObject;
         if (content is null || content.Count == 0)

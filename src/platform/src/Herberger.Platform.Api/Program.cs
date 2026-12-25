@@ -145,6 +145,7 @@ internal static class PlatformHost
         services.AddSingleton<ReadinessGate>();
 
         services.AddExceptionHandler<DependencyFailureHandler>();
+        services.AddSingleton<IProblemDetailsWriter, HeadProblemDetailsWriter>();
         services.AddProblemDetails(o => o.CustomizeProblemDetails = ProblemMapping.Customize);
         services.ConfigureHttpJsonOptions(o => o.SerializerOptions.DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull);
         services.AddEndpointsApiExplorer();

@@ -54,12 +54,19 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
         await _contract.AssertMatchesAsync(range);
         Assert.Equal(HttpStatusCode.PartialContent, range.StatusCode);
         Assert.Equal(content[100..200], await range.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+        await MediaHeadContract.AssertReadableAsync(_contract, a.Client, $"{StaffSession.Prefix}/job/inputs/{club.VideoId}", content.LongLength);
 
         var otherInput = await a.GetAsync($"/job/inputs/{otherVideo.Id}");
         await _contract.AssertMatchesAsync(otherInput);
         Assert.Equal(HttpStatusCode.NotFound, otherInput.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await a.GetAsync($"/job/inputs/{Guid.NewGuid()}")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await b.GetAsync($"/job/inputs/{otherVideo.Id}")).StatusCode);
+        using var foreignHead = await a.SendAsync(HttpMethod.Head, $"/job/inputs/{otherVideo.Id}");
+        await _contract.AssertMatchesAsync(foreignHead);
+        Assert.Equal(HttpStatusCode.NotFound, foreignHead.StatusCode);
+        using var managerHead = await manager.SendAsync(HttpMethod.Head, $"/job/inputs/{club.VideoId}");
+        await _contract.AssertMatchesAsync(managerHead);
+        Assert.Equal(HttpStatusCode.Unauthorized, managerHead.StatusCode);
 
         foreach (var path in new[] { StaffSession.Prefix + "/manager/me", StaffSession.Prefix + "/manager/jobs/available", ClientSession.Prefix + "/me", ManagementSession.Prefix + "/me" })
         {
