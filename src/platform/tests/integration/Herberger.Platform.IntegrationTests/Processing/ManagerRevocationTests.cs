@@ -83,18 +83,19 @@ public sealed class ManagerRevocationTests(PostgresFixture postgres, RustFsFixtu
         {
             Assert.DoesNotContain(clubData, email.Model, StringComparison.OrdinalIgnoreCase);
         }
+    }
 
-        [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public async Task Claim_maintenance_limits_batches_and_retries_failed_transactions(bool revoked)
-        {
-            var ct = TestContext.Current.CancellationToken;
-            await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(), ManualMaintenance());
-            var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
-            var manager = await StaffSeed.ManagerAsync(factory, club.Administrator.Id);
-            var now = factory.Time.GetUtcNow();
-            await Seed.ExecuteAsync(factory, """
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Claim_maintenance_limits_batches_and_retries_failed_transactions(bool revoked)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(), ManualMaintenance());
+        var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
+        var manager = await StaffSeed.ManagerAsync(factory, club.Administrator.Id);
+        var now = factory.Time.GetUtcNow();
+        await Seed.ExecuteAsync(factory, """
                 WITH analyses AS (
                     INSERT INTO app.analysis (id, video_id, requested_by, stage, stage_changed_at, created_at)
                     SELECT gen_random_uuid(), @VideoId, @CoachId, 'detecting', @now, @now FROM generate_series(1, 103)
@@ -107,33 +108,32 @@ public sealed class ManagerRevocationTests(PostgresFixture postgres, RustFsFixtu
                 INSERT INTO app.job_attempt (id, job_id, attempt_number, manager_id, credential_hash, claimed_at)
                 SELECT gen_random_uuid(), id, 1, @ManagerId, uuid_send(id), @now FROM jobs
                 """, new { club.VideoId, CoachId = club.Coach.Id, ManagerId = manager.Id, now });
-            var coordinator = factory.Services.GetRequiredService<JobCoordinator>();
-            if (revoked)
-            {
-                Assert.True(await coordinator.RevokeManagerAsync(manager.Id, club.Administrator.Id, ct));
-            }
-            else
-            {
-                factory.Time.Advance(TimeSpan.FromMinutes(5));
-            }
-
-            await Seed.ExecuteAsync(factory, "ALTER TABLE app.job ADD CONSTRAINT test_stop_settlement CHECK (state <> 'available') NOT VALID");
-            await Assert.ThrowsAsync<PostgresException>(SweepAsync);
-            Assert.Equal(103L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.job_attempt WHERE ended_at IS NULL"));
-            await Seed.ExecuteAsync(factory, "ALTER TABLE app.job DROP CONSTRAINT test_stop_settlement");
-
-            Assert.Equal(100, await SweepAsync());
-            Assert.Equal(3L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.job_attempt WHERE ended_at IS NULL"));
-            Assert.Equal(3, await SweepAsync());
-            Assert.Equal(0, await SweepAsync());
-
-            Task<int> SweepAsync() => revoked ? coordinator.SettleRevokedClaimsAsync(ct) : coordinator.ExpireStaleClaimsAsync(ct);
+        var coordinator = factory.Services.GetRequiredService<JobCoordinator>();
+        if (revoked)
+        {
+            Assert.True(await coordinator.RevokeManagerAsync(manager.Id, club.Administrator.Id, ct));
+        }
+        else
+        {
+            factory.Time.Advance(TimeSpan.FromMinutes(5));
         }
 
-        private static Dictionary<string, string?> ManualMaintenance() => new()
-        {
-            ["Herberger:Jobs:ExpirySweepEnabled"] = "false",
-            ["Herberger:Jobs:MaintenanceEnabled"] = "false",
-        };
+        await Seed.ExecuteAsync(factory, "ALTER TABLE app.job ADD CONSTRAINT test_stop_settlement CHECK (state <> 'available') NOT VALID");
+        await Assert.ThrowsAsync<PostgresException>(SweepAsync);
+        Assert.Equal(103L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.job_attempt WHERE ended_at IS NULL"));
+        await Seed.ExecuteAsync(factory, "ALTER TABLE app.job DROP CONSTRAINT test_stop_settlement");
+
+        Assert.Equal(100, await SweepAsync());
+        Assert.Equal(3L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.job_attempt WHERE ended_at IS NULL"));
+        Assert.Equal(3, await SweepAsync());
+        Assert.Equal(0, await SweepAsync());
+
+        Task<int> SweepAsync() => revoked ? coordinator.SettleRevokedClaimsAsync(ct) : coordinator.ExpireStaleClaimsAsync(ct);
     }
+
+    private static Dictionary<string, string?> ManualMaintenance() => new()
+    {
+        ["Herberger:Jobs:ExpirySweepEnabled"] = "false",
+        ["Herberger:Jobs:MaintenanceEnabled"] = "false",
+    };
 }

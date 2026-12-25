@@ -58,77 +58,77 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
             Assert.Equal(50, batch.Count);
         }
 
-        [Fact]
-        public async Task Transient_workflow_submission_and_publication_failures_recover_without_restarting()
-        {
-            await using var factory = await AnalysisWorkflowTests.CreateAsync(postgres, objectStore);
-            using var club = await AnalysisDriver.ClubAsync(factory);
-            await Seed.ExecuteAsync(factory, """
-                ALTER TABLE wfc."Workflow" ADD CONSTRAINT test_stop_submission CHECK ("WorkflowDefinitionId" <> 'analysis') NOT VALID
-                """);
-            var analysisId = await club.RequestAsync();
-            Assert.Null(await Seed.QueryAsync<string?>(factory, "SELECT workflow_instance_id FROM app.analysis WHERE id = @analysisId", new { analysisId }));
-            await Seed.ExecuteAsync(factory, """ALTER TABLE wfc."Workflow" DROP CONSTRAINT test_stop_submission""");
-
-            var detection = await club.WaitForJobAsync(analysisId, "detection");
-            Assert.Equal(1L, await Seed.QueryAsync<long>(factory, """
-                SELECT count(*) FROM wfc."Workflow" WHERE "Reference" = @reference
-                """, new { reference = analysisId.ToString("N") }));
-            var (_, credential) = await club.Manager.ClaimAsync(detection);
-            await BlockOutcomeEventsAsync(factory);
-            await AnalysisDriver.SucceedAsync(factory, credential, "detection-results", _detections);
-            Assert.Equal("detecting", await StageAsync(factory, analysisId));
-            Assert.Equal(0L, await RenderJobsAsync(factory, analysisId));
-
-            await AllowOutcomeEventsAsync(factory);
-            await club.WaitForJobAsync(analysisId, "render");
-            Assert.Equal(1L, await RenderJobsAsync(factory, analysisId));
-        }
-
-        [Fact]
-        public async Task Detection_to_render_handoff_replays_when_the_application_commits_before_the_workflow_checkpoint()
-        {
-            PlatformDependencies dependencies;
-            Guid analysisId, detection, render;
-            SeededMember coach;
-            await using (var before = await AnalysisWorkflowTests.CreateAsync(postgres, objectStore))
-            {
-                dependencies = before.Dependencies;
-                using var club = await AnalysisDriver.ClubAsync(before);
-                coach = club.CoachMember;
-                analysisId = await club.RequestAsync();
-                detection = await club.WaitForJobAsync(analysisId, "detection");
-                await AnalysisDriver.WaitForAsync(async () => await CheckpointJobAsync(before, analysisId) == detection);
-                var (_, credential) = await club.Manager.ClaimAsync(detection);
-                await BlockOutcomeEventsAsync(before);
-                await AnalysisDriver.SucceedAsync(before, credential, "detection-results", _detections);
-
-                var step = before.Services.GetRequiredService<SettleJobStep>();
-                step.Data = new AnalysisData { AnalysisId = analysisId, JobId = detection };
-                await step.RunAsync(new StepExecutionContext());
-                render = await club.WaitForJobAsync(analysisId, "render");
-                Assert.Equal(detection, await CheckpointJobAsync(before, analysisId));
-            }
-
-            await using var after = Restart(dependencies);
-            await AllowOutcomeEventsAsync(after);
-            await AnalysisDriver.WaitForAsync(async () => await CheckpointJobAsync(after, analysisId) == render);
-            Assert.Equal(1L, await RenderJobsAsync(after, analysisId));
-            Assert.Equal(1L, await Seed.QueryAsync<long>(after,
-                "SELECT count(*) FROM app.artifact WHERE analysis_id = @analysisId AND kind = 'detection-results'", new { analysisId }));
-            var managerRegistration = await StaffSeed.ManagerAsync(after, coach.Id);
-            using var manager = StaffSession.For(after, managerRegistration.Secret);
-            var (_, overlay) = await manager.ClaimAsync(render);
-            await AnalysisDriver.SucceedAsync(after, overlay, "overlay-video", [0, 0, 0, 24, 102, 116, 121, 112]);
-            await AnalysisDriver.WaitForAsync(async () => await StageAsync(after, analysisId) == "completed");
-        }
-
         await using var after = Restart(dependencies);
         _ = after.Services;
         await AnalysisDriver.WaitForAsync(async () =>
             await Seed.QueryAsync<long>(after, "SELECT count(*) FROM app.withdrawal_wakeup") == 0);
         await AnalysisDriver.WaitForAsync(async () =>
             await AnalysisDriver.WorkflowStatusAsync(after, analysisId) == WorkflowCore.Models.WorkflowStatus.Complete);
+    }
+
+    [Fact]
+    public async Task Transient_workflow_submission_and_publication_failures_recover_without_restarting()
+    {
+        await using var factory = await AnalysisWorkflowTests.CreateAsync(postgres, objectStore);
+        using var club = await AnalysisDriver.ClubAsync(factory);
+        await Seed.ExecuteAsync(factory, """
+                ALTER TABLE wfc."Workflow" ADD CONSTRAINT test_stop_submission CHECK ("WorkflowDefinitionId" <> 'analysis') NOT VALID
+                """);
+        var analysisId = await club.RequestAsync();
+        Assert.Null(await Seed.QueryAsync<string?>(factory, "SELECT workflow_instance_id FROM app.analysis WHERE id = @analysisId", new { analysisId }));
+        await Seed.ExecuteAsync(factory, """ALTER TABLE wfc."Workflow" DROP CONSTRAINT test_stop_submission""");
+
+        var detection = await club.WaitForJobAsync(analysisId, "detection");
+        Assert.Equal(1L, await Seed.QueryAsync<long>(factory, """
+                SELECT count(*) FROM wfc."Workflow" WHERE "Reference" = @reference
+                """, new { reference = analysisId.ToString("N") }));
+        var (_, credential) = await club.Manager.ClaimAsync(detection);
+        await BlockOutcomeEventsAsync(factory);
+        await AnalysisDriver.SucceedAsync(factory, credential, "detection-results", _detections);
+        Assert.Equal("detecting", await StageAsync(factory, analysisId));
+        Assert.Equal(0L, await RenderJobsAsync(factory, analysisId));
+
+        await AllowOutcomeEventsAsync(factory);
+        await club.WaitForJobAsync(analysisId, "render");
+        Assert.Equal(1L, await RenderJobsAsync(factory, analysisId));
+    }
+
+    [Fact]
+    public async Task Detection_to_render_handoff_replays_when_the_application_commits_before_the_workflow_checkpoint()
+    {
+        PlatformDependencies dependencies;
+        Guid analysisId, detection, render;
+        SeededMember coach;
+        await using (var before = await AnalysisWorkflowTests.CreateAsync(postgres, objectStore))
+        {
+            dependencies = before.Dependencies;
+            using var club = await AnalysisDriver.ClubAsync(before);
+            coach = club.CoachMember;
+            analysisId = await club.RequestAsync();
+            detection = await club.WaitForJobAsync(analysisId, "detection");
+            await AnalysisDriver.WaitForAsync(async () => await CheckpointJobAsync(before, analysisId) == detection);
+            var (_, credential) = await club.Manager.ClaimAsync(detection);
+            await BlockOutcomeEventsAsync(before);
+            await AnalysisDriver.SucceedAsync(before, credential, "detection-results", _detections);
+
+            var step = before.Services.GetRequiredService<SettleJobStep>();
+            step.Data = new AnalysisData { AnalysisId = analysisId, JobId = detection };
+            await step.RunAsync(new StepExecutionContext());
+            render = await club.WaitForJobAsync(analysisId, "render");
+            Assert.Equal(detection, await CheckpointJobAsync(before, analysisId));
+        }
+
+        await using var after = Restart(dependencies);
+        await AllowOutcomeEventsAsync(after);
+        await AnalysisDriver.WaitForAsync(async () => await CheckpointJobAsync(after, analysisId) == render);
+        Assert.Equal(1L, await RenderJobsAsync(after, analysisId));
+        Assert.Equal(1L, await Seed.QueryAsync<long>(after,
+            "SELECT count(*) FROM app.artifact WHERE analysis_id = @analysisId AND kind = 'detection-results'", new { analysisId }));
+        var managerRegistration = await StaffSeed.ManagerAsync(after, coach.Id);
+        using var manager = StaffSession.For(after, managerRegistration.Secret);
+        var (_, overlay) = await manager.ClaimAsync(render);
+        await AnalysisDriver.SucceedAsync(after, overlay, "overlay-video", [0, 0, 0, 24, 102, 116, 121, 112]);
+        await AnalysisDriver.WaitForAsync(async () => await StageAsync(after, analysisId) == "completed");
     }
 
     [Fact]

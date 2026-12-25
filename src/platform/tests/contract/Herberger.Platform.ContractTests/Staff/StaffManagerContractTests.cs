@@ -45,46 +45,6 @@ public sealed class StaffManagerContractTests(PostgresFixture postgres, RustFsFi
             Assert.DoesNotContain(clubData, body, StringComparison.OrdinalIgnoreCase);
         }
 
-        [Fact]
-        public async Task Releasing_a_foreign_or_unknown_claim_returns_the_same_denial_and_audits_both()
-        {
-            await using var factory = await CreateAsync();
-            var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
-            var (_, jobId) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id);
-            var other = await StaffSeed.ManagerAsync(factory, club.Administrator.Id, "Claim owner");
-            var caller = await StaffSeed.ManagerAsync(factory, club.Administrator.Id, "Other manager");
-            using var owner = StaffSession.For(factory, other.Secret);
-            using var manager = StaffSession.For(factory, caller.Secret);
-            var (attemptId, credential) = await owner.ClaimAsync(jobId);
-
-            foreach (var id in new[] { attemptId, Guid.NewGuid() })
-            {
-                using var denied = await manager.SendAsync(HttpMethod.Delete, $"/manager/claims/{id}");
-                Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
-                await _contract.AssertMatchesAsync(denied);
-                var problem = await ManagementSession.JsonAsync(denied);
-                Assert.Equal("https://herberger.app/problems/not-found", problem.GetProperty("type").GetString());
-                Assert.Equal("This Manager has no open claim with this ID.", problem.GetProperty("detail").GetString());
-            }
-
-            using var job = StaffSession.For(factory, credential);
-            using var stillClaimed = await job.GetAsync("/job");
-            Assert.Equal(HttpStatusCode.OK, stillClaimed.StatusCode);
-            using var administrator = await ManagementSession.SignInAsync(factory, club.Administrator);
-            using var audit = await administrator.GetAsync("/access-denials");
-            Assert.Equal(HttpStatusCode.OK, audit.StatusCode);
-            await _management.AssertMatchesAsync(audit);
-            var denials = (await ManagementSession.JsonAsync(audit)).GetProperty("items").EnumerateArray().ToArray();
-            Assert.Equal(2, denials.Length);
-            Assert.All(denials, denial =>
-            {
-                Assert.Equal("manager", denial.GetProperty("callerKind").GetString());
-                Assert.Equal(caller.Id, denial.GetProperty("callerId").GetGuid());
-                Assert.Equal("DELETE /api/staff/v1/manager/claims/{attemptId:guid}", denial.GetProperty("operation").GetString());
-                Assert.Equal("out-of-scope", denial.GetProperty("reason").GetString());
-            });
-        }
-
         var item = Assert.Single((await ManagementSession.JsonAsync(available)).GetProperty("items").EnumerateArray());
         Assert.Equal(
             ["attemptNumber", "jobId", "kind", "requiredCpuCores", "requiredMemoryMib", "requiresGpu"],
@@ -119,6 +79,46 @@ public sealed class StaffManagerContractTests(PostgresFixture postgres, RustFsFi
         var attempt = Assert.Single((await ManagementSession.JsonAsync(attempts)).GetProperty("items").EnumerateArray());
         Assert.Equal("failed", attempt.GetProperty("result").GetString());
         Assert.Equal("released by Manager", attempt.GetProperty("failureReason").GetString());
+    }
+
+    [Fact]
+    public async Task Releasing_a_foreign_or_unknown_claim_returns_the_same_denial_and_audits_both()
+    {
+        await using var factory = await CreateAsync();
+        var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
+        var (_, jobId) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id);
+        var other = await StaffSeed.ManagerAsync(factory, club.Administrator.Id, "Claim owner");
+        var caller = await StaffSeed.ManagerAsync(factory, club.Administrator.Id, "Other manager");
+        using var owner = StaffSession.For(factory, other.Secret);
+        using var manager = StaffSession.For(factory, caller.Secret);
+        var (attemptId, credential) = await owner.ClaimAsync(jobId);
+
+        foreach (var id in new[] { attemptId, Guid.NewGuid() })
+        {
+            using var denied = await manager.SendAsync(HttpMethod.Delete, $"/manager/claims/{id}");
+            Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+            await _contract.AssertMatchesAsync(denied);
+            var problem = await ManagementSession.JsonAsync(denied);
+            Assert.Equal("https://herberger.app/problems/not-found", problem.GetProperty("type").GetString());
+            Assert.Equal("This Manager has no open claim with this ID.", problem.GetProperty("detail").GetString());
+        }
+
+        using var job = StaffSession.For(factory, credential);
+        using var stillClaimed = await job.GetAsync("/job");
+        Assert.Equal(HttpStatusCode.OK, stillClaimed.StatusCode);
+        using var administrator = await ManagementSession.SignInAsync(factory, club.Administrator);
+        using var audit = await administrator.GetAsync("/access-denials");
+        Assert.Equal(HttpStatusCode.OK, audit.StatusCode);
+        await _management.AssertMatchesAsync(audit);
+        var denials = (await ManagementSession.JsonAsync(audit)).GetProperty("items").EnumerateArray().ToArray();
+        Assert.Equal(2, denials.Length);
+        Assert.All(denials, denial =>
+        {
+            Assert.Equal("manager", denial.GetProperty("callerKind").GetString());
+            Assert.Equal(caller.Id, denial.GetProperty("callerId").GetGuid());
+            Assert.Equal("DELETE /api/staff/v1/manager/claims/{attemptId:guid}", denial.GetProperty("operation").GetString());
+            Assert.Equal("out-of-scope", denial.GetProperty("reason").GetString());
+        });
     }
 
     [Fact]
