@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useId, useState } from 'react';
-import { api, type Page } from '../api/client';
+import { useEffect, useId, useRef, useState } from 'react';
+import { api } from '../api/client';
 import type { EmailDelivery } from '../api/types';
+import { useBackgroundOperations } from '../components/BackgroundOperations';
 import { DataTable } from '../components/DataTable';
-import { useNotify } from '../components/Notices';
 import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
 import { useAction } from '../components/useAction';
@@ -16,24 +16,27 @@ export function EmailDeliveries() {
   const list = usePagedList<EmailDelivery>(status === '' ? '/email-deliveries' : `/email-deliveries?status=${status}`);
   const { reload } = list;
   const retry = useAction();
-  const notify = useNotify();
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [tracking, setTracking] = useState<EmailDelivery[]>([]);
+  const { operations, track } = useBackgroundOperations();
+  const retries = operations.filter((operation) => operation.kind === 'email');
+  const retryStatuses = retries
+    .map(({ id, status }) => `${id}:${status}`)
+    .sort()
+    .join(',');
+  const previousStatuses = useRef(retryStatuses);
 
-  const finishTracking = useCallback(
-    (id: string) => {
-      setTracking((current) => current.filter((delivery) => delivery.id !== id));
+  useEffect(() => {
+    if (previousStatuses.current !== retryStatuses) {
+      previousStatuses.current = retryStatuses;
       reload();
-    },
-    [reload],
-  );
+    }
+  }, [retryStatuses, reload]);
 
   const retryDelivery = async (delivery: EmailDelivery) => {
     setBusyId(delivery.id);
     await retry.run(async () => {
       await api(`/email-deliveries/${delivery.id}/retry`, { method: 'POST' });
-      setTracking((current) => [...current, delivery]);
-      reload();
+      track({ kind: 'email', id: delivery.id, label: delivery.recipient, status: 'queued' });
       return `The email to ${delivery.recipient} is queued again.`;
     });
     setBusyId(null);
@@ -51,9 +54,6 @@ export function EmailDeliveries() {
           <option value="">All deliveries</option>
         </select>
       </div>
-      {tracking.map((delivery) => (
-        <DeliveryRetryStatus key={delivery.id} delivery={delivery} finish={finishTracking} notify={notify} />
-      ))}
       <DataTable
         caption="Email deliveries"
         list={list}
@@ -73,7 +73,7 @@ export function EmailDeliveries() {
           {
             header: 'Actions',
             cell: (d) =>
-              d.status === 'failed' && !tracking.some((delivery) => delivery.id === d.id) ? (
+              d.status === 'failed' && !retries.some(({ id, status }) => id === d.id && status === 'queued') ? (
                 <PendingButton
                   type="button"
                   pending={retry.pending && busyId === d.id}
@@ -92,56 +92,4 @@ export function EmailDeliveries() {
       />
     </>
   );
-}
-
-function DeliveryRetryStatus({
-  delivery,
-  finish,
-  notify,
-}: {
-  delivery: EmailDelivery;
-  finish: (id: string) => void;
-  notify: ReturnType<typeof useNotify>;
-}) {
-  const { id, recipient } = delivery;
-  useEffect(() => {
-    let stopped = false;
-    let statusUnavailable = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const check = async () => {
-      try {
-        const { data } = await api<Page<EmailDelivery>>(`/email-deliveries?deliveryId=${id}&limit=1`);
-        if (stopped) return;
-        const latest = data.items[0];
-        if (latest === undefined) {
-          notify('error', `The email to ${recipient} is no longer listed. Check the delivery list.`);
-          finish(id);
-          return;
-        }
-        statusUnavailable = false;
-        if (latest.status !== 'queued') {
-          if (latest.status === 'sent') {
-            notify('success', `The email to ${recipient} was sent.`);
-          } else {
-            notify('error', `The email to ${recipient} failed again. Check the last error before retrying.`);
-          }
-          finish(id);
-          return;
-        }
-      } catch {
-        if (stopped) return;
-        if (!statusUnavailable) {
-          notify('error', `Couldn’t check delivery to ${recipient}. The status will be checked again automatically.`);
-          statusUnavailable = true;
-        }
-      }
-      timer = setTimeout(() => void check(), 1000);
-    };
-    timer = setTimeout(() => void check(), 1000);
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [id, recipient, finish, notify]);
-  return null;
 }

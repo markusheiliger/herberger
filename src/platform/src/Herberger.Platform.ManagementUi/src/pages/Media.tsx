@@ -2,9 +2,9 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { api } from '../api/client';
 import type { ManagedVideo, MediaDeletion } from '../api/types';
+import { useBackgroundOperations } from '../components/BackgroundOperations';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog } from '../components/Dialog';
-import { MediaCleanupStatus, type TrackedMediaDeletion } from '../components/MediaCleanupStatus';
 import { PageTitle } from '../components/PageTitle';
 import { useAction } from '../components/useAction';
 import { usePagedList } from '../components/usePagedList';
@@ -14,7 +14,7 @@ import { formatBytes, formatDateTime, inspectionStateLabel } from '../format';
 export function Media() {
   const list = usePagedList<ManagedVideo>('/videos');
   const [deleting, setDeleting] = useState<ManagedVideo | null>(null);
-  const [cleanups, setCleanups] = useState<TrackedMediaDeletion[]>([]);
+  const { track } = useBackgroundOperations();
   const remove = useAction();
 
   const confirmDelete = async () => {
@@ -29,7 +29,7 @@ export function Media() {
       });
       list.remove((v) => v.id === video.id);
       const label = video.originalFileName;
-      setCleanups((current) => [...current, { deletion, label }]);
+      track({ kind: 'media', id: deletion.id, progress: deletion, label });
       return `${label} was removed from coach access. Storage cleanup is queued.`;
     });
     setDeleting(null);
@@ -48,9 +48,6 @@ export function Media() {
         <Link to="/analyses">Delete an individual artifact in Processing</Link>. To hide a match&apos;s videos without
         deleting them, a coach archives the match in the Client.
       </p>
-      {cleanups.map(({ deletion, label }) => (
-        <MediaCleanupStatus key={deletion.id} deletion={deletion} label={label} />
-      ))}
       <DataTable
         caption="Videos of the club"
         list={list}

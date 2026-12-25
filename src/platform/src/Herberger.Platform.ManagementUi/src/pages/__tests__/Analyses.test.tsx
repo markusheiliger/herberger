@@ -4,7 +4,10 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { administrator, fakeApi, page } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  sessionStorage.clear();
+});
 
 const failed = {
   id: '00000000-0000-0000-0000-0000000000a1',

@@ -4,7 +4,10 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { administrator, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  sessionStorage.clear();
+});
 
 const failed = {
   id: '00000000-0000-0000-0000-0000000000e1',
@@ -19,12 +22,14 @@ const failed = {
 test.each(['sent', 'failed'])('a requeued delivery leaves the failed filter and reports when %s', async (result) => {
   const routes: FakeRoute[] = [
     { path: '/me', body: administrator },
+    { path: '/teams', body: page([]) },
     { path: '/email-deliveries', body: page([failed]) },
+    { path: /deliveryId=/, body: page([{ ...failed, status: 'queued' }]) },
     { method: 'POST', path: `/email-deliveries/${failed.id}/retry`, status: 202 },
   ];
   const calls = fakeApi(routes);
   const user = userEvent.setup();
-  renderApp('/email-deliveries');
+  const started = renderApp('/email-deliveries');
   expect(await screen.findByRole('cell', { name: 'Relay refused the connection.' })).toBeInTheDocument();
   expect(calls[1]?.path).toContain('status=failed');
   routes.push({ path: /status=failed/, body: page([]) });
@@ -32,6 +37,12 @@ test.each(['sent', 'failed'])('a requeued delivery leaves the failed filter and 
   expect(await screen.findByRole('status')).toHaveTextContent('The email to new@example.org is queued again.');
   expect(await screen.findByText(/No email has failed/)).toBeInTheDocument();
   expect(screen.queryByRole('cell', { name: 'Queued' })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('link', { name: 'Teams' }));
+  expect(screen.getByText('Email to new@example.org: Queued for delivery.')).toBeInTheDocument();
+  started.unmount();
+  const resumed = renderApp('/email-deliveries');
+  expect(await screen.findByText('Email to new@example.org: Queued for delivery.')).toBeInTheDocument();
+  expect(screen.getByRole('status')).toBeEmptyDOMElement();
   const settled = { ...failed, status: result, lastError: result === 'failed' ? 'Relay still unavailable.' : null };
   routes.push({ path: /deliveryId=/, body: page([settled]) });
   if (result === 'failed') routes.push({ path: /status=failed/, body: page([settled]) });
@@ -46,6 +57,17 @@ test.each(['sent', 'failed'])('a requeued delivery leaves the failed filter and 
     ).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('The email to new@example.org failed again.');
   }
+  resumed.unmount();
+  renderApp('/teams');
+  expect(
+    await screen.findByText(
+      result === 'sent'
+        ? 'Email to new@example.org: Sent.'
+        : 'Email to new@example.org: Delivery failed again. Check the last error before retrying.',
+    ),
+  ).toBeInTheDocument();
+  expect(screen.getByRole('status')).toBeEmptyDOMElement();
+  expect(screen.getByRole('alert')).toBeEmptyDOMElement();
 });
 
 test('no failed deliveries means nothing to do', async () => {

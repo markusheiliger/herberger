@@ -4,7 +4,10 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { administrator, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  sessionStorage.clear();
+});
 
 const video = {
   id: '00000000-0000-0000-0000-0000000000v1',
@@ -30,20 +33,18 @@ test('videos list their match, team, status and size', async () => {
   expect(screen.getByRole('cell', { name: /^1[.,]5 GB$/ })).toBeInTheDocument();
 });
 
-test('deleting a video confirms, hides it immediately and reports retry and cleanup', async () => {
+test('deleting a video hides it immediately and resumes retry and cleanup tracking after navigation and reload', async () => {
   const deletion = { id: 'delete-video', status: 'pending', totalObjects: 2, remainingObjects: 2 };
   const routes: FakeRoute[] = [
     { path: '/me', body: administrator },
     { path: '/videos', body: page([video]) },
+    { path: '/teams', body: page([]) },
     { method: 'DELETE', path: `/videos/${video.id}`, status: 202, body: deletion },
-    {
-      path: `/media-deletions/${deletion.id}`,
-      body: { ...deletion, status: 'retrying', remainingObjects: 1 },
-    },
+    { path: `/media-deletions/${deletion.id}`, body: deletion },
   ];
   const calls = fakeApi(routes);
   const user = userEvent.setup();
-  renderApp('/media');
+  const started = renderApp('/media');
   await user.click(await screen.findByRole('button', { name: 'Delete video game.mkv of Home game' }));
   const dialog = await screen.findByRole('dialog', { name: 'Delete video', hidden: true });
   expect(dialog).toHaveTextContent("This can't be undone.");
@@ -57,13 +58,34 @@ test('deleting a video confirms, hides it immediately and reports retry and clea
   expect(screen.getByText(/0 of 2 stored files removed/)).toBeInTheDocument();
   expect(screen.queryByRole('cell', { name: 'game.mkv' })).not.toBeInTheDocument();
   expect(calls.find((c) => c.method === 'DELETE')?.headers['If-Match']).toBe('"4"');
+  await user.click(screen.getByRole('link', { name: 'Teams' }));
+  expect(screen.getByText(/0 of 2 stored files removed/)).toBeInTheDocument();
+  started.unmount();
+  const failed = renderApp('/teams');
+  routes.push({
+    path: `/media-deletions/${deletion.id}`,
+    body: { ...deletion, status: 'retrying', remainingObjects: 1 },
+  });
   expect(await screen.findByText(/1 of 2 stored files removed/, {}, { timeout: 3000 })).toBeInTheDocument();
   expect(screen.getByRole('alert')).toHaveTextContent('If this persists, tell the Platform operator.');
+  await user.click(screen.getByRole('link', { name: 'Media' }));
+  expect(screen.getByText(/1 of 2 stored files removed/)).toBeInTheDocument();
+  failed.unmount();
+  const resumed = renderApp('/teams');
+  expect(await screen.findByText(/1 of 2 stored files removed/)).toBeInTheDocument();
+  const polls = () => calls.filter((call) => call.path === `/media-deletions/${deletion.id}`).length;
+  const beforeRetryPoll = polls();
+  await vi.waitFor(() => expect(polls()).toBeGreaterThan(beforeRetryPoll), { timeout: 3000 });
+  expect(screen.getByRole('alert')).toBeEmptyDOMElement();
   routes.push({
     path: `/media-deletions/${deletion.id}`,
     body: { ...deletion, status: 'completed', remainingObjects: 0 },
   });
   expect(await screen.findByText('game.mkv: storage cleanup complete.', {}, { timeout: 3000 })).toBeInTheDocument();
+  resumed.unmount();
+  renderApp('/teams');
+  expect(await screen.findByText('game.mkv: Storage cleanup complete.')).toBeInTheDocument();
+  expect(screen.getByRole('status')).toBeEmptyDOMElement();
 });
 
 test('a stale video shows the conflict and reloads the list', async () => {

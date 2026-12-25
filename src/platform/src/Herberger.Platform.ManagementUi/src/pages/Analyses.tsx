@@ -1,9 +1,9 @@
 import { useId, useState } from 'react';
 import { api } from '../api/client';
 import type { ManagedAnalysis, ManagedArtifact, MediaDeletion } from '../api/types';
+import { useBackgroundOperations } from '../components/BackgroundOperations';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog } from '../components/Dialog';
-import { MediaCleanupStatus, type TrackedMediaDeletion } from '../components/MediaCleanupStatus';
 import { PageTitle } from '../components/PageTitle';
 import { useAction } from '../components/useAction';
 import { usePagedList } from '../components/usePagedList';
@@ -23,7 +23,7 @@ export function Analyses() {
   const [stage, setStage] = useState('');
   const list = usePagedList<ManagedAnalysis>(stage === '' ? '/analyses' : `/analyses?stage=${stage}`);
   const [deleting, setDeleting] = useState<Deleting | null>(null);
-  const [cleanups, setCleanups] = useState<TrackedMediaDeletion[]>([]);
+  const { track } = useBackgroundOperations();
   const remove = useAction();
 
   const confirmDelete = async () => {
@@ -43,7 +43,7 @@ export function Analyses() {
         list.replace({ ...analysis, artifacts: analysis.artifacts.filter((a) => a.id !== artifact.id) }, (a) => a.id);
       }
       const label = `${artifactKindLabel(artifact.kind)} of ${analysis.videoFileName}`;
-      setCleanups((current) => [...current, { deletion, label }]);
+      track({ kind: 'media', id: deletion.id, progress: deletion, label });
       return `${label} was removed from coach access. Storage cleanup is queued.`;
     });
     setDeleting(null);
@@ -59,9 +59,6 @@ export function Analyses() {
         Processing that coaches requested in the Client. Staff Managers do the work. Each job can be attempted up to
         three times before it is reported as failed.
       </p>
-      {cleanups.map(({ deletion, label }) => (
-        <MediaCleanupStatus key={deletion.id} deletion={deletion} label={label} />
-      ))}
       <div className="field">
         <label htmlFor={filterId}>Show</label>
         <select id={filterId} value={stage} onChange={(e) => setStage(e.target.value)}>
