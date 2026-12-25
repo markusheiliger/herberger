@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
-import { administrator, fakeApi, page } from '../../test/fakeApi';
+import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
 afterEach(() => {
@@ -138,4 +138,52 @@ test('inviting a revoked member again confirms the email was queued', async () =
   renderApp('/members');
   await user.click(await screen.findByRole('button', { name: 'Invite again Cole Coach' }));
   expect(await screen.findByRole('status')).toHaveTextContent('A new invitation email for Cole Coach is queued.');
+});
+
+test('another row can finish without clearing a pending grant or unlocking its stale row', async () => {
+  const grantResponse = deferred();
+  const inviteResponse = deferred();
+  const revoked = { ...coach, id: 'revoked-member', displayName: 'Rory Member', status: 'revoked' };
+  const granted = { ...coach, isAdministrator: true, version: 4 };
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/members', body: page([coach, revoked]) },
+    { method: 'PATCH', path: `/members/${coach.id}`, body: granted, delay: grantResponse.promise },
+    {
+      method: 'POST',
+      path: `/members/${revoked.id}/reinvite`,
+      body: { ...revoked, status: 'invited', version: 4 },
+      delay: inviteResponse.promise,
+    },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/members');
+  const grant = await screen.findByRole('button', { name: 'Grant administrator access for Cole Coach' });
+  const revoke = screen.getByRole('button', { name: 'Revoke access for Cole Coach' });
+  const invite = screen.getByRole('button', { name: 'Invite again Rory Member' });
+  await user.click(grant);
+  await user.click(invite);
+  expect(grant).toHaveTextContent('Saving…');
+  expect(invite).toHaveTextContent('Queueing…');
+
+  inviteResponse.resolve();
+  expect(await screen.findByText('A new invitation email for Rory Member is queued.')).toBeVisible();
+  expect(grant).toHaveAttribute('aria-busy', 'true');
+  expect(revoke).toBeDisabled();
+  await user.click(grant);
+  await user.click(revoke);
+  expect(screen.queryByRole('dialog', { name: 'Revoke access' })).not.toBeInTheDocument();
+  expect(calls.filter(({ method }) => method !== 'GET')).toHaveLength(2);
+
+  grantResponse.resolve();
+  expect(await screen.findByText('Cole Coach now has administrator access.')).toBeVisible();
+  const remove = screen.getByRole('button', { name: 'Remove administrator access for Cole Coach' });
+  routes.push({ method: 'PATCH', path: `/members/${coach.id}`, body: { ...coach, version: 5 } });
+  await user.click(remove);
+  expect(await screen.findByText('Cole Coach no longer has administrator access.')).toBeVisible();
+  expect(calls.filter(({ method }) => method === 'PATCH').map(({ headers }) => headers['If-Match'])).toEqual([
+    '"3"',
+    '"4"',
+  ]);
 });

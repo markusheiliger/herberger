@@ -1,8 +1,9 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { api } from '../api/client';
+import { ApiError, api } from '../api/client';
 import type { Member } from '../api/types';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog } from '../components/Dialog';
+import { useNotify } from '../components/Notices';
 import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
 import { TextField } from '../components/TextField';
@@ -12,35 +13,58 @@ import { formatDateTime, memberStatusLabel } from '../format';
 
 const memberKey = (member: Member) => member.id;
 
+type MemberChange = 'administrator' | 'revoke' | 'reinvite';
+
+function successMessage(member: Member, change: MemberChange) {
+  switch (change) {
+    case 'administrator':
+      return member.isAdministrator
+        ? `${member.displayName} no longer has administrator access.`
+        : `${member.displayName} now has administrator access.`;
+    case 'revoke':
+      return `${member.displayName}’s access is revoked.`;
+    case 'reinvite':
+      return `A new invitation email for ${member.displayName} is queued.`;
+  }
+}
+
 export function Members() {
   const list = usePagedList('/members', { key: memberKey });
-  const rowAction = useAction();
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const notify = useNotify();
+  const running = useRef(new Set<string>());
+  const [pending, setPending] = useState(new Map<string, MemberChange>());
   const [revoking, setRevoking] = useState<Member | null>(null);
   const listHeading = useRef<HTMLHeadingElement>(null);
 
-  const change = async (member: Member, path: string, body: unknown, message: string) => {
-    setBusyId(member.id);
-    await rowAction.run(async () => {
-      const { data } = await api<Member>(path, {
-        method: body === undefined ? 'POST' : 'PATCH',
-        body,
+  const change = async (member: Member, operation: MemberChange) => {
+    if (running.current.has(member.id)) return;
+    running.current.add(member.id);
+    setPending((current) => new Map(current).set(member.id, operation));
+    try {
+      const path = `/members/${member.id}`;
+      const access = operation === 'administrator';
+      const { data } = await api<Member>(access ? path : `${path}/${operation}`, {
+        method: access ? 'PATCH' : 'POST',
+        body: access ? { isAdministrator: !member.isAdministrator } : undefined,
         ifMatch: member.version,
       });
       list.replace(data, memberKey);
-      return message;
-    });
-    setBusyId(null);
+      notify('success', successMessage(member, operation));
+    } catch (error) {
+      notify('error', error instanceof ApiError ? error.message : 'The member change failed. Try again.');
+    } finally {
+      running.current.delete(member.id);
+      setPending((current) => {
+        const next = new Map(current);
+        next.delete(member.id);
+        return next;
+      });
+    }
   };
 
   const revoke = async () => {
     if (revoking !== null) {
-      await change(
-        revoking,
-        `/members/${revoking.id}/revoke`,
-        undefined,
-        `${revoking.displayName}’s access is revoked.`,
-      );
+      await change(revoking, 'revoke');
     }
   };
 
@@ -65,22 +89,17 @@ export function Members() {
           {
             header: 'Actions',
             cell: (m) => {
-              const busy = busyId === m.id && rowAction.pending;
+              const operation = pending.get(m.id);
+              const busy = operation !== undefined;
               if (m.status === 'revoked') {
                 return (
                   <PendingButton
                     type="button"
-                    pending={busy}
+                    pending={operation === 'reinvite'}
+                    aria-disabled={busy}
                     pendingLabel="Queueing…"
                     aria-label={`Invite again ${m.displayName}`}
-                    onClick={() =>
-                      void change(
-                        m,
-                        `/members/${m.id}/reinvite`,
-                        undefined,
-                        `A new invitation email for ${m.displayName} is queued.`,
-                      )
-                    }
+                    onClick={() => void change(m, 'reinvite')}
                   >
                     Invite again
                   </PendingButton>
@@ -91,25 +110,18 @@ export function Members() {
                 <div className="row-actions">
                   <PendingButton
                     type="button"
-                    pending={busy}
+                    pending={operation === 'administrator'}
+                    aria-disabled={busy}
                     pendingLabel="Saving…"
                     aria-label={`${accessLabel} for ${m.displayName}`}
-                    onClick={() =>
-                      void change(
-                        m,
-                        `/members/${m.id}`,
-                        { isAdministrator: !m.isAdministrator },
-                        m.isAdministrator
-                          ? `${m.displayName} no longer has administrator access.`
-                          : `${m.displayName} now has administrator access.`,
-                      )
-                    }
+                    onClick={() => void change(m, 'administrator')}
                   >
                     {accessLabel}
                   </PendingButton>
                   <button
                     type="button"
                     className="danger"
+                    disabled={busy}
                     aria-label={`Revoke access for ${m.displayName}`}
                     onClick={() => setRevoking(m)}
                   >
