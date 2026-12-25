@@ -21,13 +21,18 @@ interface ListState<T> {
   error: ApiError | null;
 }
 
-type Loaded<T> = { page: Page<T> } | { error: ApiError | null };
+type Loaded<T> = { page: Page<T> } | { error: ApiError };
 
 async function load<T>(path: string, cursor: string | null): Promise<Loaded<T>> {
   try {
     return { page: (await api<Page<T>>(pagePath(path, cursor))).data };
   } catch (caught) {
-    return { error: caught instanceof ApiError ? caught : null };
+    return {
+      error:
+        caught instanceof ApiError
+          ? caught
+          : new ApiError({ type: 'about:blank', status: 0, title: 'The list could not be loaded. Try again.' }),
+    };
   }
 }
 

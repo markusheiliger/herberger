@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
-import { administrator, fakeApi, page } from '../../test/fakeApi';
+import { administrator, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -79,4 +79,44 @@ test('archiving needs confirmation', async () => {
   await user.click(within(dialog).getByRole('button', { name: 'Archive team', hidden: true }));
   expect(await screen.findByRole('status')).toHaveTextContent('U17 is archived.');
   expect(screen.getByRole('cell', { name: 'Archived' })).toBeInTheDocument();
+});
+
+test('coach picker retries a failed load and preserves choices across member pages', async () => {
+  let finish = () => {};
+  const delay = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const later = { ...coach, id: '00000000-0000-0000-0000-000000000003', displayName: 'Pat Later' };
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team]) },
+    { path: `/teams/${team.id}/coaches`, body: page([]) },
+    { path: '/members', status: 503, body: { title: 'Unavailable', status: 503 }, delay },
+    { method: 'PUT', path: `/teams/${team.id}/coaches`, body: { ...team, version: 3 } },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await user.click(await screen.findByRole('button', { name: 'Edit coaches of U17' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Coaches of U17', hidden: true }));
+  expect(await dialog.findByText('Loading eligible members…')).toBeInTheDocument();
+  expect(dialog.getByRole('button', { name: 'Save coaches', hidden: true })).toBeDisabled();
+  finish();
+  expect(await dialog.findByText(/Eligible members could not be loaded/)).toBeInTheDocument();
+
+  routes.push(
+    { path: '/members', body: page([coach], 'next') },
+    { path: /\/members\?.*cursor=next/, body: page([later]) },
+  );
+  await user.click(dialog.getByRole('button', { name: 'Retry members', hidden: true }));
+  await user.click(await dialog.findByLabelText(coach.displayName));
+  await user.click(dialog.getByRole('button', { name: 'Load more members', hidden: true }));
+  await user.click(await dialog.findByLabelText(later.displayName));
+  expect(dialog.getByLabelText(coach.displayName)).toBeChecked();
+  await user.click(dialog.getByRole('button', { name: 'Save coaches', hidden: true }));
+
+  expect(calls.some(({ path }) => path.includes('eligibleForCoaching=true') && path.includes('cursor=next'))).toBe(
+    true,
+  );
+  expect(calls.find(({ method }) => method === 'PUT')?.body).toEqual({ memberIds: [coach.id, later.id] });
 });

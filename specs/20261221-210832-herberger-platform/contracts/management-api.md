@@ -26,7 +26,7 @@ scenario 4).
 
 | Area | Endpoints | Rules |
 |---|---|---|
-| Members | `GET /members`; `POST /members/invitations` `{ email, displayName, isAdministrator }`; `PATCH /members/{id}` (administrator access); `POST /members/{id}/revoke`; `POST /members/{id}/reinvite` | Invitations are queued as email (FR-008). Changing administrator access or revoking rotates the member's security stamp. `409 last-administrator` protects the last administrator (FR-012). |
+| Members | `GET /members`; `POST /members/invitations` `{ email, displayName, isAdministrator }`; `PATCH /members/{id}` (administrator access); `POST /members/{id}/revoke`; `POST /members/{id}/reinvite` | `GET /members?eligibleForCoaching=true` omits revoked members. Invitations are queued as email (FR-008). Changing administrator access or revoking rotates the member's security stamp. `409 last-administrator` protects the last administrator (FR-012). |
 | Teams | `GET /teams`; `POST /teams`; `PATCH /teams/{id}` (rename); `POST /teams/{id}/archive`; `GET /teams/{id}/coaches`; `PUT /teams/{id}/coaches` `{ memberIds }` | Assignments are paged separately from teams and omit revoked members. Any member who isn't revoked can be assigned, administrators included. Changes are visible to coaches on their next request. |
 | Staff Managers | `GET /staff-managers`; `POST /staff-managers` `{ displayName, contactEmail }` → `201` with `{ id, secret: "hm_…" }` (the secret is shown once); `POST /staff-managers/{id}/revoke`; `GET /staff-managers/{id}/attempts` | Revoking ends every open attempt and queues the revocation email to `contactEmail` (FR-038a). |
 | Analyses | `GET /analyses?stage=` ; `GET /analyses/{id}` | Club-wide workflow status (FR-011, FR-033) |

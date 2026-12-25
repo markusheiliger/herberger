@@ -101,6 +101,11 @@ paths:
       operationId: listMembers
       summary: List members.
       parameters:
+        - name: eligibleForCoaching
+          in: query
+          description: Omit revoked members when true.
+          schema:
+            type: boolean
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
       responses:

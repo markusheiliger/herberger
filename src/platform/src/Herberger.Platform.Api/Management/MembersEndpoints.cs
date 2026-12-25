@@ -28,14 +28,16 @@ public static class MembersEndpoints
         return group;
     }
 
-    private static async Task<IResult> ListAsync([AsParameters] PageParameters paging, PlatformDatabase database, CancellationToken cancellationToken)
+    private static async Task<IResult> ListAsync(
+        bool? eligibleForCoaching, [AsParameters] PageParameters paging, PlatformDatabase database, CancellationToken cancellationToken)
     {
         if (!paging.TryGetRequest(out var page, out var problem))
         {
             return problem!;
         }
 
-        var result = await database.ReadAsync(s => new ListMembersQuery(page).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var result = await database.ReadAsync(s => new ListMembersQuery(page, eligibleForCoaching == true).ExecuteAsync(s, cancellationToken), cancellationToken)
+            .ConfigureAwait(false);
         return TypedResults.Ok(result.ToResponse(MemberResponse.From));
     }
 

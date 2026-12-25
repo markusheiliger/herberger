@@ -147,6 +147,11 @@ public sealed class TeamsEndpointsTests(PostgresFixture postgres, RustFsFixture 
         await _contract.AssertMatchesAsync(response);
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.team_assignment WHERE team_id = @id", new { id }));
+
+        using var eligible = await session.GetAsync("/members?eligibleForCoaching=true");
+        await _contract.AssertMatchesAsync(eligible);
+        var member = Assert.Single((await ManagementSession.JsonAsync(eligible)).GetProperty("items").EnumerateArray());
+        Assert.Equal(administrator.Id, member.GetProperty("id").GetGuid());
     }
 
     [Fact]
