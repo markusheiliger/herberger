@@ -303,20 +303,20 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
                 return denial;
             }
 
-            private async Task<IResult?> WriteDenialAsync(
-                DbSession session, UploadSessionRow upload, UploadWriteAuthorization? authorizeWrite, CancellationToken cancellationToken)
-            {
-                if (!await CanWriteAsync(session, upload, cancellationToken).ConfigureAwait(false))
-                {
-                    return Denials.InactiveJobClaim();
-                }
-
-                return authorizeWrite is not null && !await authorizeWrite(session, upload).ConfigureAwait(false) ? Denials.OutOfScope() : null;
-            }
-
             await new AbortUploadSessionCommand(session.Id, time.GetUtcNow()).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
             return null;
         }, cancellationToken);
+    }
+
+    private async Task<IResult?> WriteDenialAsync(
+        DbSession session, UploadSessionRow upload, UploadWriteAuthorization? authorizeWrite, CancellationToken cancellationToken)
+    {
+        if (!await CanWriteAsync(session, upload, cancellationToken).ConfigureAwait(false))
+        {
+            return Denials.InactiveJobClaim();
+        }
+
+        return authorizeWrite is not null && !await authorizeWrite(session, upload).ConfigureAwait(false) ? Denials.OutOfScope() : null;
     }
 
     private async Task<bool> CanWriteAsync(DbSession session, UploadSessionRow upload, CancellationToken cancellationToken)
