@@ -1,0 +1,97 @@
+using System.Net;
+using Herberger.Platform.ContractTests.Infrastructure;
+
+namespace Herberger.Platform.ContractTests.Staff;
+
+[Collection(ContractDependenciesCollection.Name)]
+public sealed class JobOutcomeContractTests(PostgresFixture postgres, RustFsFixture objectStore)
+{
+    private static readonly ResponseSchemaValidator _contract = ResponseSchemaValidator.Staff;
+
+    [Fact]
+    public async Task Repeated_outcome_preserves_the_first_artifact_and_render_job()
+    {
+        await using var factory = await CreateAsync();
+        var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
+        using var coach = await ManagementSession.SignInAsync(factory, club.Coach);
+        using var requested = await coach.SendAsync(HttpMethod.Post, $"/videos/{club.VideoId}/analyses");
+        Assert.Equal(HttpStatusCode.Accepted, requested.StatusCode);
+        var analysisId = (await ManagementSession.JsonAsync(requested)).GetProperty("analysisId").GetGuid();
+        var jobId = await WaitForJobAsync(factory, analysisId, "detection");
+        var registration = await StaffSeed.ManagerAsync(factory, club.Administrator.Id);
+        using var manager = StaffSession.For(factory, registration.Secret);
+        var (_, credential) = await manager.ClaimAsync(jobId);
+        using var job = StaffSession.For(factory, credential);
+        var uploadId = await job.UploadArtifactAsync("detection-results", "{}"u8.ToArray());
+
+        using var first = await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded", artifactUploadIds = new[] { uploadId } });
+        await _contract.AssertMatchesAsync(first);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        var renderJobId = await WaitForJobAsync(factory, analysisId, "render");
+        var artifactId = await ArtifactIdAsync(factory, analysisId);
+
+        using var repeated = await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "failed", resourceNeedsUnmet = true });
+        await _contract.AssertMatchesAsync(repeated);
+        Assert.Equal(HttpStatusCode.OK, repeated.StatusCode);
+        var ct = TestContext.Current.CancellationToken;
+        Assert.Equal(await first.Content.ReadAsStringAsync(ct), await repeated.Content.ReadAsStringAsync(ct));
+        Assert.Equal(artifactId, await ArtifactIdAsync(factory, analysisId));
+        Assert.Equal(renderJobId, await WaitForJobAsync(factory, analysisId, "render"));
+    }
+
+    [Fact]
+    public async Task Outcome_rejects_foreign_or_wrong_kind_uploads_and_records_unmet_resources_as_failure()
+    {
+        await using var factory = await CreateAsync();
+        var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
+        var (_, detectionId) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id);
+        var otherVideo = await MediaSeed.AcceptedVideoAsync(factory, club.MatchId, club.Coach.Id, [4]);
+        var (_, otherId) = await StaffSeed.JobAsync(factory, otherVideo.Id, club.Coach.Id);
+        var registration = await StaffSeed.ManagerAsync(factory, club.Administrator.Id);
+        using var manager = StaffSession.For(factory, registration.Secret);
+        var (attemptId, credential) = await manager.ClaimAsync(detectionId);
+        var (_, otherCredential) = await manager.ClaimAsync(otherId);
+        using var job = StaffSession.For(factory, credential);
+        using var other = StaffSession.For(factory, otherCredential);
+        var foreignUpload = await other.UploadArtifactAsync("detection-results", "{}"u8.ToArray());
+        var wrongKind = await job.UploadArtifactAsync("detection-results", "{}"u8.ToArray());
+        await Seed.ExecuteAsync(factory, "UPDATE app.upload_session SET content_type = 'video/mp4' WHERE id = @wrongKind", new { wrongKind });
+
+        foreach (var uploadId in new[] { foreignUpload, wrongKind })
+        {
+            using var rejected = await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded", artifactUploadIds = new[] { uploadId } });
+            await _contract.AssertMatchesAsync(rejected);
+            Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
+        }
+
+        using var reported = await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded", resourceNeedsUnmet = true });
+        await _contract.AssertMatchesAsync(reported);
+        Assert.Equal(HttpStatusCode.OK, reported.StatusCode);
+        var outcome = await ManagementSession.JsonAsync(reported);
+        Assert.Equal("failed", outcome.GetProperty("result").GetString());
+        Assert.True(outcome.GetProperty("resourceNeedsUnmet").GetBoolean());
+        Assert.Equal("failed", await Seed.QueryAsync<string>(factory, "SELECT result FROM app.job_attempt WHERE id = @attemptId", new { attemptId }));
+    }
+
+    private Task<PlatformFactory> CreateAsync() => PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
+
+    private static Task<Guid> ArtifactIdAsync(PlatformFactory factory, Guid analysisId) =>
+        Seed.QueryAsync<Guid>(factory, "SELECT id FROM app.artifact WHERE analysis_id = @analysisId", new { analysisId });
+
+    private static async Task<Guid> WaitForJobAsync(PlatformFactory factory, Guid analysisId, string kind)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        while (true)
+        {
+            var id = await Seed.QueryAsync<Guid?>(
+                factory, "SELECT (SELECT id FROM app.job WHERE analysis_id = @analysisId AND kind = @kind)", new { analysisId, kind });
+            if (id is { } jobId)
+            {
+                return jobId;
+            }
+
+            await Task.Delay(100, timeout.Token);
+        }
+    }
+}
