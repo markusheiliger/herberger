@@ -9,6 +9,9 @@ by area (`Members`, `Teams`, `Matches`, `Videos`, `Uploads`, `Analyses`, `Staff`
 `initialize`; the Platform refuses to report ready on an older schema. Workflow Core keeps its
 own state in the `wfc` schema of the same database.
 
+Integration tests use PostgreSQL in Testcontainers to verify first-time migration, repeatable
+initialization, older-schema readiness rejection and workflow recovery across Platform restarts.
+
 Back to [Platform projects](../README.md).
 
 **Does not belong here**: object storage access, which belongs in
