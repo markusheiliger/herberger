@@ -240,6 +240,13 @@ paths:
       responses:
         "201":
           description: Created
+          headers:
+            Location:
+              required: true
+              description: The artifact upload session's progress URL.
+              schema:
+                type: string
+                format: uri-reference
           content:
             application/json:
               schema:

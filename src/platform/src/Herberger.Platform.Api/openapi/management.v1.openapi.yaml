@@ -42,6 +42,12 @@ paths:
       responses:
         "204":
           description: Signed out
+          headers:
+            Set-Cookie:
+              required: true
+              description: Expires the Management session cookie.
+              schema:
+                type: string
   /auth/invitations/{token}/activate:
     post:
       operationId: activateInvitation
