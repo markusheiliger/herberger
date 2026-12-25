@@ -139,7 +139,7 @@ public sealed class ClientAnalysesContractTests(PostgresFixture postgres, RustFs
     }
 
     /// <summary>A completed analysis of the video with stored detection results and overlay.</summary>
-    private static async Task<(Guid AnalysisId, Guid DetectionsId, Guid OverlayId)> CompletedAnalysisAsync(
+    internal static async Task<(Guid AnalysisId, Guid DetectionsId, Guid OverlayId)> CompletedAnalysisAsync(
         PlatformFactory factory, Guid videoId, Guid requestedBy, Guid administratorId)
     {
         var (analysisId, jobId) = await StaffSeed.JobAsync(factory, videoId, requestedBy);

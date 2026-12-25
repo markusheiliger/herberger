@@ -1,0 +1,156 @@
+using System.Globalization;
+using System.Net;
+using System.Text.Json;
+using Herberger.Platform.ContractTests.Client;
+using Herberger.Platform.ContractTests.Infrastructure;
+
+namespace Herberger.Platform.ContractTests.Management;
+
+[Collection(ContractDependenciesCollection.Name)]
+public sealed class AdministrationContractTests(PostgresFixture postgres, RustFsFixture objectStore)
+{
+    [Fact]
+    public async Task Recovery_request_and_reset_match_the_contract()
+    {
+        await using var factory = await CreateAsync();
+        var member = await Seed.MemberAsync(factory, "Recovery Member", false);
+        using var client = ManagementSession.Anonymous(factory);
+        await SendAsync(client, HttpMethod.Post, "/auth/recovery", HttpStatusCode.Accepted, new { member.Email });
+        await SendAsync(client, HttpMethod.Post, "/auth/recovery", HttpStatusCode.Accepted, new { email = "unknown@example.test" });
+        var token = await Seed.QueryAsync<string>(factory,
+            "SELECT model->>'token' FROM app.email_delivery WHERE template = 'recovery' AND recipient = @Email", new { member.Email });
+        var path = $"/auth/recovery/{token}";
+        await SendAsync(client, HttpMethod.Post, path, HttpStatusCode.BadRequest, new { password = "short" });
+        var password = new { password = "a different strong passphrase" };
+        await SendAsync(client, HttpMethod.Post, path, HttpStatusCode.NoContent, password);
+        await SendAsync(client, HttpMethod.Post, path, HttpStatusCode.NotFound, password);
+    }
+
+    [Fact]
+    public async Task Member_and_team_administration_match_the_contract()
+    {
+        await using var factory = await CreateAsync();
+        using var admin = await AdministratorAsync(factory);
+        var invitation = new { email = "coach@example.test", displayName = "New Coach", isAdministrator = false };
+        var member = await SendAsync(admin, HttpMethod.Post, "/members/invitations", HttpStatusCode.Created, invitation, etag: true);
+        var memberId = member.GetProperty("id").GetGuid();
+        var path = $"/members/{memberId}";
+        await SendAsync(admin, HttpMethod.Post, "/members/invitations", HttpStatusCode.Conflict, invitation);
+        var eligible = await SendAsync(admin, HttpMethod.Get, "/members?eligibleForCoaching=true", HttpStatusCode.OK);
+        Assert.Contains(eligible.GetProperty("items").EnumerateArray(), item => item.GetProperty("id").GetGuid() == memberId);
+        await SendAsync(admin, HttpMethod.Patch, path, HttpStatusCode.PreconditionRequired, new { isAdministrator = true });
+        member = await SendAsync(admin, HttpMethod.Patch, path, HttpStatusCode.OK, new { isAdministrator = true },
+            Version(member), etag: true);
+
+        var team = await SendAsync(admin, HttpMethod.Post, "/teams", HttpStatusCode.Created, new { name = "Under 12" }, etag: true);
+        var teamId = team.GetProperty("id").GetGuid();
+        var teamPath = $"/teams/{teamId}";
+        await SendAsync(admin, HttpMethod.Patch, teamPath, HttpStatusCode.Conflict, new { name = "Under 13" }, Version(team) + 1);
+        team = await SendAsync(admin, HttpMethod.Patch, teamPath, HttpStatusCode.OK, new { name = "Under 13" }, Version(team), etag: true);
+        team = await SendAsync(admin, HttpMethod.Put, teamPath + "/coaches", HttpStatusCode.OK,
+            new { memberIds = new[] { memberId } }, Version(team), etag: true);
+        var coaches = await SendAsync(admin, HttpMethod.Get, teamPath + "/coaches", HttpStatusCode.OK);
+        Assert.Equal(memberId, Assert.Single(coaches.GetProperty("items").EnumerateArray()).GetProperty("memberId").GetGuid());
+        await SendAsync(admin, HttpMethod.Get, "/teams", HttpStatusCode.OK);
+        await SendAsync(admin, HttpMethod.Post, teamPath + "/archive", HttpStatusCode.OK, version: Version(team), etag: true);
+
+        member = await SendAsync(admin, HttpMethod.Post, path + "/revoke", HttpStatusCode.OK, version: Version(member), etag: true);
+        await SendAsync(admin, HttpMethod.Post, path + "/reinvite", HttpStatusCode.OK, version: Version(member), etag: true);
+        using var anonymous = ManagementSession.Anonymous(factory);
+        await SendAsync(anonymous, HttpMethod.Get, "/teams", HttpStatusCode.Unauthorized);
+        await SendAsync(admin, HttpMethod.Get, "/access-denials", HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Email_retry_and_notification_settings_match_the_contract()
+    {
+        await using var factory = await CreateAsync();
+        using var admin = await AdministratorAsync(factory);
+        var failedId = Guid.NewGuid();
+        await Seed.ExecuteAsync(factory, """
+            INSERT INTO app.email_delivery (id, template, recipient, model, status, attempt_count, last_error, created_at)
+            VALUES (@failedId, 'job-failed', 'admin@example.test', '{}', 'failed', 3, 'Relay unavailable', @now)
+            """, new { failedId, now = PlatformFactory.Start });
+        var deliveries = await SendAsync(admin, HttpMethod.Get, "/email-deliveries?status=failed", HttpStatusCode.OK);
+        Assert.Equal(failedId, Assert.Single(deliveries.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+        var retry = $"/email-deliveries/{failedId}/retry";
+        await SendAsync(admin, HttpMethod.Post, retry, HttpStatusCode.Accepted);
+        await SendAsync(admin, HttpMethod.Post, retry, HttpStatusCode.Conflict);
+        await SendAsync(admin, HttpMethod.Patch, "/me/notification-settings", HttpStatusCode.BadRequest, new { });
+        var settings = await SendAsync(admin, HttpMethod.Patch, "/me/notification-settings", HttpStatusCode.OK, new { enabled = false });
+        Assert.False(settings.GetProperty("notificationEmailsEnabled").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Staff_manager_administration_matches_the_contract()
+    {
+        await using var factory = await CreateAsync();
+        using var admin = await AdministratorAsync(factory);
+        await SendAsync(admin, HttpMethod.Post, "/staff-managers", HttpStatusCode.BadRequest, new { displayName = "" });
+        var registered = await SendAsync(admin, HttpMethod.Post, "/staff-managers", HttpStatusCode.Created,
+            new { displayName = "Compute Host", contactEmail = "compute@example.test" });
+        Assert.StartsWith("hm_", registered.GetProperty("secret").GetString(), StringComparison.Ordinal);
+        var id = registered.GetProperty("id").GetGuid();
+        var managers = await SendAsync(admin, HttpMethod.Get, "/staff-managers", HttpStatusCode.OK);
+        var manager = Assert.Single(managers.GetProperty("items").EnumerateArray());
+        Assert.Equal(id, manager.GetProperty("id").GetGuid());
+        Assert.False(manager.TryGetProperty("secret", out _));
+        await SendAsync(admin, HttpMethod.Get, $"/staff-managers/{id}/attempts", HttpStatusCode.OK);
+        await SendAsync(admin, HttpMethod.Get, $"/staff-managers/{Guid.Empty}/attempts", HttpStatusCode.NotFound);
+        await SendAsync(admin, HttpMethod.Post, $"/staff-managers/{id}/revoke", HttpStatusCode.OK);
+        await SendAsync(admin, HttpMethod.Post, $"/staff-managers/{id}/revoke", HttpStatusCode.Conflict);
+    }
+
+    [Fact]
+    public async Task Analysis_listing_and_media_deletion_match_the_contract()
+    {
+        await using var factory = await CreateAsync();
+        var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
+        var (analysisId, artifactId, _) = await ClientAnalysesContractTests.CompletedAnalysisAsync(
+            factory, club.VideoId, club.Coach.Id, club.Administrator.Id);
+        using var admin = await ManagementSession.SignInAsync(factory, club.Administrator);
+        var analyses = await SendAsync(admin, HttpMethod.Get, "/analyses?stage=completed", HttpStatusCode.OK);
+        Assert.Equal(analysisId, Assert.Single(analyses.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+        await SendAsync(admin, HttpMethod.Get, $"/analyses/{Guid.Empty}", HttpStatusCode.NotFound);
+        var analysis = await SendAsync(admin, HttpMethod.Get, $"/analyses/{analysisId}", HttpStatusCode.OK);
+        var artifact = Assert.Single(analysis.GetProperty("artifacts").EnumerateArray(), item => item.GetProperty("id").GetGuid() == artifactId);
+        var videos = await SendAsync(admin, HttpMethod.Get, $"/videos?matchId={club.MatchId}", HttpStatusCode.OK);
+        var video = Assert.Single(videos.GetProperty("items").EnumerateArray());
+
+        foreach (var (path, version) in new[] { ($"/artifacts/{artifactId}", Version(artifact)), ($"/videos/{club.VideoId}", Version(video)) })
+        {
+            await SendAsync(admin, HttpMethod.Delete, path, HttpStatusCode.PreconditionRequired);
+            await SendAsync(admin, HttpMethod.Delete, path, HttpStatusCode.Conflict, version: version + 1);
+            await SendAsync(admin, HttpMethod.Delete, path, HttpStatusCode.NoContent, version: version);
+            await SendAsync(admin, HttpMethod.Delete, path, HttpStatusCode.NotFound, version: version);
+        }
+    }
+
+    private Task<PlatformFactory> CreateAsync() => PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
+
+    private static async Task<ManagementSession> AdministratorAsync(PlatformFactory factory) =>
+        await ManagementSession.SignInAsync(factory, await Seed.MemberAsync(factory, "Ada Admin", true));
+
+    private static int Version(JsonElement body) => body.GetProperty("version").GetInt32();
+
+    private static async Task<JsonElement> SendAsync(ManagementSession session, HttpMethod method, string path,
+        HttpStatusCode expected, object? body = null, int? version = null, bool etag = false)
+    {
+        using var response = await session.SendAsync(method, path, body, version);
+        Assert.True(response.StatusCode == expected, $"{method} {path}: expected {expected}, got {response.StatusCode}.");
+        await ResponseSchemaValidator.Management.AssertMatchesAsync(response);
+        if (expected is HttpStatusCode.NoContent or HttpStatusCode.Accepted)
+        {
+            Assert.Empty(await response.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+            return default;
+        }
+
+        var json = await ManagementSession.JsonAsync(response);
+        if (etag)
+        {
+            Assert.Equal($"\"{Version(json).ToString(CultureInfo.InvariantCulture)}\"", response.Headers.ETag?.ToString());
+        }
+
+        return json;
+    }
+}
