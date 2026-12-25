@@ -109,9 +109,7 @@ export function Analyses() {
                         type="button"
                         className="danger"
                         aria-label={`Delete ${artifactKindLabel(artifact.kind).toLowerCase()} of ${a.videoFileName}`}
-                        disabled={operations.some(
-                          (op) => op.kind === 'media' && op.resourceId === artifact.id && !op.unconfirmed,
-                        )}
+                        disabled={operations.some((op) => op.kind === 'media' && op.resourceId === artifact.id)}
                         onClick={() => setDeleting({ analysis: a, artifact })}
                       >
                         Delete

@@ -80,8 +80,8 @@ test('no failed deliveries means nothing to do', async () => {
   expect(await screen.findByText('No email has failed. Nothing needs your attention.')).toBeInTheDocument();
 });
 
-test('reload recovers the exact email retry while the POST response is withheld', async () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+test('reload recovers the exact email retry whose receipt appears after the confirmation window', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   const response = deferred();
   const routes: FakeRoute[] = [
     { path: '/me', body: administrator },
@@ -93,13 +93,20 @@ test('reload recovers the exact email retry while the POST response is withheld'
   fireEvent.click(screen.getByRole('button', { name: 'Retry email to new@example.org' }));
   const id = calls.find((call) => call.method === 'POST')?.path.split('operationId=')[1];
   expect(id).toBeTruthy();
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(screen.getByText(/Checking whether the Platform accepted the request/)).toBeInTheDocument();
+  vi.setSystemTime(Date.now() + 29_000);
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(screen.getByRole('alert')).toHaveTextContent('The Platform has not confirmed the request');
   started.unmount();
   const path = `/email-deliveries/${failed.id}/retries/${id}`;
-  routes.push({ path: /status=failed/, body: page([]) }, { path, body: { status: 'queued' } });
   await act(async () => {
     renderApp('/email-deliveries');
   });
-  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(screen.queryByRole('button', { name: 'Retry email to new@example.org' })).not.toBeInTheDocument();
+  expect(screen.getByText(/This tab will keep checking automatically/)).toBeInTheDocument();
+  routes.push({ path: /status=failed/, body: page([]) }, { path, body: { status: 'queued' } });
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
   expect(screen.getByText('Email to new@example.org: Queued for delivery.')).toBeInTheDocument();
   routes.push({ path, body: { status: 'sent' } });
   await act(async () => vi.advanceTimersByTimeAsync(1000));

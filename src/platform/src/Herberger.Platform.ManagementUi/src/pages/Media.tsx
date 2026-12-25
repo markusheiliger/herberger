@@ -68,7 +68,7 @@ export function Media() {
                 type="button"
                 className="danger"
                 aria-label={`Delete video ${v.originalFileName} of ${v.matchTitle}`}
-                disabled={operations.some((op) => op.kind === 'media' && op.resourceId === v.id && !op.unconfirmed)}
+                disabled={operations.some((op) => op.kind === 'media' && op.resourceId === v.id)}
                 onClick={() => setDeleting(v)}
               >
                 Delete video

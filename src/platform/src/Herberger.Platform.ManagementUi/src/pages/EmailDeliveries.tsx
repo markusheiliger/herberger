@@ -84,8 +84,7 @@ export function EmailDeliveries() {
           {
             header: 'Actions',
             cell: (d) =>
-              d.status === 'failed' &&
-              !retries.some(({ id, status, unconfirmed }) => id === d.id && status === 'queued' && !unconfirmed) ? (
+              d.status === 'failed' && !retries.some(({ id, status }) => id === d.id && status === 'queued') ? (
                 <PendingButton
                   type="button"
                   pending={retry.pending && busyId === d.id}

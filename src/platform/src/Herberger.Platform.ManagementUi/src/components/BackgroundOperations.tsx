@@ -31,10 +31,9 @@ export function BackgroundOperations({ children }: { children: ReactNode }) {
 
 const operationKey = ({ kind, id }: Operation) => `${kind}:${id}`;
 const isFinished = (operation: Operation) =>
-  operation.unconfirmed === true ||
-  (operation.kind === 'media'
+  operation.kind === 'media'
     ? operation.missing === true || operation.progress?.status === 'completed'
-    : operation.status !== 'queued');
+    : operation.status !== 'queued';
 
 function readOperations(storageKey: string | null): { operations: Operation[]; storageError: boolean } {
   if (storageKey === null) return { operations: [], storageError: false };
@@ -172,6 +171,7 @@ function OperationProgress({ operation, update }: { operation: Operation; update
           const next = { ...operation, progress: data };
           delete next.unavailable;
           delete next.confirmBy;
+          delete next.unconfirmed;
           update(next);
           if (data.status === 'completed') {
             notify('success', `${label}: storage cleanup complete.`);
@@ -196,6 +196,7 @@ function OperationProgress({ operation, update }: { operation: Operation; update
           const next: Operation = { ...operation, status };
           delete next.unavailable;
           delete next.confirmBy;
+          delete next.unconfirmed;
           update(next);
           if (status === 'sent') {
             notify('success', `The email to ${label} was sent.`);
@@ -208,15 +209,18 @@ function OperationProgress({ operation, update }: { operation: Operation; update
       } catch (error) {
         if (stopped) return;
         const missing = error instanceof ApiError && error.status === 404;
-        if (missing && operation.confirmBy !== undefined) {
-          if (Date.now() < operation.confirmBy) {
-            update({ ...operation });
-          } else {
-            const unavailable = 'The request could not be confirmed. Reload the list to check what happened.';
+        if (operation.confirmBy !== undefined) {
+          if (Date.now() >= operation.confirmBy) {
+            const unavailable =
+              'The Platform has not confirmed the request. This tab will keep checking automatically. If this persists, ask the Platform operator before trying again.';
             update({ ...operation, unconfirmed: true, unavailable });
-            notify('error', `${label}: ${unavailable}`);
+            if (operation.unavailable !== unavailable) notify('error', `${label}: ${unavailable}`);
+            return;
           }
-          return;
+          if (missing) {
+            update({ ...operation });
+            return;
+          }
         }
         if (operation.kind === 'media') {
           const unavailable = missing
@@ -238,7 +242,7 @@ function OperationProgress({ operation, update }: { operation: Operation; update
         }
       }
     };
-    const timer = setTimeout(() => void check(), 1000);
+    const timer = setTimeout(() => void check(), operation.unconfirmed ? 5000 : 1000);
     return () => {
       stopped = true;
       clearTimeout(timer);
