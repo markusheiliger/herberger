@@ -24,6 +24,7 @@ using Microsoft.AspNetCore.DataProtection.Repositories;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Console;
 using Microsoft.Extensions.Options;
+using OpenTelemetry.Logs;
 
 if (args is ["initialize", ..])
 {
@@ -52,6 +53,14 @@ internal static class PlatformHost
     {
         var builder = WebApplication.CreateBuilder(args);
         builder.Configuration.AddPlatformSecrets(builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing"));
+        var redactor = new SecretRedactor(SecretsConfiguration.SecretValues(builder.Configuration));
+        builder.Services.AddSingleton(redactor);
+        builder.Logging.AddOpenTelemetry(options =>
+        {
+            options.IncludeFormattedMessage = true;
+            options.AddProcessor(new TelemetryLogRedaction(redactor));
+        });
+        builder.Services.AddOpenTelemetry().WithTracing(tracing => tracing.AddProcessor(new TelemetryTraceRedaction(redactor)));
         builder.AddServiceDefaults();
         ConfigureServices(builder, forInitialize);
         var herberger = builder.Configuration.GetSection(HerbergerOptions.Section).Get<HerbergerOptions>() ?? new HerbergerOptions();
@@ -87,7 +96,6 @@ internal static class PlatformHost
 
         services.TryAddSingleton(TimeProvider.System);
         services.AddPlatformSecurityHeaders();
-        services.AddSingleton(new SecretRedactor(SecretsConfiguration.SecretValues(configuration)));
         builder.Logging.AddConsole(o => o.FormatterName = RedactingConsoleFormatter.Name)
             .AddConsoleFormatter<RedactingConsoleFormatter, SimpleConsoleFormatterOptions>();
 

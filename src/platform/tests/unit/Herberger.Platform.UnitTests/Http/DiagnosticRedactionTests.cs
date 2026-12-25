@@ -1,0 +1,96 @@
+using Herberger.Platform.Api.Configuration;
+using Herberger.Platform.Domain.Media;
+using Herberger.Platform.Processing.Media;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging.Console;
+using Microsoft.Extensions.Options;
+using OpenTelemetry;
+using OpenTelemetry.Logs;
+
+namespace Herberger.Platform.UnitTests.Http;
+
+public sealed class DiagnosticRedactionTests
+{
+    private const string Secret = "synthetic-config-secret";
+    private const string Signature = "synthetic-s3-signature";
+    private const string Credential = "synthetic-staff-token";
+    private const string Diagnostic = $"Cannot read http://rustfs/media?X-Amz-Signature={Signature} (hj_{Credential}) with {Secret}";
+
+    [Fact]
+    public void Console_redacts_diagnostics_and_exceptions()
+    {
+        using var services = new ServiceCollection().AddOptions().BuildServiceProvider();
+        var options = services.GetRequiredService<IOptionsMonitor<SimpleConsoleFormatterOptions>>();
+        var formatter = new RedactingConsoleFormatter(options, new SecretRedactor([Secret]));
+        var entry = new LogEntry<string>(LogLevel.Error, "Test", default, Diagnostic,
+            new InvalidOperationException(Diagnostic), static (message, _) => message);
+        using var writer = new StringWriter();
+
+        formatter.Write(in entry, null, writer);
+
+        AssertSafe(writer.ToString());
+        Assert.Contains("http://rustfs/media?***", writer.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Telemetry_redacts_the_log_record_before_export()
+    {
+        var capture = new LogCapture();
+        using var factory = LoggerFactory.Create(builder => builder.AddOpenTelemetry(options =>
+        {
+            options.IncludeFormattedMessage = true;
+            options.AddProcessor(new TelemetryLogRedaction(new SecretRedactor([Secret])));
+            options.AddProcessor(capture);
+        }));
+        factory.CreateLogger("Test").LogError(new InvalidOperationException(Diagnostic), "Media failed: {Diagnostic}", Diagnostic);
+
+        AssertSafe(Assert.IsType<string>(capture.Body));
+        AssertSafe(Assert.IsType<string>(capture.Formatted));
+        AssertSafe(Assert.IsType<string>(capture.Diagnostic));
+        Assert.Null(capture.Exception);
+    }
+
+    [Fact]
+    public async Task Ffmpeg_failure_does_not_log_process_stderr()
+    {
+        var capture = new LogCapture();
+        using var factory = LoggerFactory.Create(builder => builder.AddOpenTelemetry(options =>
+        {
+            options.IncludeFormattedMessage = true;
+            options.AddProcessor(capture);
+        }));
+        using var supervisor = new FfmpegSupervisor(Options.Create(new MediaLimits()), factory.CreateLogger<FfmpegSupervisor>());
+        var outcome = await supervisor.RunAsync("sh", ["-c", "printf '%s\\n' \"$1\" >&2; exit 1", "test", Diagnostic],
+            TestContext.Current.CancellationToken);
+
+        Assert.Contains(Diagnostic, outcome.StandardError, StringComparison.Ordinal);
+        var message = Assert.IsType<string>(capture.Formatted);
+        Assert.Contains("exited with 1", message, StringComparison.Ordinal);
+        AssertSafe(message);
+    }
+
+    private static void AssertSafe(string text)
+    {
+        Assert.DoesNotContain(Secret, text, StringComparison.Ordinal);
+        Assert.DoesNotContain(Signature, text, StringComparison.Ordinal);
+        Assert.DoesNotContain(Credential, text, StringComparison.Ordinal);
+    }
+
+    private sealed class LogCapture : BaseProcessor<LogRecord>
+    {
+        public string? Body { get; private set; }
+        public string? Formatted { get; private set; }
+        public object? Diagnostic { get; private set; }
+        public Exception? Exception { get; private set; }
+
+        public override void OnEnd(LogRecord record)
+        {
+            Body = record.Body;
+            Formatted = record.FormattedMessage;
+            Diagnostic = record.Attributes?.FirstOrDefault(pair => pair.Key == "Diagnostic").Value;
+            Exception = record.Exception;
+        }
+    }
+}

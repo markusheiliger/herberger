@@ -97,7 +97,8 @@ public sealed partial class FfmpegSupervisor : IDisposable
         var outcome = new ProcessOutcome(process.ExitCode, stdout, stderr, timedOut);
         if (!outcome.Succeeded)
         {
-            LogFailed(_logger, tool, process.ExitCode, timedOut, stderr);
+            // Tool stderr can contain presigned input URLs and arbitrary text from untrusted media.
+            LogFailed(_logger, tool, process.ExitCode, timedOut);
         }
 
         return outcome;
@@ -122,6 +123,6 @@ public sealed partial class FfmpegSupervisor : IDisposable
 
     public void Dispose() => _slots.Dispose();
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "{Tool} exited with {ExitCode} (timed out: {TimedOut}): {Error}")]
-    private static partial void LogFailed(ILogger logger, string tool, int exitCode, bool timedOut, string error);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Tool} exited with {ExitCode} (timed out: {TimedOut})")]
+    private static partial void LogFailed(ILogger logger, string tool, int exitCode, bool timedOut);
 }
