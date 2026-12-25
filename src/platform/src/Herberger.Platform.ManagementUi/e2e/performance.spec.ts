@@ -601,6 +601,7 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
   const timings: Array<Timing & { action: string }> = [];
   const retryTimings: typeof timings = [];
   const assignmentTimings: typeof timings = [];
+  const preferenceAcceptanceTimings: typeof timings = [];
   const status = '[role="status"]';
   const alert = '[role="alert"]';
   const prefix = '/api/management/v1';
@@ -901,10 +902,39 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
       { json: { ...me, notificationEmailsEnabled: false } },
       { selector: status, text: 'You will no longer receive notification emails.' },
     );
+
+    let preferencePatches = 0;
+    mock('PATCH', '/me/notification-settings', (body) => {
+      expect(body).toEqual({ enabled: true });
+      preferencePatches++;
+      return lost;
+    });
+    const draft = page.getByRole('checkbox', { name: 'Send me notification emails' });
+    const save = button('Save settings');
+    await draft.check();
+    await save.click();
+    await expect(page.getByRole('alert')).toContainText('The saved preference does not match your submission.');
+    await expect(save).toBeDisabled();
+    const accept = button('Use checked preference (Off)');
+    preferenceAcceptanceTimings.push({
+      action: 'Use checked preference',
+      // A local action acknowledges with its final notice rather than a visible pending state.
+      ...(await measure(accept, {
+        selector: status,
+        text: 'Using the checked preference as the starting point. Your draft is unchanged.',
+      })),
+    });
+    await expect(accept).toHaveCount(0);
+    await expect(preference).toHaveCount(0);
+    await expect(save).toBeEnabled();
+    await expect(draft).toBeChecked();
+    await expect(page.getByText('Last confirmed preference: Off.')).toBeVisible();
+    expect(preferencePatches).toBe(1);
   }
   expectWithinBudget(timings);
   expectWithinBudget(retryTimings);
   expectWithinBudget(assignmentTimings);
+  expectWithinBudget(preferenceAcceptanceTimings);
 });
 
 test('background resubmissions acknowledge within 100 ms and 95% finish within 1 s', async ({ page }) => {
