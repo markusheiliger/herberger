@@ -23,8 +23,10 @@ export const options = {
 
 export function setup() {
   const { member, email, password, headers } = signIn();
-  const { id: teamId } = expect(json('POST', `${management}/teams`, { name: `Media load ${Date.now()}` }, headers), 201, 'Create team').json();
-  expect(json('PUT', `${management}/teams/${teamId}/coaches`, { memberIds: [member.id] }, headers), 200, 'Assign coach');
+  const { id: teamId, version } = expect(json('POST', `${management}/teams`, { name: `Media load ${Date.now()}` }, headers), 201, 'Create team').json();
+  expect(json('PUT', `${management}/teams/${teamId}/coaches`, { memberIds: [member.id] }, {
+    ...headers, 'If-Match': `"${version}"`,
+  }), 200, 'Assign coach');
   const { accessToken } = expect(json('POST', `${client}/auth/token`, { email, password }), 200, 'Client sign-in').json();
   const auth = { Authorization: `Bearer ${accessToken}` };
   const { id: matchId } = expect(json('POST', `${client}/teams/${teamId}/matches`, { title: 'Performance match' }, auth), 201, 'Create match').json();

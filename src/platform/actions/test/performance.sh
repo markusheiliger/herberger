@@ -54,7 +54,8 @@ EOF
 
 mkdir "$stamp/secrets"
 for secret in postgres_password s3_access_key s3_secret_key tls_certificate_password; do
-  openssl rand -hex 24 > "$stamp/secrets/$secret"
+  value=$(openssl rand -hex 24)
+  printf '%s' "$value" > "$stamp/secrets/$secret"
 done
 touch "$stamp/secrets/smtp_password"
 openssl req -x509 -newkey rsa:2048 -noenc -days 1 -subj /CN=localhost \
