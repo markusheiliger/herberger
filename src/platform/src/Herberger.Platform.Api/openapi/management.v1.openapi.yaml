@@ -624,6 +624,12 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: videoId
+          in: query
+          description: Limit the list to this exact video, if it has not been deleted.
+          schema:
+            type: string
+            format: uuid
       responses:
         "200":
           description: OK

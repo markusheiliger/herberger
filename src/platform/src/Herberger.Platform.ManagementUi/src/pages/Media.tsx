@@ -15,7 +15,7 @@ export function Media() {
   const list = usePagedList<ManagedVideo>('/videos');
   const [deleting, setDeleting] = useState<ManagedVideo | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const { submit, confirmed, blocked, retryId } = useMediaDeletions(list.reload);
+  const { submit, hidden, blocked, retryId } = useMediaDeletions(list.reload);
   const remove = useAction();
 
   const confirmDelete = async () => {
@@ -30,6 +30,7 @@ export function Media() {
         { kind: 'media', id, label, resourceId: video.id },
         () => api<MediaDeletion>(`/videos/${video.id}?operationId=${id}`, { method: 'DELETE', ifMatch: video.version }),
         ({ data }) => ({ kind: 'media', id, progress: data, label, resourceId: video.id }),
+        { kind: 'video' },
       );
     });
     if (!ok) {
@@ -49,7 +50,7 @@ export function Media() {
       </p>
       <DataTable
         caption="Videos of the club"
-        list={{ ...list, items: list.items.filter((video) => !confirmed(video.id)) }}
+        list={{ ...list, items: list.items.filter((video) => !hidden(video.id)) }}
         rowKey={(v) => v.id}
         empty="There are no videos yet. Coaches upload them with the Client."
         columns={[

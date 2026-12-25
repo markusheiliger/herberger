@@ -38,6 +38,11 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal("Under 12", listed.GetProperty("teamName").GetString());
         var version = listed.GetProperty("version").GetInt32();
 
+        using var exact = await administrator.GetAsync($"/videos?videoId={video.Id}&limit=1");
+        await _contract.AssertMatchesAsync(exact);
+        Assert.Equal(video.Id, Assert.Single((await ManagementSession.JsonAsync(exact)).GetProperty("items").EnumerateArray())
+            .GetProperty("id").GetGuid());
+
         using var otherMatch = await administrator.GetAsync($"/videos?matchId={Guid.NewGuid()}");
         Assert.Equal(HttpStatusCode.OK, otherMatch.StatusCode);
         await _contract.AssertMatchesAsync(otherMatch);
@@ -60,6 +65,9 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/videos/{video.Id}/playback")).StatusCode);
         Assert.Empty((await ManagementSession.JsonAsync(await client.GetAsync($"/matches/{matchId}/videos"))).GetProperty("items").EnumerateArray());
         Assert.Empty((await ManagementSession.JsonAsync(await administrator.GetAsync("/videos"))).GetProperty("items").EnumerateArray());
+        using var removed = await administrator.GetAsync($"/videos?videoId={video.Id}&limit=1");
+        await _contract.AssertMatchesAsync(removed);
+        Assert.Empty((await ManagementSession.JsonAsync(removed)).GetProperty("items").EnumerateArray());
 
         var again = await administrator.SendAsync(HttpMethod.Delete, $"/videos/{video.Id}", ifMatch: version);
         await _contract.AssertMatchesAsync(again);

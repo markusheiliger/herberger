@@ -26,7 +26,7 @@ export function Analyses() {
   const list = usePagedList(stage === '' ? '/analyses' : `/analyses?stage=${stage}`, { key: analysisKey, live: true });
   const [deleting, setDeleting] = useState<Deleting | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const { submit, confirmed, blocked, retryId } = useMediaDeletions(list.reload);
+  const { submit, hidden, blocked, retryId } = useMediaDeletions(list.reload);
   const remove = useAction();
 
   const confirmDelete = async () => {
@@ -46,6 +46,7 @@ export function Analyses() {
             ifMatch: artifact.version,
           }),
         ({ data }) => ({ kind: 'media', id, progress: data, label, resourceId: artifact.id }),
+        { kind: 'artifact', analysisId: analysis.id },
       );
     });
     if (!ok) {
@@ -78,7 +79,7 @@ export function Analyses() {
           ...list,
           items: list.items.map((analysis) => ({
             ...analysis,
-            artifacts: analysis.artifacts.filter((artifact) => !confirmed(artifact.id)),
+            artifacts: analysis.artifacts.filter((artifact) => !hidden(artifact.id)),
           })),
         }}
         rowKey={analysisKey}

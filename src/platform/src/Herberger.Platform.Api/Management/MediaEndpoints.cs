@@ -52,14 +52,14 @@ public static class MediaEndpoints
             : TypedResults.Ok(MediaDeletionResponse.From(progress));
     }
 
-    private static async Task<IResult> ListAsync(Guid? matchId, [AsParameters] PageParameters paging, PlatformDatabase database, CancellationToken cancellationToken)
+    private static async Task<IResult> ListAsync(Guid? matchId, Guid? videoId, [AsParameters] PageParameters paging, PlatformDatabase database, CancellationToken cancellationToken)
     {
         if (!paging.TryGetRequest(out var page, out var problem))
         {
             return problem!;
         }
 
-        var result = await database.ReadAsync(s => new ListVideosQuery(matchId, page).ExecuteAsync(s, cancellationToken), cancellationToken)
+        var result = await database.ReadAsync(s => new ListVideosQuery(matchId, page, videoId).ExecuteAsync(s, cancellationToken), cancellationToken)
             .ConfigureAwait(false);
         return TypedResults.Ok(result.ToResponse(ManagedVideoResponse.From));
     }

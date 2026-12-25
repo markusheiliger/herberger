@@ -29,8 +29,11 @@ export function EmailDeliveries() {
   const { operations, submit } = useBackgroundOperations();
   const retries = operations.filter((operation) => operation.kind === 'email');
   const retryStatuses = retries
-    .filter(({ confirmBy }) => confirmBy === undefined)
-    .map(({ id, retryId, status }) => `${id}:${retryId}:${status}`)
+    .filter(({ confirmBy, retryTarget, receiptMissing }) => confirmBy === undefined || (retryTarget && receiptMissing))
+    .map(
+      ({ id, retryId, status, targetUnavailable, receiptMissing }) =>
+        `${id}:${retryId}:${status}:${targetUnavailable}:${receiptMissing}`,
+    )
     .sort()
     .join(',');
   const previousStatuses = useRef(retryStatuses);
@@ -58,6 +61,7 @@ export function EmailDeliveries() {
         operation,
         () => api(`/email-deliveries/${delivery.id}/retry?operationId=${retryId}`, { method: 'POST' }),
         () => operation,
+        { kind: 'delivery' },
       );
     });
     setBusyId(null);
@@ -97,7 +101,8 @@ export function EmailDeliveries() {
               d.status === 'failed' &&
               ((retry.pending && busyId === d.id) ||
                 !retries.some(
-                  ({ id, status, receiptMissing }) => id === d.id && status === 'queued' && !receiptMissing,
+                  ({ id, status, receiptMissing, targetUnavailable }) =>
+                    id === d.id && (targetUnavailable || (status === 'queued' && !receiptMissing)),
                 )) ? (
                 <PendingButton
                   ref={retryButton}

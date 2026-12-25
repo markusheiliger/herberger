@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, type Page } from '../api/client';
-import type { EmailDelivery, MediaDeletion } from '../api/types';
+import type { EmailDelivery, ManagedAnalysis, ManagedVideo, MediaDeletion } from '../api/types';
 import { useSession } from '../session';
 import { useNotify } from './Notices';
 
@@ -11,14 +11,23 @@ type Operation = {
   confirmBy?: number;
   unconfirmed?: true;
   receiptMissing?: true;
+  retryTarget?: RetryTarget;
+  targetUnavailable?: true;
 } & (
   | { kind: 'media'; progress?: MediaDeletion; missing?: true; resourceId?: string }
   | { kind: 'email'; status: 'queued' | 'sent' | 'failed' | 'missing'; retryId?: string }
 );
 
+type RetryTarget = { kind: 'video' } | { kind: 'artifact'; analysisId: string } | { kind: 'delivery' };
+
 interface Tracking {
   operations: Operation[];
-  submit: <T>(operation: Operation, send: () => Promise<T>, confirm: (result: T) => Operation) => Promise<void>;
+  submit: <T>(
+    operation: Operation,
+    send: () => Promise<T>,
+    confirm: (result: T) => Operation,
+    retryTarget: RetryTarget,
+  ) => Promise<void>;
 }
 
 const TrackingContext = createContext<Tracking | null>(null);
@@ -33,8 +42,13 @@ export function useMediaDeletions(reload: () => void) {
   const { operations, submit } = useBackgroundOperations();
   const deletions = operations.filter((operation) => operation.kind === 'media');
   const receipts = deletions
-    .filter((op) => op.progress !== undefined)
-    .map((op) => op.id)
+    .flatMap((op) =>
+      op.progress !== undefined || op.targetUnavailable
+        ? [op.id]
+        : op.retryTarget && op.receiptMissing
+          ? [`${op.id}:checked`]
+          : [],
+    )
     .join(',');
   const previousReceipts = useRef(receipts);
   useEffect(() => {
@@ -44,7 +58,8 @@ export function useMediaDeletions(reload: () => void) {
   }, [receipts, reload]);
   return {
     submit,
-    confirmed: (id: string) => deletions.some((op) => op.resourceId === id && op.progress !== undefined),
+    hidden: (id: string) =>
+      deletions.some((op) => op.resourceId === id && (op.progress !== undefined || op.targetUnavailable)),
     blocked: (id: string) => deletions.some((op) => op.resourceId === id && !op.receiptMissing),
     retryId: (id: string) => deletions.find((op) => op.resourceId === id && op.receiptMissing)?.id,
   };
@@ -68,9 +83,40 @@ const notifyAccepted = (notify: ReturnType<typeof useNotify>, operation: Operati
       : `The email to ${operation.label} is queued again.`,
   );
 const isFinished = (operation: Operation) =>
-  operation.kind === 'media'
+  operation.targetUnavailable ||
+  (operation.kind === 'media'
     ? operation.missing === true || operation.progress?.status === 'completed'
-    : operation.status !== 'queued';
+    : operation.status !== 'queued');
+
+const targetUnavailableMessage = (operation: Operation) =>
+  operation.kind === 'media'
+    ? 'No receipt was found and the item is no longer listed. Check the refreshed list.'
+    : 'No receipt was found and this delivery is no longer retryable. Check the refreshed delivery list.';
+
+const isNotFound = (error: unknown) => error instanceof ApiError && error.status === 404;
+
+async function targetIsRetryable(operation: Operation, target: RetryTarget, options: { signal: AbortSignal }) {
+  const id = encodeURIComponent(operation.kind === 'media' ? (operation.resourceId ?? '') : operation.id);
+  try {
+    switch (target.kind) {
+      case 'video': {
+        const { data } = await api<Page<ManagedVideo>>(`/videos?videoId=${id}&limit=1`, options);
+        return data.items.some((video) => video.id === operation.resourceId);
+      }
+      case 'artifact': {
+        const { data } = await api<ManagedAnalysis>(`/analyses/${encodeURIComponent(target.analysisId)}`, options);
+        return data.artifacts.some((artifact) => artifact.id === operation.resourceId);
+      }
+      case 'delivery': {
+        const { data } = await api<Page<EmailDelivery>>(`/email-deliveries?deliveryId=${id}&limit=1`, options);
+        return data.items.some((delivery) => delivery.id === operation.id && delivery.status === 'failed');
+      }
+    }
+  } catch (error) {
+    if (isNotFound(error)) return false;
+    throw error;
+  }
+}
 
 function readOperations(storageKey: string | null): { operations: Operation[]; storageError: boolean } {
   if (storageKey === null) return { operations: [], storageError: false };
@@ -86,7 +132,7 @@ function readOperations(storageKey: string | null): { operations: Operation[]; s
           (op.kind === 'media'
             ? op.progress
               ? !['pending', 'retrying', 'completed'].includes(op.progress.status)
-              : typeof op.confirmBy !== 'number'
+              : !op.targetUnavailable && typeof op.confirmBy !== 'number'
             : op.kind !== 'email' || !['queued', 'sent', 'failed', 'missing'].includes(op.status)),
       )
     ) {
@@ -155,7 +201,7 @@ function OperationTracker({ children, storageKey }: { children: ReactNode; stora
     },
     [storageKey, track],
   );
-  const submit: Tracking['submit'] = (operation, send, confirm) => {
+  const submit: Tracking['submit'] = (operation, send, confirm, retryTarget) => {
     const previous = current.current.find((op) =>
       operation.kind === 'media'
         ? op.kind === 'media' && op.resourceId === operation.resourceId
@@ -165,6 +211,7 @@ function OperationTracker({ children, storageKey }: { children: ReactNode; stora
     if (
       (retrying && (!previous.receiptMissing || submissionKey(previous) !== submissionKey(operation))) ||
       (previous !== undefined && !retrying && !isFinished(previous)) ||
+      previous?.targetUnavailable ||
       (previous?.kind === 'media' && previous.progress !== undefined)
     ) {
       return Promise.resolve();
@@ -192,14 +239,13 @@ function OperationTracker({ children, storageKey }: { children: ReactNode; stora
         } catch (error) {
           const tracked = findCurrentSubmission();
           if (tracked === undefined) return;
+          if (retrying && error instanceof ApiError && [404, 409, 412].includes(error.status)) {
+            track({ ...draft, retryTarget });
+            return;
+          }
           const awaiting = pending.current.delete(key);
           if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
-            if (retrying && [404, 409, 412].includes(error.status)) {
-              // The original submission may have committed after the last receipt check.
-              if (!tracked.unconfirmed) track({ ...tracked, unconfirmed: true });
-            } else {
-              dismiss(tracked);
-            }
+            dismiss(tracked);
             if (awaiting) reject(error);
             else notify('error', error.message);
           } else {
@@ -259,9 +305,8 @@ function OperationProgress({
     if (isFinished(operation)) return;
     let stopped = false;
     const { id, label } = operation;
-    const check = async () => {
+    const check = async (options: { signal: AbortSignal }, targetUnavailable = false): Promise<void> => {
       try {
-        const options = { signal: AbortSignal.timeout(5000) };
         if (operation.kind === 'media') {
           const { data } = await api<MediaDeletion>(`/media-deletions/${encodeURIComponent(id)}`, options);
           if (stopped) return;
@@ -270,6 +315,7 @@ function OperationProgress({
           delete next.confirmBy;
           delete next.unconfirmed;
           delete next.receiptMissing;
+          delete next.retryTarget;
           if (!update(operation, next)) return;
           if (data.status === 'completed') {
             notify('success', `${label}: storage cleanup complete.`);
@@ -298,6 +344,7 @@ function OperationProgress({
           delete next.confirmBy;
           delete next.unconfirmed;
           delete next.receiptMissing;
+          delete next.retryTarget;
           if (!update(operation, next)) return;
           if (status === 'sent') {
             notify('success', `The email to ${label} was sent.`);
@@ -311,12 +358,35 @@ function OperationProgress({
         }
       } catch (error) {
         if (stopped) return;
-        const missing = error instanceof ApiError && error.status === 404;
+        let missing = isNotFound(error);
         if (operation.confirmBy !== undefined) {
-          if (operation.unconfirmed || Date.now() >= operation.confirmBy) {
+          if (missing && operation.retryTarget) {
+            if (targetUnavailable) {
+              const next: Operation = { ...operation, targetUnavailable: true };
+              delete next.confirmBy;
+              delete next.unconfirmed;
+              delete next.receiptMissing;
+              delete next.retryTarget;
+              delete next.unavailable;
+              if (update(operation, next)) notify('error', `${label}: ${targetUnavailableMessage(next)}`);
+              return;
+            }
+            try {
+              const retryable = await targetIsRetryable(operation, operation.retryTarget, options);
+              if (stopped) return;
+              // The original submission could have committed between the receipt and target reads.
+              if (!retryable) return check(options, true);
+            } catch {
+              if (stopped) return;
+              missing = false;
+            }
+          }
+          if (operation.retryTarget || operation.unconfirmed || Date.now() >= operation.confirmBy) {
             const unavailable = missing
               ? 'No receipt was found. You can retry the original submission. This tab will keep checking automatically.'
-              : 'The receipt check is unavailable. This tab will keep checking automatically.';
+              : operation.retryTarget
+                ? 'The retry could not be reconciled. This tab will keep checking automatically.'
+                : 'The receipt check is unavailable. This tab will keep checking automatically.';
             const next: Operation = { ...operation, unconfirmed: true, unavailable };
             if (missing) next.receiptMissing = true;
             else delete next.receiptMissing;
@@ -327,7 +397,7 @@ function OperationProgress({
             ) {
               notify(
                 'error',
-                `${label}: ${missing ? unavailable : 'The Platform has not confirmed the request. Check Background operations before trying again.'}`,
+                `${label}: ${missing || operation.retryTarget ? unavailable : 'The Platform has not confirmed the request. Check Background operations before trying again.'}`,
               );
             }
             return;
@@ -361,17 +431,31 @@ function OperationProgress({
         }
       }
     };
-    const timer = setTimeout(() => void check(), operation.unconfirmed ? 5000 : 1000);
+    const timer = setTimeout(
+      () => void check({ signal: AbortSignal.timeout(5000) }),
+      operation.unconfirmed ? 5000 : operation.retryTarget ? 0 : 1000,
+    );
     return () => {
       stopped = true;
       clearTimeout(timer);
     };
   }, [operation, update, notify]);
 
+  if (operation.targetUnavailable) {
+    return (
+      <p>
+        {operation.label}: {targetUnavailableMessage(operation)}
+      </p>
+    );
+  }
   if (operation.confirmBy !== undefined) {
     return (
       <p>
-        {operation.label}: {operation.unavailable ?? 'Checking whether the Platform accepted the request.'}
+        {operation.label}:{' '}
+        {operation.unavailable ??
+          (operation.retryTarget
+            ? 'Checking the original receipt and the current item.'
+            : 'Checking whether the Platform accepted the request.')}
       </p>
     );
   }

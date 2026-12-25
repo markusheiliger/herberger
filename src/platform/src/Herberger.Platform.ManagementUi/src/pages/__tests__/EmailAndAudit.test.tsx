@@ -152,6 +152,49 @@ test('an email submission that never committed can be retried deliberately with 
   expect(posts()).toEqual([original, original]);
 });
 
+test('a competing email retry ends tracking only after the current delivery can be checked', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  const target = `/email-deliveries/${failed.id}/retry`;
+  const exact = `/email-deliveries?deliveryId=${failed.id}&limit=1`;
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/email-deliveries', body: page([failed]) },
+    { method: 'POST', path: target, failure: 'transport' },
+  ];
+  const calls = fakeApi(routes);
+  const retry = () => screen.getByRole('button', { name: 'Retry email to new@example.org' });
+  const posts = () => calls.filter(({ method }) => method === 'POST').map(({ path }) => path);
+  await act(async () => renderApp('/email-deliveries'));
+  await act(async () => {
+    fireEvent.click(retry());
+  });
+  const [original] = posts();
+  assert.isDefined(original);
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(retry()).toHaveTextContent('Retry submission');
+
+  routes.push({ method: 'POST', path: target, status: 409 }, { path: exact, status: 503 });
+  await act(async () => {
+    fireEvent.click(retry());
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  expect(screen.queryByRole('button', { name: 'Retry email to new@example.org' })).not.toBeInTheDocument();
+  expect(screen.getByRole('alert')).toHaveTextContent('The retry could not be reconciled');
+  expect(screen.queryByRole('button', { name: /Dismiss result/ })).not.toBeInTheDocument();
+
+  routes.push(
+    { path: exact, body: page([{ ...failed, status: 'queued' }]) },
+    { path: /status=failed/, body: page([]) },
+  );
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(screen.getByRole('button', { name: 'Dismiss result for new@example.org' })).toBeEnabled();
+  expect(screen.getByRole('alert')).toHaveTextContent('this delivery is no longer retryable');
+  expect(screen.getByText('No email has failed. Nothing needs your attention.')).toBeInTheDocument();
+  expect(screen.queryByText(/is queued again|Queued for delivery/)).not.toBeInTheDocument();
+  expect(calls.at(-1)?.path).toBe('/email-deliveries?status=failed&limit=50');
+  expect(posts()).toEqual([original, original]);
+});
+
 test('access denials are listed with readable reasons', async () => {
   fakeApi([
     { path: '/me', body: administrator },
