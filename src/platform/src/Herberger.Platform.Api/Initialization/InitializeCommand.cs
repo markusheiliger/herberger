@@ -51,7 +51,8 @@ public static partial class InitializeCommand
             var result = await RunStepsAsync(app.Services, CancellationToken.None).ConfigureAwait(false);
             if (result.ExitCode != 0)
             {
-                await Console.Error.WriteLineAsync($"Initialization failed at step '{result.FailedStep}': {result.Message}").ConfigureAwait(false);
+                var redactor = app.Services.GetRequiredService<SecretRedactor>();
+                await Console.Error.WriteLineAsync(redactor.Redact($"Initialization failed at step '{result.FailedStep}': {result.Message}")).ConfigureAwait(false);
             }
 
             return result.ExitCode;
@@ -102,11 +103,7 @@ public static partial class InitializeCommand
 
         try
         {
-            var error = await EnsureClubAsync(services, options.Club, cancellationToken).ConfigureAwait(false);
-            if (error is not null)
-            {
-                return Fail(logger, ClubStep, error);
-            }
+            await EnsureClubAsync(services, options.Club, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -117,57 +114,57 @@ public static partial class InitializeCommand
         return InitializeResult.Success;
     }
 
-    private static async Task<string?> EnsureClubAsync(IServiceProvider services, ClubOptions club, CancellationToken cancellationToken)
+    private static async Task EnsureClubAsync(IServiceProvider services, ClubOptions club, CancellationToken cancellationToken)
     {
         var time = services.GetRequiredService<TimeProvider>();
         var tokens = services.GetRequiredService<MemberTokenService>();
         var outbox = services.GetRequiredService<EmailOutbox>();
-        return await services.GetRequiredService<PlatformDatabase>().WriteAsync(
+        await services.GetRequiredService<PlatformDatabase>().WriteAsync(
             async session =>
             {
                 if (!await new EnsureClubCommand(Ids.New(time), string.IsNullOrWhiteSpace(club.Name) ? null : club.Name.Trim(), time.GetUtcNow()).ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
                 {
-                    return "Herberger__Club__Name is required on first initialization.";
+                    throw new PlatformStartupException("Herberger__Club__Name is required on first initialization.");
                 }
 
-                if (string.IsNullOrWhiteSpace(club.FirstAdministratorEmail))
+                if (!await AdministratorExistsQuery.ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
                 {
-                    return await AdministratorExistsAsync(session, cancellationToken).ConfigureAwait(false)
-                        ? null
-                        : "Herberger__Club__FirstAdministratorEmail is required on first initialization.";
+                    if (string.IsNullOrWhiteSpace(club.FirstAdministratorEmail))
+                    {
+                        throw new PlatformStartupException("Herberger__Club__FirstAdministratorEmail is required on first initialization.");
+                    }
+
+                    await QueueFirstInvitationAsync(session, club.FirstAdministratorEmail, time, tokens, outbox, cancellationToken)
+                        .ConfigureAwait(false);
                 }
 
-                var invited = Member.Invite(club.FirstAdministratorEmail, "Club administrator", isAdministrator: true, invitedBy: null, time);
-                if (!invited.IsSuccess)
-                {
-                    return $"Herberger__Club__FirstAdministratorEmail is not valid: {invited.Error!.Message}";
-                }
-
-                var token = tokens.Create(MemberTokenPurpose.Invitation);
-                var member = invited.Value!;
-                if (await new CreateFirstAdministratorInvitationCommand(member, token.Id, token.Hash, token.ExpiresAt)
-                    .ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
-                {
-                    await outbox.EnqueueAsync(
-                        session,
-                        EmailTemplate.Invitation,
-                        member.Email,
-                        new Dictionary<string, string?> { ["displayName"] = member.DisplayName, ["token"] = token.Token },
-                        cancellationToken).ConfigureAwait(false);
-                }
-
-                return null;
+                await new CompleteInitializationCommand(MigrationRunner.LatestVersion).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
             },
             cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task<bool> AdministratorExistsAsync(DbSession session, CancellationToken cancellationToken) =>
-        await Dapper.SqlMapper.ExecuteScalarAsync<bool>(
-            session.Connection,
-            new Dapper.CommandDefinition(
-                "SELECT EXISTS (SELECT 1 FROM app.member WHERE is_administrator AND status <> 'revoked')",
-                transaction: session.Transaction,
-                cancellationToken: cancellationToken)).ConfigureAwait(false);
+    private static async Task QueueFirstInvitationAsync(
+        DbSession session, string email, TimeProvider time, MemberTokenService tokens, EmailOutbox outbox, CancellationToken cancellationToken)
+    {
+        var invited = Member.Invite(email, "Club administrator", isAdministrator: true, invitedBy: null, time);
+        if (!invited.IsSuccess)
+        {
+            throw new PlatformStartupException($"Herberger__Club__FirstAdministratorEmail is not valid: {invited.Error!.Message}");
+        }
+
+        var token = tokens.Create(MemberTokenPurpose.Invitation);
+        var member = invited.Value!;
+        if (await new CreateFirstAdministratorInvitationCommand(member, token.Id, token.Hash, token.ExpiresAt)
+            .ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
+        {
+            await outbox.EnqueueAsync(
+                session,
+                EmailTemplate.Invitation,
+                member.Email,
+                new Dictionary<string, string?> { ["displayName"] = member.DisplayName, ["token"] = token.Token },
+                cancellationToken).ConfigureAwait(false);
+        }
+    }
 
     private static InitializeResult Fail(ILogger logger, string step, string message)
     {

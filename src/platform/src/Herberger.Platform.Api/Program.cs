@@ -51,7 +51,7 @@ internal static class PlatformHost
         var builder = WebApplication.CreateBuilder(args);
         builder.Configuration.AddPlatformSecrets(builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing"));
         builder.AddServiceDefaults();
-        ConfigureServices(builder);
+        ConfigureServices(builder, forInitialize);
         var herberger = builder.Configuration.GetSection(HerbergerOptions.Section).Get<HerbergerOptions>() ?? new HerbergerOptions();
         if (!forInitialize)
         {
@@ -63,11 +63,17 @@ internal static class PlatformHost
         return app;
     }
 
-    private static void ConfigureServices(WebApplicationBuilder builder)
+    private static void ConfigureServices(WebApplicationBuilder builder, bool forInitialize)
     {
         var services = builder.Services;
         var configuration = builder.Configuration;
         SecretsConfiguration.EnsureRequiredSecrets(configuration);
+        if (!forInitialize && !builder.Environment.IsDevelopment() && !builder.Environment.IsEnvironment("Testing") &&
+            !string.IsNullOrWhiteSpace(configuration["Herberger:Smtp:UserName"]) &&
+            string.IsNullOrEmpty(configuration[SecretsConfiguration.SmtpPassword]))
+        {
+            throw new PlatformStartupException($"The secret '{SecretsConfiguration.SmtpPassword}' is required when the mail relay needs authentication.");
+        }
 
         var herberger = configuration.GetSection(HerbergerOptions.Section).Get<HerbergerOptions>() ?? new HerbergerOptions();
         services.AddOptions<HerbergerOptions>().Bind(configuration.GetSection(HerbergerOptions.Section))
