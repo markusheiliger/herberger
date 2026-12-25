@@ -149,7 +149,9 @@ test('coach picker promptly acknowledges paging and moves keyboard focus after t
   await expect(finalCoach).toBeFocused();
 });
 
-test('first-page and session check retries acknowledge within 100 ms and 95% finish within 1 s', async ({ page }) => {
+test('first-page retries and unconfirmed session actions meet the acknowledgement and completion budgets', async ({
+  page,
+}) => {
   const timings: Array<Timing & { action: string }> = [];
   const team = { id: 'timed-team', name: 'Timed team', archived: false, version: 1 };
   const member = { id: 'timed-coach', displayName: 'Timed coach', status: 'active', isAdministrator: false };
@@ -164,7 +166,17 @@ test('first-page and session check retries acknowledge within 100 ms and 95% fin
       detail: 'Teams could not be loaded. Try again.',
     },
   };
+  const signInUnavailable = 'We couldn’t check your session. Check your connection and try again.';
   const signOutUnavailable = 'Sign-out could not be confirmed. Check your connection and retry the session check.';
+  const signingIn = { selector: 'main button[aria-busy="true"]', text: 'Signing in…' };
+  const signingOut = { selector: 'button[aria-busy="true"]', text: 'Signing out…' };
+  const checking = { selector: 'main button[aria-busy="true"]', text: 'Checking session…' };
+  const unavailable = (text: string) => ({ selector: 'main [role="alert"]', text });
+  const membersHeading = { selector: 'main h1', text: 'Members' };
+  const signOutFinal = (status: number) =>
+    status === 401
+      ? { selector: '[role="status"]', text: 'You are signed out.' }
+      : { selector: '.notices [role="alert"]', text: 'You are still signed in. Try signing out again.' };
   const nextPaint = () =>
     page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
   const button = (name: string) => page.getByRole('button', { name, exact: true });
@@ -184,8 +196,10 @@ test('first-page and session check retries acknowledge within 100 ms and 95% fin
   let teams = 0;
   let members = 0;
   let sessionChecks = 0;
+  let signInPosts = 0;
   let signOutPosts = 0;
-  let signOutResult: 401 | 403 | null = null;
+  let session: { initial: 401 | 403; results: number[]; pending: Signal } | null = null;
+  const signedIn = { ...member, email: administrator.email, isAdministrator: true, notificationEmailsEnabled: true };
   await page.route('**/api/management/v1/teams?*', async (route) => {
     if (++teams === 1) return route.fulfill(listError);
     await nextPaint();
@@ -196,9 +210,15 @@ test('first-page and session check retries acknowledge within 100 ms and 95% fin
     route.fulfill(list([{ memberId: member.id }])),
   );
   await page.route('**/api/management/v1/members?*', async (route) => {
+    if (session !== null) return route.fulfill(list([]));
     if (++members === 1) return route.fulfill({ status: 503 });
     await nextPaint();
     return route.fulfill(list([]));
+  });
+  await page.route('**/api/management/v1/auth/sign-in', (route) => {
+    expect(route.request().method()).toBe('POST');
+    signInPosts++;
+    return route.fulfill({ status: 502 });
   });
   await page.route('**/api/management/v1/auth/sign-out', (route) => {
     expect(route.request().method()).toBe('POST');
@@ -206,15 +226,20 @@ test('first-page and session check retries acknowledge within 100 ms and 95% fin
     return route.fulfill({ status: 502 });
   });
   await page.route('**/api/management/v1/me', async (route) => {
-    if (signOutResult === null) return route.fulfill({ json: { ...member, isAdministrator: true } });
-    const attempt = ++sessionChecks;
-    if (attempt === 1) return route.fulfill({ status: 403 });
-    if (attempt > 2) await nextPaint();
-    return route.fulfill({ status: attempt < 4 ? 503 : signOutResult });
+    if (session === null) return route.fulfill({ json: signedIn });
+    const { initial, results, pending } = session;
+    const attempt = sessionChecks++;
+    if (attempt === 0) return route.fulfill({ status: initial });
+    const status = results[attempt - 1];
+    expect(status, 'Unexpected extra session check').toBeDefined();
+    const visiblePending = attempt === 1 ? pending : checking;
+    await expect(page.locator(visiblePending.selector)).toHaveText(visiblePending.text);
+    await nextPaint();
+    return route.fulfill(status === 200 ? { json: signedIn } : { status });
   });
 
   for (let sample = 0; sample < timingSamples; sample++) {
-    signOutResult = null;
+    session = null;
     teams = 0;
     members = 0;
     await page.goto('/teams');
@@ -237,30 +262,65 @@ test('first-page and session check retries acknowledge within 100 ms and 95% fin
     expect(teams).toBe(2);
     expect(members).toBe(2);
 
-    for (const result of [401, 403] as const) {
-      signOutResult = result;
+    for (const initialResult of [503, 200]) {
+      session = { initial: 401, results: initialResult === 503 ? [503, 503, 200] : [200], pending: signingIn };
+      sessionChecks = 0;
+      signInPosts = 0;
+      await page.goto('/members');
+      await page.getByLabel('Email address').fill(administrator.email);
+      await page.getByLabel('Password').fill(administrator.password);
+      await record(
+        `unconfirmed sign-in: ${initialResult === 503 ? 'unavailable' : 'signed in'}`,
+        button('Sign in'),
+        signingIn,
+        initialResult === 503 ? unavailable(signInUnavailable) : membersHeading,
+      );
+      if (initialResult === 503) {
+        await expect(page).toHaveURL(/\/sign-in$/);
+        await record(
+          'sign-in session retry: unavailable',
+          button('Try again'),
+          checking,
+          unavailable(signInUnavailable),
+          true,
+        );
+        await record('sign-in session retry: signed in', button('Try again'), checking, membersHeading);
+      }
+      expect(sessionChecks).toBe(session.results.length + 1);
+      expect(signInPosts).toBe(1);
+    }
+
+    for (const [initialResult, retryResult] of [[503, 401], [503, 403], [401], [403]]) {
+      session = {
+        initial: 403,
+        results: retryResult === undefined ? [initialResult] : [503, 503, retryResult],
+        pending: signingOut,
+      };
       sessionChecks = 0;
       signOutPosts = 0;
       await page.goto('/teams');
-      await button('Sign out').click();
-      await expect(page.getByText(signOutUnavailable)).toBeVisible();
-      const checking = { selector: 'main button[aria-busy="true"]', text: 'Checking session…' };
       await record(
-        'retry session check: unavailable',
-        button('Try again'),
-        checking,
-        { selector: 'main [role="alert"]', text: signOutUnavailable },
-        true,
+        `unconfirmed sign-out: ${initialResult === 503 ? 'unavailable' : initialResult === 401 ? 'signed out' : 'still signed in'}`,
+        button('Sign out'),
+        signingOut,
+        initialResult === 503 ? unavailable(signOutUnavailable) : signOutFinal(initialResult),
       );
-      await record(
-        result === 401 ? 'retry session check: signed out' : 'retry session check: still signed in',
-        button('Try again'),
-        checking,
-        result === 401
-          ? { selector: '[role="status"]', text: 'You are signed out.' }
-          : { selector: '.notices [role="alert"]', text: 'You are still signed in. Try signing out again.' },
-      );
-      expect(sessionChecks).toBe(4);
+      if (retryResult !== undefined) {
+        await record(
+          'sign-out session retry: unavailable',
+          button('Try again'),
+          checking,
+          unavailable(signOutUnavailable),
+          true,
+        );
+        await record(
+          retryResult === 401 ? 'sign-out session retry: signed out' : 'sign-out session retry: still signed in',
+          button('Try again'),
+          checking,
+          signOutFinal(retryResult),
+        );
+      }
+      expect(sessionChecks).toBe(session.results.length + 1);
       expect(signOutPosts).toBe(1);
     }
   }
