@@ -82,7 +82,7 @@ public static class StaffManagersEndpoints
         if (FieldErrors.From(
             ("displayName", TextRules.RequireLength(request.DisplayName, 1, Member.DisplayNameMaxLength, "The display name")),
             ("contactEmail", Member.ValidateEmail(request.ContactEmail)),
-            ("registrationId", request.RegistrationId == Guid.Empty ? "Use a non-empty registration ID." : null)) is { } invalid)
+            ("registrationId", request.RegistrationId == Guid.Empty ? DomainError.Validation("Use a non-empty registration ID.") : null)) is { } invalid)
         {
             return invalid;
         }

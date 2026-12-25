@@ -385,6 +385,7 @@ paths:
     put:
       operationId: setTeamCoaches
       summary: Replace the members who coach a team. Any member who isn't revoked can be assigned, administrators included.
+      description: The JSON body is limited to 32 KiB (32768 bytes) and 500 member ID entries, including duplicates. A rejected request leaves the roster and team version unchanged.
       parameters:
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"
@@ -414,6 +415,12 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          description: The coach roster request body exceeds 32 KiB.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
         "428":
           $ref: "#/components/responses/PreconditionRequired"
   /email-deliveries:
@@ -1303,6 +1310,7 @@ components:
       properties:
         memberIds:
           type: array
+          maxItems: 500
           items:
             type: string
             format: uuid

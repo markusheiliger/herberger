@@ -132,6 +132,46 @@ public sealed class TeamsEndpointsTests(PostgresFixture postgres, RustFsFixture 
     }
 
     [Fact]
+    public async Task Roster_replacement_rejects_oversized_requests_without_mutation_and_supports_500_coaches()
+    {
+        await using var factory = await CreateAsync();
+        var admin = await Seed.MemberAsync(factory, "Ada Admin", true);
+        using var session = await ManagementSession.SignInAsync(factory, admin);
+        var id = await MediaSeed.TeamAsync(factory, "Bounded roster", admin.Id);
+        var version = await Seed.QueryAsync<int>(factory, "SELECT version FROM app.team WHERE id = @id", new { id });
+        var memberIds = await Seed.QueryAsync<Guid[]>(factory,
+            """
+            WITH members AS (
+                INSERT INTO app.member (id, email, display_name, status, security_stamp, invited_at)
+                SELECT gen_random_uuid(), 'roster-' || n || '@example.org', 'Coach ' || n, 'invited', gen_random_uuid()::text, @now
+                FROM generate_series(1, 500) AS n
+                RETURNING id
+            )
+            SELECT array_agg(id) FROM members;
+            """, new { now = PlatformFactory.Start });
+        var path = $"/teams/{id}/coaches";
+        const string rosterSql = "SELECT array_agg(member_id ORDER BY member_id) FROM app.team_assignment WHERE team_id = @id";
+
+        using var tooMany = await session.SendAsync(HttpMethod.Put, path, new { memberIds = memberIds.Append(memberIds[0]).ToArray() }, version);
+        Assert.Equal(HttpStatusCode.BadRequest, tooMany.StatusCode);
+        await _contract.AssertMatchesAsync(tooMany);
+        Assert.True((await ManagementSession.JsonAsync(tooMany)).GetProperty("errors").TryGetProperty("memberIds", out _));
+
+        using var tooLarge = await session.SendAsync(HttpMethod.Put, path, new { memberIds, padding = new string('x', 32 * 1024) }, version);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, tooLarge.StatusCode);
+        await _contract.AssertMatchesAsync(tooLarge);
+
+        Assert.Equal(version, await Seed.QueryAsync<int>(factory, "SELECT version FROM app.team WHERE id = @id", new { id }));
+        Assert.Equal(admin.Id, Assert.Single(await Seed.QueryAsync<Guid[]>(factory, rosterSql, new { id })));
+
+        using var replaced = await session.SendAsync(HttpMethod.Put, path, new { memberIds }, version);
+        Assert.Equal(HttpStatusCode.OK, replaced.StatusCode);
+        await _contract.AssertMatchesAsync(replaced);
+        Assert.Equal(version + 1, (await ManagementSession.JsonAsync(replaced)).GetProperty("version").GetInt32());
+        Assert.Equal(memberIds.Order(), (await Seed.QueryAsync<Guid[]>(factory, rosterSql, new { id })).Order());
+    }
+
+    [Fact]
     public async Task Assigning_a_revoked_member_is_rejected_and_changes_nothing()
     {
         await using var factory = await CreateAsync();

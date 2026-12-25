@@ -1,8 +1,11 @@
+using System.Text.Json;
 using Herberger.Platform.Api.Http;
 using Herberger.Platform.Api.Problems;
 using Herberger.Platform.Domain.Teams;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Teams;
+using Microsoft.AspNetCore.Http.Json;
+using Microsoft.Extensions.Options;
 
 namespace Herberger.Platform.Api.Management;
 
@@ -13,6 +16,8 @@ namespace Herberger.Platform.Api.Management;
 public static class TeamsEndpoints
 {
     private const string DuplicateName = "An active team already has this name. Choose a different name.";
+    private const int MaxCoachIds = 500;
+    private const int MaxCoachRequestBytes = 32 * 1024;
 
     public static RouteGroupBuilder MapTeams(this RouteGroupBuilder group)
     {
@@ -22,7 +27,10 @@ public static class TeamsEndpoints
         group.MapPatch("/teams/{id:guid}", RenameAsync).Produces<TeamResponse>();
         group.MapPost("/teams/{id:guid}/archive", ArchiveAsync).Produces<TeamResponse>();
         group.MapGet("/teams/{id:guid}/coaches", ListCoachesAsync).Produces<PageResponse<TeamCoachRow>>();
-        group.MapPut("/teams/{id:guid}/coaches", SetCoachesAsync).Produces<TeamResponse>();
+        group.MapPut("/teams/{id:guid}/coaches", SetCoachesAsync)
+            .Accepts<SetCoachesRequest>("application/json")
+            .Produces<TeamResponse>()
+            .ProducesProblem(StatusCodes.Status413PayloadTooLarge);
         return group;
     }
 
@@ -103,23 +111,56 @@ public static class TeamsEndpoints
                 .ExecuteAsync(session, cancellationToken).ConfigureAwait(false) ? null : ETags.Stale(),
             cancellationToken);
 
-    private static Task<IResult> SetCoachesAsync(
-        Guid id, SetCoachesRequest request, HttpContext http, PlatformDatabase database, TimeProvider time, CancellationToken cancellationToken)
+    private static async Task<IResult> SetCoachesAsync(
+        Guid id, HttpContext http, PlatformDatabase database, TimeProvider time, IOptions<JsonOptions> json, CancellationToken cancellationToken)
     {
-        if (request.MemberIds is null)
+        const string tooLarge = "The coach roster request exceeds 32 KiB. Send only the selected member IDs.";
+        if (http.Request.ContentLength > MaxCoachRequestBytes)
         {
-            return Task.FromResult(FieldErrors.ForField("memberIds", "List the members who coach this team; send an empty list for none."));
+            return ProblemMapping.Problem(ProblemTypes.TooLarge, tooLarge);
         }
 
-        return ChangeAsync(id, http, database, async (session, expected) =>
+        if (!http.Request.HasJsonContentType())
         {
-            var result = await new SetTeamCoachesCommand(id, request.MemberIds, time.GetUtcNow(), expected).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+            return TypedResults.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+        }
+
+        var bytes = new byte[MaxCoachRequestBytes + 1];
+        var length = await http.Request.Body.ReadAtLeastAsync(bytes, bytes.Length, throwIfEndOfStream: false, cancellationToken).ConfigureAwait(false);
+        if (length > MaxCoachRequestBytes)
+        {
+            return ProblemMapping.Problem(ProblemTypes.TooLarge, tooLarge);
+        }
+
+        SetCoachesRequest? request;
+        try
+        {
+            request = JsonSerializer.Deserialize<SetCoachesRequest>(bytes.AsSpan(0, length), json.Value.SerializerOptions);
+        }
+        catch (JsonException)
+        {
+            return FieldErrors.ForField("memberIds", "Send a valid JSON list of member IDs.");
+        }
+
+        if (request?.MemberIds is not { } memberIds)
+        {
+            return FieldErrors.ForField("memberIds", "List the members who coach this team; send an empty list for none.");
+        }
+
+        if (memberIds.Count > MaxCoachIds)
+        {
+            return FieldErrors.ForField("memberIds", "Choose at most 500 members to coach this team.");
+        }
+
+        return await ChangeAsync(id, http, database, async (session, expected) =>
+        {
+            var result = await new SetTeamCoachesCommand(id, memberIds, time.GetUtcNow(), expected).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
             return result.IsSuccess
                 ? null
                 : result.Error!.Code == Domain.Common.ErrorCodes.ValidationFailed
                     ? FieldErrors.ForField("memberIds", result.Error.Message)
                     : ETags.Stale();
-        }, cancellationToken);
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
