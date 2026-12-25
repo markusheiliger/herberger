@@ -23,7 +23,7 @@ export function Analyses() {
   const [stage, setStage] = useState('');
   const list = usePagedList<ManagedAnalysis>(stage === '' ? '/analyses' : `/analyses?stage=${stage}`);
   const [deleting, setDeleting] = useState<Deleting | null>(null);
-  const { track } = useBackgroundOperations();
+  const { submit, operations } = useBackgroundOperations();
   const remove = useAction();
 
   const confirmDelete = async () => {
@@ -33,17 +33,22 @@ export function Analyses() {
     }
     const { analysis, artifact } = target;
     const ok = await remove.run(async () => {
-      const { data: deletion } = await api<MediaDeletion>(`/artifacts/${artifact.id}`, {
-        method: 'DELETE',
-        ifMatch: artifact.version,
-      });
+      const label = `${artifactKindLabel(artifact.kind)} of ${analysis.videoFileName}`;
+      const id = crypto.randomUUID();
+      await submit(
+        { kind: 'media', id, label, resourceId: artifact.id },
+        () =>
+          api<MediaDeletion>(`/artifacts/${artifact.id}?operationId=${id}`, {
+            method: 'DELETE',
+            ifMatch: artifact.version,
+          }),
+        ({ data }) => ({ kind: 'media', id, progress: data, label, resourceId: artifact.id }),
+      );
       if (analysis.stage === 'waiting' || analysis.stage === 'detecting' || analysis.stage === 'rendering') {
         list.reload();
       } else {
         list.replace({ ...analysis, artifacts: analysis.artifacts.filter((a) => a.id !== artifact.id) }, (a) => a.id);
       }
-      const label = `${artifactKindLabel(artifact.kind)} of ${analysis.videoFileName}`;
-      track({ kind: 'media', id: deletion.id, progress: deletion, label });
       return `${label} was removed from coach access. Storage cleanup is queued.`;
     });
     setDeleting(null);
@@ -102,6 +107,9 @@ export function Analyses() {
                         type="button"
                         className="danger"
                         aria-label={`Delete ${artifactKindLabel(artifact.kind).toLowerCase()} of ${a.videoFileName}`}
+                        disabled={operations.some(
+                          (op) => op.kind === 'media' && op.resourceId === artifact.id && !op.unconfirmed,
+                        )}
                         onClick={() => setDeleting({ analysis: a, artifact })}
                       >
                         Delete

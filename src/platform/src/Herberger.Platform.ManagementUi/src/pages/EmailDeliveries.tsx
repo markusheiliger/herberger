@@ -17,10 +17,10 @@ export function EmailDeliveries() {
   const { reload } = list;
   const retry = useAction();
   const [busyId, setBusyId] = useState<string | null>(null);
-  const { operations, track } = useBackgroundOperations();
+  const { operations, submit } = useBackgroundOperations();
   const retries = operations.filter((operation) => operation.kind === 'email');
   const retryStatuses = retries
-    .map(({ id, status }) => `${id}:${status}`)
+    .map(({ id, status, confirmBy }) => `${id}:${status}:${confirmBy === undefined}`)
     .sort()
     .join(',');
   const previousStatuses = useRef(retryStatuses);
@@ -35,8 +35,19 @@ export function EmailDeliveries() {
   const retryDelivery = async (delivery: EmailDelivery) => {
     setBusyId(delivery.id);
     await retry.run(async () => {
-      await api(`/email-deliveries/${delivery.id}/retry`, { method: 'POST' });
-      track({ kind: 'email', id: delivery.id, label: delivery.recipient, status: 'queued' });
+      const retryId = crypto.randomUUID();
+      const operation = {
+        kind: 'email',
+        id: delivery.id,
+        label: delivery.recipient,
+        status: 'queued',
+        retryId,
+      } as const;
+      await submit(
+        operation,
+        () => api(`/email-deliveries/${delivery.id}/retry?operationId=${retryId}`, { method: 'POST' }),
+        () => operation,
+      );
       return `The email to ${delivery.recipient} is queued again.`;
     });
     setBusyId(null);
@@ -73,7 +84,8 @@ export function EmailDeliveries() {
           {
             header: 'Actions',
             cell: (d) =>
-              d.status === 'failed' && !retries.some(({ id, status }) => id === d.id && status === 'queued') ? (
+              d.status === 'failed' &&
+              !retries.some(({ id, status, unconfirmed }) => id === d.id && status === 'queued' && !unconfirmed) ? (
                 <PendingButton
                   type="button"
                   pending={retry.pending && busyId === d.id}

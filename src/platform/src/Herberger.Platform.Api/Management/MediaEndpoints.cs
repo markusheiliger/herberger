@@ -65,7 +65,7 @@ public static class MediaEndpoints
     }
 
     private static async Task<IResult> DeleteAsync(
-        Guid id, HttpContext http, PlatformDatabase database, TimeProvider time,
+        Guid id, Guid? operationId, HttpContext http, PlatformDatabase database, TimeProvider time,
         CancellationToken cancellationToken)
     {
         if (!ETags.TryGetExpectedVersion(http.Request, out var expected, out var problem))
@@ -88,7 +88,8 @@ public static class MediaEndpoints
                     await WithdrawAnalysisCommand.ForVideo(id, now).ExecuteAsync(s, cancellationToken)
                         .ConfigureAwait(false);
                     var keys = new[] { row.SourceKey, row.PlaybackKey, MediaIntakeWorkflow.PlaybackKey(id) }.OfType<string>();
-                    var cleanup = await MediaCleanupQueue.EnqueueAsync(s, keys, now, cancellationToken, discovering: true).ConfigureAwait(false);
+                    var cleanup = await MediaCleanupQueue.EnqueueAsync(s, keys, now, cancellationToken, discovering: true, operationId: operationId)
+                        .ConfigureAwait(false);
                     await new DeleteVideoArtifactsCommand(id, cleanup.Id, now).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
                     return (true, cleanup);
                 }
@@ -111,7 +112,7 @@ public static class MediaEndpoints
 
     /// <summary>Deletes an artifact and its stored object; an analysis still running is withdrawn (FR-026).</summary>
     private static async Task<IResult> DeleteArtifactAsync(
-        Guid id, HttpContext http, PlatformDatabase database, TimeProvider time,
+        Guid id, Guid? operationId, HttpContext http, PlatformDatabase database, TimeProvider time,
         CancellationToken cancellationToken)
     {
         if (!ETags.TryGetExpectedVersion(http.Request, out var expected, out var problem))
@@ -133,7 +134,8 @@ public static class MediaEndpoints
                 {
                     await WithdrawAnalysisCommand.ForAnalysis(row.AnalysisId, now).ExecuteAsync(s, cancellationToken)
                         .ConfigureAwait(false);
-                    return (true, await MediaCleanupQueue.EnqueueAsync(s, [row.ObjectKey], now, cancellationToken).ConfigureAwait(false));
+                    return (true, await MediaCleanupQueue.EnqueueAsync(s, [row.ObjectKey], now, cancellationToken, operationId: operationId)
+                        .ConfigureAwait(false));
                 }
 
                 return (true, null);

@@ -1,7 +1,7 @@
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
-import { administrator, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
+import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
 afterEach(() => {
@@ -24,7 +24,7 @@ test.each(['sent', 'failed'])('a requeued delivery leaves the failed filter and 
     { path: '/me', body: administrator },
     { path: '/teams', body: page([]) },
     { path: '/email-deliveries', body: page([failed]) },
-    { path: /deliveryId=/, body: page([{ ...failed, status: 'queued' }]) },
+    { path: /\/retries\//, body: { status: 'queued' } },
     { method: 'POST', path: `/email-deliveries/${failed.id}/retry`, status: 202 },
   ];
   const calls = fakeApi(routes);
@@ -44,7 +44,7 @@ test.each(['sent', 'failed'])('a requeued delivery leaves the failed filter and 
   expect(await screen.findByText('Email to new@example.org: Queued for delivery.')).toBeInTheDocument();
   expect(screen.getByRole('status')).toBeEmptyDOMElement();
   const settled = { ...failed, status: result, lastError: result === 'failed' ? 'Relay still unavailable.' : null };
-  routes.push({ path: /deliveryId=/, body: page([settled]) });
+  routes.push({ path: /\/retries\//, body: { status: result } });
   if (result === 'failed') routes.push({ path: /status=failed/, body: page([settled]) });
   if (result === 'sent') {
     expect(
@@ -77,6 +77,32 @@ test('no failed deliveries means nothing to do', async () => {
   ]);
   renderApp('/email-deliveries');
   expect(await screen.findByText('No email has failed. Nothing needs your attention.')).toBeInTheDocument();
+});
+
+test('reload recovers the exact email retry while the POST response is withheld', async () => {
+  const response = deferred();
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/email-deliveries', body: page([failed]) },
+    { method: 'POST', path: `/email-deliveries/${failed.id}/retry`, status: 202, delay: response.promise },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  const started = renderApp('/email-deliveries');
+  await user.click(await screen.findByRole('button', { name: 'Retry email to new@example.org' }));
+  const id = calls.find((call) => call.method === 'POST')?.path.split('operationId=')[1];
+  expect(id).toBeTruthy();
+  started.unmount();
+  const path = `/email-deliveries/${failed.id}/retries/${id}`;
+  routes.push({ path: /status=failed/, body: page([]) }, { path, body: { status: 'queued' } });
+  renderApp('/email-deliveries');
+  expect(
+    await screen.findByText('Email to new@example.org: Queued for delivery.', {}, { timeout: 3000 }),
+  ).toBeInTheDocument();
+  routes.push({ path, body: { status: 'sent' } });
+  expect(await screen.findByText('The email to new@example.org was sent.', {}, { timeout: 3000 })).toBeInTheDocument();
+  expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1);
+  response.resolve();
 });
 
 test('access denials are listed with readable reasons', async () => {

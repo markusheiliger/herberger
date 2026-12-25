@@ -1,11 +1,12 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
-import { administrator, fakeApi, page } from '../../test/fakeApi';
+import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   sessionStorage.clear();
 });
 
@@ -61,7 +62,13 @@ test('processing lists the stage, last change and failure reason of every reques
 });
 
 test('deleting results needs confirmation and sends If-Match', async () => {
-  const deletion = { id: 'delete-artifact', status: 'pending', totalObjects: 1, remainingObjects: 1 };
+  const deletion = {
+    id: '00000000-0000-4000-8000-000000000003',
+    status: 'pending',
+    totalObjects: 1,
+    remainingObjects: 1,
+  } as const;
+  vi.spyOn(crypto, 'randomUUID').mockReturnValue(deletion.id);
   const calls = fakeApi([
     { path: '/me', body: administrator },
     { path: '/analyses', body: page([completed]) },
@@ -86,3 +93,33 @@ test('deleting results needs confirmation and sends If-Match', async () => {
     await screen.findByText('Overlay video of final.mp4: storage cleanup complete.', {}, { timeout: 3000 }),
   ).toBeInTheDocument();
 });
+
+test('reload reconciles an artifact deletion whose response has not arrived', async () => {
+  const response = deferred();
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/analyses', body: page([completed]) },
+    { method: 'DELETE', path: `/artifacts/${artifact.id}`, status: 202, delay: response.promise },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  const started = renderApp('/analyses');
+  await user.click(await screen.findByRole('button', { name: 'Delete overlay video of final.mp4' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Delete results', hidden: true });
+  await user.click(within(dialog).getByRole('button', { name: 'Delete results', hidden: true }));
+  const id = calls.find((call) => call.method === 'DELETE')?.path.split('operationId=')[1];
+  expect(id).toBeTruthy();
+  started.unmount();
+  const path = `/media-deletions/${id}`;
+  renderApp('/analyses');
+  expect(await screen.findByText(/Checking whether the Platform accepted/)).toBeInTheDocument();
+  await vi.waitFor(() => expect(calls.some((call) => call.path === path)).toBe(true), { timeout: 3000 });
+  routes.push({ path, body: { id, status: 'retrying', totalObjects: 1, remainingObjects: 1 } });
+  expect(await screen.findByText(/Retrying after a storage error/, {}, { timeout: 3000 })).toBeInTheDocument();
+  routes.push({ path, body: { id, status: 'completed', totalObjects: 1, remainingObjects: 0 } });
+  expect(
+    await screen.findByText('Overlay video of final.mp4: storage cleanup complete.', {}, { timeout: 3000 }),
+  ).toBeInTheDocument();
+  expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(1);
+  response.resolve();
+}, 8000);

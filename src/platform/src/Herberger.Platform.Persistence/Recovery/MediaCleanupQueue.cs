@@ -8,9 +8,10 @@ public sealed record MediaDeletionProgress(Guid Id, int TotalObjects, int Remain
 public static class MediaCleanupQueue
 {
     public static async Task<MediaDeletionProgress> EnqueueAsync(
-        DbSession session, IEnumerable<string> objectKeys, DateTimeOffset now, CancellationToken cancellationToken, bool discovering = false)
+        DbSession session, IEnumerable<string> objectKeys, DateTimeOffset now, CancellationToken cancellationToken,
+        bool discovering = false, Guid? operationId = null)
     {
-        var id = Guid.NewGuid();
+        var id = operationId ?? Guid.NewGuid();
         var keys = objectKeys.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         await ExecuteAsync(session, """
             INSERT INTO app.media_cleanup (object_key, not_before)

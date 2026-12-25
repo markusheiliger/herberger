@@ -74,12 +74,21 @@ public sealed class AdministrationContractTests(PostgresFixture postgres, RustFs
         var deliveries = await SendAsync(admin, HttpMethod.Get, "/email-deliveries?status=failed", HttpStatusCode.OK);
         Assert.Equal(failedId, Assert.Single(deliveries.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
         var retry = $"/email-deliveries/{failedId}/retry";
-        await SendAsync(admin, HttpMethod.Post, retry, HttpStatusCode.Accepted);
+        var operationId = Guid.NewGuid();
+        var receipt = $"/email-deliveries/{failedId}/retries/{operationId}";
+        await SendAsync(admin, HttpMethod.Get, receipt, HttpStatusCode.NotFound);
+        await SendAsync(admin, HttpMethod.Post, $"{retry}?operationId={operationId}", HttpStatusCode.Accepted);
+        Assert.Equal("queued", (await SendAsync(admin, HttpMethod.Get, receipt, HttpStatusCode.OK)).GetProperty("status").GetString());
         var tracked = await SendAsync(admin, HttpMethod.Get, $"/email-deliveries?deliveryId={failedId}&limit=1", HttpStatusCode.OK);
         Assert.Equal("queued", Assert.Single(tracked.GetProperty("items").EnumerateArray()).GetProperty("status").GetString());
         var unknown = await SendAsync(admin, HttpMethod.Get, $"/email-deliveries?deliveryId={Guid.NewGuid()}&limit=1", HttpStatusCode.OK);
         Assert.Empty(unknown.GetProperty("items").EnumerateArray());
         await SendAsync(admin, HttpMethod.Post, retry, HttpStatusCode.Conflict);
+        await Seed.ExecuteAsync(factory, "UPDATE app.email_delivery SET status = 'failed' WHERE id = @failedId", new { failedId });
+        await SendAsync(admin, HttpMethod.Post, $"{retry}?operationId={operationId}", HttpStatusCode.Accepted);
+        Assert.Equal("failed", (await SendAsync(admin, HttpMethod.Get, receipt, HttpStatusCode.OK)).GetProperty("status").GetString());
+        await SendAsync(admin, HttpMethod.Post, $"{retry}?operationId={Guid.NewGuid()}", HttpStatusCode.Accepted);
+        Assert.Equal("failed", (await SendAsync(admin, HttpMethod.Get, receipt, HttpStatusCode.OK)).GetProperty("status").GetString());
         await SendAsync(admin, HttpMethod.Patch, "/me/notification-settings", HttpStatusCode.BadRequest, new { });
         var settings = await SendAsync(admin, HttpMethod.Patch, "/me/notification-settings", HttpStatusCode.OK, new { enabled = false });
         Assert.False(settings.GetProperty("notificationEmailsEnabled").GetBoolean());
@@ -125,11 +134,14 @@ public sealed class AdministrationContractTests(PostgresFixture postgres, RustFs
         {
             await SendAsync(admin, HttpMethod.Delete, path, HttpStatusCode.PreconditionRequired);
             await SendAsync(admin, HttpMethod.Delete, path, HttpStatusCode.Conflict, version: version + 1);
-            using var deleted = await admin.SendAsync(HttpMethod.Delete, path, ifMatch: version);
+            var requestedOperation = Guid.NewGuid();
+            await SendAsync(admin, HttpMethod.Get, $"/media-deletions/{requestedOperation}", HttpStatusCode.NotFound);
+            using var deleted = await admin.SendAsync(HttpMethod.Delete, $"{path}?operationId={requestedOperation}", ifMatch: version);
             Assert.Equal(HttpStatusCode.Accepted, deleted.StatusCode);
             await ResponseSchemaValidator.Management.AssertMatchesAsync(deleted);
             var operation = await ManagementSession.JsonAsync(deleted);
             var operationId = operation.GetProperty("id").GetGuid();
+            Assert.Equal(requestedOperation, operationId);
             var progressPath = $"/media-deletions/{operationId}";
             Assert.Equal(ManagementSession.Prefix + progressPath, deleted.Headers.Location?.OriginalString);
             var progress = await SendAsync(admin, HttpMethod.Get, progressPath, HttpStatusCode.OK);

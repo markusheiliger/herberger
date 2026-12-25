@@ -5,6 +5,8 @@ using Herberger.Platform.Persistence.Sql;
 
 namespace Herberger.Platform.Api.Management;
 
+public sealed record EmailRetryResponse(string Status);
+
 /// <summary>Email delivery failures, shown to administrators only, and retrying them (FR-038a).</summary>
 public static class EmailDeliveriesEndpoints
 {
@@ -15,6 +17,7 @@ public static class EmailDeliveriesEndpoints
         ArgumentNullException.ThrowIfNull(group);
         group.MapGet("/email-deliveries", ListAsync).Produces<PageResponse<EmailDeliveryResponse>>();
         group.MapPost("/email-deliveries/{id:guid}/retry", RetryAsync).Produces(StatusCodes.Status202Accepted);
+        group.MapGet("/email-deliveries/{id:guid}/retries/{operationId:guid}", GetRetryAsync).Produces<EmailRetryResponse>();
         return group;
     }
 
@@ -35,14 +38,23 @@ public static class EmailDeliveriesEndpoints
         return TypedResults.Ok(result.ToResponse(EmailDeliveryResponse.From));
     }
 
-    private static async Task<IResult> RetryAsync(Guid id, PlatformDatabase database, TimeProvider time, CancellationToken cancellationToken)
+    private static async Task<IResult> RetryAsync(Guid id, Guid? operationId, PlatformDatabase database, TimeProvider time, CancellationToken cancellationToken)
     {
         var (found, retried) = await database.WriteAsync(
-            s => new RetryEmailDeliveryCommand(id, time.GetUtcNow()).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+            s => new RetryEmailDeliveryCommand(id, time.GetUtcNow(), operationId).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
         return !found
             ? ProblemMapping.Problem(ProblemTypes.NotFound, "This email delivery doesn't exist. Reload the list to see the current state.")
             : retried
-                ? TypedResults.Accepted((string?)null)
+                ? TypedResults.Accepted(operationId is { } operation ? $"/api/management/v1/email-deliveries/{id}/retries/{operation}" : null)
                 : ProblemMapping.Problem(ProblemTypes.Conflict, "Only failed deliveries can be retried. This one is queued or already sent.");
+    }
+
+    private static async Task<IResult> GetRetryAsync(Guid id, Guid operationId, PlatformDatabase database, CancellationToken cancellationToken)
+    {
+        var status = await database.ReadAsync(
+            s => new GetEmailRetryStatusQuery(id, operationId).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        return status is null
+            ? ProblemMapping.Problem(ProblemTypes.NotFound, "This retry could not be found. Check the email delivery list.")
+            : TypedResults.Ok(new EmailRetryResponse(status));
     }
 }

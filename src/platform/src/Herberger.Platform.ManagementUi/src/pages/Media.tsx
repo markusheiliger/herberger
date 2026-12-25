@@ -14,7 +14,7 @@ import { formatBytes, formatDateTime, inspectionStateLabel } from '../format';
 export function Media() {
   const list = usePagedList<ManagedVideo>('/videos');
   const [deleting, setDeleting] = useState<ManagedVideo | null>(null);
-  const { track } = useBackgroundOperations();
+  const { submit, operations } = useBackgroundOperations();
   const remove = useAction();
 
   const confirmDelete = async () => {
@@ -23,13 +23,14 @@ export function Media() {
       return;
     }
     const ok = await remove.run(async () => {
-      const { data: deletion } = await api<MediaDeletion>(`/videos/${video.id}`, {
-        method: 'DELETE',
-        ifMatch: video.version,
-      });
-      list.remove((v) => v.id === video.id);
       const label = video.originalFileName;
-      track({ kind: 'media', id: deletion.id, progress: deletion, label });
+      const id = crypto.randomUUID();
+      await submit(
+        { kind: 'media', id, label, resourceId: video.id },
+        () => api<MediaDeletion>(`/videos/${video.id}?operationId=${id}`, { method: 'DELETE', ifMatch: video.version }),
+        ({ data }) => ({ kind: 'media', id, progress: data, label, resourceId: video.id }),
+      );
+      list.remove((v) => v.id === video.id);
       return `${label} was removed from coach access. Storage cleanup is queued.`;
     });
     setDeleting(null);
@@ -67,6 +68,7 @@ export function Media() {
                 type="button"
                 className="danger"
                 aria-label={`Delete video ${v.originalFileName} of ${v.matchTitle}`}
+                disabled={operations.some((op) => op.kind === 'media' && op.resourceId === v.id && !op.unconfirmed)}
                 onClick={() => setDeleting(v)}
               >
                 Delete video

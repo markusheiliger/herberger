@@ -1,11 +1,12 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
-import { administrator, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
+import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   sessionStorage.clear();
 });
 
@@ -34,7 +35,13 @@ test('videos list their match, team, status and size', async () => {
 });
 
 test('deleting a video hides it immediately and resumes retry and cleanup tracking after navigation and reload', async () => {
-  const deletion = { id: 'delete-video', status: 'pending', totalObjects: 2, remainingObjects: 2 };
+  const deletion = {
+    id: '00000000-0000-4000-8000-000000000002',
+    status: 'pending',
+    totalObjects: 2,
+    remainingObjects: 2,
+  } as const;
+  vi.spyOn(crypto, 'randomUUID').mockReturnValue(deletion.id);
   const routes: FakeRoute[] = [
     { path: '/me', body: administrator },
     { path: '/videos', body: page([video]) },
@@ -109,4 +116,33 @@ test('a stale video shows the conflict and reloads the list', async () => {
   await vi.waitFor(() =>
     expect(calls.filter((c) => c.method === 'GET' && c.path.startsWith('/videos'))).toHaveLength(2),
   );
+});
+
+test('reload recovers a committed video deletion without receiving or replaying the DELETE', async () => {
+  const response = deferred();
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/videos', body: page([video]) },
+    { method: 'DELETE', path: `/videos/${video.id}`, status: 202, delay: response.promise },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  const started = renderApp('/media');
+  await user.click(await screen.findByRole('button', { name: 'Delete video game.mkv of Home game' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Delete video', hidden: true });
+  await user.click(within(dialog).getByRole('button', { name: 'Delete video', hidden: true }));
+  const id = calls.find((call) => call.method === 'DELETE')?.path.split('operationId=')[1];
+  expect(id).toBeTruthy();
+  started.unmount();
+  const path = `/media-deletions/${id}`;
+  routes.push(
+    { path: '/videos', body: page([]) },
+    { path, body: { id, status: 'pending', totalObjects: 2, remainingObjects: 1 } },
+  );
+  renderApp('/media');
+  expect(await screen.findByText(/1 of 2 stored files removed/, {}, { timeout: 3000 })).toBeInTheDocument();
+  routes.push({ path, body: { id, status: 'completed', totalObjects: 2, remainingObjects: 0 } });
+  expect(await screen.findByText('game.mkv: storage cleanup complete.', {}, { timeout: 3000 })).toBeInTheDocument();
+  expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(1);
+  response.resolve();
 });

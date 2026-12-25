@@ -4,14 +4,14 @@ import type { EmailDelivery, MediaDeletion } from '../api/types';
 import { useSession } from '../session';
 import { useNotify } from './Notices';
 
-type Operation = { id: string; label: string; unavailable?: string } & (
-  | { kind: 'media'; progress: MediaDeletion; missing?: true }
-  | { kind: 'email'; status: 'queued' | 'sent' | 'failed' | 'missing' }
+type Operation = { id: string; label: string; unavailable?: string; confirmBy?: number; unconfirmed?: true } & (
+  | { kind: 'media'; progress?: MediaDeletion; missing?: true; resourceId?: string }
+  | { kind: 'email'; status: 'queued' | 'sent' | 'failed' | 'missing'; retryId?: string }
 );
 
 interface Tracking {
   operations: Operation[];
-  track: (operation: Operation) => void;
+  submit: <T>(operation: Operation, send: () => Promise<T>, confirm: (result: T) => Operation) => Promise<void>;
 }
 
 const TrackingContext = createContext<Tracking | null>(null);
@@ -31,9 +31,10 @@ export function BackgroundOperations({ children }: { children: ReactNode }) {
 
 const operationKey = ({ kind, id }: Operation) => `${kind}:${id}`;
 const isFinished = (operation: Operation) =>
-  operation.kind === 'media'
-    ? operation.missing === true || operation.progress.status === 'completed'
-    : operation.status !== 'queued';
+  operation.unconfirmed === true ||
+  (operation.kind === 'media'
+    ? operation.missing === true || operation.progress?.status === 'completed'
+    : operation.status !== 'queued');
 
 function readOperations(storageKey: string | null): { operations: Operation[]; storageError: boolean } {
   if (storageKey === null) return { operations: [], storageError: false };
@@ -47,7 +48,9 @@ function readOperations(storageKey: string | null): { operations: Operation[]; s
           typeof op.id !== 'string' ||
           typeof op.label !== 'string' ||
           (op.kind === 'media'
-            ? !op.progress || !['pending', 'retrying', 'completed'].includes(op.progress.status)
+            ? op.progress
+              ? !['pending', 'retrying', 'completed'].includes(op.progress.status)
+              : typeof op.confirmBy !== 'number'
             : op.kind !== 'email' || !['queued', 'sent', 'failed', 'missing'].includes(op.status)),
       )
     ) {
@@ -62,13 +65,20 @@ function readOperations(storageKey: string | null): { operations: Operation[]; s
 function OperationTracker({ children, storageKey }: { children: ReactNode; storageKey: string | null }) {
   const [state, setState] = useState(() => ({ storageKey, ...readOperations(storageKey) }));
   const current = useRef(state.operations);
+  const activeKey = useRef<string | null>(null);
   if (state.storageKey !== storageKey) setState({ storageKey, ...readOperations(storageKey) });
+  useEffect(() => {
+    activeKey.current = storageKey;
+    return () => {
+      activeKey.current = null;
+    };
+  }, [storageKey]);
   useEffect(() => {
     current.current = state.operations;
   }, [state.operations]);
   const save = useCallback(
     (operations: Operation[]) => {
-      if (storageKey === null) return;
+      if (storageKey === null || storageKey !== activeKey.current) return;
       current.current = operations;
       try {
         sessionStorage.setItem(storageKey, JSON.stringify(operations));
@@ -93,9 +103,35 @@ function OperationTracker({ children, storageKey }: { children: ReactNode; stora
   const dismiss = (operation: Operation) => {
     save(current.current.filter((op) => operationKey(op) !== operationKey(operation)));
   };
+  const submit: Tracking['submit'] = async (operation, send, confirm) => {
+    const draft = { ...operation, confirmBy: Date.now() + 30_000 };
+    track(draft);
+    const stillChecking = () =>
+      current.current.some(
+        (op) =>
+          operationKey(op) === operationKey(draft) &&
+          op.confirmBy === draft.confirmBy &&
+          op.confirmBy !== undefined &&
+          (draft.kind !== 'email' || (op.kind === 'email' && op.retryId === draft.retryId)),
+      );
+    try {
+      const result = await send();
+      if (stillChecking()) track(confirm(result));
+    } catch (error) {
+      if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+        if (stillChecking()) dismiss(draft);
+        throw error;
+      }
+      throw new ApiError({
+        type: 'about:blank',
+        status: 0,
+        title: 'The Platform did not confirm the request. Check Background operations before trying again.',
+      });
+    }
+  };
 
   return (
-    <TrackingContext.Provider value={storageKey === null ? null : { operations: state.operations, track }}>
+    <TrackingContext.Provider value={storageKey === null ? null : { operations: state.operations, submit }}>
       {children}
       {storageKey !== null && (state.operations.length > 0 || state.storageError) ? (
         <section className="notices" aria-label="Background operations">
@@ -122,7 +158,7 @@ function OperationTracker({ children, storageKey }: { children: ReactNode; stora
   );
 }
 
-function OperationProgress({ operation, update }: { operation: Operation; update: Tracking['track'] }) {
+function OperationProgress({ operation, update }: { operation: Operation; update: (operation: Operation) => void }) {
   const notify = useNotify();
   useEffect(() => {
     if (isFinished(operation)) return;
@@ -135,27 +171,31 @@ function OperationProgress({ operation, update }: { operation: Operation; update
           if (stopped) return;
           const next = { ...operation, progress: data };
           delete next.unavailable;
+          delete next.confirmBy;
           update(next);
           if (data.status === 'completed') {
             notify('success', `${label}: storage cleanup complete.`);
-          } else if (data.status === 'retrying' && operation.progress.status !== 'retrying') {
+          } else if (data.status === 'retrying' && operation.progress?.status !== 'retrying') {
             notify(
               'error',
               `${label}: storage cleanup failed and will retry automatically. If this persists, tell the Platform operator.`,
             );
           }
         } else {
-          const { data } = await api<Page<EmailDelivery>>(
-            `/email-deliveries?deliveryId=${encodeURIComponent(id)}&limit=1`,
-          );
+          const delivery = encodeURIComponent(id);
+          const status =
+            operation.retryId === undefined
+              ? ((await api<Page<EmailDelivery>>(`/email-deliveries?deliveryId=${delivery}&limit=1`)).data.items[0]
+                  ?.status ?? 'missing')
+              : (await api<{ status: string }>(`/email-deliveries/${delivery}/retries/${operation.retryId}`)).data
+                  .status;
           if (stopped) return;
-          const latest = data.items[0];
-          const status = latest?.status ?? 'missing';
           if (status !== 'queued' && status !== 'sent' && status !== 'failed' && status !== 'missing') {
             throw new Error('Unexpected email delivery status.');
           }
           const next: Operation = { ...operation, status };
           delete next.unavailable;
+          delete next.confirmBy;
           update(next);
           if (status === 'sent') {
             notify('success', `The email to ${label} was sent.`);
@@ -167,8 +207,18 @@ function OperationProgress({ operation, update }: { operation: Operation; update
         }
       } catch (error) {
         if (stopped) return;
+        const missing = error instanceof ApiError && error.status === 404;
+        if (missing && operation.confirmBy !== undefined) {
+          if (Date.now() < operation.confirmBy) {
+            update({ ...operation });
+          } else {
+            const unavailable = 'The request could not be confirmed. Reload the list to check what happened.';
+            update({ ...operation, unconfirmed: true, unavailable });
+            notify('error', `${label}: ${unavailable}`);
+          }
+          return;
+        }
         if (operation.kind === 'media') {
-          const missing = error instanceof ApiError && error.status === 404;
           const unavailable = missing
             ? 'Cleanup status could not be found. Ask the Platform operator to check media cleanup.'
             : 'Cleanup status is unavailable. It will be checked again automatically.';
@@ -178,10 +228,12 @@ function OperationProgress({ operation, update }: { operation: Operation; update
           update(next);
           if (operation.unavailable !== unavailable) notify('error', `${label}: ${unavailable}`);
         } else {
-          const unavailable = 'Delivery status is unavailable. It will be checked again automatically.';
-          update({ ...operation, unavailable });
+          const unavailable = missing
+            ? 'No longer listed. Check the delivery list.'
+            : 'Delivery status is unavailable. It will be checked again automatically.';
+          update({ ...operation, status: missing ? 'missing' : operation.status, unavailable });
           if (operation.unavailable !== unavailable) {
-            notify('error', `Couldn’t check delivery to ${label}. The status will be checked again automatically.`);
+            notify('error', `Email to ${label}: ${unavailable}`);
           }
         }
       }
@@ -193,6 +245,13 @@ function OperationProgress({ operation, update }: { operation: Operation; update
     };
   }, [operation, update, notify]);
 
+  if (operation.confirmBy !== undefined) {
+    return (
+      <p>
+        {operation.label}: {operation.unavailable ?? 'Checking whether the Platform accepted the request.'}
+      </p>
+    );
+  }
   if (operation.kind === 'email') {
     const statuses = {
       queued: 'Queued for delivery.',
@@ -212,11 +271,13 @@ function OperationProgress({ operation, update }: { operation: Operation; update
     <p>
       {operation.label}:{' '}
       {operation.unavailable ??
-        (progress.status === 'completed'
-          ? 'Storage cleanup complete.'
-          : `${progress.totalObjects - progress.remainingObjects} of ${progress.totalObjects} stored files removed.${
-              progress.status === 'retrying' ? ' Retrying after a storage error.' : ''
-            }`)}
+        (progress === undefined
+          ? 'Checking storage cleanup.'
+          : progress.status === 'completed'
+            ? 'Storage cleanup complete.'
+            : `${progress.totalObjects - progress.remainingObjects} of ${progress.totalObjects} stored files removed.${
+                progress.status === 'retrying' ? ' Retrying after a storage error.' : ''
+              }`)}
     </p>
   );
 }

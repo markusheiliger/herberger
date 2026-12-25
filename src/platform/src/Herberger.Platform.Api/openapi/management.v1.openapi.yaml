@@ -454,6 +454,7 @@ paths:
       summary: Queue a failed delivery again.
       parameters:
         - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/OperationId"
       responses:
         "202":
           description: Queued
@@ -465,6 +466,36 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /email-deliveries/{id}/retries/{operationId}:
+    get:
+      operationId: getEmailRetry
+      summary: Check the delivery status of one committed administrator retry.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - name: operationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Delivery status for this retry
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [queued, sent, failed]
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /access-denials:
     get:
       operationId: listAccessDenials
@@ -556,6 +587,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"
+        - $ref: "#/components/parameters/OperationId"
       responses:
         "202":
           $ref: "#/components/responses/MediaDeletionAccepted"
@@ -664,6 +696,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"
+        - $ref: "#/components/parameters/OperationId"
       responses:
         "202":
           $ref: "#/components/responses/MediaDeletionAccepted"
@@ -684,6 +717,13 @@ paths:
       operationId: getMediaDeletion
       summary: Check physical cleanup after an administrator has removed a video or artifact from coach access.
       parameters:
+        OperationId:
+          name: operationId
+          in: query
+          description: Caller-generated UUID recorded with the committed operation so its status can be recovered without replaying the mutation.
+          schema:
+            type: string
+            format: uuid
         - $ref: "#/components/parameters/Id"
       responses:
         "200":
