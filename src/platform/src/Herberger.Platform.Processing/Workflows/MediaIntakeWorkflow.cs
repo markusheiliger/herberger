@@ -51,7 +51,7 @@ public sealed class MediaIntakeWorkflow : IWorkflow<MediaIntakeData>
     public static string PlaybackKey(Guid videoId) => $"media/{videoId:N}/playback.mp4";
 }
 
-/// <summary>Reads the video's properties with ffprobe and decides whether it is acceptable.</summary>
+/// <summary>Reads the video's properties with ffprobe and decides whether it is acceptable. Source read failures retry the step.</summary>
 public sealed class InspectVideoStep(PlatformDatabase database, ObjectStore objectStore, MediaInspector inspector, IOptions<MediaLimits> limits)
     : StepBodyAsync
 {
@@ -82,7 +82,7 @@ public sealed class InspectVideoStep(PlatformDatabase database, ObjectStore obje
     }
 }
 
-/// <summary>Prepares the playback rendition of an acceptable video and records the outcome.</summary>
+/// <summary>Prepares the playback rendition and records the outcome only after the source can be read.</summary>
 public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore objectStore, MediaPreparer preparer) : StepBodyAsync
 {
     public const string PreparationFailedReason =

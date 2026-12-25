@@ -7,10 +7,14 @@ using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Processing;
 using Herberger.Platform.Processing.Media;
 using Herberger.Platform.Processing.Workflows;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using WorkflowCore.Interface;
+using Yarp.ReverseProxy.Forwarder;
 
 namespace Herberger.Platform.IntegrationTests.Media;
 
@@ -172,6 +176,69 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
     }
 
     [Fact]
+    public async Task An_interrupted_object_store_read_leaves_intake_pending_until_it_recovers()
+    {
+        await using var dependencies = await CreateAsync();
+        var clip = await GenerateClipAsync("mkv", "-c:v", "libx264", "-pix_fmt", "yuv420p");
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var restored = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var interrupted = 0;
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddHttpForwarder();
+        await using var proxy = builder.Build();
+        using var transport = new HttpMessageInvoker(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false });
+        var forwarder = proxy.Services.GetRequiredService<IHttpForwarder>();
+        var destination = dependencies.Dependencies.ObjectStoreEndpoint.GetLeftPart(UriPartial.Authority);
+        proxy.Run(async context =>
+        {
+            if (HttpMethods.IsGet(context.Request.Method) && context.Request.Query.ContainsKey("X-Amz-Signature") && !restored.Task.IsCompleted)
+            {
+                if (Interlocked.Increment(ref interrupted) == 1)
+                {
+                    context.Response.ContentLength = clip.Length;
+                    await context.Response.Body.WriteAsync(clip.AsMemory(0, 16), context.RequestAborted);
+                    await context.Response.Body.FlushAsync(context.RequestAborted);
+                    context.Abort();
+                }
+                else
+                {
+                    context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                }
+
+                return;
+            }
+
+            await forwarder.SendAsync(context, destination, transport, ForwarderRequestConfig.Empty, new PreserveHostTransformer());
+        });
+        await proxy.StartAsync(cancellationToken);
+        await using var factory = new PlatformFactory(dependencies.Dependencies with { ObjectStoreEndpoint = new Uri(Assert.Single(proxy.Urls)) });
+        var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
+        using var _ = client;
+
+        using var completed = await client.UploadVideoAsync(matchId, "temporary-outage.mkv", clip);
+        Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
+        var videoId = (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid();
+        await AnalysisDriver.WaitForAsync(async () =>
+        {
+            var instanceId = await Seed.QueryAsync<string?>(factory,
+                "SELECT intake_workflow_id FROM app.video WHERE id = @videoId", new { videoId });
+            if (instanceId is null)
+            {
+                return false;
+            }
+
+            var instance = await factory.Services.GetRequiredService<IPersistenceProvider>().GetWorkflowInstance(instanceId, cancellationToken);
+            return instance.ExecutionPointers.Any(pointer => pointer.RetryCount > 0);
+        });
+        Assert.True(Volatile.Read(ref interrupted) > 0);
+        using var pending = await client.GetAsync($"/videos/{videoId}");
+        Assert.Equal("pending", (await ManagementSession.JsonAsync(pending)).GetProperty("inspectionState").GetString());
+        restored.SetResult();
+        Assert.Equal("accepted", (await WaitForInspectionAsync(client, videoId)).GetProperty("inspectionState").GetString());
+    }
+
+    [Fact]
     public async Task No_more_than_two_ffmpeg_processes_run_at_once()
     {
         using var supervisor = new FfmpegSupervisor(Options.Create(new MediaLimits { MaxConcurrentProcesses = 6 }), NullLogger<FfmpegSupervisor>.Instance);
@@ -207,6 +274,16 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
     }
 
     private Task<PlatformFactory> CreateAsync() => PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
+
+    private sealed class PreserveHostTransformer : HttpTransformer
+    {
+        public override async ValueTask TransformRequestAsync(HttpContext httpContext, HttpRequestMessage proxyRequest,
+            string destinationPrefix, CancellationToken cancellationToken)
+        {
+            await base.TransformRequestAsync(httpContext, proxyRequest, destinationPrefix, cancellationToken);
+            proxyRequest.Headers.Host = httpContext.Request.Host.Value;
+        }
+    }
 
     private static async Task<System.Text.Json.JsonElement> WaitForInspectionAsync(ClientSession client, Guid videoId)
     {

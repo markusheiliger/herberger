@@ -16,6 +16,7 @@ public sealed class MediaInspector(FfmpegSupervisor supervisor)
             FfmpegSupervisor.Ffprobe,
             ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", sourceUrl],
             cancellationToken).ConfigureAwait(false);
+        MediaSourceRead.RequireAvailable(outcome);
         return (outcome.Succeeded && !outcome.StandardOutputTruncated ? Parse(outcome.StandardOutput) : null, outcome.StandardOutputTruncated);
     }
 
