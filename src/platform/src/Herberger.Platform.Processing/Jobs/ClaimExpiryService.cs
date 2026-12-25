@@ -20,7 +20,9 @@ public sealed partial class ClaimExpiryService(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!configuration.GetValue("Herberger:Jobs:ExpirySweepEnabled", true))
+        var expireClaims = configuration.GetValue("Herberger:Jobs:ExpirySweepEnabled", true);
+        var maintainJobs = configuration.GetValue("Herberger:Jobs:MaintenanceEnabled", true);
+        if (!expireClaims && !maintainJobs)
         {
             return;
         }
@@ -31,10 +33,17 @@ public sealed partial class ClaimExpiryService(
         {
             try
             {
-                var expired = await services.GetRequiredService<JobCoordinator>().ExpireStaleClaimsAsync(stoppingToken).ConfigureAwait(false);
+                var coordinator = services.GetRequiredService<JobCoordinator>();
+                var expired = expireClaims ? await coordinator.ExpireStaleClaimsAsync(stoppingToken).ConfigureAwait(false) : 0;
                 if (expired > 0)
                 {
                     LogExpired(logger, expired);
+                }
+
+                if (maintainJobs)
+                {
+                    await coordinator.SettleRevokedClaimsAsync(stoppingToken).ConfigureAwait(false);
+                    await coordinator.AnnounceJobFailuresAsync(stoppingToken).ConfigureAwait(false);
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -54,6 +63,6 @@ public sealed partial class ClaimExpiryService(
     [LoggerMessage(Level = LogLevel.Information, Message = "{Count} job claims expired.")]
     private static partial void LogExpired(ILogger logger, int count);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Expiring job claims failed; retrying on the next tick.")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Job maintenance failed; retrying on the next tick.")]
     private static partial void LogSweepFailed(ILogger logger, Exception exception);
 }

@@ -86,6 +86,11 @@ public sealed partial class JobCoordinator(
         var ended = await database.WriteAsync(
             async session =>
             {
+                if (await new GetActiveManagerForUpdateQuery(managerId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false) is null)
+                {
+                    return [];
+                }
+
                 var attempt = await new ReleaseClaimCommand(attemptId, managerId, JobAttempt.ReleasedReason, now)
                     .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
                 if (attempt is null)
@@ -104,7 +109,12 @@ public sealed partial class JobCoordinator(
     public Task<DateTimeOffset?> ReportProgressAsync(Guid attemptId, short? percent, CancellationToken cancellationToken) =>
         database.WriteAsync<DateTimeOffset?>(async session =>
         {
-            var now = await ClockAfterLockAsync(session, attemptId, cancellationToken).ConfigureAwait(false);
+            if (await new LockActiveJobAttemptQuery(attemptId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false) is null)
+            {
+                return null;
+            }
+
+            var now = time.GetUtcNow();
             return await new RecordProgressCommand(attemptId, percent, now).ExecuteAsync(session, cancellationToken).ConfigureAwait(false)
                 ? JobAttempt.ExpiresAt(now, now)
                 : null;
@@ -121,14 +131,19 @@ public sealed partial class JobCoordinator(
         var (stored, ended) = await database.WriteAsync<(string? Stored, IReadOnlyList<EndedAttempt> Ended)>(
             async session =>
             {
-                var now = await ClockAfterLockAsync(session, attemptId, cancellationToken).ConfigureAwait(false);
+                var existing = await new LockActiveJobAttemptQuery(attemptId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+                if (existing is null || existing.EndedAt is not null)
+                {
+                    return (existing?.OutcomePayload, []);
+                }
+
+                var now = time.GetUtcNow();
                 var payloadJson = createPayload(now);
                 var attempt = await new RecordOutcomeCommand(attemptId, EnumText.ToText(result), failureReason, payloadJson, now)
                     .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
                 if (attempt is null)
                 {
-                    var existing = await new GetJobAttemptQuery(attemptId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-                    return (existing?.OutcomePayload, []);
+                    return (null, []);
                 }
 
                 var settled = await SettleAsync(session, [attempt], result, failureReason, cancellationToken).ConfigureAwait(false);
@@ -139,68 +154,66 @@ public sealed partial class JobCoordinator(
         return stored;
     }
 
-    // Sampling before the lock can renew an already expired claim if this transaction had to wait.
-    private async Task<DateTimeOffset> ClockAfterLockAsync(DbSession session, Guid attemptId, CancellationToken cancellationToken)
-    {
-        await new LockJobAttemptQuery(attemptId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-        return time.GetUtcNow();
-    }
+    /// <summary>Ends one batch of claims without progress for 5 minutes as expired (FR-030).</summary>
+    public Task<int> ExpireStaleClaimsAsync(CancellationToken cancellationToken) =>
+        SettleClaimsAsync(revoked: false, cancellationToken);
 
-    /// <summary>Ends every open attempt without progress for 5 minutes as expired (FR-030). Returns how many ended.</summary>
-    public async Task<int> ExpireStaleClaimsAsync(CancellationToken cancellationToken)
+    /// <summary>Ends one batch of open claims belonging to revoked registrations.</summary>
+    public Task<int> SettleRevokedClaimsAsync(CancellationToken cancellationToken) =>
+        SettleClaimsAsync(revoked: true, cancellationToken);
+
+    private async Task<int> SettleClaimsAsync(bool revoked, CancellationToken cancellationToken)
     {
         var now = time.GetUtcNow();
+        var result = revoked ? AttemptResult.Failed : AttemptResult.Expired;
+        var reason = revoked ? JobAttempt.RevokedReason : JobAttempt.ExpiredReason;
         var ended = await database.WriteAsync(
             async session =>
             {
-                var expired = await new ExpireStaleClaimsCommand(now - JobAttempt.ClaimLifetime, JobAttempt.ExpiredReason, now)
+                var expired = await new ExpireStaleClaimsCommand(now - JobAttempt.ClaimLifetime, reason, now, revoked)
                     .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-                return await SettleAsync(session, expired, AttemptResult.Expired, JobAttempt.ExpiredReason, cancellationToken).ConfigureAwait(false);
+                return await SettleAsync(session, expired, result, reason, cancellationToken).ConfigureAwait(false);
             },
             cancellationToken).ConfigureAwait(false);
-        await PublishAsync(ended, AttemptResult.Expired).ConfigureAwait(false);
+        await PublishAsync(ended, result).ConfigureAwait(false);
         return ended.Count;
     }
 
     /// <summary>
-    /// Revokes a registration: ends every open attempt it claimed as failed, which invalidates their credentials,
-    /// and queues the revocation email to its contact address (User Story 5 scenario 2, FR-038a). Returns false
+    /// Revokes a registration immediately and queues the revocation email to its contact address. The sweep
+    /// settles its open attempts separately (User Story 5 scenario 2, FR-038a). Returns false
     /// when the registration doesn't exist or was already revoked.
     /// </summary>
-    public async Task<bool> RevokeManagerAsync(Guid managerId, Guid revokedBy, CancellationToken cancellationToken)
+    public Task<bool> RevokeManagerAsync(Guid managerId, Guid revokedBy, CancellationToken cancellationToken)
     {
         var now = time.GetUtcNow();
-        var (revoked, ended) = await database.WriteAsync<(bool Revoked, IReadOnlyList<EndedAttempt> Ended)>(
+        return database.WriteAsync(
             async session =>
             {
-                // Lock in a separate statement so revocation sees attempts committed while waiting for the lock.
                 var manager = await new GetActiveManagerForUpdateQuery(managerId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
                 if (manager is null)
                 {
-                    return (false, []);
+                    return false;
                 }
 
-                var attempts = await new RevokeManagerCommand(managerId, revokedBy, JobAttempt.RevokedReason, now)
-                    .ExecuteAsync(session, cancellationToken).ConfigureAwait(false)
-                    ?? throw new InvalidOperationException("A locked active Staff Manager registration changed unexpectedly.");
+                if (!await new RevokeManagerCommand(managerId, revokedBy, now).ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
+                {
+                    throw new InvalidOperationException("A locked active Staff Manager registration changed unexpectedly.");
+                }
                 await outbox.EnqueueAsync(
                     session,
                     EmailTemplate.ManagerRevoked,
                     NotificationRules.ManagerRevokedRecipient(manager.ContactEmail),
                     new Dictionary<string, string?> { ["managerName"] = manager.DisplayName },
                     cancellationToken).ConfigureAwait(false);
-                var settled = await SettleAsync(session, attempts, AttemptResult.Failed, JobAttempt.RevokedReason, cancellationToken).ConfigureAwait(false);
-                return (true, settled);
+                return true;
             },
-            cancellationToken).ConfigureAwait(false);
-        await PublishAsync(ended, AttemptResult.Failed).ConfigureAwait(false);
-        return revoked;
+            cancellationToken);
     }
 
     private async Task<IReadOnlyList<EndedAttempt>> SettleAsync(
         DbSession session, IReadOnlyList<EndedAttempt> attempts, AttemptResult result, string? failureReason, CancellationToken cancellationToken)
     {
-        IReadOnlyList<Domain.Members.Member>? administrators = null;
         foreach (var attempt in attempts)
         {
             var row = await new GetJobForUpdateQuery(attempt.JobId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false)
@@ -225,28 +238,42 @@ public sealed partial class JobCoordinator(
 
             if (settlement == JobSettlement.FinalFailure)
             {
-                administrators ??= NotificationRules.JobFailedRecipients(
-                    await ListAdministratorsQuery.ExecuteAsync(session, cancellationToken).ConfigureAwait(false));
-                foreach (var administrator in administrators)
-                {
-                    await outbox.EnqueueAsync(
-                        session,
-                        EmailTemplate.JobFailed,
-                        administrator.Email,
-                        new Dictionary<string, string?>
-                        {
-                            ["jobKind"] = EnumText.ToText(job.Kind),
-                            ["analysisId"] = job.AnalysisId.ToString(),
-                            ["attemptCount"] = job.AttemptCount.ToString(CultureInfo.InvariantCulture),
-                            ["failureReason"] = job.FailureReason,
-                        },
-                        cancellationToken).ConfigureAwait(false);
-                }
+                await JobFailureNotifications.EnqueueAsync(session, job.Id, cancellationToken).ConfigureAwait(false);
             }
         }
 
         return attempts;
     }
+
+    /// <summary>Queues one page of notices and checkpoints that page in the same transaction.</summary>
+    public Task<bool> AnnounceJobFailuresAsync(CancellationToken cancellationToken) =>
+        database.WriteAsync(async session =>
+        {
+            var pending = await JobFailureNotifications.TakeAsync(session, cancellationToken).ConfigureAwait(false);
+            if (pending is null)
+            {
+                return false;
+            }
+
+            var job = await new GetJobQuery(pending.JobId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false)
+                ?? throw new InvalidOperationException("The failed job is missing.");
+            var model = new Dictionary<string, string?>
+            {
+                ["jobKind"] = job.Kind,
+                ["analysisId"] = job.AnalysisId.ToString(),
+                ["attemptCount"] = job.AttemptCount.ToString(CultureInfo.InvariantCulture),
+                ["failureReason"] = job.FailureReason,
+            };
+            var recipients = await JobFailureNotifications.ListRecipientsAsync(session, pending, cancellationToken).ConfigureAwait(false);
+            foreach (var recipient in recipients)
+            {
+                await outbox.EnqueueAsync(session, EmailTemplate.JobFailed, recipient.Email, model, cancellationToken).ConfigureAwait(false);
+            }
+
+            await JobFailureNotifications.AdvanceAsync(session, job.Id,
+                recipients.Count == JobFailureNotifications.BatchSize ? recipients[^1].Id : null, cancellationToken).ConfigureAwait(false);
+            return true;
+        }, cancellationToken);
 
     /// <summary>Moves the analysis to a stage when the stage rules allow it; otherwise leaves it unchanged.</summary>
     private static Task<bool> AdvanceAsync(DbSession session, Guid analysisId, AnalysisStage stage, DateTimeOffset now, CancellationToken cancellationToken) =>

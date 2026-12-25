@@ -294,17 +294,8 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
             return true;
         }
 
-        var owner = await new GetJobAttemptQuery(attemptId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-        if (owner is null || await new GetActiveManagerForUpdateQuery(owner.ManagerId)
-                .ExecuteAsync(session, cancellationToken).ConfigureAwait(false) is null)
-        {
-            return false;
-        }
-
-        // Release and withdrawal both update open attempts; sample the clock and read their state after the lock.
-        await new LockJobAttemptQuery(attemptId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-        var current = await new GetJobAttemptQuery(attemptId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-        return current is { EndedAt: null, AnalysisStage: not "withdrawn" } && time.GetUtcNow() < current.ClaimExpiresAt;
+        var current = await new LockActiveJobAttemptQuery(attemptId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+        return current is { EndedAt: null } && time.GetUtcNow() < current.ClaimExpiresAt;
     }
 
     private static IResult InactiveClaim() =>

@@ -3,6 +3,7 @@ using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Processing.Jobs;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace Herberger.Platform.IntegrationTests.Processing;
 
@@ -71,6 +72,11 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
         var muted = await Seed.MemberAsync(factory, "Mia Muted", true);
         await Seed.ExecuteAsync(factory, "UPDATE app.member SET notification_emails_enabled = false WHERE id = @Id", new { muted.Id });
         await Seed.MemberAsync(factory, "Rex Revoked", true, Domain.Members.MemberStatus.Revoked);
+        await Seed.ExecuteAsync(factory, """
+            INSERT INTO app.member (id, email, display_name, is_administrator, status, security_stamp, invited_at)
+            SELECT gen_random_uuid(), 'batch-' || n || '@example.test', 'Batch administrator', true, 'active', 'test', @Now
+            FROM generate_series(1, 103) AS n
+            """, new { Now = factory.Time.GetUtcNow() });
 
         await manager.ClaimAsync(jobId);
         factory.Time.Advance(TimeSpan.FromMinutes(5));
@@ -98,11 +104,22 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
             await Seed.QueryAsync<string>(factory, "SELECT failure_reason FROM app.job WHERE id = @jobId", new { jobId }));
         Assert.Equal(HttpStatusCode.Conflict, (await manager.SendAsync(HttpMethod.Post, $"/manager/jobs/{jobId}/claims")).StatusCode);
 
+        var ct = TestContext.Current.CancellationToken;
+        var coordinator = factory.Services.GetRequiredService<JobCoordinator>();
+        Assert.True(await coordinator.AnnounceJobFailuresAsync(ct));
+        Assert.Equal(100L, await EmailsAsync(factory));
+        await Seed.ExecuteAsync(factory, "ALTER TABLE app.email_delivery ADD CONSTRAINT test_stop_notices CHECK (template <> 'job-failed') NOT VALID");
+        await Assert.ThrowsAsync<PostgresException>(() => coordinator.AnnounceJobFailuresAsync(ct));
+        await Seed.ExecuteAsync(factory, "ALTER TABLE app.email_delivery DROP CONSTRAINT test_stop_notices");
+        Assert.True(await coordinator.AnnounceJobFailuresAsync(ct));
+        Assert.False(await coordinator.AnnounceJobFailuresAsync(ct));
+
         var recipients = await Seed.QueryAsync<string[]>(
             factory, "SELECT array_agg(recipient::text) FROM app.email_delivery WHERE template = 'job-failed'");
         var administrator = await Seed.QueryAsync<string>(factory, "SELECT email::text FROM app.member WHERE display_name = 'Ada Admin'");
         Assert.Equal(
-            new[] { administrator, notified.Email }.Order(StringComparer.OrdinalIgnoreCase),
+            new[] { administrator, notified.Email }.Concat(Enumerable.Range(1, 103).Select(n => $"batch-{n}@example.test"))
+                .Order(StringComparer.OrdinalIgnoreCase),
             recipients.Order(StringComparer.OrdinalIgnoreCase),
             StringComparer.OrdinalIgnoreCase);
     }
@@ -140,5 +157,9 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
             postgres,
             objectStore,
             SmtpCaptureServer.UnreachablePort(),
-            sweep ? null : new Dictionary<string, string?> { ["Herberger:Jobs:ExpirySweepEnabled"] = "false" });
+            sweep ? null : new Dictionary<string, string?>
+            {
+                ["Herberger:Jobs:ExpirySweepEnabled"] = "false",
+                ["Herberger:Jobs:MaintenanceEnabled"] = "false",
+            });
 }
