@@ -4,17 +4,18 @@ using Herberger.Platform.Persistence.Sql;
 namespace Herberger.Platform.Persistence.Analyses;
 
 /// <summary>
-/// Marks every artifact of a deleted video's analyses deleted and queues its object for cleanup (FR-026).
+/// Marks every artifact of a deleted video's analyses deleted and returns the keys to clean up (FR-026).
 /// </summary>
 public sealed record DeleteVideoArtifactsCommand(Guid VideoId, DateTimeOffset Now)
 {
-    public Task ExecuteAsync(DbSession session, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<string>> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
-        return session.Connection.ExecuteAsync(new CommandDefinition(
+        var keys = await session.Connection.QueryAsync<string>(new CommandDefinition(
             SqlResource.For<DeleteVideoArtifactsCommand>(),
             new { VideoId, Now },
             session.Transaction,
-            cancellationToken: cancellationToken));
+            cancellationToken: cancellationToken)).ConfigureAwait(false);
+        return keys.AsList();
     }
 }

@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { api } from '../api/client';
-import type { ManagedVideo } from '../api/types';
+import type { ManagedVideo, MediaDeletion } from '../api/types';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog } from '../components/Dialog';
+import { MediaCleanupStatus, type TrackedMediaDeletion } from '../components/MediaCleanupStatus';
 import { PageTitle } from '../components/PageTitle';
 import { useAction } from '../components/useAction';
 import { usePagedList } from '../components/usePagedList';
@@ -13,6 +14,7 @@ import { formatBytes, formatDateTime, inspectionStateLabel } from '../format';
 export function Media() {
   const list = usePagedList<ManagedVideo>('/videos');
   const [deleting, setDeleting] = useState<ManagedVideo | null>(null);
+  const [cleanups, setCleanups] = useState<TrackedMediaDeletion[]>([]);
   const remove = useAction();
 
   const confirmDelete = async () => {
@@ -21,9 +23,14 @@ export function Media() {
       return;
     }
     const ok = await remove.run(async () => {
-      await api(`/videos/${video.id}`, { method: 'DELETE', ifMatch: video.version });
+      const { data: deletion } = await api<MediaDeletion>(`/videos/${video.id}`, {
+        method: 'DELETE',
+        ifMatch: video.version,
+      });
       list.remove((v) => v.id === video.id);
-      return `${video.originalFileName} is deleted.`;
+      const label = video.originalFileName;
+      setCleanups((current) => [...current, { deletion, label }]);
+      return `${label} was removed from coach access. Storage cleanup is queued.`;
     });
     setDeleting(null);
     if (!ok) {
@@ -36,10 +43,14 @@ export function Media() {
     <>
       <PageTitle title="Media" />
       <p>
-        Videos that coaches uploaded for their matches. Deleting a video also removes its prepared copy and processing
-        results from storage. <Link to="/analyses">Delete an individual artifact in Processing</Link>. To hide a
-        match&apos;s videos without deleting them, a coach archives the match in the Client.
+        Videos that coaches uploaded for their matches. Deleting a video hides it from coaches immediately and queues
+        removal of its stored files and processing results.{' '}
+        <Link to="/analyses">Delete an individual artifact in Processing</Link>. To hide a match&apos;s videos without
+        deleting them, a coach archives the match in the Client.
       </p>
+      {cleanups.map(({ deletion, label }) => (
+        <MediaCleanupStatus key={deletion.id} deletion={deletion} label={label} />
+      ))}
       <DataTable
         caption="Videos of the club"
         list={list}
@@ -70,7 +81,7 @@ export function Media() {
       <ConfirmDialog
         open={deleting !== null}
         title="Delete video"
-        message={`Delete ${deleting?.originalFileName ?? ''} of ${deleting?.matchTitle ?? ''} (${deleting?.teamName ?? ''})? The video, its prepared copy and its processing results are removed from storage and coaches can no longer see them. This can't be undone.`}
+        message={`Delete ${deleting?.originalFileName ?? ''} of ${deleting?.matchTitle ?? ''} (${deleting?.teamName ?? ''})? Coaches lose access immediately. The video, its prepared copy and its processing results are removed from storage in the background. This can't be undone.`}
         confirmLabel="Delete video"
         pending={remove.pending}
         pendingLabel="Deleting…"

@@ -55,6 +55,13 @@ export interface AccessDenial {
   reason: string;
 }
 
+export interface MediaDeletion {
+  id: string;
+  status: 'pending' | 'retrying' | 'completed';
+  totalObjects: number;
+  remainingObjects: number;
+}
+
 export interface ManagedVideo {
   id: string;
   matchId: string;

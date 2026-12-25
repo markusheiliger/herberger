@@ -177,7 +177,7 @@ test('management actions acknowledge within 100 ms and 95% finish within 1 s', a
         'delete artifact',
         page.getByRole('dialog').getByRole('button', { name: 'Delete results' }),
         status,
-        `Deleted the overlay video of timing-${sample}.mkv.`,
+        `Overlay video of timing-${sample}.mkv was removed from coach access. Storage cleanup is queued.`,
       );
 
       await page.getByRole('link', { name: 'Media' }).click();
@@ -186,7 +186,7 @@ test('management actions acknowledge within 100 ms and 95% finish within 1 s', a
         'delete video',
         page.getByRole('dialog').getByRole('button', { name: 'Delete video' }),
         status,
-        `timing-${sample}.mkv is deleted.`,
+        `timing-${sample}.mkv was removed from coach access. Storage cleanup is queued.`,
       );
 
       await page.getByRole('link', { name: 'Email deliveries' }).click();

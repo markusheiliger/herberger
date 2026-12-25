@@ -24,6 +24,17 @@ paths:
             schema:
               $ref: "#/components/schemas/SignInRequest"
       responses:
+        MediaDeletionAccepted:
+          description: Removed from coach access; physical deletion is queued.
+          headers:
+            Location:
+              description: Management URL for the cleanup progress.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MediaDeletion"
         "200":
           description: OK
           headers:
@@ -557,8 +568,8 @@ paths:
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"
       responses:
-        "204":
-          description: Deleted
+        "202":
+          $ref: "#/components/responses/MediaDeletionAccepted"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -665,8 +676,8 @@ paths:
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"
       responses:
-        "204":
-          description: Deleted
+        "202":
+          $ref: "#/components/responses/MediaDeletionAccepted"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -677,6 +688,27 @@ paths:
           $ref: "#/components/responses/Conflict"
         "428":
           $ref: "#/components/responses/PreconditionRequired"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
+  /media-deletions/{id}:
+    get:
+      operationId: getMediaDeletion
+      summary: Check physical cleanup after an administrator has removed a video or artifact from coach access.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Current cleanup progress
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MediaDeletion"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "503":
           $ref: "#/components/responses/DependencyUnavailable"
   /analyses:
@@ -1047,6 +1079,22 @@ components:
                 format: date-time
         nextCursor:
           type: [string, "null"]
+    MediaDeletion:
+      type: object
+      required: [id, status, totalObjects, remainingObjects]
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [pending, retrying, completed]
+        totalObjects:
+          type: integer
+          minimum: 1
+        remainingObjects:
+          type: integer
+          minimum: 0
     ManagedVideo:
       type: object
       required: [id, matchId, matchTitle, teamName, originalFileName, inspectionState, sizeBytes, createdAt, version]

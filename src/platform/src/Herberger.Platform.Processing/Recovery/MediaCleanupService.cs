@@ -61,7 +61,7 @@ public sealed partial class MediaCleanupService(
 #pragma warning restore CA1031
                 {
                     LogDeleteFailed(logger, ex);
-                    await MediaCleanupQueue.DeferAsync(session, key, time.GetUtcNow().AddSeconds(30), cancellationToken).ConfigureAwait(false);
+                    await MediaCleanupQueue.RetryAsync(session, key, time.GetUtcNow().AddSeconds(30), cancellationToken).ConfigureAwait(false);
                     continue;
                 }
 

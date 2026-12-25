@@ -58,10 +58,12 @@ test('processing lists the stage, last change and failure reason of every reques
 });
 
 test('deleting results needs confirmation and sends If-Match', async () => {
+  const deletion = { id: 'delete-artifact', status: 'pending', totalObjects: 1, remainingObjects: 1 };
   const calls = fakeApi([
     { path: '/me', body: administrator },
     { path: '/analyses', body: page([completed]) },
-    { method: 'DELETE', path: `/artifacts/${artifact.id}`, status: 204 },
+    { method: 'DELETE', path: `/artifacts/${artifact.id}`, status: 202, body: deletion },
+    { path: `/media-deletions/${deletion.id}`, body: { ...deletion, status: 'completed', remainingObjects: 0 } },
   ]);
   const user = userEvent.setup();
   renderApp('/analyses');
@@ -72,7 +74,12 @@ test('deleting results needs confirmation and sends If-Match', async () => {
 
   await user.click(within(dialog).getByRole('button', { name: 'Delete results', hidden: true }));
 
-  expect(await screen.findByRole('status')).toHaveTextContent('Deleted the overlay video of final.mp4.');
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    'Overlay video of final.mp4 was removed from coach access. Storage cleanup is queued.',
+  );
   expect(screen.queryByRole('button', { name: 'Delete overlay video of final.mp4' })).not.toBeInTheDocument();
   expect(calls.find((c) => c.method === 'DELETE')?.headers['If-Match']).toBe('"3"');
+  expect(
+    await screen.findByText('Overlay video of final.mp4: storage cleanup complete.', {}, { timeout: 3000 }),
+  ).toBeInTheDocument();
 });

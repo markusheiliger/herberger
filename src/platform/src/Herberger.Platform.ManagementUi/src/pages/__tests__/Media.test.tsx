@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
-import { administrator, fakeApi, page } from '../../test/fakeApi';
+import { administrator, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -30,12 +30,18 @@ test('videos list their match, team, status and size', async () => {
   expect(screen.getByRole('cell', { name: /^1[.,]5 GB$/ })).toBeInTheDocument();
 });
 
-test('deleting a video needs confirmation and sends If-Match', async () => {
-  const calls = fakeApi([
+test('deleting a video confirms, hides it immediately and reports retry and cleanup', async () => {
+  const deletion = { id: 'delete-video', status: 'pending', totalObjects: 2, remainingObjects: 2 };
+  const routes: FakeRoute[] = [
     { path: '/me', body: administrator },
     { path: '/videos', body: page([video]) },
-    { method: 'DELETE', path: `/videos/${video.id}`, status: 204 },
-  ]);
+    { method: 'DELETE', path: `/videos/${video.id}`, status: 202, body: deletion },
+    {
+      path: `/media-deletions/${deletion.id}`,
+      body: { ...deletion, status: 'retrying', remainingObjects: 1 },
+    },
+  ];
+  const calls = fakeApi(routes);
   const user = userEvent.setup();
   renderApp('/media');
   await user.click(await screen.findByRole('button', { name: 'Delete video game.mkv of Home game' }));
@@ -45,9 +51,19 @@ test('deleting a video needs confirmation and sends If-Match', async () => {
 
   await user.click(within(dialog).getByRole('button', { name: 'Delete video', hidden: true }));
 
-  expect(await screen.findByRole('status')).toHaveTextContent('game.mkv is deleted.');
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    'game.mkv was removed from coach access. Storage cleanup is queued.',
+  );
+  expect(screen.getByText(/0 of 2 stored files removed/)).toBeInTheDocument();
   expect(screen.queryByRole('cell', { name: 'game.mkv' })).not.toBeInTheDocument();
   expect(calls.find((c) => c.method === 'DELETE')?.headers['If-Match']).toBe('"4"');
+  expect(await screen.findByText(/1 of 2 stored files removed/, {}, { timeout: 3000 })).toBeInTheDocument();
+  expect(screen.getByRole('alert')).toHaveTextContent('If this persists, tell the Platform operator.');
+  routes.push({
+    path: `/media-deletions/${deletion.id}`,
+    body: { ...deletion, status: 'completed', remainingObjects: 0 },
+  });
+  expect(await screen.findByText('game.mkv: storage cleanup complete.', {}, { timeout: 3000 })).toBeInTheDocument();
 });
 
 test('a stale video shows the conflict and reloads the list', async () => {

@@ -52,7 +52,7 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
 
         var deleted = await administrator.SendAsync(HttpMethod.Delete, $"/videos/{video.Id}", ifMatch: version);
         await _contract.AssertMatchesAsync(deleted);
-        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, deleted.StatusCode);
 
         await WaitForDeletionAsync(store, video.SourceKey);
         await WaitForDeletionAsync(store, video.PlaybackKey);
@@ -81,7 +81,7 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
 
         var version = Assert.Single((await ManagementSession.JsonAsync(await administrator.GetAsync("/videos"))).GetProperty("items").EnumerateArray())
             .GetProperty("version").GetInt32();
-        Assert.Equal(HttpStatusCode.NoContent, (await administrator.SendAsync(HttpMethod.Delete, $"/videos/{video.Id}", ifMatch: version)).StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, (await administrator.SendAsync(HttpMethod.Delete, $"/videos/{video.Id}", ifMatch: version)).StatusCode);
 
         await WaitForDeletionAsync(store, overlayKey);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/artifacts/{artifactId}")).StatusCode);
@@ -96,8 +96,10 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         var ct = TestContext.Current.CancellationToken;
         PlatformDependencies dependencies;
         SeededMember coach;
+        SeededMember administrator;
         Guid videoId;
         string playbackKey;
+        string cleanupPath = string.Empty;
         await using (var before = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
             new Dictionary<string, string?> { ["Herberger:Media:CleanupEnabled"] = "false" }))
         {
@@ -107,7 +109,8 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
             var video = await MediaSeed.AcceptedVideoAsync(before, matchId, coach.Id, [1, 2, 3]);
             videoId = video.Id;
             playbackKey = MediaIntakeWorkflow.PlaybackKey(videoId);
-            using var admin = await ManagementSession.SignInAsync(before, await Seed.MemberAsync(before, "Ada Admin", true));
+            administrator = await Seed.MemberAsync(before, "Ada Admin", true);
+            using var admin = await ManagementSession.SignInAsync(before, administrator);
             var services = before.Services;
             var database = services.GetRequiredService<PlatformDatabase>();
             var liveStore = services.GetRequiredService<ObjectStore>();
@@ -116,11 +119,23 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
             {
                 await MediaCleanupQueue.LockObjectAsync(session, playbackKey, ct);
                 using var deleted = await admin.SendAsync(HttpMethod.Delete, $"/videos/{videoId}", ifMatch: version);
-                Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+                Assert.Equal(HttpStatusCode.Accepted, deleted.StatusCode);
+                await _contract.AssertMatchesAsync(deleted);
+                var operation = await ManagementSession.JsonAsync(deleted);
+                cleanupPath = $"/media-deletions/{operation.GetProperty("id").GetGuid()}";
+                Assert.Equal(ManagementSession.Prefix + cleanupPath, deleted.Headers.Location?.OriginalString);
+                Assert.Equal("pending", operation.GetProperty("status").GetString());
                 await Worker(liveStore).SweepAsync(ct);
                 using var late = new MemoryStream([1, 2, 3]);
                 await liveStore.PutAsync(playbackKey, late, "video/mp4", ct);
             }, ct);
+
+            using var coachClient = await ClientSession.SignInAsync(before, coach);
+            Assert.Equal(HttpStatusCode.NotFound, (await coachClient.GetAsync($"/videos/{videoId}/playback")).StatusCode);
+            Assert.NotNull(await liveStore.GetInfoAsync(playbackKey, ct));
+            var pending = await ReadCleanupAsync(admin, cleanupPath);
+            Assert.Equal("pending", pending.GetProperty("status").GetString());
+            Assert.Equal(1, pending.GetProperty("remainingObjects").GetInt32());
 
             before.Time.Advance(TimeSpan.FromSeconds(1));
             using var unavailable = new ObjectStore(Options.Create(new ObjectStoreOptions
@@ -131,6 +146,9 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
                 SecretKey = "synthetic-invalid-secret",
             }), before.Time);
             await Worker(unavailable).SweepAsync(ct);
+            var retrying = await ReadCleanupAsync(admin, cleanupPath);
+            Assert.Equal("retrying", retrying.GetProperty("status").GetString());
+            Assert.Equal(1, retrying.GetProperty("remainingObjects").GetInt32());
             Assert.True(await Seed.QueryAsync<bool>(before,
                 "SELECT not_before > @now FROM app.media_cleanup WHERE object_key = @playbackKey",
                 new { now = before.Time.GetUtcNow(), playbackKey }));
@@ -149,6 +167,18 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         using var hidden = await client.GetAsync($"/videos/{videoId}/playback");
         Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
         await WaitForDeletionAsync(after.Services.GetRequiredService<ObjectStore>(), playbackKey);
+        using var restartedAdmin = await ManagementSession.SignInAsync(after, administrator);
+        await AnalysisDriver.WaitForAsync(async () =>
+            (await ReadCleanupAsync(restartedAdmin, cleanupPath)).GetProperty("status").GetString() == "completed");
+        Assert.Equal(0, (await ReadCleanupAsync(restartedAdmin, cleanupPath)).GetProperty("remainingObjects").GetInt32());
+    }
+
+    private static async Task<System.Text.Json.JsonElement> ReadCleanupAsync(ManagementSession admin, string path)
+    {
+        using var response = await admin.GetAsync(path);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        await _contract.AssertMatchesAsync(response);
+        return await ManagementSession.JsonAsync(response);
     }
 
     internal static Task WaitForDeletionAsync(ObjectStore store, string key) =>
@@ -164,9 +194,11 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
 
         var list = await session.GetAsync("/videos");
         var delete = await session.SendAsync(HttpMethod.Delete, $"/videos/{video.Id}", ifMatch: 1);
+        using var progress = await session.GetAsync($"/media-deletions/{Guid.NewGuid()}");
 
         Assert.Equal(HttpStatusCode.Forbidden, list.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, delete.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, progress.StatusCode);
         Assert.NotNull(await factory.Services.GetRequiredService<ObjectStore>().GetInfoAsync(video.PlaybackKey, TestContext.Current.CancellationToken));
     }
 
