@@ -15,7 +15,7 @@ function savedMessage(me: Me) {
 
 /** The administrator's own notification setting (FR-038b). */
 export function Settings() {
-  const { state, update } = useSession();
+  const { state, beginPreferenceUpdate } = useSession();
   const me = state.kind === 'signed-in' ? state.me : null;
   const action = useAction();
   const [enabled, setEnabled] = useState(me?.notificationEmailsEnabled ?? true);
@@ -27,15 +27,20 @@ export function Settings() {
     return null;
   }
 
-  const check = async (submitted: boolean) => {
+  const check = async (submitted: boolean, preferenceUpdate: ReturnType<typeof beginPreferenceUpdate>) => {
+    if (!preferenceUpdate.isCurrent()) return;
     setCheckedPreference(null);
-    const { data } = await boundedRequest<Me>('/me', new AbortController()).catch(() => {
+    let data: Me;
+    try {
+      ({ data } = await boundedRequest<Me>('/me', new AbortController()));
+    } catch {
+      if (!preferenceUpdate.isCurrent()) return;
       throw new UnconfirmedMutation('The saved preference could not be checked. Check your connection and try again.');
-    });
-    if (data.id !== me.id) {
+    }
+    if (!preferenceUpdate.isCurrent()) return;
+    if (!preferenceUpdate.apply(data)) {
       throw new UnconfirmedMutation('The session has changed. Reload Settings before checking the saved preference.');
     }
-    update(data);
     if (data.notificationEmailsEnabled !== submitted) {
       setCheckedPreference(data.notificationEmailsEnabled);
       throw new UnconfirmedMutation(
@@ -60,16 +65,22 @@ export function Settings() {
     event.preventDefault();
     if (action.pending || unconfirmed !== null) return;
     const submitted = enabled;
+    const preferenceUpdate = beginPreferenceUpdate();
+    if (!preferenceUpdate.isCurrent()) return;
     void action.run(async () => {
       let data: Me;
       try {
         ({ data } = await api<Me>('/me/notification-settings', { method: 'PATCH', body: { enabled: submitted } }));
       } catch (error) {
+        if (!preferenceUpdate.isCurrent()) return;
         if (!(error instanceof UnconfirmedMutation)) throw error;
         setUnconfirmed(submitted);
-        return check(submitted);
+        return check(submitted, preferenceUpdate);
       }
-      update(data);
+      if (!preferenceUpdate.isCurrent()) return;
+      if (!preferenceUpdate.apply(data)) {
+        throw new UnconfirmedMutation('The session has changed. Reload Settings before saving the preference.');
+      }
       return savedMessage(data);
     });
   };
@@ -112,7 +123,10 @@ export function Settings() {
               type="button"
               pending={action.pending}
               pendingLabel="Checking saved preference…"
-              onClick={() => void action.run(() => check(unconfirmed))}
+              onClick={() => {
+                const preferenceUpdate = beginPreferenceUpdate();
+                void action.run(() => check(unconfirmed, preferenceUpdate));
+              }}
             >
               Check saved preference
             </PendingButton>

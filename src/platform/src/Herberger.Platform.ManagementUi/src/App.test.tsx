@@ -189,6 +189,60 @@ test.each([401, 403])('session retries keep an unconfirmed sign-out tied to its 
   ]);
 });
 
+test.each([
+  ['save', 'during confirmation'],
+  ['status check', 'during confirmation'],
+  ['save', 'after sign-out'],
+  ['status check', 'after signing in again'],
+] as const)('a settings %s response %s cannot replace the authoritative session', async (operation, when) => {
+  const preference = deferred();
+  const signOut = deferred();
+  const changed = { ...administrator, notificationEmailsEnabled: false };
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    {
+      method: 'PATCH',
+      path: '/me/notification-settings',
+      ...(operation === 'save' ? { body: changed, delay: preference.promise } : { status: 502 }),
+    },
+    { method: 'POST', path: '/auth/sign-out', status: 502 },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/settings');
+  await user.click(await screen.findByRole('checkbox', { name: 'Send me notification emails' }));
+  if (operation === 'status check') routes.push({ path: '/me', body: changed, delay: preference.promise });
+  await user.click(screen.getByRole('button', { name: 'Save settings' }));
+  await screen.findByRole('button', { name: operation === 'save' ? 'Saving…' : 'Checking saved preference…' });
+
+  routes.push({ path: '/me', status: 401, delay: signOut.promise });
+  await user.click(screen.getByRole('button', { name: 'Sign out' }));
+  await waitFor(() => expect(calls.at(-1)?.path).toBe('/me'));
+  const confirmation = vi.mocked(fetch).mock.lastCall?.[1]?.signal;
+
+  if (when === 'during confirmation') {
+    await act(async () => preference.resolve());
+    expect(confirmation?.aborted).toBe(false);
+    expect(screen.getByText('Last confirmed preference: On.')).toBeInTheDocument();
+  }
+  await act(async () => signOut.resolve());
+  await screen.findByRole('heading', { name: 'Sign in' });
+  expect(screen.getByText('You are signed out.')).toBeInTheDocument();
+
+  if (when === 'after signing in again') {
+    routes.push({ method: 'POST', path: '/auth/sign-in', status: 204 }, { path: '/me', body: administrator });
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    await user.click(await screen.findByRole('link', { name: 'Settings' }));
+  }
+  if (when !== 'during confirmation') await act(async () => preference.resolve());
+  expect(screen.queryByText('You will no longer receive notification emails.')).not.toBeInTheDocument();
+  if (when === 'after signing in again') {
+    expect(screen.getByText('Last confirmed preference: On.')).toBeInTheDocument();
+  } else {
+    expect(screen.getByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
+  }
+});
+
 test.each(['initial load', 'sign-in'])('a failed session check after %s can be retried', async (when) => {
   const routes: FakeRoute[] = [
     { path: '/me', status: when === 'sign-in' ? 401 : 503 },

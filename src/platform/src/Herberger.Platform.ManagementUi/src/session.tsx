@@ -16,7 +16,10 @@ interface Session {
   refresh: () => Promise<SessionState | undefined>;
   signOut: () => Promise<void>;
   acknowledgeSignOut: () => void;
-  update: (me: Me) => void;
+  beginPreferenceUpdate: () => {
+    isCurrent: () => boolean;
+    apply: (me: Me) => boolean;
+  };
 }
 
 const SessionContext = createContext<Session | null>(null);
@@ -42,8 +45,11 @@ async function loadSession(request: AbortController): Promise<Exclude<SessionSta
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<SessionState>({ kind: 'loading' });
   const active = useRef<AbortController | null>(null);
+  const revision = useRef(0);
+  const signingOut = useRef(false);
 
   const invalidate = useCallback(() => {
+    revision.current++;
     active.current?.abort();
     active.current = null;
   }, []);
@@ -77,17 +83,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(() => checkSession(), [checkSession]);
 
   const signOut = useCallback(async () => {
+    revision.current++;
+    signingOut.current = true;
     try {
       await api('/auth/sign-out', { method: 'POST' });
+      invalidate();
+      setState({ kind: 'signed-out', confirmed: true });
     } catch (error) {
       if (error instanceof UnconfirmedMutation) {
         await checkSession(true);
         return;
       }
       throw error;
+    } finally {
+      signingOut.current = false;
     }
-    invalidate();
-    setState({ kind: 'signed-out', confirmed: true });
   }, [checkSession, invalidate]);
 
   const acknowledgeSignOut = useCallback(() => {
@@ -100,13 +110,23 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       return current;
     });
   }, []);
-  const update = useCallback(
-    (me: Me) => {
-      invalidate();
-      setState({ kind: 'signed-in', me });
-    },
-    [invalidate],
-  );
+  const beginPreferenceUpdate = useCallback(() => {
+    const started = revision.current;
+    const eligible = state.kind === 'signed-in' && active.current === null && !signingOut.current;
+    const isCurrent = () => eligible && revision.current === started;
+    return {
+      isCurrent,
+      apply(me: Me) {
+        if (!isCurrent() || state.kind !== 'signed-in' || state.me.id !== me.id) return false;
+        setState((current) =>
+          current.kind === 'signed-in' && current.me.id === me.id
+            ? { ...current, me: { ...current.me, notificationEmailsEnabled: me.notificationEmailsEnabled } }
+            : current,
+        );
+        return true;
+      },
+    };
+  }, [state]);
 
   useEffect(() => {
     void refresh();
@@ -114,8 +134,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [refresh, invalidate]);
 
   const value = useMemo(
-    () => ({ state, refresh, signOut, acknowledgeSignOut, update }),
-    [state, refresh, signOut, acknowledgeSignOut, update],
+    () => ({ state, refresh, signOut, acknowledgeSignOut, beginPreferenceUpdate }),
+    [state, refresh, signOut, acknowledgeSignOut, beginPreferenceUpdate],
   );
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }
