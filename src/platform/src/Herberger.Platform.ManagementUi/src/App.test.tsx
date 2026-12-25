@@ -1,7 +1,7 @@
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
-import { administrator, fakeApi, page, type FakeRoute } from './test/fakeApi';
+import { administrator, deferred, fakeApi, page, type FakeRoute } from './test/fakeApi';
 import { renderApp } from './test/renderApp';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -57,7 +57,7 @@ test('an unknown address says what to do', async () => {
 });
 
 test('a denied member sees pending, failed and successful sign-out feedback', async () => {
-  const pending = Promise.withResolvers<void>();
+  const pending = deferred();
   const routes: FakeRoute[] = [
     { path: '/me', status: 403 },
     { method: 'POST', path: '/auth/sign-out', status: 503, delay: pending.promise },

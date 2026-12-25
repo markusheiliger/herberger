@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, pagePath, type Page } from '../api/client';
 
 export interface PagedList<T> {
@@ -53,6 +53,7 @@ export function usePagedList<T>(path: string): PagedList<T> {
   const [generation, setGeneration] = useState(0);
   const source = `${path}#${generation}`;
   const [state, setState] = useState<ListState<T>>({ source, items: [], cursor: null, loading: true, error: null });
+  const active = useRef<{ source: string; cursor: string | null; busy: boolean } | null>(null);
 
   // A new path or a reload starts over; resetting during render avoids showing the previous list's items.
   if (state.source !== source) {
@@ -60,21 +61,50 @@ export function usePagedList<T>(path: string): PagedList<T> {
   }
 
   useEffect(() => {
-    let cancelled = false;
+    const request = { source, cursor: null as string | null, busy: true };
+    active.current = request;
     void load<T>(path, null).then((loaded) => {
-      if (!cancelled) {
-        setState((current) => applied(current, loaded, false));
+      if (active.current === request) {
+        request.cursor = 'page' in loaded ? loaded.page.nextCursor : null;
+        request.busy = false;
+        setState((current) => (current.source === source ? applied(current, loaded, false) : current));
       }
     });
     return () => {
-      cancelled = true;
+      if (active.current === request) {
+        active.current = null;
+      }
     };
-  }, [path, generation]);
+  }, [path, source]);
 
   const loadMore = useCallback(() => {
+    const request = active.current;
+    if (
+      request === null ||
+      request.source !== source ||
+      request.busy ||
+      request.cursor === null ||
+      request.cursor !== state.cursor
+    ) {
+      return;
+    }
+    request.busy = true;
     setState((current) => ({ ...current, loading: true, error: null }));
-    void load<T>(path, state.cursor).then((loaded) => setState((current) => applied(current, loaded, true)));
-  }, [path, state.cursor]);
+    void load<T>(path, request.cursor).then((loaded) => {
+      if (active.current === request) {
+        if ('page' in loaded) {
+          request.cursor = loaded.page.nextCursor;
+        }
+        request.busy = false;
+        setState((current) => (current.source === source ? applied(current, loaded, true) : current));
+      }
+    });
+  }, [path, source, state.cursor]);
+
+  const reload = useCallback(() => {
+    active.current = null;
+    setGeneration((g) => g + 1);
+  }, []);
 
   return {
     items: state.items,
@@ -82,7 +112,7 @@ export function usePagedList<T>(path: string): PagedList<T> {
     error: state.error,
     hasMore: state.cursor !== null,
     loadMore,
-    reload: () => setGeneration((g) => g + 1),
+    reload,
     replace: (item, key) =>
       setState((current) => ({
         ...current,

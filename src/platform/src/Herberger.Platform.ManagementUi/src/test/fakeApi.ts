@@ -16,6 +16,14 @@ export interface Call {
   body: unknown;
 }
 
+export function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 /** Replaces fetch with answers for the given routes; later routes win. Returns the recorded calls. */
 export function fakeApi(routes: FakeRoute[]): Call[] {
   const calls: Call[] = [];
