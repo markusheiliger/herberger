@@ -1,8 +1,17 @@
 using System.Net;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.IntegrationTests.Processing;
+using Herberger.Platform.Persistence.Hosting;
+using Herberger.Platform.Persistence.Recovery;
+using Herberger.Platform.Persistence.Sql;
+using Herberger.Platform.Processing.Recovery;
+using Herberger.Platform.Processing.Workflows;
 using Herberger.Platform.Storage;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace Herberger.Platform.IntegrationTests.Management;
 
@@ -45,8 +54,8 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         await _contract.AssertMatchesAsync(deleted);
         Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
 
-        Assert.Null(await store.GetInfoAsync(video.SourceKey, TestContext.Current.CancellationToken));
-        Assert.Null(await store.GetInfoAsync(video.PlaybackKey, TestContext.Current.CancellationToken));
+        await WaitForDeletionAsync(store, video.SourceKey);
+        await WaitForDeletionAsync(store, video.PlaybackKey);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/videos/{video.Id}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/videos/{video.Id}/playback")).StatusCode);
         Assert.Empty((await ManagementSession.JsonAsync(await client.GetAsync($"/matches/{matchId}/videos"))).GetProperty("items").EnumerateArray());
@@ -74,12 +83,74 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
             .GetProperty("version").GetInt32();
         Assert.Equal(HttpStatusCode.NoContent, (await administrator.SendAsync(HttpMethod.Delete, $"/videos/{video.Id}", ifMatch: version)).StatusCode);
 
-        Assert.Null(await store.GetInfoAsync(overlayKey, TestContext.Current.CancellationToken));
+        await WaitForDeletionAsync(store, overlayKey);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/artifacts/{artifactId}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/analyses/{analysisId}")).StatusCode);
         Assert.Empty((await ManagementSession.JsonAsync(await client.GetAsync($"/matches/{matchId}/analyses"))).GetProperty("items").EnumerateArray());
         Assert.True(await Seed.QueryAsync<bool>(factory, "SELECT deleted_at IS NOT NULL FROM app.artifact WHERE id = @artifactId", new { artifactId }));
     }
+
+    [Fact]
+    public async Task Late_rendition_cleanup_survives_storage_failure_cancellation_and_restart()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        PlatformDependencies dependencies;
+        SeededMember coach;
+        Guid videoId;
+        string playbackKey;
+        await using (var before = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
+            new Dictionary<string, string?> { ["Herberger:Media:CleanupEnabled"] = "false" }))
+        {
+            dependencies = before.Dependencies;
+            Guid matchId;
+            (coach, matchId) = await CoachAndMatchAsync(before);
+            var video = await MediaSeed.AcceptedVideoAsync(before, matchId, coach.Id, [1, 2, 3]);
+            videoId = video.Id;
+            playbackKey = MediaIntakeWorkflow.PlaybackKey(videoId);
+            using var admin = await ManagementSession.SignInAsync(before, await Seed.MemberAsync(before, "Ada Admin", true));
+            var services = before.Services;
+            var database = services.GetRequiredService<PlatformDatabase>();
+            var liveStore = services.GetRequiredService<ObjectStore>();
+            var version = await Seed.QueryAsync<int>(before, "SELECT version FROM app.video WHERE id = @videoId", new { videoId });
+            await database.WriteAsync(async session =>
+            {
+                await MediaCleanupQueue.LockObjectAsync(session, playbackKey, ct);
+                using var deleted = await admin.SendAsync(HttpMethod.Delete, $"/videos/{videoId}", ifMatch: version);
+                Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+                await Worker(liveStore).SweepAsync(ct);
+                using var late = new MemoryStream([1, 2, 3]);
+                await liveStore.PutAsync(playbackKey, late, "video/mp4", ct);
+            }, ct);
+
+            before.Time.Advance(TimeSpan.FromSeconds(1));
+            using var unavailable = new ObjectStore(Options.Create(new ObjectStoreOptions
+            {
+                Endpoint = dependencies.ObjectStoreEndpoint, Bucket = dependencies.Bucket,
+                AccessKey = "synthetic-invalid-key", SecretKey = "synthetic-invalid-secret",
+            }), before.Time);
+            await Worker(unavailable).SweepAsync(ct);
+            Assert.True(await Seed.QueryAsync<bool>(before,
+                "SELECT not_before > @now FROM app.media_cleanup WHERE object_key = @playbackKey",
+                new { now = before.Time.GetUtcNow(), playbackKey }));
+            using var cancelled = new CancellationTokenSource();
+            await cancelled.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Worker(liveStore).SweepAsync(cancelled.Token));
+
+            MediaCleanupService Worker(ObjectStore store) =>
+                new(database, services.GetRequiredService<PlatformReadiness>(), store, services.GetRequiredService<IConfiguration>(),
+                    before.Time, NullLogger<MediaCleanupService>.Instance);
+        }
+
+        await using var after = new PlatformFactory(dependencies);
+        after.Time.Advance(TimeSpan.FromSeconds(31));
+        using var client = await ClientSession.SignInAsync(after, coach);
+        using var hidden = await client.GetAsync($"/videos/{videoId}/playback");
+        Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+        await WaitForDeletionAsync(after.Services.GetRequiredService<ObjectStore>(), playbackKey);
+    }
+
+    internal static Task WaitForDeletionAsync(ObjectStore store, string key) =>
+        AnalysisDriver.WaitForAsync(async () => await store.GetInfoAsync(key, TestContext.Current.CancellationToken) is null);
 
     [Fact]
     public async Task Coaches_cannot_use_media_administration()

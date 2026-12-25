@@ -36,6 +36,7 @@ public static class ProcessingServiceCollectionExtensions
         services.AddSingleton<JobCoordinator>();
         services.AddHostedService<ClaimExpiryService>();
         services.AddHostedService<WithdrawalWakeupService>();
+        services.AddHostedService<MediaCleanupService>();
         return services;
     }
 

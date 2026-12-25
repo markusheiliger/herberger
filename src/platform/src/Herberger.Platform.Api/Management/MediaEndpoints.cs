@@ -1,9 +1,10 @@
 using Herberger.Platform.Api.Http;
 using Herberger.Platform.Api.Problems;
 using Herberger.Platform.Persistence.Analyses;
+using Herberger.Platform.Persistence.Recovery;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Videos;
-using Herberger.Platform.Storage;
+using Herberger.Platform.Processing.Workflows;
 
 namespace Herberger.Platform.Api.Management;
 
@@ -44,7 +45,7 @@ public static class MediaEndpoints
     }
 
     private static async Task<IResult> DeleteAsync(
-        Guid id, HttpContext http, PlatformDatabase database, ObjectStore objectStore, TimeProvider time,
+        Guid id, HttpContext http, PlatformDatabase database, TimeProvider time,
         CancellationToken cancellationToken)
     {
         if (!ETags.TryGetExpectedVersion(http.Request, out var expected, out var problem))
@@ -52,7 +53,6 @@ public static class MediaEndpoints
             return problem!;
         }
 
-        IReadOnlyList<string> artifactKeys = [];
         var (exists, deleted) = await database.WriteAsync(
             async s =>
             {
@@ -61,12 +61,16 @@ public static class MediaEndpoints
                     return (false, null);
                 }
 
-                var row = await new DeleteVideoCommand(id, time.GetUtcNow(), expected).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+                var now = time.GetUtcNow();
+                var row = await new DeleteVideoCommand(id, now, expected).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
                 if (row is not null)
                 {
-                    await WithdrawAnalysisCommand.ForVideo(id, time.GetUtcNow()).ExecuteAsync(s, cancellationToken)
+                    await WithdrawAnalysisCommand.ForVideo(id, now).ExecuteAsync(s, cancellationToken)
                         .ConfigureAwait(false);
-                    artifactKeys = await new DeleteVideoArtifactsCommand(id, time.GetUtcNow()).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+                    await new DeleteVideoArtifactsCommand(id, now).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+                    await MediaCleanupQueue.EnqueueAsync(s,
+                        new[] { row.SourceKey, row.PlaybackKey, MediaIntakeWorkflow.PlaybackKey(id) }.OfType<string>(), now, cancellationToken)
+                        .ConfigureAwait(false);
                 }
 
                 return (true, row);
@@ -82,24 +86,12 @@ public static class MediaEndpoints
             return ETags.Stale();
         }
 
-        await objectStore.DeleteAsync(deleted.SourceKey, cancellationToken).ConfigureAwait(false);
-        if (deleted.PlaybackKey is not null)
-        {
-            await objectStore.DeleteAsync(deleted.PlaybackKey, cancellationToken).ConfigureAwait(false);
-        }
-
-        // Derived results go with the video: the overlay artifact is a rendered copy of the footage (FR-026).
-        foreach (var key in artifactKeys)
-        {
-            await objectStore.DeleteAsync(key, cancellationToken).ConfigureAwait(false);
-        }
-
         return TypedResults.NoContent();
     }
 
     /// <summary>Deletes an artifact and its stored object; an analysis still running is withdrawn (FR-026).</summary>
     private static async Task<IResult> DeleteArtifactAsync(
-        Guid id, HttpContext http, PlatformDatabase database, ObjectStore objectStore, TimeProvider time,
+        Guid id, HttpContext http, PlatformDatabase database, TimeProvider time,
         CancellationToken cancellationToken)
     {
         if (!ETags.TryGetExpectedVersion(http.Request, out var expected, out var problem))
@@ -115,11 +107,13 @@ public static class MediaEndpoints
                     return (false, null);
                 }
 
-                var row = await new DeleteArtifactCommand(id, time.GetUtcNow(), expected).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+                var now = time.GetUtcNow();
+                var row = await new DeleteArtifactCommand(id, now, expected).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
                 if (row is not null)
                 {
-                    await WithdrawAnalysisCommand.ForAnalysis(row.AnalysisId, time.GetUtcNow()).ExecuteAsync(s, cancellationToken)
+                    await WithdrawAnalysisCommand.ForAnalysis(row.AnalysisId, now).ExecuteAsync(s, cancellationToken)
                         .ConfigureAwait(false);
+                    await MediaCleanupQueue.EnqueueAsync(s, [row.ObjectKey], now, cancellationToken).ConfigureAwait(false);
                 }
 
                 return (true, row);
@@ -135,7 +129,6 @@ public static class MediaEndpoints
             return ETags.Stale();
         }
 
-        await objectStore.DeleteAsync(deleted.ObjectKey, cancellationToken).ConfigureAwait(false);
         return TypedResults.NoContent();
     }
 }

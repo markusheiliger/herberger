@@ -1,5 +1,6 @@
 using Herberger.Platform.Domain.Common;
 using Herberger.Platform.Domain.Media;
+using Herberger.Platform.Persistence.Recovery;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Videos;
 using Herberger.Platform.Processing.Media;
@@ -94,30 +95,45 @@ public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore obje
         }
 
         var cancellationToken = context.CancellationToken;
-        string? playbackKey = null;
         var reason = Data.RejectionReason;
         if (reason is null)
         {
             var video = await database.ReadAsync(s => new GetVideoQuery(Data.VideoId, null).ExecuteAsync(s, cancellationToken), cancellationToken)
                 .ConfigureAwait(false);
-            if (video is null)
+            if (video is null || video.InspectionState != "pending")
             {
                 return ExecutionResult.Next();
             }
 
             var url = await objectStore.GetPresignedReadUrlAsync(video.SourceKey, ObjectStore.ProcessingReadLifetime).ConfigureAwait(false);
-            playbackKey = MediaIntakeWorkflow.PlaybackKey(Data.VideoId);
-            if (!await preparer.PrepareAsync(url, playbackKey, cancellationToken).ConfigureAwait(false))
+            if (await preparer.PrepareAsync(url, StorePlaybackAsync, cancellationToken).ConfigureAwait(false))
             {
-                playbackKey = null;
-                reason = PreparationFailedReason;
+                return ExecutionResult.Next();
             }
+
+            reason = PreparationFailedReason;
         }
 
-        var state = reason is null ? InspectionState.Accepted : InspectionState.Rejected;
         await database.WriteAsync(
-            s => new RecordInspectionCommand(Data.VideoId, state, reason, playbackKey, Data.Properties).ExecuteAsync(s, cancellationToken),
+            s => new RecordInspectionCommand(Data.VideoId, InspectionState.Rejected, reason, null, Data.Properties).ExecuteAsync(s, cancellationToken),
             cancellationToken).ConfigureAwait(false);
         return ExecutionResult.Next();
     }
+
+    private Task StorePlaybackAsync(Stream file, CancellationToken cancellationToken) =>
+        database.WriteAsync(async session =>
+        {
+            var key = MediaIntakeWorkflow.PlaybackKey(Data.VideoId);
+            // Cleanup and the object write serialize without locking the video row during the upload.
+            await MediaCleanupQueue.LockObjectAsync(session, key, cancellationToken).ConfigureAwait(false);
+            var video = await new GetVideoQuery(Data.VideoId, null).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+            if (video is null || video.InspectionState != "pending")
+            {
+                return;
+            }
+
+            await objectStore.PutAsync(key, file, MediaPreparer.PlaybackContentType, cancellationToken).ConfigureAwait(false);
+            await new RecordInspectionCommand(Data.VideoId, InspectionState.Accepted, null, key, Data.Properties)
+                .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+        }, cancellationToken);
 }

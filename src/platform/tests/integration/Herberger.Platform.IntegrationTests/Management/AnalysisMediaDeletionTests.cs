@@ -45,7 +45,7 @@ public sealed class AnalysisMediaDeletionTests(PostgresFixture postgres, RustFsF
         using var deleted = await administrator.SendAsync(HttpMethod.Delete, path, ifMatch: version);
         await _contract.AssertMatchesAsync(deleted);
         Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
-        Assert.Null(await store.GetInfoAsync(objectKey, cancellationToken));
+        await MediaDeletionTests.WaitForDeletionAsync(store, objectKey);
         using var hidden = await coach.GetAsync(path);
         Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
         using var updated = await coach.GetAsync($"/analyses/{analysisId}");
