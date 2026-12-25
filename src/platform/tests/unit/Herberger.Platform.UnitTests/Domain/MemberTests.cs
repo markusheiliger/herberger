@@ -96,6 +96,29 @@ public sealed class MemberTests
     }
 
     [Fact]
+    public void Active_member_can_change_password_and_gets_a_new_stamp()
+    {
+        var member = Active();
+        var stamp = member.SecurityStamp;
+
+        Assert.True(member.ChangePassword("replacement hash").IsSuccess);
+        Assert.Equal("replacement hash", member.PasswordHash);
+        Assert.NotEqual(stamp, member.SecurityStamp);
+    }
+
+    [Fact]
+    public void Inactive_members_cannot_change_password_or_rotate_the_stamp()
+    {
+        foreach (var member in new[] { Invited(), Revoked() })
+        {
+            var before = (member.PasswordHash, member.SecurityStamp);
+
+            Assert.Equal(ErrorCodes.Conflict, member.ChangePassword("replacement hash").Error?.Code);
+            Assert.Equal(before, (member.PasswordHash, member.SecurityStamp));
+        }
+    }
+
+    [Fact]
     public void Last_active_administrator_cannot_lose_access_or_be_revoked()
     {
         var administrator = Active(isAdministrator: true);
