@@ -21,11 +21,11 @@ interface Signal {
 async function measure(
   control: Locator,
   result: Signal,
-  options: { pending?: Signal; value?: string } = {},
+  options: { pending?: Signal; value?: string; requirePending?: boolean } = {},
 ): Promise<Timing> {
   const value = options.value;
   const measurement = await control.evaluateHandle(
-    (element, { result, pending, event }) => {
+    (element, { result, pending, event, requirePending }) => {
       const done = new Promise<Timing>((resolve, reject) => {
         const visible = (target: Element) =>
           target.getClientRects().length > 0 && getComputedStyle(target).visibility === 'visible';
@@ -52,7 +52,10 @@ async function measure(
                 acknowledgement = Math.min(acknowledgement, elapsed);
               }
               if (shown(result)) {
-                resolve({ acknowledgement: Math.min(acknowledgement, elapsed), result: elapsed });
+                resolve({
+                  acknowledgement: requirePending ? acknowledgement : Math.min(acknowledgement, elapsed),
+                  result: elapsed,
+                });
               } else if (elapsed >= 5000) {
                 reject(new Error(`No visible final result: ${result.text}`));
               } else {
@@ -66,7 +69,12 @@ async function measure(
       });
       return { done };
     },
-    { result, pending: options.pending, event: value === undefined ? 'click' : 'change' },
+    {
+      result,
+      pending: options.pending,
+      event: value === undefined ? 'click' : 'change',
+      requirePending: options.requirePending,
+    },
   );
   try {
     if (value === undefined) {
@@ -377,6 +385,10 @@ test('management actions acknowledge within 100 ms and 95% finish within 1 s', a
     }
   }
 
+  expectWithinBudget(timings);
+});
+
+function expectWithinBudget(timings: Array<Timing & { action: string }>) {
   for (const { action, acknowledgement } of timings) {
     expect.soft(acknowledgement, `${action} acknowledgement in milliseconds`).toBeLessThanOrEqual(100);
   }
@@ -385,4 +397,236 @@ test('management actions acknowledge within 100 ms and 95% finish within 1 s', a
     fast / timings.length,
     `Actions exceeding 1 s: ${JSON.stringify(timings.filter(({ result }) => result > 1000))}`,
   ).toBeGreaterThanOrEqual(0.95);
+}
+
+test('reconciliation checks acknowledge within 100 ms and 95% finish within 1 s', async ({ page }) => {
+  const timings: Array<Timing & { action: string }> = [];
+  const status = '[role="status"]';
+  const alert = '[role="alert"]';
+  const prefix = '/api/management/v1';
+  const lost = { status: 502 };
+  const missing = { status: 404 };
+  const unavailable = { status: 503 };
+  const me = {
+    id: 'admin',
+    email: administrator.email,
+    displayName: 'Admin',
+    isAdministrator: true,
+    notificationEmailsEnabled: true,
+  };
+  const member = {
+    id: 'later-member',
+    email: 'later@example.org',
+    displayName: 'Later Member',
+    status: 'active',
+    isAdministrator: false,
+    version: 1,
+    invitedAt: '2026-01-01T10:00:00Z',
+  };
+  const team = { id: 'later-team', name: 'Later Team', archived: false, version: 1 };
+  const manager = {
+    id: 'later-manager',
+    displayName: 'Later Manager',
+    contactEmail: 'manager@example.org',
+    status: 'active',
+    registeredAt: '2026-01-01T10:00:00Z',
+  };
+  const list = (items: unknown[]) => ({ json: { items, nextCursor: null } });
+  type Reply = { status?: number; json?: object };
+  const replies = new Map<string, (body: Record<string, string>) => Reply>();
+  const mock = (method: string, path: string, reply: Reply | ((body: Record<string, string>) => Reply)) => {
+    replies.set(`${method} ${path}`, typeof reply === 'function' ? reply : () => reply);
+  };
+  let checkedPath: string | undefined;
+  await page.route(`**${prefix}/**`, async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname.slice(prefix.length);
+    const method = request.method();
+    const reply = replies.get(`${method} ${path}`);
+    if (reply === undefined) throw new Error(`Unexpected reconciliation fixture request: ${method} ${path}`);
+    if (method === 'GET' && path === checkedPath) {
+      // Give the measurement a frame to observe the pending UI before allowing a fast mocked response.
+      await page.evaluate(
+        () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+      );
+    }
+    await route.fulfill(reply(request.postDataJSON() as Record<string, string>));
+  });
+
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const check = async (action: string, control: Locator, path: string, reply: Reply, result: Signal) => {
+    mock('GET', path, reply);
+    checkedPath = path;
+    try {
+      timings.push({ action, ...(await measure(control, result, { requirePending: true })) });
+    } finally {
+      checkedPath = undefined;
+    }
+  };
+  const checkCreation = async (
+    collection: string,
+    postPath: string,
+    checkName: string,
+    begin: () => Promise<void>,
+    record: object,
+    failure: Signal['text'],
+    result: Signal,
+    idField = 'creationId',
+  ) => {
+    let path = '';
+    mock('POST', postPath, (body) => {
+      if (!body[idField]) throw new Error(`Missing ${idField} in ${postPath}`);
+      path = `${collection}/${body[idField]}`;
+      mock('GET', path, missing);
+      return lost;
+    });
+    await begin();
+    await expect(page.getByRole('alert')).toContainText('The submission was not found yet.');
+    await check(`${checkName} unavailable`, button(checkName), path, unavailable, { selector: alert, text: failure });
+    await check(checkName, button(checkName), path, { json: { ...record, id: path.split('/').at(-1) } }, result);
+  };
+
+  for (let sample = 0; sample < timingSamples; sample++) {
+    replies.clear();
+    mock('GET', '/me', { json: me });
+    mock('GET', '/members', list([member]));
+    mock('GET', '/teams', list([team]));
+    mock('GET', '/staff-managers', list([manager]));
+
+    await page.goto('/members');
+    const invited = { ...member, displayName: 'Timing Invitee', email: 'invitee@example.org', status: 'invited' };
+    await checkCreation(
+      '/members',
+      '/members/invitations',
+      'Check invitation',
+      async () => {
+        await page.getByLabel('Email address').fill(invited.email);
+        await page.getByLabel('Name', { exact: true }).fill(invited.displayName);
+        await button('Send invitation').click();
+      },
+      invited,
+      /The check is unavailable.*try checking again/,
+      { selector: status, text: `Invitation email queued for ${invited.email}.` },
+    );
+
+    const memberPath = `/members/${member.id}`;
+    mock('PATCH', memberPath, lost);
+    mock('GET', memberPath, unavailable);
+    await button(`Grant administrator access for ${member.displayName}`).click();
+    await expect(page.getByRole('alert')).toContainText('Use Check current member to try again');
+    await check(
+      'Check current member',
+      button(`Check current member: ${member.displayName}`),
+      memberPath,
+      { json: { ...member, isAdministrator: true, version: 2 } },
+      { selector: status, text: `${member.displayName} now has administrator access.` },
+    );
+
+    await page.goto('/teams');
+    const createdTeam = { ...team, name: 'New timing team' };
+    await checkCreation(
+      '/teams',
+      '/teams',
+      'Check team',
+      async () => {
+        await page.getByLabel('Team name').fill(createdTeam.name);
+        await button('Create team').click();
+      },
+      createdTeam,
+      /The check is unavailable.*try checking again/,
+      { selector: status, text: `${createdTeam.name} is created.` },
+    );
+
+    const teamPath = `/teams/${team.id}`;
+    mock('PATCH', teamPath, { status: 409, json: { title: 'Someone else changed this team.' } });
+    await button(`Rename ${team.name}`).click();
+    await page.getByLabel('New team name').fill('Draft name');
+    await button('Save name').click();
+    const checkTeam = button('Check current team');
+    await check('Check edited team unavailable', checkTeam, teamPath, unavailable, {
+      selector: 'dialog[open] .field-error',
+      text: 'The current team could not be checked. Try checking again before saving.',
+    });
+    await check(
+      'Check edited team',
+      checkTeam,
+      teamPath,
+      { json: { ...team, name: 'Checked Team', version: 2 } },
+      {
+        selector: 'dialog[open] [role="status"]',
+        text: /Current team name: Checked Team.*Review them before saving again/,
+      },
+    );
+    await button('Cancel').click();
+
+    mock('POST', `${teamPath}/archive`, lost);
+    mock('GET', teamPath, missing);
+    await button('Archive team Checked Team').click();
+    await button('Archive team').click();
+    await expect(page.getByRole('dialog').getByRole('alert')).toContainText('The team could not be found.');
+    await check('Check archived team unavailable', checkTeam, teamPath, unavailable, {
+      selector: 'dialog[open] [role="alert"]',
+      text: /The current team could not be checked.*Use Check current team/,
+    });
+    await check(
+      'Check archived team',
+      checkTeam,
+      teamPath,
+      { json: { ...team, name: 'Checked Team', archived: true, version: 3 } },
+      { selector: status, text: 'Checked Team is archived.' },
+    );
+
+    await page.goto('/staff-managers');
+    const registered = { ...manager, displayName: 'Timing Registration', contactEmail: 'new-manager@example.org' };
+    await checkCreation(
+      '/staff-managers',
+      '/staff-managers',
+      'Check new registration',
+      async () => {
+        await page.getByLabel(/^Name/).fill(registered.displayName);
+        await page.getByLabel(/^Contact email/).fill(registered.contactEmail);
+        await button('Register Staff Manager').click();
+      },
+      registered,
+      /Registration could not be confirmed.*Use Check new registration/,
+      {
+        selector: alert,
+        text: /Timing Registration was registered.*Use Revoke recovered registration/,
+      },
+      'registrationId',
+    );
+
+    const managerPath = `/staff-managers/${manager.id}`;
+    mock('POST', `${managerPath}/revoke`, lost);
+    mock('GET', managerPath, unavailable);
+    await button(`Revoke ${manager.displayName}`).click();
+    await button('Revoke').click();
+    await expect(page.getByRole('alert')).toContainText('Use Check registration to try again.');
+    await check(
+      'Check revoked registration',
+      button(`Check registration: ${manager.displayName}`),
+      managerPath,
+      { json: { ...manager, status: 'revoked', revokedAt: '2026-01-01T10:00:00Z', settlementStatus: 'completed' } },
+      { selector: status, text: /^Later Manager lost access immediately\./ },
+    );
+
+    await page.goto('/settings');
+    mock('PATCH', '/me/notification-settings', lost);
+    await page.getByRole('checkbox', { name: 'Send me notification emails' }).uncheck();
+    await button('Save settings').click();
+    await expect(page.getByRole('alert')).toContainText('The saved preference does not match your submission.');
+    const preference = button('Check saved preference');
+    await check('Check saved preference unavailable', preference, '/me', unavailable, {
+      selector: alert,
+      text: /The saved preference could not be checked.*try again/,
+    });
+    await check(
+      'Check saved preference',
+      preference,
+      '/me',
+      { json: { ...me, notificationEmailsEnabled: false } },
+      { selector: status, text: 'You will no longer receive notification emails.' },
+    );
+  }
+  expectWithinBudget(timings);
 });
