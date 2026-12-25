@@ -13,30 +13,48 @@ interface Timing {
   result: number;
 }
 
-async function measure(button: Locator, resultSelector: string, resultText: string): Promise<Timing> {
-  const measurement = await button.evaluateHandle(
-    (element, { selector, text }) => {
+interface Signal {
+  selector: string;
+  text: string | RegExp;
+}
+
+async function measure(
+  control: Locator,
+  result: Signal,
+  options: { pending?: Signal; value?: string } = {},
+): Promise<Timing> {
+  const value = options.value;
+  const measurement = await control.evaluateHandle(
+    (element, { result, pending, event }) => {
       const done = new Promise<Timing>((resolve, reject) => {
+        const visible = (target: Element) =>
+          target.getClientRects().length > 0 && getComputedStyle(target).visibility === 'visible';
+        const shown = ({ selector, text }: Signal) =>
+          Array.from(document.querySelectorAll(selector)).some((target) => {
+            const content = target.textContent?.trim() ?? '';
+            return (typeof text === 'string' ? content === text : text.test(content)) && visible(target);
+          });
         element.addEventListener(
-          'click',
+          event,
           () => {
             const started = performance.now();
+            if (shown(result)) {
+              reject(new Error(`Final result was already visible before the action: ${result.text}`));
+              return;
+            }
             let acknowledgement = Number.POSITIVE_INFINITY;
-            const visible = (target: Element) =>
-              target.getClientRects().length > 0 && getComputedStyle(target).visibility === 'visible';
             const sample = () => {
               const elapsed = performance.now() - started;
-              if (element.getAttribute('aria-busy') === 'true' && visible(element)) {
+              if (
+                (element.getAttribute('aria-busy') === 'true' && visible(element)) ||
+                (pending !== undefined && shown(pending))
+              ) {
                 acknowledgement = Math.min(acknowledgement, elapsed);
               }
-              if (
-                Array.from(document.querySelectorAll(selector)).some(
-                  (target) => target.textContent?.trim() === text && visible(target),
-                )
-              ) {
+              if (shown(result)) {
                 resolve({ acknowledgement: Math.min(acknowledgement, elapsed), result: elapsed });
               } else if (elapsed >= 5000) {
-                reject(new Error(`No visible final result: ${text}`));
+                reject(new Error(`No visible final result: ${result.text}`));
               } else {
                 requestAnimationFrame(sample);
               }
@@ -48,10 +66,14 @@ async function measure(button: Locator, resultSelector: string, resultText: stri
       });
       return { done };
     },
-    { selector: resultSelector, text: resultText },
+    { result, pending: options.pending, event: value === undefined ? 'click' : 'change' },
   );
   try {
-    await button.click();
+    if (value === undefined) {
+      await control.click();
+    } else {
+      await control.selectOption(value);
+    }
     return await measurement.evaluate(({ done }) => done);
   } finally {
     await measurement.dispose();
@@ -75,8 +97,14 @@ test('management actions acknowledge within 100 ms and 95% finish within 1 s', a
     const teamName = `Timing Team ${suffix}`;
     const renamedTeam = `Renamed ${teamName}`;
     const managerName = `Timing Manager ${suffix}`;
-    const record = async (action: string, button: Locator, selector: string, text: string) => {
-      timings.push({ action, ...(await measure(button, selector, text)) });
+    const record = async (
+      action: string,
+      control: Locator,
+      selector: string,
+      text: Signal['text'],
+      options?: Parameters<typeof measure>[2],
+    ) => {
+      timings.push({ action, ...(await measure(control, { selector, text }, options)) });
     };
     try {
       await page.goto('/sign-in');
@@ -131,6 +159,12 @@ test('management actions acknowledge within 100 ms and 95% finish within 1 s', a
         status,
         `${memberName} now has administrator access.`,
       );
+      await record(
+        'remove administrator access',
+        page.getByRole('button', { name: `Remove administrator access for ${memberName}` }),
+        status,
+        `${memberName} no longer has administrator access.`,
+      );
       await page.getByRole('button', { name: `Revoke access for ${memberName}` }).click();
       await record(
         'revoke',
@@ -154,7 +188,44 @@ test('management actions acknowledge within 100 ms and 95% finish within 1 s', a
         `${renamedTeam} is archived.`,
       );
 
+      // Exercise the real keyset endpoint without needing more than the two seeded or created teams.
+      const teamsApi = '**/api/management/v1/teams?*';
+      const pageFailure = 'Could not load the next page. Try again.';
+      let failNextPage = false;
+      await page.route(teamsApi, async (route) => {
+        const url = new URL(route.request().url());
+        if (failNextPage && url.searchParams.has('cursor')) {
+          failNextPage = false;
+          await route.fulfill({ status: 503, json: { title: pageFailure } });
+        } else {
+          url.searchParams.set('limit', '1');
+          await route.continue({ url: url.href });
+        }
+      });
+      const more = page.getByRole('button', { name: 'Load more', exact: true });
+      const pageLoaded = /^1 more item loaded\. 2 shown\.( No more items\.)?$/;
+      await page.reload();
+      await record('load a page', more, '.list-status', pageLoaded);
+      await page.reload();
+      failNextPage = true;
+      await record('failed page load', more, '.table-wrap [role="alert"]', pageFailure);
+      await record(
+        'retry loading a page',
+        page.getByRole('button', { name: 'Retry loading more' }),
+        '.list-status',
+        pageLoaded,
+      );
+      await page.unroute(teamsApi);
+
       await page.getByRole('link', { name: 'Staff Managers' }).click();
+      await record(
+        'open Staff Manager job history',
+        page.getByRole('button', { name: 'Show jobs of Timing Fixture Manager' }),
+        'dialog[open] td',
+        'Rendering, attempt 1',
+        { pending: { selector: 'dialog[open] .list-status', text: 'Loading…' } },
+      );
+      await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
       await page.getByLabel(/^Name/).fill(managerName);
       await page.getByLabel(/^Contact email/).fill(`compute.${suffix}@e2e.example.org`);
       await record(
@@ -179,6 +250,16 @@ test('management actions acknowledge within 100 ms and 95% finish within 1 s', a
       );
 
       await page.getByRole('link', { name: 'Processing', exact: true }).click();
+      const filter = page.getByLabel('Show');
+      const pending = { selector: '.list-status', text: 'Loading…' };
+      await record('filter processing to failed', filter, '.empty', 'Nothing is in this stage.', {
+        value: 'failed',
+        pending,
+      });
+      await record('filter processing to completed', filter, 'tbody td', `timing-${sample}.mkv`, {
+        value: 'completed',
+        pending,
+      });
       await page.getByRole('button', { name: `Delete overlay video of timing-${sample}.mkv` }).click();
       await record(
         'delete artifact',
