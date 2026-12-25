@@ -35,7 +35,7 @@ interface Refresh<T> {
 
 async function load<T>(path: string, cursor: string | null, signal?: AbortSignal): Promise<Loaded<T>> {
   try {
-    return { page: (await api<Page<T>>(pagePath(path, cursor), { signal })).data };
+    return { page: (await api<Page<T>>(pagePath(path, cursor), signal === undefined ? {} : { signal })).data };
   } catch (caught) {
     return {
       error:

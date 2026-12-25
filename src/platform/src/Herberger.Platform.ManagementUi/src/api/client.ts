@@ -101,7 +101,7 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
       headers,
       credentials: 'same-origin',
       body: options.body === undefined ? null : JSON.stringify(options.body),
-      signal: options.signal,
+      signal: options.signal ?? null,
     });
   } catch {
     throw new ApiError(networkProblem);
