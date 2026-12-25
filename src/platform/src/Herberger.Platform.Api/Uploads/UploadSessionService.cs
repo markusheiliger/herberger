@@ -5,6 +5,7 @@ using Herberger.Platform.Domain.Common;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Uploads;
 using Herberger.Platform.Storage;
+using Microsoft.AspNetCore.Http.Features;
 
 namespace Herberger.Platform.Api.Uploads;
 
@@ -70,14 +71,15 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         }
 
         var size = request.SizeBytes!.Value;
-        var partSize = ChoosePartSize(size);
-        if (size > maxSizeBytes || partSize > MaxPartSize)
+        var limit = Math.Min(maxSizeBytes, MaxPartSize * MaxParts);
+        if (size > limit)
         {
             return (null, ProblemMapping.Problem(
                 ProblemTypes.TooLarge,
-                $"The file is larger than the limit of {maxSizeBytes / (1024.0 * 1024 * 1024):0.#} GiB. Split it into smaller files."));
+                $"The file is larger than the limit of {limit / (1024.0 * 1024 * 1024):0.#} GiB. Split it into smaller files."));
         }
 
+        var partSize = ChoosePartSize(size);
         var id = Ids.New(time);
         var key = purpose == UploadPurpose.Video ? $"media/{id:N}/source" : $"artifacts/{id:N}/content";
         var contentType = request.ContentType!.Trim();
@@ -128,6 +130,11 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
             return FieldErrors.ForField("body", $"Part {partNumber} must be exactly {expected} bytes. Send the part again.");
         }
 
+        if (request.HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } bodySize)
+        {
+            bodySize.MaxRequestBodySize = expected;
+        }
+
         var stored = await objectStore.UploadPartAsync(session.TargetKey, session.S3UploadId, partNumber, request.Body, expected, cancellationToken)
             .ConfigureAwait(false);
         var recorded = await database.WriteAsync(
@@ -159,8 +166,9 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
             return new UploadCompletion(null, Closed(session));
         }
 
+        var received = parts.Where(p => p.SizeBytes == session.ExpectedPartSize(p.PartNumber)).Select(p => p.PartNumber).ToHashSet();
         var missing = Enumerable.Range(1, session.PartCount)
-            .Where(n => !parts.Any(p => p.PartNumber == n && p.SizeBytes == session.ExpectedPartSize(n)))
+            .Where(n => !received.Contains(n))
             .ToArray();
         if (missing.Length > 0)
         {
