@@ -24,10 +24,10 @@ export function SignIn() {
     event.preventDefault();
     const signedIn = await action.run(async () => {
       await api('/auth/sign-in', { method: 'POST', body: { email, password } });
+      await refresh();
       return undefined;
     });
     if (signedIn) {
-      await refresh();
       void navigate(returnTo, { replace: true });
     }
   };
