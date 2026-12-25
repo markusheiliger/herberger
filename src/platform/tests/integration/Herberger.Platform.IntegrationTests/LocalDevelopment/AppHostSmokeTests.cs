@@ -22,9 +22,12 @@ public sealed class AppHostSmokeTests
         var appHost = await DistributedApplicationTestingBuilder.CreateAsync(typeof(AppHost::Program), ct);
         WithoutVolumes(appHost);
 
+        // Aspire adds hidden helpers (project builds and rebuilders) and child resources
+        // (databases, npm installers); only the top-level resources are the Platform's own.
         var names = appHost.Resources
-            .Where(r => r is not ParameterResource and not PostgresDatabaseResource)
-            .Where(r => r.Name != "__dotnet-project-build")
+            .Where(r => r is not ParameterResource and not IResourceWithParent)
+            .Where(r => !r.Annotations.OfType<HiddenAnnotation>().Any())
+            .Where(r => !r.Annotations.OfType<ResourceRelationshipAnnotation>().Any(a => a.Type == "Parent"))
             .Select(r => r.Name)
             .Order(StringComparer.Ordinal);
         Assert.Equal(_platformResources, names);
