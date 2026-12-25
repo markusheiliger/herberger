@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { ApiError, api, pagePath, UnconfirmedMutation, type Page } from '../api/client';
+import { ApiError, api, UnconfirmedMutation } from '../api/client';
 import { withRequestDeadline } from '../api/requestDeadline';
 import type { Member } from '../api/types';
 import { DataTable } from '../components/DataTable';
@@ -9,7 +9,7 @@ import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
 import { TextField } from '../components/TextField';
 import { CreationButtons } from '../components/CreationButtons';
-import { findCreated, useCreation } from '../components/useCreation';
+import { useCreation } from '../components/useCreation';
 import { usePagedList } from '../components/usePagedList';
 import { formatDateTime, memberStatusLabel } from '../format';
 
@@ -22,18 +22,16 @@ interface UncheckedChange {
   operation: MemberChange;
 }
 
+async function readMember(id: string, signal: AbortSignal) {
+  return (await api<Member>(`/members/${id}`, { signal })).data;
+}
+
 function checkMember(member: Member) {
   return withRequestDeadline(
     async (signal) => {
-      let cursor: string | null = null;
-      do {
-        signal.throwIfAborted();
-        const { data }: { data: Page<Member> } = await api<Page<Member>>(pagePath('/members', cursor), { signal });
-        const latest = data.items.find((item) => item.id === member.id);
-        if (latest !== undefined && latest.version >= member.version) return latest;
-        cursor = data.nextCursor;
-      } while (cursor !== null);
-      throw new Error('The current member was not found.');
+      const latest = await readMember(member.id, signal);
+      if (latest.version < member.version) throw new Error('The member check returned an older version.');
+      return latest;
     },
     new AbortController(),
     new Error('Checking the member timed out.'),
@@ -309,7 +307,7 @@ function InviteForm({ onInvited }: { onInvited: (member: Member) => void }) {
   };
   const action = useCreation({
     path: '/members/invitations',
-    lookup: (id, signal) => findCreated<Member>('/members', id, signal),
+    lookup: readMember,
     onCreated: invited,
     onRecovered: invited,
   });

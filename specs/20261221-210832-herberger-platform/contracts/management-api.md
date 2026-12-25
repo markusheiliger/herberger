@@ -26,8 +26,8 @@ scenario 4).
 
 | Area | Endpoints | Rules |
 |---|---|---|
-| Members | `GET /members`; `POST /members/invitations` `{ email, displayName, isAdministrator }`; `PATCH /members/{id}` (administrator access); `POST /members/{id}/revoke`; `POST /members/{id}/reinvite` | `GET /members?eligibleForCoaching=true` omits revoked members. Invitations are queued as email (FR-008). Changing administrator access or revoking rotates the member's security stamp. `409 last-administrator` protects the last administrator (FR-012). |
-| Teams | `GET /teams`; `POST /teams`; `PATCH /teams/{id}` (rename); `POST /teams/{id}/archive`; `GET /teams/{id}/coaches`; `PUT /teams/{id}/coaches` `{ memberIds }` | Assignments are paged separately from teams and omit revoked members. Any member who isn't revoked can be assigned, administrators included. Changes are visible to coaches on their next request. Replacement is atomic and accepts up to 500 ID entries (including duplicates) and 32 KiB (32768 bytes) of JSON. Exceeding the item limit returns `400`; exceeding the byte limit returns `413`. Neither changes the roster or its version. |
+| Members | `GET /members`; `GET /members/{id}`; `POST /members/invitations` `{ email, displayName, isAdministrator }`; `PATCH /members/{id}` (administrator access); `POST /members/{id}/revoke`; `POST /members/{id}/reinvite` | `GET /members?eligibleForCoaching=true` omits revoked members. Invitations are queued as email (FR-008). Changing administrator access or revoking rotates the member's security stamp. `409 last-administrator` protects the last administrator (FR-012). |
+| Teams | `GET /teams`; `GET /teams/{id}`; `POST /teams`; `PATCH /teams/{id}` (rename); `POST /teams/{id}/archive`; `GET /teams/{id}/coaches`; `PUT /teams/{id}/coaches` `{ memberIds }` | Assignments are paged separately from teams and omit revoked members. Any member who isn't revoked can be assigned, administrators included. Changes are visible to coaches on their next request. Replacement is atomic and accepts up to 500 ID entries (including duplicates) and 32 KiB (32768 bytes) of JSON. Exceeding the item limit returns `400`; exceeding the byte limit returns `413`. Neither changes the roster or its version. |
 | Staff Managers | `GET /staff-managers`; `POST /staff-managers` `{ displayName, contactEmail, registrationId? }` → `201` with `{ id, secret: "hm_…" }` (the secret is shown once); `POST /staff-managers/{id}/revoke`; `GET /staff-managers/{id}`; `GET /staff-managers/{id}/attempts` | Revoking removes access immediately and queues the revocation email to `contactEmail` (FR-038a). Read `settlementStatus` (`pending`, `retrying`, or `completed`) independently of email delivery to follow the background closing of open attempts. |
 | Analyses | `GET /analyses?stage=` ; `GET /analyses/{id}` | Club-wide workflow status (FR-011, FR-033) |
 | Media | `GET /videos?matchId=`; `DELETE /videos/{id}`; `DELETE /artifacts/{id}`; `GET /media-deletions/{id}` | Deleting requires `If-Match` and hides the content immediately. It returns `202` with a `Location` for tracking removal of the stored objects. The UI asks for confirmation first and reports cleanup separately (FR-026). |
@@ -37,9 +37,11 @@ scenario 4).
 
 The UI supplies a fresh `creationId` UUID when inviting a member or creating a team. The
 Platform uses it as the record ID and rejects a duplicate ID without changing the existing
-record. If the response is lost, the UI checks the respective paged list for that exact ID,
-not an email or team name. An unavailable check only allows checking again. A successful check
-that finds no record allows an explicit retry using the original ID and values; a conflict on
+record. A creation response's `Location` points to the administrator-only by-ID read, which
+returns the current version and `ETag` even for revoked members and archived teams. The UI uses
+that read to reconcile changes, checking the exact ID rather than scanning the list or matching
+an email or team name. An unavailable check only allows checking again. A `404` during creation
+recovery allows an explicit retry using the original ID and values; a conflict on
 that retry prompts another check of the same ID. No submission is replayed automatically.
 
 Media deletion status includes the operation ID, `totalObjects`, `remainingObjects`, and

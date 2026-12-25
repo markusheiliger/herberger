@@ -88,17 +88,16 @@ test.each(['committed', 'unavailable', 'late'])(
     ];
     const calls = fakeApi(routes);
     const created = { ...team, id, version: 1 };
-    const later = { path: /\/teams\?.*cursor=next$/, body: page([created]) };
+    const lookup = { path: `/teams/${id}`, body: created };
     const user = userEvent.setup();
     renderApp('/teams');
     await screen.findByRole('cell', { name: team.name });
     routes.push(
-      { path: '/teams', body: page([{ ...team, archived: true }], 'next') },
       result === 'unavailable'
-        ? { path: later.path, status: 503 }
+        ? { path: lookup.path, status: 503 }
         : result === 'late'
-          ? { path: later.path, body: page([]) }
-          : later,
+          ? { path: lookup.path, status: 404 }
+          : lookup,
     );
     const name = screen.getByLabelText('Team name');
     await user.type(name, team.name);
@@ -107,12 +106,12 @@ test.each(['committed', 'unavailable', 'late'])(
       expect(await screen.findByRole('alert')).toHaveTextContent('The check is unavailable');
       expect(name).toHaveValue(team.name);
       expect(screen.queryByRole('button', { name: `Rename ${team.name}` })).not.toBeInTheDocument();
-      routes.push(later);
+      routes.push(lookup);
       await user.click(screen.getByRole('button', { name: 'Check team' }));
     } else if (result === 'late') {
       expect(await screen.findByRole('alert')).toHaveTextContent('The submission was not found yet');
       expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
-      routes.push({ method: 'POST', path: '/teams', status: 409 }, { path: '/teams', body: page([created]) });
+      routes.push({ method: 'POST', path: '/teams', status: 409 }, lookup);
       const retry = screen.getByRole('button', { name: 'Retry team creation' });
       retry.focus();
       await user.keyboard('{Enter}');
@@ -174,7 +173,7 @@ test('a stale rename keeps the draft and can be retried with the checked version
   expect(save).toHaveFocus();
   expect(name).toHaveValue('U18');
 
-  routes.push({ path: '/teams', body: page([{ ...team, name: 'U19', version: 3 }]) });
+  routes.push({ path: `/teams/${team.id}`, body: { ...team, name: 'U19', version: 3 } });
   await user.click(dialog.getByRole('button', { name: 'Check current team', hidden: true }));
   expect(await dialog.findByText(/Current team name: U19/)).toBeInTheDocument();
   expect(name).toHaveValue('U18');
@@ -251,10 +250,7 @@ test('a lost response after committing the archive confirms the exact team and r
   renderApp('/teams');
   await user.click(await screen.findByRole('button', { name: 'Archive team U17' }));
   const dialog = within(screen.getByRole('dialog', { name: 'Archive team', hidden: true }));
-  routes.push(
-    { path: '/teams', body: page([{ ...team, id: 'different-team' }], 'next') },
-    { path: /\/teams\?.*cursor=next$/, body: page([{ ...team, archived: true, version: 3 }]) },
-  );
+  routes.push({ path: `/teams/${team.id}`, body: { ...team, archived: true, version: 3 } });
   await user.tab();
   expect(dialog.getByRole('button', { name: 'Archive team', hidden: true })).toHaveFocus();
   await user.keyboard('{Enter}');
@@ -280,7 +276,7 @@ test('an unavailable archive check blocks another submission until the active te
   await user.click(opener);
   const openDialog = () => within(screen.getByRole('dialog', { name: 'Archive team', hidden: true }));
   const dialog = openDialog();
-  routes.push({ path: '/teams', status: 503 });
+  routes.push({ path: `/teams/${team.id}`, status: 503 });
   await user.click(dialog.getByRole('button', { name: 'Archive team', hidden: true }));
   expect(await dialog.findByText(/The current team could not be checked/)).toBeVisible();
   expect(dialog.getByRole('button', { name: 'Check current team', hidden: true })).toHaveFocus();
@@ -292,7 +288,7 @@ test('an unavailable archive check blocks another submission until the active te
   await user.keyboard('{Enter}');
   const reopened = openDialog();
   const latest = { ...team, name: 'U18', version: 4 };
-  routes.push({ path: '/teams', body: page([latest]) });
+  routes.push({ path: `/teams/${team.id}`, body: latest });
   await user.click(reopened.getByRole('button', { name: 'Check current team', hidden: true }));
   expect(await reopened.findByText(/The team is still active/)).toBeVisible();
   expect(reopened.getByText(/Archive U18\?/)).toBeVisible();
@@ -370,7 +366,7 @@ test('a stalled rename confirms the current name without resubmitting', async ()
   await act(async () => fireEvent.click(dialog.getByRole('button', { name: 'Save name', hidden: true })));
   expect(dialog.getByRole('button', { name: 'Saving…', hidden: true })).toHaveAttribute('aria-disabled', 'true');
   const stalled = vi.mocked(fetch).mock.lastCall;
-  routes.push({ path: '/teams', body: page([{ ...team, name: 'U18', version: 3 }]) });
+  routes.push({ path: `/teams/${team.id}`, body: { ...team, name: 'U18', version: 3 } });
 
   await act(async () => vi.advanceTimersByTimeAsync(5000));
 
@@ -382,29 +378,35 @@ test('a stalled rename confirms the current name without resubmitting', async ()
 });
 
 test.each([{ failure: 'body' }, { status: 502, body: { title: 'Bad Gateway' } }] as const)(
-  'a rename with an unconfirmed response (%j) checks later pages for the saved name',
+  'a rename with an unconfirmed response (%j) checks a later-page team with one lookup',
   async (response) => {
     const routes: FakeRoute[] = [
       { path: '/me', body: administrator },
-      { path: '/teams', body: page([team]) },
+      { path: '/teams', body: page([], 'later') },
+      { path: /\/teams\?.*cursor=later$/, body: page([team]) },
       { method: 'PATCH', path: `/teams/${team.id}`, ...response },
     ];
     const calls = fakeApi(routes);
     const user = userEvent.setup();
     renderApp('/teams');
+    await user.click(await screen.findByRole('button', { name: 'Load more' }));
     await user.click(await screen.findByRole('button', { name: 'Rename U17' }));
     const dialog = within(screen.getByRole('dialog', { name: 'Rename U17' }));
     const name = dialog.getByLabelText('New team name');
     await user.clear(name);
     await user.type(name, 'U18');
-    routes.push(
-      { path: '/teams', body: page([], 'later') },
-      { path: /\/teams\?.*cursor=later/, body: page([{ ...team, name: 'U18', version: 3 }]) },
-    );
+    const start = calls.length;
+    routes.push({ path: `/teams/${team.id}`, body: { ...team, name: 'U18', version: 3 } });
     await user.click(dialog.getByRole('button', { name: 'Save name', hidden: true }));
     expect(await screen.findByText('The team is now called U18.')).toBeInTheDocument();
     expect(screen.getByRole('cell', { name: 'U18' })).toBeInTheDocument();
     expect(calls.filter(({ method }) => method === 'PATCH')).toHaveLength(1);
+    expect(
+      calls
+        .slice(start)
+        .filter(({ method }) => method === 'GET')
+        .map(({ path }) => path),
+    ).toEqual([`/teams/${team.id}`]);
   },
 );
 
@@ -425,12 +427,23 @@ test('a dropped coach save keeps the draft when current assignments do not match
   const choice = await dialog.findByLabelText(coach.displayName);
   await user.click(choice);
   const save = dialog.getByRole('button', { name: 'Save coaches', hidden: true });
+  const start = calls.length;
+  routes.push(
+    { path: `/teams/${team.id}`, body: team },
+    { path, body: page([], 'next') },
+    { path: /\/coaches\?.*cursor=next$/, body: page([{ memberId: 'other', displayName: 'Other Coach' }]) },
+  );
   await user.click(save);
   expect(await dialog.findByText(/The save could not be confirmed/)).toBeInTheDocument();
-  expect(dialog.getByText(/Current coaches: none.*Your edits are still here/)).toBeInTheDocument();
+  expect(dialog.getByText(/Current coaches: Other Coach.*Your edits are still here/)).toBeInTheDocument();
   expect(save).toHaveFocus();
   expect(choice).toBeChecked();
-  expect(calls.filter((call) => call.method === 'GET' && call.path.startsWith(path))).toHaveLength(2);
+  expect(
+    calls
+      .slice(start)
+      .filter(({ method }) => method === 'GET')
+      .map(({ path }) => path),
+  ).toEqual([`/teams/${team.id}`, `${path}?limit=50`, `${path}?limit=50&cursor=next`]);
   expect(calls.filter(({ method }) => method === 'PUT')).toHaveLength(1);
 });
 

@@ -24,6 +24,7 @@ public static class TeamsEndpoints
     {
         ArgumentNullException.ThrowIfNull(group);
         group.MapGet("/teams", ListAsync).Produces<PageResponse<TeamResponse>>();
+        group.MapGet("/teams/{id:guid}", GetAsync).Produces<TeamResponse>().ProducesProblem(StatusCodes.Status404NotFound);
         group.MapPost("/teams", CreateAsync).Produces<TeamResponse>(StatusCodes.Status201Created);
         group.MapPatch("/teams/{id:guid}", RenameAsync).Produces<TeamResponse>();
         group.MapPost("/teams/{id:guid}/archive", ArchiveAsync).Produces<TeamResponse>();
@@ -44,6 +45,18 @@ public static class TeamsEndpoints
 
         var result = await database.ReadAsync(s => new ListTeamsQuery(null, page).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
         return TypedResults.Ok(result.ToResponse(TeamResponse.From));
+    }
+
+    private static async Task<IResult> GetAsync(Guid id, HttpContext http, PlatformDatabase database, CancellationToken cancellationToken)
+    {
+        var team = await database.ReadAsync(s => new GetTeamQuery(id).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        if (team is null)
+        {
+            return ProblemMapping.Problem(ProblemTypes.NotFound, "This team doesn't exist. Reload the list to see the current state.");
+        }
+
+        ETags.Set(http.Response, team.Version);
+        return TypedResults.Ok(TeamResponse.From(team));
     }
 
     private static async Task<IResult> ListCoachesAsync(

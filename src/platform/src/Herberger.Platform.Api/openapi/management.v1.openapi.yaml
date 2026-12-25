@@ -147,6 +147,10 @@ paths:
         "201":
           description: Invited
           headers:
+            Location:
+              description: Path to the created member.
+              schema:
+                type: string
             ETag:
               $ref: "#/components/headers/ETag"
           content:
@@ -162,6 +166,27 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
   /members/{id}:
+    get:
+      operationId: getMember
+      summary: Read the current member record, including revoked members.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Member
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Member"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
     patch:
       operationId: updateMember
       summary: Grant or remove administrator access; rotates the member's security stamp.
@@ -283,6 +308,10 @@ paths:
         "201":
           description: Created
           headers:
+            Location:
+              description: Path to the created team.
+              schema:
+                type: string
             ETag:
               $ref: "#/components/headers/ETag"
           content:
@@ -298,6 +327,27 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
   /teams/{id}:
+    get:
+      operationId: getTeam
+      summary: Read the current team record, including archived teams. Coach assignments are paged separately.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Team
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Team"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
     patch:
       operationId: renameTeam
       summary: Rename an active team.
@@ -659,7 +709,7 @@ paths:
     get:
       operationId: getStaffManager
       summary: Read a Staff Manager registration, including progress closing any attempts after revocation.
-      description: Never returns a secret. If a registration is not found after a lost creation response, the original request may still be in progress; check again rather than replaying it.
+      description: Never returns a secret. After a lost creation response, a not-found result allows an explicit retry with the original registration ID and values; a duplicate ID never reissues a secret.
       parameters:
         - $ref: "#/components/parameters/Id"
       responses:

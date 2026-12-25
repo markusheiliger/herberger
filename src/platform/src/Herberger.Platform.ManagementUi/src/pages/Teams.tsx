@@ -11,7 +11,7 @@ import { PendingButton } from '../components/PendingButton';
 import { TextField } from '../components/TextField';
 import { useAction } from '../components/useAction';
 import { CreationButtons } from '../components/CreationButtons';
-import { findCreated, useCreation } from '../components/useCreation';
+import { useCreation } from '../components/useCreation';
 import { usePagedList } from '../components/usePagedList';
 
 const teamKey = (team: Team) => team.id;
@@ -121,7 +121,7 @@ function CreateTeamForm({ onCreated }: { onCreated: (team: Team) => void }) {
   };
   const action = useCreation({
     path: '/teams',
-    lookup: (id, signal) => findCreated<Team>('/teams', id, signal),
+    lookup: readTeam,
     onCreated: created,
     onRecovered: created,
   });
@@ -250,13 +250,11 @@ function ArchiveDialog({
 }
 
 async function readTeam(id: string, signal: AbortSignal): Promise<Team | undefined> {
-  let cursor: string | null = null;
-  do {
-    const { data }: { data: Page<Team> } = await api<Page<Team>>(pagePath('/teams', cursor), { signal });
-    const team = data.items.find((item) => item.id === id);
-    if (team !== undefined) return team;
-    cursor = data.nextCursor;
-  } while (cursor !== null);
+  try {
+    return (await api<Team>(`/teams/${id}`, { signal })).data;
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.status !== 404) throw error;
+  }
 }
 
 async function readCoaches(id: string, readPage: (path: string) => Promise<Page<TeamCoach>>) {

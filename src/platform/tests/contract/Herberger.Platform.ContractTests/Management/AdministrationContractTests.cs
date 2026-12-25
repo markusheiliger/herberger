@@ -71,6 +71,46 @@ public sealed class AdministrationContractTests(PostgresFixture postgres, RustFs
     }
 
     [Fact]
+    public async Task Created_member_and_team_locations_resolve_for_administrators_even_on_later_pages()
+    {
+        await using var factory = await CreateAsync();
+        using var admin = await AdministratorAsync(factory);
+        using var coach = await ManagementSession.SignInAsync(factory, await Seed.MemberAsync(factory, "Existing Coach", false));
+        using var anonymous = ManagementSession.Anonymous(factory);
+        await SendAsync(admin, HttpMethod.Post, "/teams", HttpStatusCode.Created, new { name = "First team" });
+        factory.Time.Advance(TimeSpan.FromSeconds(1));
+
+        var memberId = Guid.NewGuid();
+        var teamId = Guid.NewGuid();
+        foreach (var (collection, createPath, id, body) in new (string, string, Guid, object)[]
+        {
+            ("/members", "/members/invitations", memberId, new { email = "later@example.test", displayName = "Later Member", creationId = memberId }),
+            ("/teams", "/teams", teamId, new { name = "Later team", creationId = teamId }),
+        })
+        {
+            using var created = await admin.SendAsync(HttpMethod.Post, createPath, body);
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+            await ResponseSchemaValidator.Management.AssertMatchesAsync(created);
+            var location = Assert.IsType<Uri>(created.Headers.Location);
+            var path = $"{collection}/{id}";
+            Assert.Equal(ManagementSession.Prefix + path, location.OriginalString);
+            var first = await SendAsync(admin, HttpMethod.Get, $"{collection}?limit=1", HttpStatusCode.OK);
+            Assert.NotEqual(id, Assert.Single(first.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+            Assert.Equal(JsonValueKind.String, first.GetProperty("nextCursor").ValueKind);
+
+            using var lookup = await admin.Client.GetAsync(location, TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.OK, lookup.StatusCode);
+            await ResponseSchemaValidator.Management.AssertMatchesAsync(lookup);
+            Assert.Equal(id, (await ManagementSession.JsonAsync(lookup)).GetProperty("id").GetGuid());
+            Assert.NotNull(lookup.Headers.ETag);
+            Assert.Equal(created.Headers.ETag, lookup.Headers.ETag);
+            await SendAsync(anonymous, HttpMethod.Get, path, HttpStatusCode.Unauthorized);
+            await SendAsync(coach, HttpMethod.Get, path, HttpStatusCode.Forbidden);
+            await SendAsync(admin, HttpMethod.Get, $"{collection}/{Guid.Empty}", HttpStatusCode.NotFound);
+        }
+    }
+
+    [Fact]
     public async Task Email_retry_and_notification_settings_match_the_contract()
     {
         await using var factory = await CreateAsync();

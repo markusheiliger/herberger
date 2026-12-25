@@ -1,18 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { ApiError, api, pagePath, UnconfirmedMutation, type Page } from '../api/client';
+import { ApiError, api, UnconfirmedMutation } from '../api/client';
 import { withRequestDeadline } from '../api/requestDeadline';
 import { useAction } from './useAction';
-
-export async function findCreated<TRecord extends { id: string }>(path: string, id: string, signal: AbortSignal) {
-  let cursor: string | null = null;
-  do {
-    signal.throwIfAborted();
-    const { data }: { data: Page<TRecord> } = await api<Page<TRecord>>(pagePath(path, cursor), { signal });
-    const match = data.items.find((item) => item.id === id);
-    if (match !== undefined) return match;
-    cursor = data.nextCursor;
-  } while (cursor !== null);
-}
 
 export function useCreation<TDraft extends object, TRecord, TCreated = TRecord>({
   path,

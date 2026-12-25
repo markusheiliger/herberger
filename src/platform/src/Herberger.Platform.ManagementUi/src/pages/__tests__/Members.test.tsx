@@ -77,17 +77,20 @@ test.each(['committed', 'unavailable', 'pre-existing', 'dropped'] as const)(
     const invited = { ...coach, id, status: 'invited', version: 1 };
     const routes: FakeRoute[] = [
       { path: '/me', body: administrator },
-      { path: '/members', body: page([]) },
+      { path: '/members', body: page(firstCheck === 'pre-existing' ? [{ ...invited, id: coach.id }] : []) },
       { method: 'POST', path: '/members/invitations', status: 201, failure: 'body' },
     ];
     const calls = fakeApi(routes);
     const user = userEvent.setup();
     renderApp('/members');
-    await screen.findByText(/There are no members yet/);
+    if (firstCheck === 'pre-existing') await screen.findByRole('cell', { name: coach.email });
+    else await screen.findByText(/There are no members yet/);
     routes.push(
       firstCheck === 'unavailable'
-        ? { path: '/members', status: 503 }
-        : { path: '/members', body: page([firstCheck === 'committed' ? invited : { ...invited, id: coach.id }]) },
+        ? { path: `/members/${id}`, status: 503 }
+        : firstCheck === 'committed'
+          ? { path: `/members/${id}`, body: invited }
+          : { path: `/members/${id}`, status: 404 },
     );
     const email = screen.getByLabelText('Email address');
     await user.type(email, coach.email);
@@ -109,7 +112,7 @@ test.each(['committed', 'unavailable', 'pre-existing', 'dropped'] as const)(
         expect(screen.getByRole('button', { name: 'Send invitation' })).toHaveFocus();
       } else {
         if (firstCheck === 'unavailable') expect(screen.queryByRole('button', { name: 'Retry invitation' })).toBeNull();
-        routes.push({ path: '/members', body: page([invited]) });
+        routes.push({ path: `/members/${id}`, body: invited });
         await user.click(screen.getByRole('button', { name: 'Check invitation' }));
       }
     }
@@ -215,7 +218,7 @@ test.each([false, true])(
     await user.keyboard('{Enter}');
     const elsewhere = screen.getByRole('button', { name: 'Send invitation' });
     if (moveAway) elsewhere.focus();
-    routes.push({ path: '/members', status: 503, body: { detail: 'Unavailable. Try again.' } });
+    routes.push({ path: `/members/${coach.id}`, status: 503, body: { detail: 'Unavailable. Try again.' } });
     response.resolve();
     const check = await screen.findByRole('button', { name: 'Check current member: Cole Coach' });
     expect(moveAway ? elsewhere : check).toHaveFocus();
@@ -334,7 +337,8 @@ test.each([
   const response = deferred();
   const routes: FakeRoute[] = [
     { path: '/me', body: administrator },
-    { path: '/members', body: page([operation.before]) },
+    { path: '/members', body: page([], 'later') },
+    { path: /\/members\?.*cursor=later$/, body: page([operation.before]) },
     {
       method: operation.method,
       path: `/members/${coach.id}${operation.suffix}`,
@@ -345,21 +349,21 @@ test.each([
   const calls = fakeApi(routes);
   const user = userEvent.setup();
   renderApp('/members');
+  await user.click(await screen.findByRole('button', { name: 'Load more' }));
   await user.click(await screen.findByRole('button', { name: operation.button }));
   if (operation.suffix === '/revoke') {
     const dialog = screen.getByRole('dialog', { name: 'Revoke access' });
     await user.click(within(dialog).getByRole('button', { name: 'Revoke access' }));
   }
-  routes.push(
-    { path: '/members', body: page([], 'later') },
-    { path: /\/members\?.*cursor=later$/, body: page([operation.after]) },
-  );
+  const start = calls.length;
+  routes.push({ path: `/members/${coach.id}`, body: operation.after });
   response.resolve();
   expect(await screen.findByText(operation.message)).toBeVisible();
   expect(
     within(screen.getByRole('row', { name: /^Cole Coach / })).getByRole('cell', { name: operation.cell }),
   ).toBeVisible();
   expect(calls.filter(({ method }) => method !== 'GET')).toHaveLength(1);
+  expect(calls.slice(start).map(({ path }) => path)).toEqual([`/members/${coach.id}`]);
 });
 
 test('a timed-out member check can be retried without replaying the mutation or claiming success', async () => {
@@ -373,7 +377,7 @@ test('a timed-out member check can be retried without replaying the mutation or 
   const calls = fakeApi(routes);
   await act(async () => renderApp('/members'));
   const grant = screen.getByRole('button', { name: 'Grant administrator access for Cole Coach' });
-  routes.push({ path: '/members', delay: deferred().promise });
+  routes.push({ path, delay: deferred().promise });
   await act(async () => fireEvent.click(grant));
   expect(grant).toHaveAttribute('aria-busy', 'true');
   const stalled = vi.mocked(fetch).mock.lastCall;
@@ -385,7 +389,7 @@ test('a timed-out member check can be retried without replaying the mutation or 
 
   const check = screen.getByRole('button', { name: 'Check current member: Cole Coach' });
   const retry = deferred();
-  routes.push({ path: '/members', body: page([{ ...coach, version: 4 }]), delay: retry.promise });
+  routes.push({ path, body: { ...coach, version: 4 }, delay: retry.promise });
   await act(async () => fireEvent.click(check));
   expect(check).toHaveTextContent('Checking member…');
   await act(async () => retry.resolve());

@@ -119,16 +119,14 @@ test('an unconfirmed member action keeps keyboard continuation on its status che
     isAdministrator: false,
     version: 1,
   };
-  let checking = false;
   await page.route('**/api/management/v1/members?**', (route) =>
-    checking
-      ? route.fulfill({ status: 503, json: { detail: 'Unavailable. Try again.' } })
-      : route.fulfill({ json: { items: [member], nextCursor: null } }),
+    route.fulfill({ json: { items: [member], nextCursor: null } }),
   );
-  await page.route(`**/api/management/v1/members/${member.id}`, (route) => {
-    checking = true;
-    return route.fulfill({ status: 502 });
-  });
+  await page.route(`**/api/management/v1/members/${member.id}`, (route) =>
+    route.request().method() === 'PATCH'
+      ? route.fulfill({ status: 502 })
+      : route.fulfill({ status: 503, json: { detail: 'Unavailable. Try again.' } }),
+  );
   await signIn(page, administrator.email, administrator.password);
   await keyboardPress(page, page.getByRole('button', { name: 'Grant administrator access for Focus Member' }));
   const check = page.getByRole('button', { name: 'Check current member: Focus Member' });
@@ -308,7 +306,10 @@ test('a keyboard user can review a stale rename and retry a coach save without l
       });
     } else {
       await route.fulfill({
-        json: request.method() === 'PUT' ? team : { items: path.endsWith('/coaches') ? [] : [team], nextCursor: null },
+        json:
+          request.method() === 'PUT' || path.endsWith(`/${team.id}`)
+            ? team
+            : { items: path.endsWith('/coaches') ? [] : [team], nextCursor: null },
       });
     }
   });
