@@ -77,14 +77,9 @@ public sealed class CreateDetectionJobStep(PlatformDatabase database, IOptions<J
         await database.WriteAsync(
             async s =>
             {
-                var analysis = await new GetAnalysisQuery(Data.AnalysisId, null).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
-                if (analysis is null || Analysis.IsFinalStage(EnumText.Parse<AnalysisStage>(analysis.Stage)))
-                {
-                    Data.Finished = true;
-                    return 0;
-                }
-
-                Data.JobId = await JobFactory.CreateAsync(s, Data.AnalysisId, JobKind.Detection, resources.Value, time, cancellationToken).ConfigureAwait(false);
+                var jobId = await JobFactory.CreateAsync(s, Data.AnalysisId, JobKind.Detection, resources.Value, time, cancellationToken).ConfigureAwait(false);
+                Data.Finished = jobId is null;
+                Data.JobId = jobId.GetValueOrDefault();
                 return 0;
             },
             cancellationToken).ConfigureAwait(false);
@@ -125,26 +120,22 @@ public sealed class SettleJobStep(PlatformDatabase database, IEmailOutbox outbox
         switch (EnumText.Parse<JobState>(job.State))
         {
             case JobState.Succeeded:
+                var next = kind == JobKind.Detection ? AnalysisStage.Rendering : AnalysisStage.Completed;
+                if (!await AdvanceAsync(session, next, null, now, cancellationToken).ConfigureAwait(false))
+                {
+                    Data.Finished = true;
+                    break;
+                }
+
                 await CreateArtifactsAsync(session, job.AnalysisId, kind, cancellationToken).ConfigureAwait(false);
                 if (kind == JobKind.Detection)
                 {
-                    if (await AdvanceAsync(session, AnalysisStage.Rendering, null, now, cancellationToken).ConfigureAwait(false))
-                    {
-                        Data.JobId = await JobFactory.CreateAsync(session, job.AnalysisId, JobKind.Render, resources.Value, time, cancellationToken)
-                            .ConfigureAwait(false);
-                    }
-                    else
-                    {
-                        Data.Finished = true;
-                    }
+                    Data.JobId = await JobFactory.CreateAsync(session, job.AnalysisId, JobKind.Render, resources.Value, time, cancellationToken)
+                        .ConfigureAwait(false) ?? throw new InvalidOperationException($"Analysis {job.AnalysisId} did not stay in the rendering stage.");
                 }
                 else
                 {
-                    if (await AdvanceAsync(session, AnalysisStage.Completed, null, now, cancellationToken).ConfigureAwait(false))
-                    {
-                        await NotifyAsync(session, EmailTemplate.AnalysisCompleted, null, cancellationToken).ConfigureAwait(false);
-                    }
-
+                    await NotifyAsync(session, EmailTemplate.AnalysisCompleted, null, cancellationToken).ConfigureAwait(false);
                     Data.Finished = true;
                 }
 
@@ -229,7 +220,7 @@ public sealed class SettleJobStep(PlatformDatabase database, IEmailOutbox outbox
 internal static class JobFactory
 {
     /// <summary>Creates the analysis's job of this kind with the configured resource needs, or returns the existing one.</summary>
-    public static Task<Guid> CreateAsync(
+    public static Task<Guid?> CreateAsync(
         DbSession session, Guid analysisId, JobKind kind, JobResourceDefaults resources, TimeProvider time, CancellationToken cancellationToken)
     {
         var needs = resources.For(kind);
