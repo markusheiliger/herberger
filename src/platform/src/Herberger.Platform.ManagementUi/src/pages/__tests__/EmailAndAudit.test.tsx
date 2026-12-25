@@ -104,9 +104,13 @@ test.each(['before the deadline', 'after reload'])('the exact email retry is con
     started.unmount();
     await act(async () => renderApp('/email-deliveries'));
     expect(screen.getByText(/This tab will keep checking automatically/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: `Retry email to ${failed.recipient}` })).not.toBeInTheDocument();
+  } else {
+    const retry = screen.getByRole('button', { name: `Retry email to ${failed.recipient}` });
+    expect(retry).toHaveAttribute('aria-disabled', 'true');
+    expect(retry).toHaveTextContent('Retrying…');
   }
   const path = `/email-deliveries/${failed.id}/retries/${id}`;
-  expect(screen.queryByRole('button', { name: 'Retry email to new@example.org' })).not.toBeInTheDocument();
   routes.push({ path: /status=failed/, body: page([other]) }, { path, body: { status: 'queued' } });
   await act(async () => vi.advanceTimersByTimeAsync(recovery === 'after reload' ? 5000 : 1000));
   expect(screen.getByText('Email to new@example.org: Queued for delivery.')).toBeInTheDocument();
