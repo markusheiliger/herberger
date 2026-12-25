@@ -37,65 +37,53 @@ export class DataTable<T> extends Component<DataTableProps<T>> {
   render() {
     const { caption, columns, list, rowKey, empty } = this.props;
     const finalPage = list.appended !== null && !list.hasMore;
-
-    if (list.error !== null && !list.hasMore) {
-      return (
-        <div className="list-error">
-          <p role="alert">{list.error.message}</p>
-          <button type="button" onClick={list.reload}>
-            Try again
-          </button>
-        </div>
-      );
-    }
-
-    if (!list.loading && list.items.length === 0 && !list.hasMore && !finalPage) {
-      return (
-        <>
-          <p className="empty" ref={this.emptyState} tabIndex={-1}>
-            {empty}
-          </p>
-          {list.refreshError ? <RefreshError /> : null}
-        </>
-      );
-    }
+    const firstPageFailed = list.error !== null && !list.hasMore;
+    const isEmpty = !list.loading && list.items.length === 0 && !list.hasMore && !finalPage;
 
     return (
       <div className="table-wrap">
-        <table>
-          <caption ref={this.tableCaption} tabIndex={-1}>
-            {caption}
-          </caption>
-          <thead>
-            <tr>
-              {columns.map((column) => (
-                <th key={column.header} scope="col">
-                  {column.header}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody ref={this.body}>
-            {list.items.map((item, index) => {
-              const firstOnFinalPage =
-                finalPage && list.appended !== null && index === list.items.length - list.appended;
-              return (
-                <tr
-                  key={rowKey(item)}
-                  ref={firstOnFinalPage ? this.firstNewRow : undefined}
-                  tabIndex={firstOnFinalPage ? -1 : undefined}
-                >
-                  {columns.map((column) => (
-                    <td key={column.header}>{column.cell(item)}</td>
-                  ))}
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        {firstPageFailed || (list.firstPageRetry && list.loading && !list.hasMore) ? null : isEmpty ? (
+          <p className="empty" ref={this.emptyState} tabIndex={-1}>
+            {empty}
+          </p>
+        ) : (
+          <table>
+            <caption ref={this.tableCaption} tabIndex={-1}>
+              {caption}
+            </caption>
+            <thead>
+              <tr>
+                {columns.map((column) => (
+                  <th key={column.header} scope="col">
+                    {column.header}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody ref={this.body}>
+              {list.items.map((item, index) => {
+                const firstOnFinalPage =
+                  finalPage && list.appended !== null && index === list.items.length - list.appended;
+                return (
+                  <tr
+                    key={rowKey(item)}
+                    ref={firstOnFinalPage ? this.firstNewRow : undefined}
+                    tabIndex={firstOnFinalPage ? -1 : undefined}
+                  >
+                    {columns.map((column) => (
+                      <td key={column.header}>{column.cell(item)}</td>
+                    ))}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
         <PageContinuation
           list={list}
-          focusAfterLastPage={() => (this.firstNewRow.current ?? this.tableCaption.current)?.focus()}
+          focusAfterLastPage={() =>
+            (this.firstNewRow.current ?? this.tableCaption.current ?? this.emptyState.current)?.focus()
+          }
         >
           {list.refreshError ? <RefreshError /> : null}
           {list.error !== null ? <p role="alert">{list.error.message}</p> : null}

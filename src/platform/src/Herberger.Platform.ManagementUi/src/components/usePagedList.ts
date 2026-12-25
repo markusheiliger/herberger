@@ -9,8 +9,10 @@ export interface PagedList<T> {
   refreshError?: boolean;
   hasMore: boolean;
   appended: number | null;
+  firstPageRetry: boolean;
   loadMore: () => void;
   reload: () => void;
+  retryFirstPage: () => void;
   replace: (item: T, key: (item: T) => string) => void;
   prepend: (item: T) => void;
   remove: (predicate: (item: T) => boolean) => void;
@@ -18,12 +20,14 @@ export interface PagedList<T> {
 
 interface ListState<T> {
   source: string;
+  path: string;
   pages: T[][];
   cursor: string | null;
   loading: boolean;
   error: ApiError | null;
   appended: number | null;
   refreshError: boolean;
+  firstPageRetry: boolean;
 }
 
 type Loaded<T> = { page: Page<T> } | { error: ApiError };
@@ -90,19 +94,25 @@ function applied<T>(state: ListState<T>, loaded: Loaded<T>, append: boolean, key
   };
 }
 
-/** Loads a list page by page with "Load more" (docs/ux-conventions.md § Lists). */
-export function usePagedList<T>(path: string, { key, live = false }: PagedListOptions<T> = {}): PagedList<T> {
-  const [generation, setGeneration] = useState(0);
-  const source = `${path}#${generation}`;
-  const [state, setState] = useState<ListState<T>>({
+function initialList<T>(source: string, path: string, firstPageRetry = false): ListState<T> {
+  return {
     source,
+    path,
     pages: [[]],
     cursor: null,
     loading: true,
     error: null,
     appended: null,
     refreshError: false,
-  });
+    firstPageRetry,
+  };
+}
+
+/** Loads a list page by page with "Load more" (docs/ux-conventions.md § Lists). */
+export function usePagedList<T>(path: string, { key, live = false }: PagedListOptions<T> = {}): PagedList<T> {
+  const [generation, setGeneration] = useState({ id: 0, retry: false });
+  const source = `${path}#${generation.id}`;
+  const [state, setState] = useState(() => initialList<T>(source, path));
   const active = useRef<{
     source: string;
     cursor: string | null;
@@ -114,7 +124,7 @@ export function usePagedList<T>(path: string, { key, live = false }: PagedListOp
 
   // A new path or a reload starts over; resetting during render avoids showing the previous list's items.
   if (state.source !== source) {
-    setState({ source, pages: [[]], cursor: null, loading: true, error: null, appended: null, refreshError: false });
+    setState(initialList<T>(source, path, state.path === path && generation.retry));
   }
 
   useEffect(() => {
@@ -223,10 +233,12 @@ export function usePagedList<T>(path: string, { key, live = false }: PagedListOp
     });
   }, [key, path, source, state.cursor]);
 
-  const reload = useCallback(() => {
+  const restart = useCallback((retry: boolean) => {
     active.current = null;
-    setGeneration((g) => g + 1);
+    setGeneration((current) => ({ id: current.id + 1, retry }));
   }, []);
+  const reload = useCallback(() => restart(false), [restart]);
+  const retryFirstPage = useCallback(() => restart(true), [restart]);
 
   return {
     items: state.pages.flat(),
@@ -235,8 +247,10 @@ export function usePagedList<T>(path: string, { key, live = false }: PagedListOp
     refreshError: state.refreshError,
     hasMore: state.cursor !== null,
     appended: state.appended,
+    firstPageRetry: state.firstPageRetry,
     loadMore,
     reload,
+    retryFirstPage,
     replace: (item, key) =>
       setState((current) => ({
         ...current,

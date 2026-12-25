@@ -472,6 +472,88 @@ test('a keyboard user can review a stale rename and retry a coach save without l
   await expect(coachesOpener).toBeFocused();
 });
 
+for (const picker of [false, true]) {
+  for (const result of ['loaded', 'empty', 'failed'] as const) {
+    for (const moveAway of [false, true]) {
+      test(`first-page ${picker ? 'coach picker' : 'table'} retry: ${result} (moved away: ${moveAway})`, async ({
+        page,
+      }) => {
+        const team = { id: 'retry-team', name: 'Retry team', archived: false, version: 1 };
+        const member = { id: 'retry-coach', displayName: 'Assigned coach', status: 'active', isAdministrator: false };
+        const teamsPath = '**/api/management/v1/teams?*';
+        const retryPath = picker ? '**/api/management/v1/members?*' : teamsPath;
+        let finish!: () => void;
+        const pending = new Promise<void>((resolve) => (finish = resolve));
+        let attempts = 0;
+
+        await page.route('**/api/management/v1/me', (route) =>
+          route.fulfill({ json: { ...member, isAdministrator: true } }),
+        );
+        if (picker) {
+          await page.route(teamsPath, (route) => route.fulfill({ json: { items: [team], nextCursor: null } }));
+          await page.route(`**/api/management/v1/teams/${team.id}`, (route) => route.fulfill({ json: team }));
+          await page.route(`**/api/management/v1/teams/${team.id}/coaches?*`, (route) =>
+            route.fulfill({ json: { items: [{ memberId: member.id }], nextCursor: null } }),
+          );
+        }
+        await page.route(retryPath, async (route) => {
+          const attempt = ++attempts;
+          if (attempt > 1) await pending;
+          if (attempt === 1 || result === 'failed') {
+            await route.fulfill({ status: 503, json: { status: 503, detail: 'The list is unavailable. Try again.' } });
+          } else {
+            await route.fulfill({
+              json: { items: result === 'empty' ? [] : [picker ? member : team], nextCursor: null },
+            });
+          }
+        });
+
+        try {
+          await page.goto('/teams');
+          const editor = page.getByRole('dialog', { name: 'Coaches of Retry team' });
+          if (picker) await keyboardPress(page, page.getByRole('button', { name: 'Edit coaches of Retry team' }));
+          const surface = picker ? editor : page.getByRole('main');
+          const retry = surface.getByRole('button', { name: picker ? 'Retry members' : 'Try again' });
+          const alertText = picker ? /Eligible members could not be loaded/ : /The list is unavailable/;
+          const alert = surface.getByRole('alert').filter({ hasText: alertText });
+          const status = surface.locator('.list-status');
+          await expect(alert).toBeVisible();
+          await keyboardPress(page, retry);
+          const busy = surface.getByRole('button', { name: 'Retrying…' });
+          await expect(busy).toBeFocused();
+          await expect(busy).toHaveAttribute('aria-disabled', 'true');
+          await expect(status).toHaveText(picker ? 'Loading eligible members…' : 'Loading…');
+          await expect(status).toHaveAttribute('aria-live', 'polite');
+          await expect(alert).toHaveCount(0);
+          await page.keyboard.press('Enter');
+          const elsewhere = surface.getByRole('button', { name: picker ? 'Cancel' : 'Create team' });
+          if (moveAway) await tabTo(page, elsewhere);
+
+          finish();
+          let target = retry;
+          if (result === 'failed') {
+            await expect(alert).toBeVisible();
+            await expect(retry).toHaveAttribute('aria-disabled', 'false');
+          } else if (result === 'empty') {
+            await expect(status).toHaveText(picker ? 'No eligible members found.' : 'No items found.');
+            target = surface.getByText(picker ? /^There are no members to choose from/ : /^There are no teams yet/);
+          } else {
+            await expect(status).toHaveText(picker ? 'Eligible members loaded.' : 'List loaded.');
+            target = picker
+              ? editor.getByRole('checkbox', { name: member.displayName })
+              : surface.locator('caption').filter({ hasText: 'Teams of the club' });
+            if (picker) await expect(target).toBeChecked();
+          }
+          await expect(moveAway ? elsewhere : target).toBeFocused();
+          expect(attempts).toBe(2);
+        } finally {
+          finish();
+        }
+      });
+    }
+  }
+}
+
 for (const failFirst of [false, true]) {
   test(`coach assignment loading keeps keyboard focus in the editor (initial failure: ${failFirst})`, async ({
     page,

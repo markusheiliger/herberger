@@ -556,7 +556,8 @@ function CoachesForm({
   const [selected, setSelected] = useState(new Set(assignments.map((assignment) => assignment.memberId)));
   const firstNewMember = useRef<HTMLInputElement>(null);
   const picker = useRef<HTMLFieldSetElement>(null);
-  const firstOnFinalPage = !members.hasMore && members.appended !== null ? members.items.length - members.appended : -1;
+  const emptyPicker = useRef<HTMLParagraphElement>(null);
+  const focusIndex = members.appended === null ? 0 : !members.hasMore ? members.items.length - members.appended : -1;
   const membersUnavailable = members.loading || members.error !== null;
 
   const toggle = (id: string, checked: boolean) =>
@@ -599,14 +600,16 @@ function CoachesForm({
       <fieldset ref={picker} tabIndex={-1} disabled={action.pending}>
         <legend>Choose the members who coach this team. Administrators can coach too.</legend>
         {!members.loading && members.error === null && members.items.length === 0 ? (
-          <p>There are no members to choose from. Invite members on the Members page first.</p>
+          <p ref={emptyPicker} tabIndex={-1}>
+            There are no members to choose from. Invite members on the Members page first.
+          </p>
         ) : null}
         {members.items.map((m, index) => (
           <div className="checkbox" key={m.id}>
             <input
               id={`coach-${m.id}`}
               type="checkbox"
-              ref={index === firstOnFinalPage ? firstNewMember : undefined}
+              ref={index === focusIndex ? firstNewMember : undefined}
               checked={selected.has(m.id)}
               onChange={(e) => toggle(m.id, e.target.checked)}
             />
@@ -623,18 +626,14 @@ function CoachesForm({
         loadingLabel="Loading eligible members…"
         loadLabel="Load more members"
         retryLabel="Retry members"
+        firstPageRetryLabel="Retry members"
+        firstPageLoadedLabel="Eligible members loaded."
+        firstPageEmptyLabel="No eligible members found."
         disabled={action.pending}
-        focusAfterLastPage={() => (firstNewMember.current ?? picker.current)?.focus()}
+        focusAfterLastPage={() => (firstNewMember.current ?? emptyPicker.current ?? picker.current)?.focus()}
       >
         {members.error !== null ? (
-          <>
-            <p role="alert">Eligible members could not be loaded. Try again to continue choosing coaches.</p>
-            {members.hasMore ? null : (
-              <button type="button" onClick={members.reload}>
-                Retry members
-              </button>
-            )}
-          </>
+          <p role="alert">Eligible members could not be loaded. Try again to continue choosing coaches.</p>
         ) : null}
       </PageContinuation>
       {action.error?.fieldError('memberIds') === undefined ? null : (

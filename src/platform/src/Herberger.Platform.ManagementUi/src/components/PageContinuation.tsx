@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { PendingButton } from './PendingButton';
 import type { PagedList } from './usePagedList';
 
 interface Props<T> {
@@ -7,6 +8,9 @@ interface Props<T> {
   loadingLabel?: string;
   loadLabel?: string;
   retryLabel?: string;
+  firstPageRetryLabel?: string;
+  firstPageLoadedLabel?: string;
+  firstPageEmptyLabel?: string;
   disabled?: boolean;
   children?: ReactNode;
 }
@@ -17,17 +21,33 @@ export function PageContinuation<T>({
   loadingLabel = 'Loading…',
   loadLabel = 'Load more',
   retryLabel = 'Retry loading more',
+  firstPageRetryLabel = 'Try again',
+  firstPageLoadedLabel = 'List loaded.',
+  firstPageEmptyLabel = 'No items found.',
   disabled = false,
   children,
 }: Props<T>) {
-  const focusedLoad = useRef(false);
+  const focusedControl = useRef<'first' | 'more' | null>(null);
+  const showFirstRetry = !list.hasMore && (list.error !== null || (list.firstPageRetry && list.loading));
   const finalPage = list.appended !== null && !list.hasMore;
   useLayoutEffect(() => {
-    if (!list.hasMore && focusedLoad.current && document.activeElement === document.body) {
+    const removed =
+      focusedControl.current === 'first' ? !showFirstRetry : focusedControl.current === 'more' && !list.hasMore;
+    if (!removed) return;
+    focusedControl.current = null;
+    if (document.activeElement === document.body) {
       focusAfterLastPage();
     }
-    if (!list.hasMore) focusedLoad.current = false;
-  }, [focusAfterLastPage, list.hasMore]);
+  }, [focusAfterLastPage, list.hasMore, showFirstRetry]);
+
+  const trackFocus = (control: 'first' | 'more') => ({
+    onFocus: () => {
+      focusedControl.current = control;
+    },
+    onBlur: (event: React.FocusEvent<HTMLButtonElement>) => {
+      if (event.relatedTarget !== null && event.relatedTarget !== document.body) focusedControl.current = null;
+    },
+  });
 
   return (
     <>
@@ -36,18 +56,29 @@ export function PageContinuation<T>({
           ? loadingLabel
           : list.appended !== null
             ? `${list.appended} more ${list.appended === 1 ? 'item' : 'items'} loaded. ${list.items.length} shown.${finalPage ? ' No more items.' : ''}`
-            : ''}
+            : list.firstPageRetry && list.error === null
+              ? list.items.length > 0 || list.hasMore
+                ? firstPageLoadedLabel
+                : firstPageEmptyLabel
+              : ''}
       </p>
       {children}
+      {showFirstRetry ? (
+        <PendingButton
+          type="button"
+          {...trackFocus('first')}
+          pending={list.loading}
+          pendingLabel="Retrying…"
+          aria-disabled={disabled}
+          onClick={list.retryFirstPage}
+        >
+          {firstPageRetryLabel}
+        </PendingButton>
+      ) : null}
       {list.hasMore ? (
         <button
           type="button"
-          onFocus={() => {
-            focusedLoad.current = true;
-          }}
-          onBlur={(event) => {
-            if (event.relatedTarget !== null && event.relatedTarget !== document.body) focusedLoad.current = false;
-          }}
+          {...trackFocus('more')}
           onClick={() => {
             if (!list.loading && !disabled) list.loadMore();
           }}
