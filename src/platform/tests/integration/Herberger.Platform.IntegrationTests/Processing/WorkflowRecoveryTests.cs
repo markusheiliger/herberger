@@ -6,6 +6,7 @@ using Herberger.Platform.Email.Outbox;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Persistence.Email;
 using Herberger.Platform.Persistence.Migrations;
+using Herberger.Platform.Persistence.Recovery;
 using Herberger.Platform.Persistence.Sql;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -20,6 +21,48 @@ namespace Herberger.Platform.IntegrationTests.Processing;
 public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixture objectStore)
 {
     private static readonly byte[] _detections = Encoding.UTF8.GetBytes("""{"players":[]}""");
+
+    [Fact]
+    public async Task Large_archives_withdraw_immediately_and_drain_wakeups_after_restart()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        PlatformDependencies dependencies;
+        Guid analysisId;
+        await using (var before = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
+            new Dictionary<string, string?> { ["Herberger:Workflows:WithdrawalWakeupsEnabled"] = "false" }))
+        {
+            dependencies = before.Dependencies;
+            using var club = await AnalysisDriver.ClubAsync(before);
+            analysisId = await club.RequestAsync();
+            await club.WaitForJobAsync(analysisId, "detection");
+            await Seed.ExecuteAsync(before,
+                """
+                WITH analyses AS (
+                    INSERT INTO app.analysis (id, video_id, requested_by, stage, stage_changed_at, created_at)
+                    SELECT gen_random_uuid(), @VideoId, @coachId, 'waiting', @now, @now
+                    FROM generate_series(1, 100)
+                    RETURNING id
+                )
+                INSERT INTO app.job (id, analysis_id, kind, required_cpu_cores, required_memory_mib, requires_gpu, state, created_at)
+                SELECT gen_random_uuid(), id, 'detection', 1, 512, false, 'available', @now FROM analyses;
+                """, new { club.VideoId, coachId = club.CoachMember.Id, now = PlatformFactory.Start });
+
+            using var archived = await club.Coach.SendAsync(HttpMethod.Post, $"/matches/{club.MatchId}/archive");
+            Assert.Equal(HttpStatusCode.NoContent, archived.StatusCode);
+            Assert.Equal(101L, await Seed.QueryAsync<long>(before, "SELECT count(*) FROM app.job WHERE state = 'withdrawn'"));
+            Assert.Equal(101L, await Seed.QueryAsync<long>(before, "SELECT count(*) FROM app.withdrawal_wakeup"));
+            var batch = await before.Services.GetRequiredService<PlatformDatabase>().WriteAsync(
+                session => WithdrawalWakeups.TakeAsync(session, PlatformFactory.Start, ct), ct);
+            Assert.Equal(50, batch.Count);
+        }
+
+        await using var after = Restart(dependencies);
+        _ = after.Services;
+        await AnalysisDriver.WaitForAsync(async () =>
+            await Seed.QueryAsync<long>(after, "SELECT count(*) FROM app.withdrawal_wakeup") == 0);
+        await AnalysisDriver.WaitForAsync(async () =>
+            await AnalysisDriver.WorkflowStatusAsync(after, analysisId) == WorkflowCore.Models.WorkflowStatus.Complete);
+    }
 
     [Fact]
     public async Task Analyses_keep_their_stage_and_results_and_continue_after_a_restart()

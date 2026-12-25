@@ -1,6 +1,7 @@
 using Herberger.Platform.Domain.Media;
 using Herberger.Platform.Processing.Jobs;
 using Herberger.Platform.Processing.Media;
+using Herberger.Platform.Processing.Recovery;
 using Herberger.Platform.Processing.Workflows;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -34,6 +35,7 @@ public static class ProcessingServiceCollectionExtensions
         services.AddSingleton<AnalysisRequests>();
         services.AddSingleton<JobCoordinator>();
         services.AddHostedService<ClaimExpiryService>();
+        services.AddHostedService<WithdrawalWakeupService>();
         return services;
     }
 

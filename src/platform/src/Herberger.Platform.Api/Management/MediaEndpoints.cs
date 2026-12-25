@@ -3,7 +3,6 @@ using Herberger.Platform.Api.Problems;
 using Herberger.Platform.Persistence.Analyses;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Videos;
-using Herberger.Platform.Processing.Workflows;
 using Herberger.Platform.Storage;
 
 namespace Herberger.Platform.Api.Management;
@@ -45,7 +44,7 @@ public static class MediaEndpoints
     }
 
     private static async Task<IResult> DeleteAsync(
-        Guid id, HttpContext http, PlatformDatabase database, ObjectStore objectStore, AnalysisRequests analyses, TimeProvider time,
+        Guid id, HttpContext http, PlatformDatabase database, ObjectStore objectStore, TimeProvider time,
         CancellationToken cancellationToken)
     {
         if (!ETags.TryGetExpectedVersion(http.Request, out var expected, out var problem))
@@ -53,7 +52,6 @@ public static class MediaEndpoints
             return problem!;
         }
 
-        IReadOnlyList<Guid> withdrawn = [];
         IReadOnlyList<string> artifactKeys = [];
         var (exists, deleted) = await database.WriteAsync(
             async s =>
@@ -66,7 +64,7 @@ public static class MediaEndpoints
                 var row = await new DeleteVideoCommand(id, time.GetUtcNow(), expected).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
                 if (row is not null)
                 {
-                    withdrawn = await AnalysisRequests.WithdrawAsync(s, WithdrawAnalysisCommand.ForVideo(id, time.GetUtcNow()), cancellationToken)
+                    await WithdrawAnalysisCommand.ForVideo(id, time.GetUtcNow()).ExecuteAsync(s, cancellationToken)
                         .ConfigureAwait(false);
                     artifactKeys = await new DeleteVideoArtifactsCommand(id, time.GetUtcNow()).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
                 }
@@ -74,7 +72,6 @@ public static class MediaEndpoints
                 return (true, row);
             },
             cancellationToken).ConfigureAwait(false);
-        await analyses.WakeAsync(withdrawn).ConfigureAwait(false);
         if (!exists)
         {
             return ProblemMapping.Problem(ProblemTypes.NotFound, "This video doesn't exist or was already deleted. Reload the list to see the current state.");
@@ -102,7 +99,7 @@ public static class MediaEndpoints
 
     /// <summary>Deletes an artifact and its stored object; an analysis still running is withdrawn (FR-026).</summary>
     private static async Task<IResult> DeleteArtifactAsync(
-        Guid id, HttpContext http, PlatformDatabase database, ObjectStore objectStore, AnalysisRequests analyses, TimeProvider time,
+        Guid id, HttpContext http, PlatformDatabase database, ObjectStore objectStore, TimeProvider time,
         CancellationToken cancellationToken)
     {
         if (!ETags.TryGetExpectedVersion(http.Request, out var expected, out var problem))
@@ -110,7 +107,6 @@ public static class MediaEndpoints
             return problem!;
         }
 
-        IReadOnlyList<Guid> withdrawn = [];
         var (exists, deleted) = await database.WriteAsync(
             async s =>
             {
@@ -122,14 +118,13 @@ public static class MediaEndpoints
                 var row = await new DeleteArtifactCommand(id, time.GetUtcNow(), expected).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
                 if (row is not null)
                 {
-                    withdrawn = await AnalysisRequests.WithdrawAsync(s, WithdrawAnalysisCommand.ForAnalysis(row.AnalysisId, time.GetUtcNow()), cancellationToken)
+                    await WithdrawAnalysisCommand.ForAnalysis(row.AnalysisId, time.GetUtcNow()).ExecuteAsync(s, cancellationToken)
                         .ConfigureAwait(false);
                 }
 
                 return (true, row);
             },
             cancellationToken).ConfigureAwait(false);
-        await analyses.WakeAsync(withdrawn).ConfigureAwait(false);
         if (!exists)
         {
             return ProblemMapping.Problem(ProblemTypes.NotFound, "This artifact doesn't exist or was already deleted. Reload the list to see the current state.");

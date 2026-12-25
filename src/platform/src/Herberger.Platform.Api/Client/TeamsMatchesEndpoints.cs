@@ -6,7 +6,6 @@ using Herberger.Platform.Domain.Matches;
 using Herberger.Platform.Persistence.Matches;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Teams;
-using Herberger.Platform.Processing.Workflows;
 
 namespace Herberger.Platform.Api.Client;
 
@@ -133,22 +132,21 @@ public static class TeamsMatchesEndpoints
 
     /// <summary>Archives a match and withdraws its unfinished analyses (FR-026).</summary>
     private static async Task<IResult> ArchiveMatchAsync(
-        Guid matchId, HttpContext http, PlatformDatabase database, AnalysisRequests analyses, TimeProvider time, CancellationToken cancellationToken)
+        Guid matchId, HttpContext http, PlatformDatabase database, TimeProvider time, CancellationToken cancellationToken)
     {
         if (await VisibleMatchAsync(matchId, http, database, cancellationToken).ConfigureAwait(false) is null)
         {
             return await Denials.NotFoundAsync(http).ConfigureAwait(false);
         }
 
-        var withdrawn = await database.WriteAsync(
+        var archived = await database.WriteAsync(
             s => new ArchiveMatchCommand(matchId, time.GetUtcNow()).ExecuteAsync(s, cancellationToken),
             cancellationToken).ConfigureAwait(false);
-        if (withdrawn is null)
+        if (!archived)
         {
             return await Denials.NotFoundAsync(http).ConfigureAwait(false);
         }
 
-        await analyses.WakeAsync(withdrawn).ConfigureAwait(false);
         return TypedResults.NoContent();
     }
 

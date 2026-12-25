@@ -23,4 +23,6 @@ WITH targets AS (
     WHERE a.job_id = jobs.id AND a.ended_at IS NULL
     RETURNING a.id
 )
-SELECT id FROM jobs;
+INSERT INTO app.withdrawal_wakeup (job_id, not_before)
+SELECT id, @Now FROM jobs
+ON CONFLICT (job_id) DO NOTHING;

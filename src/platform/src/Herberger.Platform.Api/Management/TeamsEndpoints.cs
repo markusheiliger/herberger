@@ -3,7 +3,6 @@ using Herberger.Platform.Api.Problems;
 using Herberger.Platform.Domain.Teams;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Teams;
-using Herberger.Platform.Processing.Workflows;
 
 namespace Herberger.Platform.Api.Management;
 
@@ -94,29 +93,15 @@ public static class TeamsEndpoints
     }
 
     /// <summary>Archives a team and withdraws its unfinished analyses (FR-026).</summary>
-    private static async Task<IResult> ArchiveAsync(
-        Guid id, HttpContext http, PlatformDatabase database, AnalysisRequests analyses, TimeProvider time, CancellationToken cancellationToken)
-    {
-        IReadOnlyList<Guid> withdrawn = [];
-        var result = await ChangeAsync(
+    private static Task<IResult> ArchiveAsync(
+        Guid id, HttpContext http, PlatformDatabase database, TimeProvider time, CancellationToken cancellationToken) =>
+        ChangeAsync(
             id,
             http,
             database,
-            async (session, expected) =>
-            {
-                var archived = await new ArchiveTeamCommand(id, time.GetUtcNow(), expected).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-                if (archived is null)
-                {
-                    return ETags.Stale();
-                }
-
-                withdrawn = archived;
-                return null;
-            },
-            cancellationToken).ConfigureAwait(false);
-        await analyses.WakeAsync(withdrawn).ConfigureAwait(false);
-        return result;
-    }
+            async (session, expected) => await new ArchiveTeamCommand(id, time.GetUtcNow(), expected)
+                .ExecuteAsync(session, cancellationToken).ConfigureAwait(false) ? null : ETags.Stale(),
+            cancellationToken);
 
     private static Task<IResult> SetCoachesAsync(
         Guid id, SetCoachesRequest request, HttpContext http, PlatformDatabase database, TimeProvider time, CancellationToken cancellationToken)
