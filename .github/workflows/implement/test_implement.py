@@ -78,6 +78,18 @@ class DecideTests(unittest.TestCase):
         self.assertEqual(("implement.yml", "main"), (workflow, ref))
         self.assertEqual("specs/example", inputs["branch"])
 
+        text = "## Phase 1: Setup\n\n- [X] T001 Create it\n\n## Phase 2: Story (Priority: P1)\n\n- [ ] T002 Build it\n"
+        with patch.dict(os.environ, values, clear=True), patch.object(implement, "tasks_text", return_value=text):
+            implement.Run(fake).next()
+        self.assertEqual("Phase 2: Story", fake.dispatch_args[2]["reason"])
+        with patch.dict(os.environ, values, clear=True), patch.object(implement, "tasks_text", return_value=text):
+            implement.Run(fake).next(reason="proof run", proof_round=1)
+        self.assertEqual("Phase 2: Story", fake.dispatch_args[2]["reason"])
+        done = text.replace("- [ ] T002", "- [X] T002")
+        with patch.dict(os.environ, values, clear=True), patch.object(implement, "tasks_text", return_value=done):
+            implement.Run(fake).next(reason="proof run", converged="true", proof_round=1)
+        self.assertEqual("proof run", fake.dispatch_args[2]["reason"])
+
     def test_test_branch_completes_analyzes_or_proves(self):
         after = implement.after_test
         self.assertEqual("complete", after("success", "skipped", "", "", 0, 0)[0])
@@ -228,6 +240,12 @@ class TasksTests(unittest.TestCase):
 
 class PhaseCommentTests(unittest.TestCase):
     PHASE = (3, "Phase 3: User Story 1", [("T040", True, "Write the test"), ("T041", False, "Build " + "x" * 200)])
+
+    def test_run_title_names_the_phase_not_a_task(self):
+        self.assertEqual("Phase 3: User Story 1 - Operator Brings a Club Stamp Online Safely", implement.run_title(
+            "Phase 3: User Story 1 - Operator Brings a Club Stamp Online Safely (Priority: P1) \U0001F3AF MVP"))
+        self.assertEqual("Phase 10: Polish & Cross-Cutting Concerns",
+                         implement.run_title("Phase 10: Polish & Cross-Cutting Concerns"))
 
     def test_title_links_to_the_phase_heading_in_tasks_md(self):
         title = "Phase 3: User Story 1 - Operator Brings a Club Stamp Online Safely (Priority: P1) \U0001F3AF MVP"

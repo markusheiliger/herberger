@@ -5,7 +5,8 @@ labeled   Keep one value per multi-level Spec Kit label group: when a label such
           (`speckit:implement:*`) is removed. Single-level labels such as `speckit:spec` are ignored.
           When the added label is `speckit:implement:github` and still on the issue, start the
           orchestrate workflow, so the requested implementation starts right away.
-closed    An issue closed as completed may unblock specs waiting for it: start the orchestrate workflow.
+closed    A closed issue may unblock specs waiting for it: start the orchestrate workflow, which checks
+          how each blocker was closed.
 
 Orchestrate runs on the default branch. Standard library only.
 
@@ -55,9 +56,6 @@ def labeled(event):
 
 
 def closed(event):
-    issue = event["issue"]
-    if issue.get("state_reason") != "completed":
-        return [f"#{issue['number']}: closed as {issue.get('state_reason') or 'unknown'}; nothing to do."]
     return [orchestrate(from_env(agent="speckit-issues"), event)]
 
 

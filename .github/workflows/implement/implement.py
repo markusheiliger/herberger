@@ -80,6 +80,13 @@ def tasks_url(repository, branch, spec, title):
     return f"{env('GITHUB_SERVER_URL', 'https://github.com')}/{repository}/blob/{branch}/specs/{spec}/tasks.md#{anchor}"
 
 
+def run_title(title):
+    """A phase heading as the next run's title: `Phase 3: User Story 1 - Operator Brings a Club Stamp
+    Online Safely`, without its priority and markers."""
+    title = re.sub(r"\s*\(Priority:[^)]*\).*$", "", title.strip())
+    return shorten(re.sub(r"[^\w\s:.,'()&/+-]", "", title).strip(), 100)
+
+
 def shorten(text, limit=160):
     return text if len(text) <= limit else text[:limit - 1].rstrip() + "\u2026"
 
@@ -260,9 +267,14 @@ class Run:
 
     def next(self, reason="", **changes):
         inputs = {**self.inputs, **changes}
-        open_ids = tasks.open_tasks(tasks_text(self.spec))
-        action, planned = decide_action(open_ids, inputs["converged"] == "true", inputs["converge_round"])
-        inputs["reason"] = "stop" if action == "stop" else reason or planned
+        text = tasks_text(self.spec)
+        action, planned = decide_action(tasks.open_tasks(text), inputs["converged"] == "true", inputs["converge_round"])
+        phase = tasks.current_phase(text) if action == "task" else None
+        # A run that implements tasks is always titled with its phase, whatever reason the caller gives.
+        if phase:
+            inputs["reason"] = run_title(phase[1])
+        else:
+            inputs["reason"] = "stop" if action == "stop" else reason or planned
         self.github.dispatch(WORKFLOW, self.default_branch, inputs)
         self.log(f"Dispatched the next run: {inputs['reason']}.")
 

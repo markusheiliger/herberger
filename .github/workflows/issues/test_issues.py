@@ -54,11 +54,11 @@ class MainTests(unittest.TestCase):
         github = self.run_main("speckit:implement:github", ["speckit:implement:github"], ["speckit:spec"])
         github.dispatch.assert_not_called()
 
-    def test_an_issue_closed_as_completed_starts_orchestrate(self):
-        github = self.run_main("", [], [], action="closed", state_reason="completed")
-        github.dispatch.assert_called_once_with("orchestrate.yml", "main", {})
-        github = self.run_main("", [], [], action="closed", state_reason="not_planned")
-        github.dispatch.assert_not_called()
+    def test_a_closed_issue_starts_orchestrate_whatever_the_reason(self):
+        for reason in ("completed", "not_planned"):
+            with self.subTest(reason=reason):
+                github = self.run_main("", [], [], action="closed", state_reason=reason)
+                github.dispatch.assert_called_once_with("orchestrate.yml", "main", {})
 
 
 if __name__ == "__main__":
