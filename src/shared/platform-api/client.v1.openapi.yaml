@@ -488,11 +488,14 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
   /matches/{matchId}/analyses:
     parameters:
       - $ref: "#/components/parameters/MatchId"
     get:
       operationId: listMatchAnalyses
+      summary: List a team's visible analyses for this match, oldest first.
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
@@ -511,11 +514,14 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
   /analyses/{analysisId}:
     parameters:
       - $ref: "#/components/parameters/AnalysisId"
     get:
       operationId: getAnalysis
+      summary: Get the stage, its last change, any failure reason and available artifacts.
       responses:
         "200":
           description: OK
@@ -529,6 +535,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
   /artifacts/{artifactId}:
     parameters:
       - $ref: "#/components/parameters/ArtifactId"
