@@ -34,6 +34,11 @@ interface Refresh<T> {
   controller: AbortController;
 }
 
+interface PagedListOptions<T> {
+  key?: (item: T) => string;
+  live?: boolean;
+}
+
 async function load<T>(path: string, cursor: string | null, controller: AbortController): Promise<Loaded<T>> {
   const timedOut = new ApiError({ type: 'about:blank', status: 0, title: 'Loading the list timed out. Try again.' });
   try {
@@ -49,24 +54,35 @@ async function load<T>(path: string, cursor: string | null, controller: AbortCon
   }
 }
 
-function unique<T>(items: T[], key?: (item: T) => string, seen = new Set<string>()): T[] {
-  return key === undefined
-    ? items
-    : items.filter((item) => {
-        const id = key(item);
-        if (seen.has(id)) return false;
-        seen.add(id);
-        return true;
-      });
+function unique<T>(items: T[], key: (item: T) => string, seen: Set<string>): T[] {
+  return items.filter((item) => {
+    const id = key(item);
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
 }
 
 function applied<T>(state: ListState<T>, loaded: Loaded<T>, append: boolean, key?: (item: T) => string): ListState<T> {
   if ('error' in loaded) return { ...state, loading: false, error: loaded.error };
-  const seen = append && key !== undefined ? new Set(state.pages.flat().map(key)) : undefined;
-  const items = unique(loaded.page.items, key, seen);
+  let pages = append ? state.pages : [];
+  let items = loaded.page.items;
+  if (key !== undefined) {
+    const incoming = new Map(items.map((item) => [key(item), item]));
+    // Keep the existing row in place, but take its data from the authoritative page.
+    pages = state.pages.map((page) =>
+      page.map((item) => {
+        const id = key(item);
+        const latest = incoming.get(id);
+        incoming.delete(id);
+        return latest ?? item;
+      }),
+    );
+    items = [...incoming.values()];
+  }
   return {
     ...state,
-    pages: append ? [...state.pages, items] : [items],
+    pages: append ? [...pages, items] : [[...(pages[0] ?? []), ...items]],
     cursor: loaded.page.nextCursor,
     loading: false,
     error: null,
@@ -75,7 +91,7 @@ function applied<T>(state: ListState<T>, loaded: Loaded<T>, append: boolean, key
 }
 
 /** Loads a list page by page with "Load more" (docs/ux-conventions.md § Lists). */
-export function usePagedList<T>(path: string, liveKey?: (item: T) => string): PagedList<T> {
+export function usePagedList<T>(path: string, { key, live = false }: PagedListOptions<T> = {}): PagedList<T> {
   const [generation, setGeneration] = useState(0);
   const source = `${path}#${generation}`;
   const [state, setState] = useState<ListState<T>>({
@@ -116,7 +132,7 @@ export function usePagedList<T>(path: string, liveKey?: (item: T) => string): Pa
         request.cursor = 'page' in loaded ? loaded.page.nextCursor : null;
         if ('page' in loaded) request.depth = 1;
         request.busy = false;
-        setState((current) => (current.source === source ? applied(current, loaded, false) : current));
+        setState((current) => (current.source === source ? applied(current, loaded, false, key) : current));
       }
     });
     return () => {
@@ -125,11 +141,11 @@ export function usePagedList<T>(path: string, liveKey?: (item: T) => string): Pa
       }
       request.foreground.abort();
     };
-  }, [path, source]);
+  }, [key, path, source]);
 
   useEffect(() => {
     const request = active.current;
-    if (liveKey === undefined || request === null) return;
+    if (!live || key === undefined || request === null) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     const refresh = async () => {
@@ -147,7 +163,7 @@ export function usePagedList<T>(path: string, liveKey?: (item: T) => string): Pa
               const cursor = draft.cursor;
               request.cursor = cursor;
               const seen = new Set<string>();
-              const pages = draft.pages.map((items) => unique(items, liveKey, seen));
+              const pages = draft.pages.map((items) => unique(items, key, seen));
               setState((current) =>
                 current.source === source
                   ? {
@@ -176,7 +192,7 @@ export function usePagedList<T>(path: string, liveKey?: (item: T) => string): Pa
       request.refresh?.controller.abort();
       request.refresh = null;
     };
-  }, [liveKey, path, source]);
+  }, [key, live, path, source]);
 
   const loadMore = useCallback(() => {
     const request = active.current;
@@ -202,10 +218,10 @@ export function usePagedList<T>(path: string, liveKey?: (item: T) => string): Pa
           request.depth++;
         }
         request.busy = false;
-        setState((current) => (current.source === source ? applied(current, loaded, true, liveKey) : current));
+        setState((current) => (current.source === source ? applied(current, loaded, true, key) : current));
       }
     });
-  }, [liveKey, path, source, state.cursor]);
+  }, [key, path, source, state.cursor]);
 
   const reload = useCallback(() => {
     active.current = null;
@@ -213,7 +229,7 @@ export function usePagedList<T>(path: string, liveKey?: (item: T) => string): Pa
   }, []);
 
   return {
-    items: unique(state.pages.flat(), liveKey),
+    items: state.pages.flat(),
     loading: state.loading,
     error: state.error,
     refreshError: state.refreshError,
@@ -227,7 +243,11 @@ export function usePagedList<T>(path: string, liveKey?: (item: T) => string): Pa
         pages: current.pages.map((items) => items.map((existing) => (key(existing) === key(item) ? item : existing))),
       })),
     prepend: (item) =>
-      setState((current) => ({ ...current, pages: [[item, ...(current.pages[0] ?? [])], ...current.pages.slice(1)] })),
+      setState((current) =>
+        key !== undefined && current.pages.some((page) => page.some((existing) => key(existing) === key(item)))
+          ? current
+          : { ...current, pages: [[item, ...(current.pages[0] ?? [])], ...current.pages.slice(1)] },
+      ),
     remove: (predicate) =>
       setState((current) => ({
         ...current,

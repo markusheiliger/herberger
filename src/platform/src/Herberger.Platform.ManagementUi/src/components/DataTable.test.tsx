@@ -13,7 +13,7 @@ afterEach(() => {
 const itemKey = (item: string) => item;
 
 function Table({ path = '/items', live = false }: { path?: string; live?: boolean }) {
-  const list = usePagedList<string>(path, live ? itemKey : undefined);
+  const list = usePagedList<string>(path, live ? { key: itemKey, live } : undefined);
   return (
     <>
       <button type="button" onClick={list.reload}>

@@ -94,6 +94,31 @@ test('field errors appear next to their fields', async () => {
   expect(screen.getByLabelText(/^Contact email/)).toHaveAttribute('aria-invalid', 'true');
 });
 
+test('a new Staff Manager is reconciled without losing the cursor to later registrations', async () => {
+  const registered = { ...rig, id: 'new', displayName: 'Attic rig' };
+  fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/staff-managers', body: page([rig], 'next') },
+    { method: 'POST', path: '/staff-managers', status: 201, body: { ...registered, secret: 'hm_secret-value' } },
+    { path: /\/staff-managers\?.*cursor=next$/, body: page([registered], 'last') },
+    { path: /\/staff-managers\?.*cursor=last$/, body: page([{ ...rig, id: 'last', displayName: 'Last rig' }]) },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/staff-managers');
+  await user.type(await screen.findByLabelText(/^Name/), registered.displayName);
+  await user.type(screen.getByLabelText(/^Contact email/), registered.contactEmail);
+  await user.click(screen.getByRole('button', { name: 'Register Staff Manager' }));
+  const dialog = await screen.findByRole('dialog', { hidden: true });
+  await user.click(within(dialog).getByRole('button', { name: 'I have stored the secret', hidden: true }));
+  const more = screen.getByRole('button', { name: 'Load more' });
+  await user.click(more);
+  expect(await screen.findByText('0 more items loaded. 2 shown.')).toBeInTheDocument();
+  expect(screen.getByRole('row', { name: /^Attic rig / })).toBeInTheDocument();
+  expect(more).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(await screen.findByRole('row', { name: /^Last rig / })).toHaveFocus();
+});
+
 test('revoking needs confirmation that names the consequences', async () => {
   const revoked = { ...rig, status: 'revoked', revokedAt: '2026-01-02T10:00:00Z', settlementStatus: 'pending' };
   const routes: FakeRoute[] = [

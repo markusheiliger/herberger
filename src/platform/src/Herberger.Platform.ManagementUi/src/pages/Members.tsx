@@ -10,8 +10,10 @@ import { useAction } from '../components/useAction';
 import { usePagedList } from '../components/usePagedList';
 import { formatDateTime, memberStatusLabel } from '../format';
 
+const memberKey = (member: Member) => member.id;
+
 export function Members() {
-  const list = usePagedList<Member>('/members');
+  const list = usePagedList('/members', { key: memberKey });
   const rowAction = useAction();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<Member | null>(null);
@@ -24,7 +26,7 @@ export function Members() {
         body,
         ifMatch: member.version,
       });
-      list.replace(data, (m) => m.id);
+      list.replace(data, memberKey);
       return message;
     });
     setBusyId(null);
@@ -50,7 +52,7 @@ export function Members() {
       <DataTable
         caption="Members of the club"
         list={list}
-        rowKey={(m) => m.id}
+        rowKey={memberKey}
         empty="There are no members yet. Invite someone with the form above."
         columns={[
           { header: 'Name', cell: (m) => m.displayName },

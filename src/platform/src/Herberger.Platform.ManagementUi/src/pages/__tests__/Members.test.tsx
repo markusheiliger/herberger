@@ -28,7 +28,7 @@ test('an empty list says how to add members', async () => {
   expect(await screen.findByText(/There are no members yet\. Invite someone/)).toBeInTheDocument();
 });
 
-test('inviting a member sends the antiforgery token and adds them to the list', async () => {
+test('an invitation sends the antiforgery token and reconciles with later member pages', async () => {
   document.cookie = 'XSRF-TOKEN=token-1';
   const invited = {
     ...coach,
@@ -40,8 +40,10 @@ test('inviting a member sends the antiforgery token and adds them to the list', 
   };
   const calls = fakeApi([
     { path: '/me', body: administrator },
-    { path: '/members', body: page([coach]) },
+    { path: '/members', body: page([coach], 'next') },
     { method: 'POST', path: '/members/invitations', status: 201, body: invited },
+    { path: /\/members\?.*cursor=next$/, body: page([{ ...invited, status: 'active', version: 2 }], 'last') },
+    { path: /\/members\?.*cursor=last$/, body: page([{ ...coach, id: 'last', displayName: 'Last member' }]) },
   ]);
   const user = userEvent.setup();
   renderApp('/members');
@@ -55,6 +57,15 @@ test('inviting a member sends the antiforgery token and adds them to the list', 
   const post = calls.find((c) => c.method === 'POST');
   expect(post?.headers['X-XSRF-TOKEN']).toBe('token-1');
   expect(post?.body).toEqual({ email: 'new@example.org', displayName: 'New Member', isAdministrator: false });
+
+  const more = screen.getByRole('button', { name: 'Load more' });
+  await user.click(more);
+  expect(await screen.findByText('0 more items loaded. 2 shown.')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Revoke access for New Member' })).toBeInTheDocument();
+  expect(within(screen.getByRole('row', { name: /^New Member / })).getByRole('cell', { name: 'Active' })).toBeVisible();
+  expect(more).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(await screen.findByRole('row', { name: /^Last member / })).toHaveFocus();
 });
 
 test('a field error is shown next to its field', async () => {

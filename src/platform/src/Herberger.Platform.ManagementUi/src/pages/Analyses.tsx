@@ -23,7 +23,7 @@ const analysisKey = (analysis: ManagedAnalysis) => analysis.id;
 export function Analyses() {
   const filterId = useId();
   const [stage, setStage] = useState('');
-  const list = usePagedList(stage === '' ? '/analyses' : `/analyses?stage=${stage}`, analysisKey);
+  const list = usePagedList(stage === '' ? '/analyses' : `/analyses?stage=${stage}`, { key: analysisKey, live: true });
   const [deleting, setDeleting] = useState<Deleting | null>(null);
   const { submit, confirmed, tracked } = useMediaDeletions(list.reload);
   const remove = useAction();

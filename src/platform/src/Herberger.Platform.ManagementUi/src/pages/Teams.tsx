@@ -12,8 +12,10 @@ import { TextField } from '../components/TextField';
 import { useAction } from '../components/useAction';
 import { usePagedList } from '../components/usePagedList';
 
+const teamKey = (team: Team) => team.id;
+
 export function Teams() {
-  const list = usePagedList<Team>('/teams');
+  const list = usePagedList('/teams', { key: teamKey });
   const [renaming, setRenaming] = useState<Team | null>(null);
   const [coaching, setCoaching] = useState<Team | null>(null);
   const [archiving, setArchiving] = useState<Team | null>(null);
@@ -27,7 +29,7 @@ export function Teams() {
     await archive.run(async () => {
       try {
         const { data } = await api<Team>(`/teams/${team.id}/archive`, { method: 'POST', ifMatch: team.version });
-        list.replace(data, (t) => t.id);
+        list.replace(data, teamKey);
       } catch (error) {
         if (!(error instanceof UnconfirmedMutation)) throw error;
         const { latest } = await readTeamState(team.id).catch(() => {
@@ -35,7 +37,7 @@ export function Teams() {
             'The archive could not be confirmed. Reload Teams to check before trying again.',
           );
         });
-        if (latest !== undefined) list.replace(latest, (t) => t.id);
+        if (latest !== undefined) list.replace(latest, teamKey);
         if (!latest?.archived) throw error;
       }
       return `${team.name} is archived.`;
@@ -51,7 +53,7 @@ export function Teams() {
       <DataTable
         caption="Teams of the club"
         list={list}
-        rowKey={(t) => t.id}
+        rowKey={teamKey}
         empty="There are no teams yet. Create one with the form above."
         columns={[
           { header: 'Name', cell: (t) => t.name },
@@ -85,10 +87,10 @@ export function Teams() {
       {renaming === null ? null : (
         <RenameDialog
           team={renaming}
-          onCurrent={(team) => list.replace(team, (t) => t.id)}
+          onCurrent={(team) => list.replace(team, teamKey)}
           onDone={(team) => {
             if (team !== undefined) {
-              list.replace(team, (t) => t.id);
+              list.replace(team, teamKey);
             }
             setRenaming(null);
           }}
@@ -97,10 +99,10 @@ export function Teams() {
       {coaching === null ? null : (
         <CoachesDialog
           team={coaching}
-          onCurrent={(team) => list.replace(team, (t) => t.id)}
+          onCurrent={(team) => list.replace(team, teamKey)}
           onDone={(team) => {
             if (team !== undefined) {
-              list.replace(team, (t) => t.id);
+              list.replace(team, teamKey);
             }
             setCoaching(null);
           }}

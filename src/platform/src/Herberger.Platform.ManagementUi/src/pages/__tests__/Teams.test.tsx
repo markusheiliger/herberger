@@ -47,6 +47,35 @@ test('creating a team with a taken name shows the conflict at the field', async 
   expect(screen.getByLabelText('Team name')).toHaveAttribute('aria-invalid', 'true');
 });
 
+test('a team stays actionable and focused when its authoritative page arrives', async () => {
+  const later = deferred();
+  const created = { ...team, id: 'new', name: 'New team', version: 1 };
+  fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team], 'later') },
+    { method: 'POST', path: '/teams', body: created },
+    {
+      path: /\/teams\?.*cursor=later$/,
+      body: page([{ ...created, name: 'Updated team', version: 2 }], 'last'),
+      delay: later.promise,
+    },
+    { path: /\/teams\?.*cursor=last$/, body: page([{ ...team, id: 'last', name: 'Last team' }]) },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await user.type(await screen.findByLabelText('Team name'), created.name);
+  await user.click(screen.getByRole('button', { name: 'Create team' }));
+  const rename = await screen.findByRole('button', { name: 'Rename New team' });
+  await user.click(screen.getByRole('button', { name: 'Load more' }));
+  rename.focus();
+  await act(async () => later.resolve());
+  expect(screen.getByRole('button', { name: 'Rename Updated team' })).toBe(rename);
+  expect(rename).toHaveFocus();
+  expect(screen.queryByRole('button', { name: 'Rename New team' })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Load more' }));
+  expect(await screen.findByRole('row', { name: /^Last team / })).toHaveFocus();
+});
+
 test('assigning a coach sends the selection with If-Match', async () => {
   const calls = fakeApi([
     { path: '/me', body: administrator },

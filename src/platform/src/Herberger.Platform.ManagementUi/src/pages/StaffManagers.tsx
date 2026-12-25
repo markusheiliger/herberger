@@ -10,12 +10,14 @@ import { useAction } from '../components/useAction';
 import { usePagedList } from '../components/usePagedList';
 import { attemptResultLabel, formatDateTime, jobKindLabel, managerStatusLabel } from '../format';
 
+const managerKey = (manager: StaffManager) => manager.id;
+
 /**
  * Staff Manager registrations (FR-010): register a trusted contributor's Manager, show its secret once, see the
  * jobs it claimed, and revoke it.
  */
 export function StaffManagers() {
-  const list = usePagedList<StaffManager>('/staff-managers');
+  const list = usePagedList('/staff-managers', { key: managerKey });
   const [secret, setSecret] = useState<StaffManagerRegistered | null>(null);
   const [revoking, setRevoking] = useState<StaffManager | null>(null);
   const [inspecting, setInspecting] = useState<StaffManager | null>(null);
@@ -28,7 +30,7 @@ export function StaffManagers() {
     }
     const ok = await revoke.run(async () => {
       const { data } = await api<StaffManager>(`/staff-managers/${manager.id}/revoke`, { method: 'POST' });
-      list.replace(data, (m) => m.id);
+      list.replace(data, managerKey);
       return `${manager.displayName} lost access immediately. Open job attempts will be closed in the background. The revocation email is queued.`;
     });
     setRevoking(null);
@@ -54,7 +56,7 @@ export function StaffManagers() {
       <DataTable
         caption="Staff Manager registrations"
         list={list}
-        rowKey={(m) => m.id}
+        rowKey={managerKey}
         empty="No Staff Manager is registered yet. Register one with the form above."
         columns={[
           { header: 'Name', cell: (m) => m.displayName },
@@ -266,7 +268,7 @@ function SecretDialog({ registered, onClose }: { registered: StaffManagerRegiste
 const attemptKey = (attempt: ManagerAttempt) => attempt.id;
 
 function AttemptsDialog({ manager, onClose }: { manager: StaffManager; onClose: () => void }) {
-  const list = usePagedList(`/staff-managers/${manager.id}/attempts`, attemptKey);
+  const list = usePagedList(`/staff-managers/${manager.id}/attempts`, { key: attemptKey, live: true });
   return (
     <Dialog title={`Jobs of ${manager.displayName}`} open onClose={onClose}>
       <DataTable
