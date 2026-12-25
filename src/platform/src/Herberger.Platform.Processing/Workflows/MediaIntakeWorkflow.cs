@@ -2,6 +2,7 @@ using Herberger.Platform.Domain.Common;
 using Herberger.Platform.Domain.Media;
 using Herberger.Platform.Persistence.Recovery;
 using Herberger.Platform.Persistence.Sql;
+using Herberger.Platform.Persistence.Uploads;
 using Herberger.Platform.Persistence.Videos;
 using Herberger.Platform.Processing.Media;
 using Herberger.Platform.Storage;
@@ -83,10 +84,12 @@ public sealed class InspectVideoStep(PlatformDatabase database, ObjectStore obje
 }
 
 /// <summary>Prepares the playback rendition and records the outcome only after the source can be read.</summary>
-public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore objectStore, MediaPreparer preparer) : StepBodyAsync
+public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore objectStore, MediaPreparer preparer, TimeProvider time) : StepBodyAsync
 {
     public const string PreparationFailedReason =
         "The video could not be prepared for playback. Import it through the Client so it can be converted, then upload it again.";
+
+    internal static readonly TimeSpan MultipartCleanupDelay = TimeSpan.FromMinutes(5);
 
     public MediaIntakeData Data { get; set; } = new();
 
@@ -124,10 +127,19 @@ public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore obje
         return ExecutionResult.Next();
     }
 
-    private Task StorePlaybackAsync(Stream file, CancellationToken cancellationToken) =>
-        database.WriteAsync(async session =>
+    internal async Task StorePlaybackAsync(Stream file, CancellationToken cancellationToken)
+    {
+        var key = MediaIntakeWorkflow.PlaybackKey(Data.VideoId);
+        var multipart = ObjectStore.RequiresMultipartRendition(file.Length);
+        if (multipart)
         {
-            var key = MediaIntakeWorkflow.PlaybackKey(Data.VideoId);
+            // Commit the intent before S3 can allocate parts, even if the upload or its database write fails.
+            await database.WriteAsync(s => UploadCreationQueue.EnsureAsync(s, key, time.GetUtcNow() + MultipartCleanupDelay, cancellationToken),
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        await database.WriteAsync(async session =>
+        {
             // Cleanup and the object write serialize without locking the video row during the upload.
             await MediaCleanupQueue.LockObjectAsync(session, key, cancellationToken).ConfigureAwait(false);
             var video = await new GetVideoQuery(Data.VideoId, null).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
@@ -136,8 +148,15 @@ public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore obje
                 return;
             }
 
+            if (multipart && await UploadCreationQueue.LockAsync(session, key, cancellationToken).ConfigureAwait(false) is null)
+            {
+                throw new InvalidOperationException("The rendition upload intent was already reconciled. Retry preparing the rendition.");
+            }
+
             await objectStore.PutRenditionAsync(key, file, MediaPreparer.PlaybackContentType, cancellationToken).ConfigureAwait(false);
             await new RecordInspectionCommand(Data.VideoId, InspectionState.Accepted, null, key, Data.Properties)
                 .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-        }, cancellationToken);
+            // A successful retry can still leave an earlier multipart upload to reconcile for the same key.
+        }, cancellationToken).ConfigureAwait(false);
+    }
 }

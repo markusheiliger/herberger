@@ -1,5 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <InternalsVisibleTo Include="Herberger.Platform.IntegrationTests" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="WorkflowCore" />
     <PackageReference Include="WorkflowCore.Persistence.PostgreSQL" />
   </ItemGroup>

@@ -164,7 +164,7 @@ public sealed class ObjectStore : IDisposable
         }
     }
 
-    /// <summary>Aborts one page of multipart uploads for a unique, uncommitted creation key.</summary>
+    /// <summary>Aborts one page of incomplete uploads for the exact key, leaving completed objects intact.</summary>
     public async Task<bool> AbortMultipartCreationsAsync(string key, CancellationToken cancellationToken)
     {
         var page = await _client.ListMultipartUploadsAsync(
@@ -225,6 +225,8 @@ public sealed class ObjectStore : IDisposable
             },
             cancellationToken).ConfigureAwait(false);
 
+    public static bool RequiresMultipartRendition(long length) => length > RenditionPartSize;
+
     /// <summary>Stores a prepared, seekable rendition without exceeding the S3 single-PUT limit.</summary>
     public async Task PutRenditionAsync(string key, Stream content, string contentType, CancellationToken cancellationToken)
     {
@@ -236,7 +238,7 @@ public sealed class ObjectStore : IDisposable
 
         var length = content.Length;
         content.Position = 0;
-        if (length <= RenditionPartSize)
+        if (!RequiresMultipartRendition(length))
         {
             await PutAsync(key, content, contentType, cancellationToken).ConfigureAwait(false);
             return;

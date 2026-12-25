@@ -3,12 +3,17 @@ using Herberger.Platform.Persistence.Sql;
 
 namespace Herberger.Platform.Persistence.Uploads;
 
-/// <summary>Tracks storage initiation until the corresponding upload session commits.</summary>
+/// <summary>Tracks multipart initiation until it is committed or reconciled.</summary>
 public static class UploadCreationQueue
 {
     public static Task AddAsync(DbSession session, string key, DateTimeOffset dueAt, CancellationToken cancellationToken) =>
         session.Connection.ExecuteAsync(new CommandDefinition(
             "INSERT INTO app.upload_creation (target_key, cleanup_due_at) VALUES (@key, @dueAt)",
+            new { key, dueAt }, session.Transaction, cancellationToken: cancellationToken));
+
+    public static Task EnsureAsync(DbSession session, string key, DateTimeOffset dueAt, CancellationToken cancellationToken) =>
+        session.Connection.ExecuteAsync(new CommandDefinition(
+            "INSERT INTO app.upload_creation (target_key, cleanup_due_at) VALUES (@key, @dueAt) ON CONFLICT DO NOTHING",
             new { key, dueAt }, session.Transaction, cancellationToken: cancellationToken));
 
     public static Task<string?> LockAsync(DbSession session, string key, CancellationToken cancellationToken) =>

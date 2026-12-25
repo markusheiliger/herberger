@@ -1,12 +1,17 @@
 using System.Diagnostics;
 using System.Net;
 using System.Text;
+using Amazon.Runtime;
+using Amazon.S3;
+using Amazon.S3.Model;
+using Herberger.Platform.Api.Uploads;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.Domain.Media;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Processing;
 using Herberger.Platform.Processing.Media;
 using Herberger.Platform.Processing.Workflows;
+using Herberger.Platform.Storage;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -236,6 +241,112 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         Assert.Equal("pending", (await ManagementSession.JsonAsync(pending)).GetProperty("inspectionState").GetString());
         restored.SetResult();
         Assert.Equal("accepted", (await WaitForInspectionAsync(client, videoId)).GetProperty("inspectionState").GetString());
+    }
+
+    [Fact]
+    public async Task Stranded_rendition_uploads_are_reconciled_after_abort_failure_and_restart()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var settings = new Dictionary<string, string?>
+        {
+            ["Herberger:Workflows:Enabled"] = "false",
+            ["Herberger:Uploads:CleanupEnabled"] = "false",
+        };
+        await using var original = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(), settings);
+        var dependencies = original.Dependencies;
+        var failStorage = 1;
+        var failedAborts = 0;
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddHttpForwarder();
+        await using var proxy = builder.Build();
+        using var transport = new HttpMessageInvoker(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false });
+        var forwarder = proxy.Services.GetRequiredService<IHttpForwarder>();
+        var destination = dependencies.ObjectStoreEndpoint.GetLeftPart(UriPartial.Authority);
+        proxy.Run(async context =>
+        {
+            var request = context.Request;
+            if (Volatile.Read(ref failStorage) == 1 && request.Path.Value?.EndsWith("/playback.mp4", StringComparison.Ordinal) == true)
+            {
+                if (HttpMethods.IsPut(request.Method) && request.Query.ContainsKey("partNumber"))
+                {
+                    context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                    return;
+                }
+
+                if (HttpMethods.IsDelete(request.Method) && request.Query.ContainsKey("uploadId"))
+                {
+                    Interlocked.Increment(ref failedAborts);
+                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                    return;
+                }
+            }
+
+            await forwarder.SendAsync(context, destination, transport, ForwarderRequestConfig.Empty, new PreserveHostTransformer());
+        });
+        await proxy.StartAsync(ct);
+
+        var viaProxy = dependencies with { ObjectStoreEndpoint = new Uri(Assert.Single(proxy.Urls)) };
+        using var s3 = new AmazonS3Client(new BasicAWSCredentials(RustFsFixture.AccessKey, RustFsFixture.SecretKey),
+            new AmazonS3Config { ServiceURL = destination, ForcePathStyle = true, AuthenticationRegion = "us-east-1" });
+        Guid videoId;
+        string key;
+        SeededMember coach;
+        var playback = "committed playback"u8.ToArray();
+        await using (var before = new PlatformFactory(viaProxy, settings))
+        {
+            Guid matchId;
+            (coach, matchId) = await UploadSessionTests.CoachAndMatchAsync(before);
+            videoId = await MediaSeed.PendingVideoAsync(before, matchId, coach.Id);
+            key = MediaIntakeWorkflow.PlaybackKey(videoId);
+            var step = ActivatorUtilities.CreateInstance<FinishIntakeStep>(before.Services);
+            step.Data = new MediaIntakeData { VideoId = videoId };
+            await using var sparse = File.Create(Path.GetTempFileName(), 4096, FileOptions.DeleteOnClose);
+            sparse.SetLength(64L * 1024 * 1024 + 1);
+
+            await Assert.ThrowsAsync<AggregateException>(() => step.StorePlaybackAsync(sparse, ct));
+            Assert.True(Volatile.Read(ref failedAborts) > 0);
+            Assert.Single(await UploadsAsync(key));
+            Assert.Equal("pending", await Seed.QueryAsync<string>(before, "SELECT inspection_state FROM app.video WHERE id = @videoId", new { videoId }));
+
+            before.Time.Advance(FinishIntakeStep.MultipartCleanupDelay);
+            var attempts = Volatile.Read(ref failedAborts);
+            await before.Services.GetRequiredService<AbandonedUploadCleanup>().RunOnceAsync(ct);
+            Assert.True(Volatile.Read(ref failedAborts) > attempts);
+            Assert.Single(await UploadsAsync(key));
+            Assert.True(await Seed.QueryAsync<bool>(before,
+                "SELECT cleanup_due_at > @now FROM app.upload_creation WHERE target_key = @key", new { key, now = before.Time.GetUtcNow() }));
+
+            Volatile.Write(ref failStorage, 0);
+            using var prepared = new MemoryStream(playback);
+            await step.StorePlaybackAsync(prepared, ct);
+            for (var i = 0; i < 20; i++)
+            {
+                await before.Services.GetRequiredService<ObjectStore>().CreateMultipartUploadAsync(key, "video/mp4", ct);
+            }
+        }
+
+        await using var after = new PlatformFactory(dependencies, settings);
+        after.Time.Advance(FinishIntakeStep.MultipartCleanupDelay + TimeSpan.FromSeconds(30));
+        Assert.Equal(21, (await UploadsAsync(key)).Count);
+        var worker = after.Services.GetRequiredService<AbandonedUploadCleanup>();
+        await worker.RunOnceAsync(ct);
+        Assert.Single(await UploadsAsync(key));
+        after.Time.Advance(TimeSpan.FromSeconds(30));
+        await worker.RunOnceAsync(ct);
+        Assert.Empty(await UploadsAsync(key));
+        Assert.False(await Seed.QueryAsync<bool>(after, "SELECT EXISTS (SELECT 1 FROM app.upload_creation WHERE target_key = @key)", new { key }));
+        using var client = await ClientSession.SignInAsync(after, coach);
+        using var response = await client.GetAsync($"/videos/{videoId}/playback");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(playback, await response.Content.ReadAsByteArrayAsync(ct));
+
+        async Task<List<MultipartUpload>> UploadsAsync(string target)
+        {
+            var page = await s3.ListMultipartUploadsAsync(
+                new ListMultipartUploadsRequest { BucketName = dependencies.Bucket, Prefix = target }, ct);
+            return page.MultipartUploads ?? [];
+        }
     }
 
     [Fact]
