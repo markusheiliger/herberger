@@ -22,10 +22,6 @@ on:
         description: "'true' once converge found no gaps since the last task"
         type: string
         default: 'false'
-      converge_round:
-        description: Converge runs in a row that appended tasks
-        type: string
-        default: '0'
       fix_round:
         description: Rounds of test fix tasks so far
         type: string
@@ -47,7 +43,6 @@ env:
   BRANCH: ${{ inputs.branch }}
   DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
   CONVERGED: ${{ inputs.converged }}
-  CONVERGE_ROUND: ${{ inputs.converge_round }}
   FIX_ROUND: ${{ inputs.fix_round }}
   PROOF_ROUND: ${{ inputs.proof_round }}
 

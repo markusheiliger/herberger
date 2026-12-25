@@ -17,11 +17,11 @@ TASKS = "# Tasks\r\n\r\n## Phase 1: Setup\r\n\r\n- [X] T001 Create it\r\n- [ ] T
 
 
 class DecideTests(unittest.TestCase):
-    def test_tasks_first_then_converge_then_test(self):
-        self.assertEqual(("task", "T002"), implement.decide_action(["T002", "T003"], True, 0))
-        self.assertEqual(("converge", "converge"), implement.decide_action([], False, 2))
-        self.assertEqual("stop", implement.decide_action([], False, 3)[0])
-        self.assertEqual("test", implement.decide_action([], True, 0)[0])
+    def test_tasks_first_then_converge_until_converged(self):
+        self.assertEqual(("task", "T002"), implement.decide_action(["T002", "T003"], True))
+        for _ in range(10):
+            self.assertEqual(("converge", "converge"), implement.decide_action([], False))
+        self.assertEqual(("test", "build"), implement.decide_action([], True))
 
     def test_requires_default_workflow_ref_and_spec_branch_input(self):
         with patch.dict(os.environ, {"DEFAULT_BRANCH": "main", "GITHUB_REF_NAME": "main",
@@ -70,7 +70,7 @@ class DecideTests(unittest.TestCase):
 
         fake = FakeGitHub()
         values = {"ISSUE": "7", "BRANCH": "specs/example", "DEFAULT_BRANCH": "main",
-                  "CONVERGED": "false", "CONVERGE_ROUND": "0", "FIX_ROUND": "0"}
+                  "CONVERGED": "false", "FIX_ROUND": "0"}
         with patch.dict(os.environ, values, clear=True), patch.object(implement, "tasks_text", return_value=""):
             run = implement.Run(fake)
             run.next()
