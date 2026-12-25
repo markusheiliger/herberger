@@ -1,13 +1,101 @@
 using System.Diagnostics;
+using System.Globalization;
+using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Herberger.Platform.ContractTests.Infrastructure;
+using Herberger.Platform.Persistence.Migrations;
+using Npgsql;
 
 namespace Herberger.Platform.IntegrationTests.Deployment;
 
 public sealed class ComposeStampSmokeTests
 {
+    [Fact]
+    public async Task Populated_stamp_stays_not_ready_until_ordered_upgrade_succeeds_after_a_failure()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var stamp = Directory.CreateTempSubdirectory("herberger-upgrade-");
+        var directory = stamp.FullName;
+        try
+        {
+            PrepareStamp(directory, withSmtpPassword: true);
+            File.WriteAllText(Path.Combine(directory, "compose.override.yaml"), """
+                services:
+                  postgres:
+                    networks: [internal, egress]
+                    ports: ["127.0.0.1::5432"]
+                """);
+            AssertSucceeded(await ComposeAsync(directory, cancellation, "up", "--no-build", "--wait", "--wait-timeout", "120", "postgres"));
+            var binding = await ComposeAsync(directory, cancellation, "port", "postgres", "5432");
+            AssertSucceeded(binding);
+            var connection = new NpgsqlConnectionStringBuilder
+            {
+                Host = "127.0.0.1",
+                Port = IPEndPoint.Parse(binding.Output.Trim()).Port,
+                Database = "herberger",
+                Username = "herberger",
+                Password = "test-postgres",
+            };
+            new MigrationRunner(connection.ConnectionString).MigrateUp(202612210014);
+
+            var club = Guid.NewGuid();
+            var member = Guid.NewGuid();
+            var team = Guid.NewGuid();
+            var deletion = Guid.NewGuid();
+            await SqlAsync(directory, $"""
+                INSERT INTO app.club (id, name, created_at) VALUES ('{club}', 'Existing Club', now());
+                INSERT INTO app.member (id, email, display_name, is_administrator, status, security_stamp, invited_at)
+                    VALUES ('{member}', 'admin@example.org', 'Existing Administrator', true, 'active', 'existing', now());
+                INSERT INTO app.team (id, name, created_at) VALUES ('{team}', 'Existing Team', now());
+                INSERT INTO app.team_assignment (team_id, member_id, assigned_at) VALUES ('{team}', '{member}', now());
+                INSERT INTO app.media_deletion (id, total_objects, pending_keys) VALUES ('{deletion}', 1, ARRAY['existing-file']);
+                CREATE TABLE app.email_retry (test_conflict boolean);
+                """, cancellation);
+
+            AssertSucceeded(await ComposeAsync(directory, cancellation, "up", "--no-build", "-d", "platform"));
+            await AssertNotReadyAsync(directory, "initializing", "bootstrap", cancellation);
+            Assert.Equal("202612210014", await SchemaVersionAsync());
+
+            AssertSucceeded(await ComposeAsync(directory, cancellation, "up", "--no-build", "-d", "init"));
+            await WaitUntilAsync(async ct =>
+            {
+                var logs = await ComposeAsync(directory, ct, "logs", "--no-color", "init");
+                AssertSucceeded(logs);
+                return (logs.Output + logs.Error).Contains("Initialization exited with code 1.", StringComparison.Ordinal);
+            }, cancellation);
+            await AssertNotReadyAsync(directory, "initialization-failed", "migrations", cancellation);
+            Assert.Equal("202612210015", await SchemaVersionAsync());
+            Assert.Equal("202612210015", await SqlAsync(directory, """
+                SELECT "Version" FROM app."VersionInfo" WHERE "Version" > 202612210014 ORDER BY "Version";
+                """, cancellation));
+            Assert.Equal("existing-file", await SqlAsync(directory, $"""
+                SELECT object_key FROM app.media_deletion_object WHERE deletion_id = '{deletion}' AND pending;
+                """, cancellation));
+
+            await SqlAsync(directory, "DROP TABLE app.email_retry;", cancellation);
+            AssertSucceeded(await ComposeAsync(directory, cancellation, "up", "--no-build", "--force-recreate", "--no-deps", "-d", "init"));
+            AssertSucceeded(await ComposeAsync(directory, cancellation, "up", "--no-build", "--wait", "--wait-timeout", "120", "platform"));
+            var ready = await ReadinessAsync(directory, cancellation);
+            AssertSucceeded(ready);
+            Assert.EndsWith("\n200", ready.Output, StringComparison.Ordinal);
+            Assert.Equal(MigrationRunner.LatestVersion.ToString(CultureInfo.InvariantCulture), await SchemaVersionAsync());
+            Assert.Equal("Existing Club|Existing Team|Existing Administrator", await SqlAsync(directory, $"""
+                SELECT c.name, t.name, m.display_name
+                FROM app.club c CROSS JOIN app.team_assignment a
+                JOIN app.team t ON t.id = a.team_id JOIN app.member m ON m.id = a.member_id
+                WHERE c.id = '{club}' AND t.id = '{team}' AND m.id = '{member}';
+                """, cancellation));
+        }
+        finally
+        {
+            await RemoveStampAsync(stamp);
+        }
+
+        Task<string> SchemaVersionAsync() => SqlAsync(directory, """SELECT max("Version") FROM app."VersionInfo";""", cancellation);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -78,15 +166,20 @@ public sealed class ComposeStampSmokeTests
         }
         finally
         {
-            try
-            {
-                using var cleanup = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-                AssertSucceeded(await ComposeAsync(stamp.FullName, cleanup.Token, "down", "--volumes", "--remove-orphans"));
-            }
-            finally
-            {
-                stamp.Delete(recursive: true);
-            }
+            await RemoveStampAsync(stamp);
+        }
+    }
+
+    private static async Task RemoveStampAsync(DirectoryInfo stamp)
+    {
+        try
+        {
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            AssertSucceeded(await ComposeAsync(stamp.FullName, cleanup.Token, "down", "--volumes", "--remove-orphans"));
+        }
+        finally
+        {
+            stamp.Delete(recursive: true);
         }
     }
 
