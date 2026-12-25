@@ -96,16 +96,17 @@ const targetUnavailableMessage = (operation: Operation) =>
 const isNotFound = (error: unknown) => error instanceof ApiError && error.status === 404;
 
 async function targetIsRetryable(operation: Operation, target: RetryTarget, options: { signal: AbortSignal }) {
-  const id = encodeURIComponent(operation.kind === 'media' ? (operation.resourceId ?? '') : operation.id);
+  const resourceId = operation.kind === 'media' ? operation.resourceId : undefined;
+  const id = encodeURIComponent(operation.kind === 'media' ? (resourceId ?? '') : operation.id);
   try {
     switch (target.kind) {
       case 'video': {
         const { data } = await api<Page<ManagedVideo>>(`/videos?videoId=${id}&limit=1`, options);
-        return data.items.some((video) => video.id === operation.resourceId);
+        return data.items.some((video) => video.id === resourceId);
       }
       case 'artifact': {
         const { data } = await api<ManagedAnalysis>(`/analyses/${encodeURIComponent(target.analysisId)}`, options);
-        return data.artifacts.some((artifact) => artifact.id === operation.resourceId);
+        return data.artifacts.some((artifact) => artifact.id === resourceId);
       }
       case 'delivery': {
         const { data } = await api<Page<EmailDelivery>>(`/email-deliveries?deliveryId=${id}&limit=1`, options);
