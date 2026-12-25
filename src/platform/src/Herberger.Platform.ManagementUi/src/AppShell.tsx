@@ -1,8 +1,8 @@
-import { useEffect, type ReactNode } from 'react';
+import { Component, useEffect, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router';
 import { appName } from './components/PageTitle';
 import { SignOutButton } from './components/SignOutButton';
-import { useSession } from './session';
+import { useSession, type SessionState } from './session';
 
 const sections = [
   { to: '/members', label: 'Members' },
@@ -14,6 +14,36 @@ const sections = [
   { to: '/access-denials', label: 'Access denials' },
   { to: '/settings', label: 'Settings' },
 ];
+
+interface SessionFocusProps {
+  pathname: string;
+  view: SessionState['kind'];
+  children: ReactNode;
+}
+
+class SessionFocus extends Component<SessionFocusProps> {
+  getSnapshotBeforeUpdate(previous: SessionFocusProps) {
+    const { pathname, view } = this.props;
+    if (
+      pathname === previous.pathname &&
+      view !== previous.view &&
+      (view === 'unavailable' || previous.view === 'unavailable')
+    ) {
+      return document.activeElement;
+    }
+    return null;
+  }
+
+  componentDidUpdate(_previous: SessionFocusProps, _state: unknown, focused: Element | null) {
+    if (focused !== null && !focused.isConnected && document.activeElement === document.body) {
+      document.getElementById('page-title')?.focus();
+    }
+  }
+
+  render() {
+    return this.props.children;
+  }
+}
 
 /**
  * The page frame: a skip link as the first focusable element, the administration sections, and the main area.
@@ -28,7 +58,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [location.pathname]);
 
   return (
-    <>
+    <SessionFocus pathname={location.pathname} view={state.kind}>
       <a className="skip-link" href="#main">
         Skip to main content
       </a>
@@ -48,7 +78,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <p className="signed-in-as">
               Signed in as {state.me.displayName} <SignOutButton />
             </p>
-          </>
+          </SessionFocus>
         ) : null}
       </header>
       <main id="main" tabIndex={-1}>

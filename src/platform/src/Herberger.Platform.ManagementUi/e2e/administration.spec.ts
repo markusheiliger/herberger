@@ -40,6 +40,42 @@ async function expectAccessible(page: Page): Promise<void> {
   expect(results.violations, results.violations.map((v) => `${v.id}: ${v.help}`).join('\n')).toEqual([]);
 }
 
+for (const administratorSession of [true, false]) {
+  const heading = administratorSession ? 'Teams' : 'No permission';
+  test(`keyboard focus follows an unavailable session check back to ${heading}`, async ({ page }) => {
+    let checks = 0;
+    let signOutPosts = 0;
+    await page.route('**/api/management/v1/teams?*', (route) => route.fulfill({ json: { items: [] } }));
+    await page.route('**/api/management/v1/me', (route) => {
+      if ([2, 3].includes(++checks)) return route.fulfill({ status: 503 });
+      return administratorSession
+        ? route.fulfill({ json: { id: 'admin', displayName: 'Admin', isAdministrator: true } })
+        : route.fulfill({ status: 403 });
+    });
+    await page.route('**/api/management/v1/auth/sign-out', (route) => {
+      expect(route.request().method()).toBe('POST');
+      signOutPosts++;
+      return route.fulfill({ status: 502 });
+    });
+
+    await page.goto('/teams');
+    const restoredHeading = page.getByRole('heading', { name: heading, exact: true });
+    await expect(restoredHeading).toBeVisible();
+    await keyboardPress(page, page.getByRole('button', { name: 'Sign out' }));
+    await expect(page.getByRole('heading', { name: 'Session unavailable' })).toBeFocused();
+    const retry = page.getByRole('button', { name: 'Try again' });
+    await keyboardPress(page, retry);
+    await expect.poll(() => checks).toBe(3);
+    await expect(retry).toBeFocused();
+    await expect(retry).toBeEnabled();
+    await page.keyboard.press('Enter');
+    await expect(restoredHeading).toBeFocused();
+    await expect(page).toHaveURL(/\/teams$/);
+    expect(signOutPosts).toBe(1);
+    expect(checks).toBe(4);
+  });
+}
+
 test('an administrator signs in, invites, assigns, revokes and archives using only the keyboard', async ({ page }) => {
   const suffix = randomUUID().slice(0, 8);
   const memberEmail = `erin.${suffix}@e2e.example.org`;
