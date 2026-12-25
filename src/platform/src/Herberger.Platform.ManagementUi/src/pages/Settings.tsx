@@ -1,10 +1,17 @@
 import { useState, type FormEvent } from 'react';
-import { api } from '../api/client';
+import { boundedRequest } from '../api/boundedRequest';
+import { api, UnconfirmedMutation } from '../api/client';
 import type { Me } from '../api/types';
 import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
 import { useAction } from '../components/useAction';
 import { useSession } from '../session';
+
+function savedMessage(me: Me) {
+  return me.notificationEmailsEnabled
+    ? 'You will receive notification emails.'
+    : 'You will no longer receive notification emails.';
+}
 
 /** The administrator's own notification setting (FR-038b). */
 export function Settings() {
@@ -12,19 +19,42 @@ export function Settings() {
   const me = state.kind === 'signed-in' ? state.me : null;
   const action = useAction();
   const [enabled, setEnabled] = useState(me?.notificationEmailsEnabled ?? true);
+  const [unconfirmed, setUnconfirmed] = useState<boolean | null>(null);
 
   if (me === null) {
     return null;
   }
 
+  const check = async (submitted: boolean) => {
+    const { data } = await boundedRequest<Me>('/me', new AbortController()).catch(() => {
+      throw new UnconfirmedMutation('The saved preference could not be checked. Check your connection and try again.');
+    });
+    if (data.id !== me.id) {
+      throw new UnconfirmedMutation('The session has changed. Reload Settings before checking the saved preference.');
+    }
+    update(data);
+    if (data.notificationEmailsEnabled !== submitted) {
+      throw new UnconfirmedMutation('The saved preference does not match your submission. Check again before saving.');
+    }
+    setUnconfirmed(null);
+    return savedMessage(data);
+  };
+
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (action.pending || unconfirmed !== null) return;
+    const submitted = enabled;
     void action.run(async () => {
-      const { data } = await api<Me>('/me/notification-settings', { method: 'PATCH', body: { enabled } });
+      let data: Me;
+      try {
+        ({ data } = await api<Me>('/me/notification-settings', { method: 'PATCH', body: { enabled: submitted } }));
+      } catch (error) {
+        if (!(error instanceof UnconfirmedMutation)) throw error;
+        setUnconfirmed(submitted);
+        return check(submitted);
+      }
       update(data);
-      return data.notificationEmailsEnabled
-        ? 'You will receive notification emails.'
-        : 'You will no longer receive notification emails.';
+      return savedMessage(data);
     });
   };
 
@@ -49,9 +79,28 @@ export function Settings() {
           Notification emails tell you about finished or failed analyses and processing problems. Invitations and
           password resets are always sent.
         </p>
-        <PendingButton type="submit" pending={action.pending} pendingLabel="Saving…">
+        <p>Last confirmed preference: {me.notificationEmailsEnabled ? 'On' : 'Off'}.</p>
+        <PendingButton
+          type="submit"
+          pending={action.pending && unconfirmed === null}
+          pendingLabel="Saving…"
+          aria-disabled={unconfirmed !== null}
+        >
           Save settings
         </PendingButton>
+        {unconfirmed !== null && (
+          <>
+            <p>Submitted preference: {unconfirmed ? 'On' : 'Off'} (not yet confirmed).</p>
+            <PendingButton
+              type="button"
+              pending={action.pending}
+              pendingLabel="Checking saved preference…"
+              onClick={() => void action.run(() => check(unconfirmed))}
+            >
+              Check saved preference
+            </PendingButton>
+          </>
+        )}
       </form>
     </>
   );
