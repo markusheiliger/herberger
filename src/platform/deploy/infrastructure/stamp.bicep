@@ -43,19 +43,6 @@ resource nsg 'Microsoft.Network/networkSecurityGroups@2023-11-01' = {
   properties: {
     securityRules: [
       {
-        name: 'allow-http'
-        properties: {
-          priority: 100
-          direction: 'Inbound'
-          access: 'Allow'
-          protocol: 'Tcp'
-          sourceAddressPrefix: 'Internet'
-          sourcePortRange: '*'
-          destinationAddressPrefix: '*'
-          destinationPortRange: '80'
-        }
-      }
-      {
         name: 'allow-https'
         properties: {
           priority: 110
@@ -211,6 +198,7 @@ var script = join(flatten([
   [
     '#!/bin/bash'
     'set -euo pipefail'
+    'umask 077'
     'bundle="$(mktemp -d)"'
     'trap \'rm -rf "$bundle"\' EXIT'
   ]
