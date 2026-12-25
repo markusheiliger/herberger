@@ -718,3 +718,174 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
   expectWithinBudget(retryTimings);
   expectWithinBudget(assignmentTimings);
 });
+
+test('background resubmissions acknowledge within 100 ms and 95% finish within 1 s', async ({ page }) => {
+  const timings: Array<Timing & { action: string }> = [];
+  const prefix = '/api/management/v1';
+  const progress = 'section[aria-label="Background operations"] li > p';
+  const createdAt = '2026-01-01T10:00:00Z';
+  const video = {
+    id: randomUUID(),
+    matchId: randomUUID(),
+    matchTitle: 'Timing match',
+    teamName: 'Timing team',
+    originalFileName: 'timing.mkv',
+    inspectionState: 'accepted',
+    sizeBytes: 100,
+    createdAt,
+    version: 1,
+  };
+  const artifact = { id: randomUUID(), kind: 'overlay-video', sizeBytes: 100, createdAt, version: 1 };
+  const analysis = {
+    id: randomUUID(),
+    videoId: video.id,
+    videoFileName: video.originalFileName,
+    matchId: video.matchId,
+    matchTitle: video.matchTitle,
+    teamName: video.teamName,
+    requestedByName: 'Timing coach',
+    stage: 'completed',
+    stageChangedAt: createdAt,
+    createdAt,
+    artifacts: [artifact],
+  };
+  const delivery = {
+    id: randomUUID(),
+    recipient: 'timing-retry@example.org',
+    template: 'invitation',
+    status: 'failed',
+    attemptCount: 3,
+    createdAt,
+  };
+  const cases = [
+    {
+      action: 'video deletion',
+      page: '/media',
+      list: '/videos',
+      items: [video],
+      mutation: `/videos/${video.id}`,
+      opener: `Delete video ${video.originalFileName} of ${video.matchTitle}`,
+      confirm: 'Delete video',
+      label: video.originalFileName,
+      rejection: 404,
+    },
+    {
+      action: 'artifact deletion',
+      page: '/analyses',
+      list: '/analyses',
+      items: [analysis],
+      mutation: `/artifacts/${artifact.id}`,
+      opener: `Delete overlay video of ${video.originalFileName}`,
+      confirm: 'Delete results',
+      label: `Overlay video of ${video.originalFileName}`,
+      rejection: 412,
+    },
+    {
+      action: 'email retry',
+      page: '/email-deliveries',
+      list: '/email-deliveries',
+      items: [delivery],
+      mutation: `/email-deliveries/${delivery.id}/retry`,
+      opener: `Retry email to ${delivery.recipient}`,
+      confirm: null,
+      label: delivery.recipient,
+      rejection: 409,
+    },
+  ];
+  const nextPaint = () =>
+    page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  const apiPattern = `**${prefix}/**`;
+  await page.clock.install();
+  for (let sample = 0; sample < timingSamples; sample++) {
+    for (const scenario of cases) {
+      for (const lateCommit of [false, true]) {
+        const email = scenario.confirm === null;
+        const opener = page.getByRole('button', { name: scenario.opener, exact: true });
+        const submission =
+          scenario.confirm === null
+            ? opener
+            : page.getByRole('dialog', { name: scenario.confirm }).getByRole('button', { name: scenario.confirm });
+        const checking = `${scenario.label}: Checking the original receipt and the current item.`;
+        let operationId: string | null = null;
+        let submissions = 0;
+        let receiptMisses = 0;
+        let reconciled = 0;
+        let committed = false;
+        await page.route(apiPattern, async (route) => {
+          const request = route.request();
+          const url = new URL(request.url());
+          const path = url.pathname.slice(prefix.length);
+          const receipt = email
+            ? `/email-deliveries/${delivery.id}/retries/${operationId}`
+            : `/media-deletions/${operationId}`;
+          const cleanup = { id: operationId, status: 'completed', totalObjects: 1, remainingObjects: 0 };
+          if (path === '/me') {
+            return route.fulfill({
+              json: { id: 'timing-admin', displayName: 'Timing administrator', isAdministrator: true },
+            });
+          }
+          if (path === scenario.list) {
+            return route.fulfill({ json: { items: committed ? [] : scenario.items, nextCursor: null } });
+          }
+          if (path === scenario.mutation && request.method() === (email ? 'POST' : 'DELETE')) {
+            const id = url.searchParams.get('operationId');
+            expect(id).toBeTruthy();
+            if (++submissions === 1) {
+              operationId = id;
+              return route.fulfill({ status: 502 });
+            }
+            expect(submissions).toBe(2);
+            expect(id).toBe(operationId);
+            expect(receiptMisses).toBeGreaterThanOrEqual(1);
+            await nextPaint();
+            committed = true;
+            if (lateCommit) return route.fulfill({ status: scenario.rejection });
+            return email ? route.fulfill({ status: 202 }) : route.fulfill({ status: 202, json: cleanup });
+          }
+          if (path === receipt) {
+            if (!committed) {
+              receiptMisses++;
+              return route.fulfill({ status: 404 });
+            }
+            if (lateCommit) {
+              await expect(page.locator(progress)).toHaveText(checking);
+              await nextPaint();
+              reconciled++;
+            }
+            return route.fulfill({ json: email ? { status: 'sent' } : cleanup });
+          }
+          throw new Error(`Unexpected background resubmission request: ${request.method()} ${path}`);
+        });
+
+        await page.goto(scenario.page);
+        if (!email) await opener.click();
+        await submission.click();
+        await expect(page.getByRole('alert')).toContainText('The Platform did not confirm the request.');
+        // Advance only the initial receipt poll; the timed resubmission runs at normal speed.
+        await page.clock.fastForward(5000);
+        await expect(opener).toHaveText(email ? 'Retry submission' : 'Retry deletion');
+        if (!email) await opener.click();
+
+        const result = {
+          selector: progress,
+          text: email
+            ? `Email to ${scenario.label}: ${lateCommit ? 'Sent.' : 'Queued for delivery.'}`
+            : `${scenario.label}: Storage cleanup complete.`,
+        };
+        timings.push({
+          action: `${scenario.action}${lateCommit ? ' after late commit' : ''}`,
+          ...(await measure(submission, result, {
+            requirePending: true,
+            transition: lateCommit ? { selector: progress, text: checking } : undefined,
+          })),
+        });
+        expect(submissions).toBe(2);
+        expect(reconciled).toBe(lateCommit ? 1 : 0);
+        await page.evaluate(() => sessionStorage.removeItem('herberger.management.operations.timing-admin'));
+        await page.goto('about:blank');
+        await page.unroute(apiPattern);
+      }
+    }
+  }
+  expectWithinBudget(timings);
+});
