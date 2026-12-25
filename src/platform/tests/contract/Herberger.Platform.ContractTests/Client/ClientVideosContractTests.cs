@@ -125,6 +125,10 @@ public sealed class ClientVideosContractTests(PostgresFixture postgres, RustFsFi
                 if (method != HttpMethod.Head)
                 {
                     await _contract.AssertMatchesAsync(response);
+                    var problem = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+                    Assert.DoesNotContain(video.Id.ToString(), problem, StringComparison.Ordinal);
+                    Assert.DoesNotContain(uploadId.ToString(), problem, StringComparison.Ordinal);
+                    Assert.DoesNotContain(video.PlaybackKey, problem, StringComparison.Ordinal);
                 }
             }
         }
@@ -138,6 +142,7 @@ public sealed class ClientVideosContractTests(PostgresFixture postgres, RustFsFi
 
         Assert.Equal(1, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.upload_session"));
         Assert.Equal("open", await Seed.QueryAsync<string>(factory, "SELECT status FROM app.upload_session WHERE id = @uploadId", new { uploadId }));
+        Assert.Equal((requests.Length * 4) + 1, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.access_denial"));
     }
 
     private Task<PlatformFactory> CreateAsync() => PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());

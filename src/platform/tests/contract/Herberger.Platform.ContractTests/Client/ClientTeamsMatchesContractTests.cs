@@ -127,7 +127,54 @@ public sealed class ClientTeamsMatchesContractTests(PostgresFixture postgres, Ru
             (await ManagementSession.JsonAsync(await outsiderCoach.GetAsync("/teams"))).GetProperty("items").EnumerateArray().Select(t => t.GetProperty("id").GetGuid()));
         Assert.Equal(1, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.match WHERE archived_at IS NULL"));
         Assert.Equal("Home game", await Seed.QueryAsync<string>(factory, "SELECT title FROM app.match WHERE id = @matchId", new { matchId }));
-        Assert.True(await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.access_denial") >= requests.Length * 4);
+        Assert.Equal(requests.Length * 4, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.access_denial"));
+    }
+
+    [Fact]
+    public async Task Coach_collections_page_at_one_hundred_records()
+    {
+        await using var factory = await CreateAsync();
+        var coach = await Seed.MemberAsync(factory, "Carl Coach", false);
+        var teamId = await MediaSeed.TeamAsync(factory, "Under 12", coach.Id);
+        var matchId = await MediaSeed.MatchAsync(factory, teamId, coach.Id);
+        await Seed.ExecuteAsync(
+            factory,
+            """
+            WITH teams AS (
+                INSERT INTO app.team (id, name, created_at)
+                SELECT gen_random_uuid(), 'Team ' || n, @now FROM generate_series(1, 100) AS n
+                RETURNING id
+            )
+            INSERT INTO app.team_assignment (team_id, member_id, assigned_at)
+            SELECT id, @memberId, @now FROM teams;
+            INSERT INTO app.match (id, team_id, title, created_by, created_at)
+            SELECT gen_random_uuid(), @teamId, 'Match ' || n, @memberId, @now FROM generate_series(1, 100) AS n;
+            INSERT INTO app.video (id, match_id, uploaded_by, original_file_name, source_key, inspection_state, size_bytes, created_at)
+            SELECT gen_random_uuid(), @matchId, @memberId, 'game.mkv', 'media/' || n, 'pending', 1, @now
+            FROM generate_series(1, 101) AS n;
+            """,
+            new { memberId = coach.Id, teamId, matchId, now = PlatformFactory.Start });
+        using var client = await ClientSession.SignInAsync(factory, coach);
+
+        foreach (var path in new[] { "/teams", $"/teams/{teamId}/matches", $"/matches/{matchId}/videos" })
+        {
+            using var first = await client.GetAsync($"{path}?limit=100");
+            Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+            await _contract.AssertMatchesAsync(first);
+            var page = await ManagementSession.JsonAsync(first);
+            var items = page.GetProperty("items").EnumerateArray().Select(item => item.GetProperty("id").GetGuid()).ToHashSet();
+            Assert.Equal(100, items.Count);
+            var cursor = page.GetProperty("nextCursor").GetString();
+            Assert.False(string.IsNullOrEmpty(cursor));
+
+            using var second = await client.GetAsync($"{path}?limit=100&cursor={Uri.EscapeDataString(cursor)}");
+            Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+            await _contract.AssertMatchesAsync(second);
+            page = await ManagementSession.JsonAsync(second);
+            var last = Assert.Single(page.GetProperty("items").EnumerateArray());
+            Assert.DoesNotContain(last.GetProperty("id").GetGuid(), items);
+            Assert.Null(page.GetProperty("nextCursor").GetString());
+        }
     }
 
     [Fact]
