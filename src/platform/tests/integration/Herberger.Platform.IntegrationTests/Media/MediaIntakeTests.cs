@@ -99,6 +99,7 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
             SeededMember coach;
             Guid videoId;
             var orphan = Path.Combine(scratch.FullName, $"{Guid.NewGuid():N}.mp4");
+            var pendingOrphan = Path.Combine(scratch.FullName, $"{Guid.NewGuid():N}.pending");
             await using (var before = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
                 new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false" }))
             {
@@ -111,25 +112,40 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
                 Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
                 videoId = (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid();
                 await File.WriteAllBytesAsync(orphan, "partial rendition left by a killed process"u8.ToArray(), ct);
+                await File.WriteAllBytesAsync(pendingOrphan, [], ct);
+                File.SetLastWriteTimeUtc(pendingOrphan, before.Time.GetUtcNow().UtcDateTime);
             }
 
             var unrelated = Path.Combine(scratch.FullName, "unrelated.mp4");
             await File.WriteAllBytesAsync(unrelated, "not platform scratch"u8.ToArray(), ct);
             var active = Path.Combine(scratch.FullName, $"{Guid.NewGuid():N}.mp4");
             await using var owner = new FileStream(active, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+            var activePending = Path.Combine(scratch.FullName, $"{Guid.NewGuid():N}.pending");
             await using var after = new PlatformFactory(dependencies, configureServices: services =>
                 services.AddSingleton(sp => new MediaPreparer(sp.GetRequiredService<IMediaProcessRunner>(), sp.GetRequiredService<IHttpClientFactory>())
                 {
                     ScratchDirectory = scratch.FullName,
                 }));
-            using var resumed = await ClientSession.SignInAsync(after, coach);
-            Assert.Equal("accepted", (await WaitForInspectionAsync(resumed, videoId)).GetProperty("inspectionState").GetString());
-            await AnalysisDriver.WaitForAsync(() => Task.FromResult(!File.Exists(orphan)));
+            await using (var pendingOwner = new FileStream(activePending, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete))
+            {
+                File.SetLastWriteTimeUtc(activePending, after.Time.GetUtcNow().UtcDateTime);
+                using var resumed = await ClientSession.SignInAsync(after, coach);
+                Assert.Equal("accepted", (await WaitForInspectionAsync(resumed, videoId)).GetProperty("inspectionState").GetString());
+                await AnalysisDriver.WaitForAsync(() => Task.FromResult(!File.Exists(orphan)));
+                Assert.True(File.Exists(pendingOrphan));
+
+                after.Time.Advance(TimeSpan.FromMinutes(1));
+                await AnalysisDriver.WaitForAsync(() => Task.FromResult(!File.Exists(pendingOrphan)));
+                Assert.True(File.Exists(activePending));
+                using var playback = await resumed.GetAsync($"/videos/{videoId}/playback");
+                Assert.Equal(HttpStatusCode.OK, playback.StatusCode);
+                Assert.Equal(MediaPreparer.PlaybackContentType, playback.Content.Headers.ContentType?.MediaType);
+            }
+
+            after.Time.Advance(TimeSpan.FromMinutes(1));
+            await AnalysisDriver.WaitForAsync(() => Task.FromResult(!File.Exists(activePending)));
             Assert.True(File.Exists(active));
             Assert.True(File.Exists(unrelated));
-            using var playback = await resumed.GetAsync($"/videos/{videoId}/playback");
-            Assert.Equal(HttpStatusCode.OK, playback.StatusCode);
-            Assert.Equal(MediaPreparer.PlaybackContentType, playback.Content.Headers.ContentType?.MediaType);
         }
         finally
         {

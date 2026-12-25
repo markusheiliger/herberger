@@ -3,20 +3,32 @@ using Microsoft.Extensions.Logging;
 
 namespace Herberger.Platform.Processing.Media;
 
-internal sealed partial class MediaScratchCleanup(MediaPreparer preparer, ILogger<MediaScratchCleanup> logger) : BackgroundService
+internal sealed partial class MediaScratchCleanup(MediaPreparer preparer, TimeProvider time, ILogger<MediaScratchCleanup> logger) : BackgroundService
 {
     private const int BatchSize = 32;
+    private static readonly TimeSpan _pendingGrace = TimeSpan.FromMinutes(1);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        using var timer = new PeriodicTimer(_pendingGrace, time);
+        do
+        {
+            await SweepAsync(stoppingToken).ConfigureAwait(false);
+        }
+        while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
+    }
+
+    private async Task SweepAsync(CancellationToken stoppingToken)
     {
         try
         {
             var scanned = 0;
+            var cutoff = (time.GetUtcNow() - _pendingGrace).UtcDateTime;
             foreach (var path in Directory.EnumerateFiles(preparer.ScratchDirectory))
             {
                 stoppingToken.ThrowIfCancellationRequested();
                 var extension = Path.GetExtension(path);
-                if ((extension == ".mp4" || (extension == ".pending" && File.GetLastWriteTimeUtc(path) < DateTime.UtcNow.AddMinutes(-1))) &&
+                if ((extension == ".mp4" || (extension == ".pending" && File.GetLastWriteTimeUtc(path) <= cutoff)) &&
                     Guid.TryParseExact(Path.GetFileNameWithoutExtension(path), "N", out _))
                 {
                     Reclaim(path);
@@ -24,7 +36,7 @@ internal sealed partial class MediaScratchCleanup(MediaPreparer preparer, ILogge
                 if (++scanned == BatchSize)
                 {
                     scanned = 0;
-                    await Task.Delay(TimeSpan.FromMilliseconds(100), stoppingToken).ConfigureAwait(false);
+                    await Task.Delay(TimeSpan.FromMilliseconds(100), time, stoppingToken).ConfigureAwait(false);
                 }
             }
         }
@@ -70,7 +82,7 @@ internal sealed partial class MediaScratchCleanup(MediaPreparer preparer, ILogge
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not scan local playback scratch files at startup")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not scan local playback scratch files; cleanup will retry")]
     private static partial void LogScanFailed(ILogger logger, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "Could not claim a playback scratch file; it may still be in use")]
