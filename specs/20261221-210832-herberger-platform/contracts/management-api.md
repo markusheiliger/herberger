@@ -31,7 +31,7 @@ scenario 4).
 | Staff Managers | `GET /staff-managers`; `POST /staff-managers` `{ displayName, contactEmail }` → `201` with `{ id, secret: "hm_…" }` (the secret is shown once); `POST /staff-managers/{id}/revoke`; `GET /staff-managers/{id}/attempts` | Revoking ends every open attempt and queues the revocation email to `contactEmail` (FR-038a). |
 | Analyses | `GET /analyses?stage=` ; `GET /analyses/{id}` | Club-wide workflow status (FR-011, FR-033) |
 | Media | `GET /videos?matchId=`; `DELETE /videos/{id}`; `DELETE /artifacts/{id}` | Deleting requires `If-Match` and hides the content immediately. The Platform retries removal of the stored objects in the background (FR-026). The UI asks for confirmation first. |
-| Email | `GET /email-deliveries?status=failed`; `POST /email-deliveries/{id}/retry` | Delivery failures are shown here only (FR-038a). |
+| Email | `GET /email-deliveries?status=failed`; `GET /email-deliveries?deliveryId={id}`; `POST /email-deliveries/{id}/retry` | Delivery failures are shown here only; administrators can follow a queued retry by delivery ID (FR-038a). |
 | Audit | `GET /access-denials` | FR-005 |
 | Settings | `GET /me`; `PATCH /me/notification-settings` | FR-038b |
 

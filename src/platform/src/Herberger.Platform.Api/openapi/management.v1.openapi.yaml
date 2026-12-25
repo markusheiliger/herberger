@@ -427,6 +427,12 @@ paths:
           schema:
             type: string
             enum: [queued, sent, failed]
+        - name: deliveryId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
       responses:

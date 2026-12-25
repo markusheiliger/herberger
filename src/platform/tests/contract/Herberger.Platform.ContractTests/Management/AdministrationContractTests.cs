@@ -75,6 +75,10 @@ public sealed class AdministrationContractTests(PostgresFixture postgres, RustFs
         Assert.Equal(failedId, Assert.Single(deliveries.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
         var retry = $"/email-deliveries/{failedId}/retry";
         await SendAsync(admin, HttpMethod.Post, retry, HttpStatusCode.Accepted);
+        var tracked = await SendAsync(admin, HttpMethod.Get, $"/email-deliveries?deliveryId={failedId}&limit=1", HttpStatusCode.OK);
+        Assert.Equal("queued", Assert.Single(tracked.GetProperty("items").EnumerateArray()).GetProperty("status").GetString());
+        var unknown = await SendAsync(admin, HttpMethod.Get, $"/email-deliveries?deliveryId={Guid.NewGuid()}&limit=1", HttpStatusCode.OK);
+        Assert.Empty(unknown.GetProperty("items").EnumerateArray());
         await SendAsync(admin, HttpMethod.Post, retry, HttpStatusCode.Conflict);
         await SendAsync(admin, HttpMethod.Patch, "/me/notification-settings", HttpStatusCode.BadRequest, new { });
         var settings = await SendAsync(admin, HttpMethod.Patch, "/me/notification-settings", HttpStatusCode.OK, new { enabled = false });

@@ -19,7 +19,7 @@ public static class EmailDeliveriesEndpoints
     }
 
     private static async Task<IResult> ListAsync(
-        string? status, [AsParameters] PageParameters paging, PlatformDatabase database, CancellationToken cancellationToken)
+        string? status, Guid? deliveryId, [AsParameters] PageParameters paging, PlatformDatabase database, CancellationToken cancellationToken)
     {
         if (status is not null && !_statuses.Contains(status, StringComparer.Ordinal))
         {
@@ -31,7 +31,7 @@ public static class EmailDeliveriesEndpoints
             return problem!;
         }
 
-        var result = await database.ReadAsync(s => new ListEmailDeliveriesQuery(status, page).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var result = await database.ReadAsync(s => new ListEmailDeliveriesQuery(status, page, deliveryId).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
         return TypedResults.Ok(result.ToResponse(EmailDeliveryResponse.From));
     }
 

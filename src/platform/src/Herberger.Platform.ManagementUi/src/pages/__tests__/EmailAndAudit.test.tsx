@@ -1,7 +1,7 @@
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
-import { administrator, fakeApi, page } from '../../test/fakeApi';
+import { administrator, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -16,19 +16,36 @@ const failed = {
   createdAt: '2026-01-01T10:00:00Z',
 };
 
-test('failed deliveries are listed by default and can be retried', async () => {
-  const calls = fakeApi([
+test.each(['sent', 'failed'])('a requeued delivery leaves the failed filter and reports when %s', async (result) => {
+  const routes: FakeRoute[] = [
     { path: '/me', body: administrator },
     { path: '/email-deliveries', body: page([failed]) },
     { method: 'POST', path: `/email-deliveries/${failed.id}/retry`, status: 202 },
-  ]);
+  ];
+  const calls = fakeApi(routes);
   const user = userEvent.setup();
   renderApp('/email-deliveries');
   expect(await screen.findByRole('cell', { name: 'Relay refused the connection.' })).toBeInTheDocument();
   expect(calls[1]?.path).toContain('status=failed');
+  routes.push({ path: /status=failed/, body: page([]) });
   await user.click(screen.getByRole('button', { name: 'Retry email to new@example.org' }));
   expect(await screen.findByRole('status')).toHaveTextContent('The email to new@example.org is queued again.');
-  expect(screen.getByRole('cell', { name: 'Queued' })).toBeInTheDocument();
+  expect(await screen.findByText(/No email has failed/)).toBeInTheDocument();
+  expect(screen.queryByRole('cell', { name: 'Queued' })).not.toBeInTheDocument();
+  const settled = { ...failed, status: result, lastError: result === 'failed' ? 'Relay still unavailable.' : null };
+  routes.push({ path: /deliveryId=/, body: page([settled]) });
+  if (result === 'failed') routes.push({ path: /status=failed/, body: page([settled]) });
+  if (result === 'sent') {
+    expect(
+      await screen.findByText('The email to new@example.org was sent.', {}, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('cell', { name: 'new@example.org' })).not.toBeInTheDocument();
+  } else {
+    expect(
+      await screen.findByRole('cell', { name: 'Relay still unavailable.' }, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('The email to new@example.org failed again.');
+  }
 });
 
 test('no failed deliveries means nothing to do', async () => {
