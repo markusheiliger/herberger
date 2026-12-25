@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, assert, expect, test, vi } from 'vitest';
 import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
@@ -195,7 +195,8 @@ test('a missing video receipt permits a deliberate retry with the original ID af
   await act(async () => {
     fireEvent.click(confirm());
   });
-  const original = deletions()[0]!;
+  const [original] = deletions();
+  assert.isDefined(original);
   const id = original.split('operationId=')[1];
   const path = `/media-deletions/${id}`;
   routes.push({ path, status: 503 });

@@ -1,6 +1,6 @@
 import { act, fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, assert, expect, test, vi } from 'vitest';
 import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
@@ -138,7 +138,8 @@ test('an email submission that never committed can be retried deliberately with 
   await act(async () => {
     clickRetry();
   });
-  const original = posts()[0]!;
+  const [original] = posts();
+  assert.isDefined(original);
   await act(async () => vi.advanceTimersByTimeAsync(5000));
   expect(screen.getByRole('button', { name: 'Retry email to new@example.org' })).toHaveTextContent('Retry submission');
   expect(posts()).toEqual([original]);
