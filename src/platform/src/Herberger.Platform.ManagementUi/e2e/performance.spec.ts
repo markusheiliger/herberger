@@ -21,11 +21,17 @@ interface Signal {
 async function measure(
   control: Locator,
   result: Signal,
-  options: { pending?: Signal; transition?: Signal; value?: string; requirePending?: boolean } = {},
+  options: {
+    pending?: Signal;
+    transition?: Signal;
+    value?: string;
+    requirePending?: boolean;
+    allowRepeatedResult?: boolean;
+  } = {},
 ): Promise<Timing> {
   const value = options.value;
   const measurement = await control.evaluateHandle(
-    (element, { result, pending, transition, event, requirePending }) => {
+    (element, { result, pending, transition, event, requirePending, allowRepeatedResult }) => {
       const done = new Promise<Timing>((resolve, reject) => {
         const visible = (target: Element) =>
           target.getClientRects().length > 0 && getComputedStyle(target).visibility === 'visible';
@@ -38,7 +44,8 @@ async function measure(
           event,
           () => {
             const started = performance.now();
-            if (shown(result)) {
+            let resultCleared = !shown(result);
+            if (!resultCleared && !allowRepeatedResult) {
               reject(new Error(`Final result was already visible before the action: ${result.text}`));
               return;
             }
@@ -55,7 +62,9 @@ async function measure(
               if (transition !== undefined && Number.isFinite(acknowledgement) && shown(transition)) {
                 transitioned = true;
               }
-              if (shown(result)) {
+              const resultVisible = shown(result);
+              if (!resultVisible) resultCleared = true;
+              if (resultVisible && resultCleared) {
                 if (!transitioned) {
                   reject(new Error(`No visible pending transition: ${transition?.text}`));
                   return;
@@ -83,6 +92,7 @@ async function measure(
       transition: options.transition,
       event: value === undefined ? 'click' : 'change',
       requirePending: options.requirePending,
+      allowRepeatedResult: options.allowRepeatedResult,
     },
   );
   try {
@@ -137,6 +147,115 @@ test('coach picker promptly acknowledges paging and moves keyboard focus after t
   const finalCoach = dialog.getByRole('checkbox', { name: last.displayName });
   await expect(finalCoach).toBeChecked();
   await expect(finalCoach).toBeFocused();
+});
+
+test('first-page and session check retries acknowledge within 100 ms and 95% finish within 1 s', async ({ page }) => {
+  const timings: Array<Timing & { action: string }> = [];
+  const team = { id: 'timed-team', name: 'Timed team', archived: false, version: 1 };
+  const member = { id: 'timed-coach', displayName: 'Timed coach', status: 'active', isAdministrator: false };
+  const list = (items: unknown[]) => ({ json: { items, nextCursor: null } });
+  const listError = { status: 503, json: { status: 503, detail: 'Teams could not be loaded. Try again.' } };
+  const signOutUnavailable = 'Sign-out could not be confirmed. Check your connection and retry the session check.';
+  const nextPaint = () =>
+    page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const record = async (
+    action: string,
+    control: Locator,
+    pending: Signal,
+    result: Signal,
+    allowRepeatedResult = false,
+  ) => {
+    timings.push({
+      action,
+      ...(await measure(control, result, { pending, requirePending: true, allowRepeatedResult })),
+    });
+  };
+
+  let teams = 0;
+  let members = 0;
+  let sessionChecks = 0;
+  let signOutPosts = 0;
+  let signOutResult: 401 | 403 | null = null;
+  await page.route('**/api/management/v1/teams?*', async (route) => {
+    if (++teams === 1) return route.fulfill(listError);
+    await nextPaint();
+    return route.fulfill(list([team]));
+  });
+  await page.route(`**/api/management/v1/teams/${team.id}`, (route) => route.fulfill({ json: team }));
+  await page.route(`**/api/management/v1/teams/${team.id}/coaches?*`, (route) =>
+    route.fulfill(list([{ memberId: member.id }])),
+  );
+  await page.route('**/api/management/v1/members?*', async (route) => {
+    if (++members === 1) return route.fulfill({ status: 503 });
+    await nextPaint();
+    return route.fulfill(list([]));
+  });
+  await page.route('**/api/management/v1/auth/sign-out', (route) => {
+    expect(route.request().method()).toBe('POST');
+    signOutPosts++;
+    return route.fulfill({ status: 502 });
+  });
+  await page.route('**/api/management/v1/me', async (route) => {
+    if (signOutResult === null) return route.fulfill({ json: { ...member, isAdministrator: true } });
+    const attempt = ++sessionChecks;
+    if (attempt === 1) return route.fulfill({ status: 403 });
+    if (attempt > 2) await nextPaint();
+    return route.fulfill({ status: attempt < 4 ? 503 : signOutResult });
+  });
+
+  for (let sample = 0; sample < timingSamples; sample++) {
+    signOutResult = null;
+    teams = 0;
+    members = 0;
+    await page.goto('/teams');
+    await expect(page.getByText(listError.json.detail)).toBeVisible();
+    await record(
+      'retry first page of teams',
+      button('Try again'),
+      { selector: 'main .list-status', text: 'Loading…' },
+      { selector: 'main .list-status', text: 'List loaded.' },
+    );
+    await expect(page.getByRole('cell', { name: team.name, exact: true })).toBeVisible();
+    await button(`Edit coaches of ${team.name}`).click();
+    await expect(page.getByText(/Eligible members could not be loaded/)).toBeVisible();
+    await record(
+      'retry first page of eligible members',
+      button('Retry members'),
+      { selector: 'dialog[open] .list-status', text: 'Loading eligible members…' },
+      { selector: 'dialog[open] .list-status', text: 'No eligible members found.' },
+    );
+    expect(teams).toBe(2);
+    expect(members).toBe(2);
+
+    for (const result of [401, 403] as const) {
+      signOutResult = result;
+      sessionChecks = 0;
+      signOutPosts = 0;
+      await page.goto('/teams');
+      await button('Sign out').click();
+      await expect(page.getByText(signOutUnavailable)).toBeVisible();
+      const checking = { selector: 'main button[aria-busy="true"]', text: 'Checking session…' };
+      await record(
+        'retry session check: unavailable',
+        button('Try again'),
+        checking,
+        { selector: 'main [role="alert"]', text: signOutUnavailable },
+        true,
+      );
+      await record(
+        result === 401 ? 'retry session check: signed out' : 'retry session check: still signed in',
+        button('Try again'),
+        checking,
+        result === 401
+          ? { selector: '[role="status"]', text: 'You are signed out.' }
+          : { selector: '.notices [role="alert"]', text: 'You are still signed in. Try signing out again.' },
+      );
+      expect(sessionChecks).toBe(4);
+      expect(signOutPosts).toBe(1);
+    }
+  }
+  expectWithinBudget(timings);
 });
 
 test('management actions acknowledge within 100 ms and 95% finish within 1 s', async ({ browser }) => {
