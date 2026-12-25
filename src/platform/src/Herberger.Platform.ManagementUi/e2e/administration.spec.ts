@@ -105,6 +105,52 @@ test('an administrator signs in, invites, assigns, revokes and archives using on
   await expect(page.getByRole('heading', { name: 'All teams' })).toBeFocused();
 });
 
+test('a submitted archive cannot be cancelled or submitted again while the response is pending', async ({ page }) => {
+  await signIn(page, administrator.email, administrator.password);
+  const first = { id: randomUUID(), name: 'First team', archived: false, version: 1 };
+  const second = { id: randomUUID(), name: 'Second team', archived: false, version: 1 };
+  await page.route('**/api/management/v1/teams?**', (route) =>
+    route.fulfill({ json: { items: [first, second], nextCursor: null } }),
+  );
+  let respond!: () => void;
+  const response = new Promise<void>((resolve) => {
+    respond = resolve;
+  });
+  let submissions = 0;
+  await page.route('**/api/management/v1/teams/*/archive', async (route) => {
+    submissions++;
+    await response;
+    await route.fulfill({ json: { ...first, archived: true, version: 2 } });
+  });
+
+  try {
+    await keyboardPress(page, page.getByRole('link', { name: 'Teams' }));
+    await keyboardPress(page, page.getByRole('button', { name: 'Archive team First team' }));
+    const dialog = page.getByRole('dialog', { name: 'Archive team' });
+    await Promise.all([
+      page.waitForRequest(`**/api/management/v1/teams/${first.id}/archive`),
+      keyboardPress(page, dialog.getByRole('button', { name: 'Archive team' })),
+    ]);
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    await page.keyboard.press('Escape');
+    const pending = dialog.getByRole('button', { name: 'Archiving…' });
+    await expect(pending).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(dialog).toBeVisible();
+
+    respond();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole('status')).toHaveText('First team is archived.');
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('button', { name: 'Rename Second team' })).toBeFocused();
+    await keyboardPress(page, page.getByRole('button', { name: 'Archive team Second team' }));
+    await expect(dialog).toContainText('Archive Second team?');
+    expect(submissions).toBe(1);
+  } finally {
+    respond();
+  }
+});
+
 test('keyboard paging announces each page and keeps the next row actions reachable', async ({ page }) => {
   await signIn(page, administrator.email, administrator.password);
   const pages = [

@@ -43,7 +43,6 @@ export function Teams() {
       }
       return `${team.name} is archived.`;
     });
-    setArchiving(null);
   };
 
   return (
@@ -117,9 +116,8 @@ export function Teams() {
         title="Archive team"
         message={`Archive ${archiving?.name ?? ''}? Its coaches no longer see the team or its matches and videos. Nothing is deleted.`}
         confirmLabel="Archive team"
-        pending={archive.pending}
         pendingLabel="Archiving…"
-        onConfirm={() => void confirmArchive()}
+        onConfirm={confirmArchive}
         onCancel={() => setArchiving(null)}
       />
     </>

@@ -41,7 +41,6 @@ export function Members() {
         undefined,
         `${revoking.displayName}’s access is revoked.`,
       );
-      setRevoking(null);
     }
   };
 
@@ -128,9 +127,8 @@ export function Members() {
         title="Revoke access"
         message={`Revoke access for ${revoking?.displayName ?? ''}? They are signed out at once and can’t sign in until they are invited again.`}
         confirmLabel="Revoke access"
-        pending={rowAction.pending}
         pendingLabel="Revoking…"
-        onConfirm={() => void revoke()}
+        onConfirm={revoke}
         onCancel={() => setRevoking(null)}
       />
     </>

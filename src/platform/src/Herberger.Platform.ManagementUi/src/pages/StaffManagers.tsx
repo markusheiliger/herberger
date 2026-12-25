@@ -34,7 +34,6 @@ export function StaffManagers() {
       list.replace(data, managerKey);
       return `${manager.displayName} lost access immediately. Open job attempts will be closed in the background. The revocation email is queued.`;
     });
-    setRevoking(null);
     if (!ok) {
       list.reload();
     }
@@ -98,9 +97,8 @@ export function StaffManagers() {
         title="Revoke Staff Manager"
         message={`Revoke ${revoking?.displayName ?? ''}? Its secret and job credentials stop working at once. Open job attempts will be closed in the background, and a revocation email will be queued for ${revoking?.contactEmail ?? ''}. This can't be undone; register it again to continue.`}
         confirmLabel="Revoke"
-        pending={revoke.pending}
         pendingLabel="Revoking…"
-        onConfirm={() => void confirmRevoke()}
+        onConfirm={confirmRevoke}
         onCancel={() => setRevoking(null)}
       />
     </>

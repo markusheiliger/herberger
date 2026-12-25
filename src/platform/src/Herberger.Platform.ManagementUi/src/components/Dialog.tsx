@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 
 interface DialogProps {
   title: string;
@@ -35,7 +35,14 @@ export function Dialog({ title, open, onClose, children, focusFallback }: Dialog
   }, [open, focusFallback]);
 
   return (
-    <dialog ref={ref} aria-labelledby={titleId} onClose={onClose} onCancel={onClose}>
+    <dialog
+      ref={ref}
+      aria-labelledby={titleId}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+    >
       {open ? (
         <>
           <h2 id={titleId}>{title}</h2>
@@ -51,9 +58,8 @@ interface ConfirmDialogProps {
   title: string;
   message: string;
   confirmLabel: string;
-  pending: boolean;
   pendingLabel: string;
-  onConfirm: () => void;
+  onConfirm: () => Promise<void>;
   onCancel: () => void;
   focusFallback: RefObject<HTMLElement | null>;
 }
@@ -67,20 +73,40 @@ export function ConfirmDialog({
   title,
   message,
   confirmLabel,
-  pending,
   pendingLabel,
   onConfirm,
   onCancel,
   focusFallback,
 }: ConfirmDialogProps) {
+  const [pending, setPending] = useState(false);
+  const cancel = () => {
+    if (!pending) onCancel();
+  };
+  const confirm = async () => {
+    if (pending) return;
+    setPending(true);
+    try {
+      await onConfirm();
+      onCancel();
+    } finally {
+      setPending(false);
+    }
+  };
+
   return (
-    <Dialog title={title} open={open} onClose={onCancel} focusFallback={focusFallback}>
+    <Dialog title={title} open={open} onClose={cancel} focusFallback={focusFallback}>
       <p>{message}</p>
       <div className="dialog-actions">
-        <button type="button" data-initial-focus onClick={onCancel}>
+        <button type="button" data-initial-focus disabled={pending} onClick={cancel}>
           Cancel
         </button>
-        <button type="button" className="danger" aria-busy={pending} onClick={pending ? undefined : onConfirm}>
+        <button
+          type="button"
+          className="danger"
+          aria-disabled={pending}
+          aria-busy={pending}
+          onClick={() => void confirm()}
+        >
           {pending ? pendingLabel : confirmLabel}
         </button>
       </div>

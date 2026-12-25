@@ -32,7 +32,6 @@ export function Media() {
         ({ data }) => ({ kind: 'media', id, progress: data, label, resourceId: video.id }),
       );
     });
-    setDeleting(null);
     if (!ok) {
       // The video may have changed or been deleted meanwhile; show the current list next to the error notice.
       list.reload();
@@ -82,9 +81,8 @@ export function Media() {
         title="Delete video"
         message={`Delete ${deleting?.originalFileName ?? ''} of ${deleting?.matchTitle ?? ''} (${deleting?.teamName ?? ''})? Coaches lose access immediately. The video, its prepared copy and its processing results are removed from storage in the background. This can't be undone.`}
         confirmLabel="Delete video"
-        pending={remove.pending}
         pendingLabel="Deleting…"
-        onConfirm={() => void confirmDelete()}
+        onConfirm={confirmDelete}
         onCancel={() => setDeleting(null)}
       />
     </>

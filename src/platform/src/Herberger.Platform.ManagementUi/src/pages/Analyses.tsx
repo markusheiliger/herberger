@@ -48,7 +48,6 @@ export function Analyses() {
         ({ data }) => ({ kind: 'media', id, progress: data, label, resourceId: artifact.id }),
       );
     });
-    setDeleting(null);
     if (!ok) {
       list.reload();
     }
@@ -128,9 +127,8 @@ export function Analyses() {
         title="Delete results"
         message={`Delete the ${artifactKindLabel(deleting?.artifact.kind ?? '').toLowerCase()} of ${deleting?.analysis.videoFileName ?? ''} (${deleting?.analysis.matchTitle ?? ''})? Coaches lose access immediately. The stored file is removed in the background. Processing that is still running for this analysis is stopped. This can't be undone.`}
         confirmLabel="Delete results"
-        pending={remove.pending}
         pendingLabel="Deleting…"
-        onConfirm={() => void confirmDelete()}
+        onConfirm={confirmDelete}
         onCancel={() => setDeleting(null)}
       />
     </>
