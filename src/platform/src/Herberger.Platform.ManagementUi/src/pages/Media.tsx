@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { api } from '../api/client';
 import type { ManagedVideo, MediaDeletion } from '../api/types';
-import { useBackgroundOperations } from '../components/BackgroundOperations';
+import { useMediaDeletions } from '../components/BackgroundOperations';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog } from '../components/Dialog';
 import { PageTitle } from '../components/PageTitle';
@@ -14,7 +14,7 @@ import { formatBytes, formatDateTime, inspectionStateLabel } from '../format';
 export function Media() {
   const list = usePagedList<ManagedVideo>('/videos');
   const [deleting, setDeleting] = useState<ManagedVideo | null>(null);
-  const { submit, operations } = useBackgroundOperations();
+  const { submit, confirmed, tracked } = useMediaDeletions(list.reload);
   const remove = useAction();
 
   const confirmDelete = async () => {
@@ -30,8 +30,6 @@ export function Media() {
         () => api<MediaDeletion>(`/videos/${video.id}?operationId=${id}`, { method: 'DELETE', ifMatch: video.version }),
         ({ data }) => ({ kind: 'media', id, progress: data, label, resourceId: video.id }),
       );
-      list.remove((v) => v.id === video.id);
-      return `${label} was removed from coach access. Storage cleanup is queued.`;
     });
     setDeleting(null);
     if (!ok) {
@@ -51,7 +49,7 @@ export function Media() {
       </p>
       <DataTable
         caption="Videos of the club"
-        list={list}
+        list={{ ...list, items: list.items.filter((video) => !confirmed(video.id)) }}
         rowKey={(v) => v.id}
         empty="There are no videos yet. Coaches upload them with the Client."
         columns={[
@@ -68,7 +66,7 @@ export function Media() {
                 type="button"
                 className="danger"
                 aria-label={`Delete video ${v.originalFileName} of ${v.matchTitle}`}
-                disabled={operations.some((op) => op.kind === 'media' && op.resourceId === v.id)}
+                disabled={remove.pending || tracked(v.id)}
                 onClick={() => setDeleting(v)}
               >
                 Delete video

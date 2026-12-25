@@ -20,7 +20,8 @@ export function EmailDeliveries() {
   const { operations, submit } = useBackgroundOperations();
   const retries = operations.filter((operation) => operation.kind === 'email');
   const retryStatuses = retries
-    .map(({ id, status, confirmBy }) => `${id}:${status}:${confirmBy === undefined}`)
+    .filter(({ confirmBy }) => confirmBy === undefined)
+    .map(({ id, retryId, status }) => `${id}:${retryId}:${status}`)
     .sort()
     .join(',');
   const previousStatuses = useRef(retryStatuses);
@@ -48,7 +49,6 @@ export function EmailDeliveries() {
         () => api(`/email-deliveries/${delivery.id}/retry?operationId=${retryId}`, { method: 'POST' }),
         () => operation,
       );
-      return `The email to ${delivery.recipient} is queued again.`;
     });
     setBusyId(null);
   };

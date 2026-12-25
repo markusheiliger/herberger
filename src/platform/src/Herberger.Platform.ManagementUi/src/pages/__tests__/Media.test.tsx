@@ -120,7 +120,7 @@ test('a stale video shows the conflict and reloads the list', async () => {
   );
 });
 
-test('reload recovers a video deletion whose receipt appears after the confirmation window', async () => {
+test.each(['in place', 'after reload'])('a late video deletion receipt is recovered %s', async (recovery) => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   const response = deferred();
   const routes: FakeRoute[] = [
@@ -133,6 +133,7 @@ test('reload recovers a video deletion whose receipt appears after the confirmat
   fireEvent.click(screen.getByRole('button', { name: 'Delete video game.mkv of Home game' }));
   const dialog = screen.getByRole('dialog', { name: 'Delete video', hidden: true });
   fireEvent.click(within(dialog).getByRole('button', { name: 'Delete video', hidden: true }));
+  expect(within(dialog).getByRole('button', { name: /Deleting/, hidden: true })).toHaveAttribute('aria-busy', 'true');
   const id = calls.find((call) => call.method === 'DELETE')?.path.split('operationId=')[1];
   expect(id).toBeTruthy();
   const path = `/media-deletions/${id}`;
@@ -141,16 +142,23 @@ test('reload recovers a video deletion whose receipt appears after the confirmat
   vi.setSystemTime(Date.now() + 29_000);
   await act(async () => vi.advanceTimersByTimeAsync(1000));
   expect(screen.getByRole('alert')).toHaveTextContent('The Platform has not confirmed the request');
-  started.unmount();
-  await act(async () => renderApp('/media'));
+  expect(screen.queryByRole('dialog', { name: 'Delete video', hidden: true })).not.toBeInTheDocument();
+  if (recovery === 'after reload') {
+    started.unmount();
+    await act(async () => renderApp('/media'));
+  }
   expect(screen.getByRole('button', { name: 'Delete video game.mkv of Home game' })).toBeDisabled();
   expect(screen.getByText(/This tab will keep checking automatically/)).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Dismiss result/ })).not.toBeInTheDocument();
+  const listReads = () => calls.filter((call) => call.method === 'GET' && call.path.startsWith('/videos?')).length;
+  const beforeReceipt = listReads();
   routes.push(
     { path: '/videos', body: page([]) },
     { path, body: { id, status: 'pending', discovering: true, totalObjects: 2, remainingObjects: 0 } },
   );
   await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(screen.queryByRole('button', { name: 'Delete video game.mkv of Home game' })).not.toBeInTheDocument();
+  expect(listReads()).toBe(beforeReceipt + 1);
   expect(screen.getByText(/Finding related files\. 2 stored files removed so far\./)).toBeInTheDocument();
   expect(screen.queryByText(/2 of 2 stored files removed|storage cleanup complete/i)).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Dismiss result/ })).not.toBeInTheDocument();
@@ -161,5 +169,4 @@ test('reload recovers a video deletion whose receipt appears after the confirmat
   await act(async () => vi.advanceTimersByTimeAsync(1000));
   expect(screen.getByText('game.mkv: storage cleanup complete.')).toBeInTheDocument();
   expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(1);
-  response.resolve();
 });

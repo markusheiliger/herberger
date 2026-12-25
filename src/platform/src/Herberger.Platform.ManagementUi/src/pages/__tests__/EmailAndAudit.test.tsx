@@ -80,41 +80,42 @@ test('no failed deliveries means nothing to do', async () => {
   expect(await screen.findByText('No email has failed. Nothing needs your attention.')).toBeInTheDocument();
 });
 
-test('reload recovers the exact email retry whose receipt appears after the confirmation window', async () => {
+test.each(['before the deadline', 'after reload'])('the exact email retry is confirmed %s', async (recovery) => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   const response = deferred();
+  const other = { ...failed, id: '00000000-0000-0000-0000-0000000000e2', recipient: 'other@example.org' };
   const routes: FakeRoute[] = [
     { path: '/me', body: administrator },
-    { path: '/email-deliveries', body: page([failed]) },
+    { path: '/email-deliveries', body: page([failed, other]) },
     { method: 'POST', path: `/email-deliveries/${failed.id}/retry`, status: 202, delay: response.promise },
   ];
   const calls = fakeApi(routes);
   const started = await act(async () => renderApp('/email-deliveries'));
   fireEvent.click(screen.getByRole('button', { name: 'Retry email to new@example.org' }));
+  expect(screen.getByRole('button', { name: 'Retry email to other@example.org' })).toBeDisabled();
   const id = calls.find((call) => call.method === 'POST')?.path.split('operationId=')[1];
   expect(id).toBeTruthy();
   await act(async () => vi.advanceTimersByTimeAsync(1000));
   expect(screen.getByText(/Checking whether the Platform accepted the request/)).toBeInTheDocument();
-  vi.setSystemTime(Date.now() + 29_000);
-  await act(async () => vi.advanceTimersByTimeAsync(1000));
-  expect(screen.getByRole('alert')).toHaveTextContent('The Platform has not confirmed the request');
-  started.unmount();
+  if (recovery === 'after reload') {
+    vi.setSystemTime(Date.now() + 29_000);
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(screen.getByRole('alert')).toHaveTextContent('The Platform has not confirmed the request');
+    started.unmount();
+    await act(async () => renderApp('/email-deliveries'));
+    expect(screen.getByText(/This tab will keep checking automatically/)).toBeInTheDocument();
+  }
   const path = `/email-deliveries/${failed.id}/retries/${id}`;
-  await act(async () => {
-    renderApp('/email-deliveries');
-  });
   expect(screen.queryByRole('button', { name: 'Retry email to new@example.org' })).not.toBeInTheDocument();
-  expect(screen.getByText(/This tab will keep checking automatically/)).toBeInTheDocument();
-  routes.push({ path: /status=failed/, body: page([]) }, { path, body: { status: 'queued' } });
-  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  routes.push({ path: /status=failed/, body: page([other]) }, { path, body: { status: 'queued' } });
+  await act(async () => vi.advanceTimersByTimeAsync(recovery === 'after reload' ? 5000 : 1000));
   expect(screen.getByText('Email to new@example.org: Queued for delivery.')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Retry email to other@example.org' })).toBeEnabled();
+  expect(screen.queryByRole('cell', { name: 'new@example.org' })).not.toBeInTheDocument();
   routes.push({ path, body: { status: 'sent' } });
   await act(async () => vi.advanceTimersByTimeAsync(1000));
   expect(screen.getByText('The email to new@example.org was sent.')).toBeInTheDocument();
   expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1);
-  await act(async () => {
-    response.resolve();
-  });
 });
 
 test('access denials are listed with readable reasons', async () => {

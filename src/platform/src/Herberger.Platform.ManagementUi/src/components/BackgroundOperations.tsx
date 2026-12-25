@@ -22,6 +22,26 @@ export function useBackgroundOperations() {
   return tracking;
 }
 
+export function useMediaDeletions(reload: () => void) {
+  const { operations, submit } = useBackgroundOperations();
+  const deletions = operations.filter((operation) => operation.kind === 'media');
+  const receipts = deletions
+    .filter((op) => op.progress !== undefined)
+    .map((op) => op.id)
+    .join(',');
+  const previousReceipts = useRef(receipts);
+  useEffect(() => {
+    const previous = new Set(previousReceipts.current.split(','));
+    previousReceipts.current = receipts;
+    if (receipts !== '' && receipts.split(',').some((id) => !previous.has(id))) reload();
+  }, [receipts, reload]);
+  return {
+    submit,
+    confirmed: (id: string) => deletions.some((op) => op.resourceId === id && op.progress !== undefined),
+    tracked: (id: string) => deletions.some((op) => op.resourceId === id),
+  };
+}
+
 export function BackgroundOperations({ children }: { children: ReactNode }) {
   const { state } = useSession();
   // The tracker stays mounted across sign-in so the routed pages it wraps are not remounted.
@@ -30,6 +50,15 @@ export function BackgroundOperations({ children }: { children: ReactNode }) {
 }
 
 const operationKey = ({ kind, id }: Operation) => `${kind}:${id}`;
+const submissionKey = (operation: Operation) =>
+  operation.kind === 'email' ? `${operationKey(operation)}:${operation.retryId}` : operationKey(operation);
+const notifyAccepted = (notify: ReturnType<typeof useNotify>, operation: Operation) =>
+  notify(
+    'success',
+    operation.kind === 'media'
+      ? `${operation.label} was removed from coach access. Storage cleanup is queued.`
+      : `The email to ${operation.label} is queued again.`,
+  );
 const isFinished = (operation: Operation) =>
   operation.kind === 'media'
     ? operation.missing === true || operation.progress?.status === 'completed'
@@ -65,11 +94,15 @@ function OperationTracker({ children, storageKey }: { children: ReactNode; stora
   const [state, setState] = useState(() => ({ storageKey, ...readOperations(storageKey) }));
   const current = useRef(state.operations);
   const activeKey = useRef<string | null>(null);
+  const pending = useRef(new Map<string, () => void>());
+  const notify = useNotify();
   if (state.storageKey !== storageKey) setState({ storageKey, ...readOperations(storageKey) });
   useEffect(() => {
+    const submissions = pending.current;
     activeKey.current = storageKey;
     return () => {
       activeKey.current = null;
+      submissions.forEach((settle) => settle());
     };
   }, [storageKey]);
   useEffect(() => {
@@ -90,43 +123,61 @@ function OperationTracker({ children, storageKey }: { children: ReactNode; stora
   );
   const track = useCallback(
     (operation: Operation) => {
+      if (storageKey === null || storageKey !== activeKey.current) return;
       const key = operationKey(operation);
       save(
         current.current.some((op) => operationKey(op) === key)
           ? current.current.map((op) => (operationKey(op) === key ? operation : op))
           : [...current.current, operation],
       );
+      if (operation.confirmBy === undefined || operation.unconfirmed) {
+        pending.current.get(submissionKey(operation))?.();
+      }
     },
-    [save],
+    [save, storageKey],
   );
   const dismiss = (operation: Operation) => {
     save(current.current.filter((op) => operationKey(op) !== operationKey(operation)));
   };
-  const submit: Tracking['submit'] = async (operation, send, confirm) => {
+  const submit: Tracking['submit'] = (operation, send, confirm) => {
     const draft = { ...operation, confirmBy: Date.now() + 30_000 };
+    const key = submissionKey(draft);
     track(draft);
     const stillChecking = () =>
-      current.current.some(
-        (op) =>
-          operationKey(op) === operationKey(draft) &&
-          op.confirmBy === draft.confirmBy &&
-          op.confirmBy !== undefined &&
-          (draft.kind !== 'email' || (op.kind === 'email' && op.retryId === draft.retryId)),
-      );
-    try {
-      const result = await send();
-      if (stillChecking()) track(confirm(result));
-    } catch (error) {
-      if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
-        if (stillChecking()) dismiss(draft);
-        throw error;
-      }
-      throw new ApiError({
-        type: 'about:blank',
-        status: 0,
-        title: 'The Platform did not confirm the request. Check Background operations before trying again.',
+      storageKey === activeKey.current &&
+      current.current.some((op) => submissionKey(op) === key && op.confirmBy === draft.confirmBy);
+
+    // The initiating action ends on either a mutation response or a status update, whichever is authoritative first.
+    return new Promise<void>((resolve, reject) => {
+      pending.current.set(key, () => {
+        pending.current.delete(key);
+        resolve();
       });
-    }
+      void (async () => {
+        try {
+          const result = await send();
+          if (!stillChecking()) return;
+          track(confirm(result));
+          notifyAccepted(notify, operation);
+        } catch (error) {
+          if (!stillChecking()) return;
+          const awaiting = pending.current.delete(key);
+          if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+            dismiss(draft);
+            if (awaiting) reject(error);
+            else notify('error', error.message);
+          } else if (awaiting) {
+            reject(
+              new ApiError({
+                type: 'about:blank',
+                status: 0,
+                title: 'The Platform did not confirm the request. Check Background operations before trying again.',
+              }),
+            );
+          }
+        }
+      })();
+    });
   };
 
   return (
@@ -165,8 +216,9 @@ function OperationProgress({ operation, update }: { operation: Operation; update
     const { id, label } = operation;
     const check = async () => {
       try {
+        const options = { signal: AbortSignal.timeout(5000) };
         if (operation.kind === 'media') {
-          const { data } = await api<MediaDeletion>(`/media-deletions/${encodeURIComponent(id)}`);
+          const { data } = await api<MediaDeletion>(`/media-deletions/${encodeURIComponent(id)}`, options);
           if (stopped) return;
           const next = { ...operation, progress: data };
           delete next.unavailable;
@@ -180,15 +232,17 @@ function OperationProgress({ operation, update }: { operation: Operation; update
               'error',
               `${label}: storage cleanup failed and will retry automatically. If this persists, tell the Platform operator.`,
             );
+          } else if (operation.confirmBy !== undefined) {
+            notifyAccepted(notify, operation);
           }
         } else {
           const delivery = encodeURIComponent(id);
           const status =
             operation.retryId === undefined
-              ? ((await api<Page<EmailDelivery>>(`/email-deliveries?deliveryId=${delivery}&limit=1`)).data.items[0]
-                  ?.status ?? 'missing')
-              : (await api<{ status: string }>(`/email-deliveries/${delivery}/retries/${operation.retryId}`)).data
-                  .status;
+              ? ((await api<Page<EmailDelivery>>(`/email-deliveries?deliveryId=${delivery}&limit=1`, options)).data
+                  .items[0]?.status ?? 'missing')
+              : (await api<{ status: string }>(`/email-deliveries/${delivery}/retries/${operation.retryId}`, options))
+                  .data.status;
           if (stopped) return;
           if (status !== 'queued' && status !== 'sent' && status !== 'failed' && status !== 'missing') {
             throw new Error('Unexpected email delivery status.');
@@ -204,6 +258,8 @@ function OperationProgress({ operation, update }: { operation: Operation; update
             notify('error', `The email to ${label} failed again. Check the last error before retrying.`);
           } else if (status === 'missing') {
             notify('error', `The email to ${label} is no longer listed. Check the delivery list.`);
+          } else if (operation.confirmBy !== undefined) {
+            notifyAccepted(notify, operation);
           }
         }
       } catch (error) {

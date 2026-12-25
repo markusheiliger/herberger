@@ -1,7 +1,7 @@
 import { useId, useState } from 'react';
 import { api } from '../api/client';
 import type { ManagedAnalysis, ManagedArtifact, MediaDeletion } from '../api/types';
-import { useBackgroundOperations } from '../components/BackgroundOperations';
+import { useMediaDeletions } from '../components/BackgroundOperations';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog } from '../components/Dialog';
 import { PageTitle } from '../components/PageTitle';
@@ -25,7 +25,7 @@ export function Analyses() {
   const [stage, setStage] = useState('');
   const list = usePagedList(stage === '' ? '/analyses' : `/analyses?stage=${stage}`, analysisKey);
   const [deleting, setDeleting] = useState<Deleting | null>(null);
-  const { submit, operations } = useBackgroundOperations();
+  const { submit, confirmed, tracked } = useMediaDeletions(list.reload);
   const remove = useAction();
 
   const confirmDelete = async () => {
@@ -46,12 +46,6 @@ export function Analyses() {
           }),
         ({ data }) => ({ kind: 'media', id, progress: data, label, resourceId: artifact.id }),
       );
-      if (analysis.stage === 'waiting' || analysis.stage === 'detecting' || analysis.stage === 'rendering') {
-        list.reload();
-      } else {
-        list.replace({ ...analysis, artifacts: analysis.artifacts.filter((a) => a.id !== artifact.id) }, (a) => a.id);
-      }
-      return `${label} was removed from coach access. Storage cleanup is queued.`;
     });
     setDeleting(null);
     if (!ok) {
@@ -80,7 +74,13 @@ export function Analyses() {
       </div>
       <DataTable
         caption="Processing requests of the club"
-        list={list}
+        list={{
+          ...list,
+          items: list.items.map((analysis) => ({
+            ...analysis,
+            artifacts: analysis.artifacts.filter((artifact) => !confirmed(artifact.id)),
+          })),
+        }}
         rowKey={analysisKey}
         empty={
           stage === ''
@@ -109,7 +109,7 @@ export function Analyses() {
                         type="button"
                         className="danger"
                         aria-label={`Delete ${artifactKindLabel(artifact.kind).toLowerCase()} of ${a.videoFileName}`}
-                        disabled={operations.some((op) => op.kind === 'media' && op.resourceId === artifact.id)}
+                        disabled={remove.pending || tracked(artifact.id)}
                         onClick={() => setDeleting({ analysis: a, artifact })}
                       >
                         Delete

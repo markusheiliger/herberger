@@ -143,32 +143,47 @@ test('deleting results needs confirmation and sends If-Match', async () => {
   ).toBeInTheDocument();
 });
 
-test('reload reconciles an artifact deletion whose response has not arrived', async () => {
-  const response = deferred();
-  const routes: FakeRoute[] = [
-    { path: '/me', body: administrator },
-    { path: '/analyses', body: page([completed]) },
-    { method: 'DELETE', path: `/artifacts/${artifact.id}`, status: 202, delay: response.promise },
-  ];
-  const calls = fakeApi(routes);
-  const user = userEvent.setup();
-  const started = renderApp('/analyses');
-  await user.click(await screen.findByRole('button', { name: 'Delete overlay video of final.mp4' }));
-  const dialog = await screen.findByRole('dialog', { name: 'Delete results', hidden: true });
-  await user.click(within(dialog).getByRole('button', { name: 'Delete results', hidden: true }));
-  const id = calls.find((call) => call.method === 'DELETE')?.path.split('operationId=')[1];
-  expect(id).toBeTruthy();
-  started.unmount();
-  const path = `/media-deletions/${id}`;
-  renderApp('/analyses');
-  expect(await screen.findByText(/Checking whether the Platform accepted/)).toBeInTheDocument();
-  await vi.waitFor(() => expect(calls.some((call) => call.path === path)).toBe(true), { timeout: 3000 });
-  routes.push({ path, body: { id, status: 'retrying', discovering: false, totalObjects: 1, remainingObjects: 1 } });
-  expect(await screen.findByText(/Retrying after a storage error/, {}, { timeout: 3000 })).toBeInTheDocument();
-  routes.push({ path, body: { id, status: 'completed', discovering: false, totalObjects: 1, remainingObjects: 0 } });
-  expect(
-    await screen.findByText('Overlay video of final.mp4: storage cleanup complete.', {}, { timeout: 3000 }),
-  ).toBeInTheDocument();
-  expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(1);
-  response.resolve();
-}, 8000);
+test.each(['in place', 'after reload'])(
+  'an artifact deletion receipt reconciles a stalled response %s',
+  async (recovery) => {
+    const response = deferred();
+    const routes: FakeRoute[] = [
+      { path: '/me', body: administrator },
+      { path: '/analyses', body: page([completed]) },
+      { method: 'DELETE', path: `/artifacts/${artifact.id}`, status: 202, delay: response.promise },
+    ];
+    const calls = fakeApi(routes);
+    const user = userEvent.setup();
+    const started = renderApp('/analyses');
+    await user.click(await screen.findByRole('button', { name: 'Delete overlay video of final.mp4' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete results', hidden: true });
+    await user.click(within(dialog).getByRole('button', { name: 'Delete results', hidden: true }));
+    const id = calls.find((call) => call.method === 'DELETE')?.path.split('operationId=')[1];
+    expect(id).toBeTruthy();
+    const path = `/media-deletions/${id}`;
+    if (recovery === 'after reload') {
+      started.unmount();
+      renderApp('/analyses');
+    } else {
+      expect(within(dialog).getByRole('button', { name: /Deleting/, hidden: true })).toHaveAttribute(
+        'aria-busy',
+        'true',
+      );
+    }
+    expect(await screen.findByText(/Checking whether the Platform accepted/)).toBeInTheDocument();
+    await vi.waitFor(() => expect(calls.some((call) => call.path === path)).toBe(true), { timeout: 3000 });
+    routes.push({ path, body: { id, status: 'retrying', discovering: false, totalObjects: 1, remainingObjects: 1 } });
+    expect(await screen.findByText(/Retrying after a storage error/, {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Delete results', hidden: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete overlay video of final.mp4' })).not.toBeInTheDocument();
+    expect(calls.filter((call) => call.method === 'GET' && call.path.startsWith('/analyses?')).length).toBeGreaterThan(
+      1,
+    );
+    routes.push({ path, body: { id, status: 'completed', discovering: false, totalObjects: 1, remainingObjects: 0 } });
+    expect(
+      await screen.findByText('Overlay video of final.mp4: storage cleanup complete.', {}, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(1);
+  },
+  8000,
+);
