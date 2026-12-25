@@ -9,13 +9,16 @@ services:
   platform:
     environment:
       Herberger__ReverseProxy__Trusted: "true"
+      Herberger__ReverseProxy__TrustedPeer: ${HERBERGER_CADDY_PEER:-172.30.245.2}
     ports: !reset []
     secrets: !override [postgres_password, s3_access_key, s3_secret_key, smtp_password]
 
   caddy:
     image: ${HERBERGER_CADDY_IMAGE:-caddy:2}
     restart: unless-stopped
-    networks: [egress]
+    networks:
+      egress:
+        ipv4_address: ${HERBERGER_CADDY_PEER:-172.30.245.2}
     ports:
       - "443:443"
     environment:
@@ -26,6 +29,12 @@ services:
       - caddy-data:/data
       - caddy-config:/config
     depends_on: [platform]
+
+networks:
+  egress:
+    ipam:
+      config:
+        - subnet: ${HERBERGER_CADDY_SUBNET:-172.30.245.0/28}
 
 volumes:
   caddy-data:

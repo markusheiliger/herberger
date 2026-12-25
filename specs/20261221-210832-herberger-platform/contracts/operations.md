@@ -49,6 +49,7 @@ names the secret but never shows its value (User Story 1, scenario 3).
 | `Herberger__Media__MaxSizeBytes`, `__MaxDurationSeconds`, `__MaxWidth`, `__MaxHeight` | No | Media limits (research R10) |
 | `Herberger__Jobs__Detection__CpuCores`, `__MemoryMib`, `__RequiresGpu`; the same under `Herberger__Jobs__Render__` | No (detection `4`, `8192`, `false`; render `2`, `4096`, `false`) | The resource needs declared on new jobs, which Staff Managers match against their machine (FR-028a). No GPU setup is qualified as supported, so no job requires one by default. |
 | `Herberger__ReverseProxy__Trusted` | No | Accept forwarded headers from the operator's proxy |
+| `Herberger__ReverseProxy__TrustedPeer` | In trusted reverse-proxy mode | The single immediate proxy IP address as seen by the Platform; only this peer's forwarded headers are accepted |
 
 ## `initialize` command
 

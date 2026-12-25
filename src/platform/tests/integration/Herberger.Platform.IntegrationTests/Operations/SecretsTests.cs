@@ -114,6 +114,7 @@ public sealed class SecretsTests : IDisposable
         start.Environment["Herberger__Smtp__Host"] = "127.0.0.1";
         start.Environment["Herberger__Smtp__From"] = "platform@example.org";
         start.Environment["Herberger__ReverseProxy__Trusted"] = "true";
+        start.Environment["Herberger__ReverseProxy__TrustedPeer"] = "127.0.0.1";
         start.Environment["Herberger__Email__DispatcherEnabled"] = "false";
         foreach (var (name, value) in environment)
         {

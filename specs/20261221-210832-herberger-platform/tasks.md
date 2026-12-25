@@ -537,7 +537,7 @@ Each increment keeps the earlier stories' tests passing through `src/platform/ac
 
 ## Phase 11: Convergence
 
-- [ ] T128 CRITICAL: Restrict forwarded headers in `TlsAndForwardedHeaders.cs` to configured trusted proxy peers; wire and document the trust configuration for both Compose proxy modes and add automated checks for accepted proxy traffic and rejected direct cleartext traffic per Constitution II, FR-002 and T049/T052 (contradicts)
+- [X] T128 CRITICAL: Restrict forwarded headers in `TlsAndForwardedHeaders.cs` to configured trusted proxy peers; wire and document the trust configuration for both Compose proxy modes and add automated checks for accepted proxy traffic and rejected direct cleartext traffic per Constitution II, FR-002 and T049/T052 (contradicts)
 - [ ] T129 CRITICAL: Sanitize credential-bearing diagnostics before logging from `FfmpegSupervisor.cs` and the Platform's console and OpenTelemetry pipelines; add regression tests with synthetic process stderr, presigned URLs and secret values per Constitution II, FR-037 and T033 (contradicts)
 - [ ] T130 CRITICAL: Replace uncapped coach ID aggregates in the team API with bounded assignment pages, use an existence query for Client authorization, and keep the Management UI and its contract in sync with large-roster tests per Constitution IX, FR-021 and T023 (contradicts)
 - [ ] T131 CRITICAL: Keep archive and deletion withdrawal immediate, but persist workflow wakeups and process them in bounded, retryable batches rather than buffering and publishing every withdrawn job in the request; test large archives and restart recovery per Constitution IX, FR-016 and T112 (contradicts)

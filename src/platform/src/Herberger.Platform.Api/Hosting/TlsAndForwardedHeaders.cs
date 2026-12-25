@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Cryptography.X509Certificates;
 using Herberger.Platform.Api.Configuration;
 using Microsoft.AspNetCore.HttpOverrides;
@@ -25,12 +26,19 @@ public static class TlsAndForwardedHeaders
 
         if (options.ReverseProxy.Trusted)
         {
+            if (!IPAddress.TryParse(options.ReverseProxy.TrustedPeer, out var peer) ||
+                peer.Equals(IPAddress.Any) || peer.Equals(IPAddress.IPv6Any))
+            {
+                throw new PlatformStartupException(
+                    "Set Herberger__ReverseProxy__TrustedPeer to the proxy IP address seen by the Platform.");
+            }
+
             builder.Services.Configure<ForwardedHeadersOptions>(o =>
             {
                 o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
-                // In this mode only the operator's proxy should be able to reach the HTTP listener.
                 o.KnownIPNetworks.Clear();
                 o.KnownProxies.Clear();
+                o.KnownProxies.Add(peer.IsIPv4MappedToIPv6 ? peer.MapToIPv4() : peer);
             });
             builder.WebHost.ConfigureKestrel(k => k.ListenAnyIP(ReverseProxyHttpPort));
             return builder;

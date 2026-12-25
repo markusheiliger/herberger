@@ -85,9 +85,12 @@ names the step that failed: `configuration`, `migrations`, `object-store` or `cl
 ### Behind your own reverse proxy
 
 When a proxy you operate terminates TLS, add the override file. The Platform then listens on
-plain HTTP on the configured host port (default `127.0.0.1:8080`), trusts forwarded headers,
-and needs no TLS secrets. Configure the proxy to overwrite forwarded headers, including
-`X-Forwarded-Proto: https`, and keep the HTTP listener reachable only by the proxy:
+plain HTTP on the configured host port (default `127.0.0.1:8080`) and needs no TLS secrets.
+Set `HERBERGER_PROXY_TRUSTED_PEER` to the proxy's immediate source IP as seen from the Platform
+container (this can be a Docker bridge gateway for a host-based proxy). Only that IP can supply
+forwarded headers. Configure the proxy to overwrite them, including `X-Forwarded-Proto: https`,
+and keep the HTTP listener reachable only by the proxy, especially when Docker translates source
+addresses to a shared gateway:
 
 ```sh
 docker compose -f compose.yaml -f compose.reverse-proxy.yaml --env-file operator.env up -d
@@ -99,7 +102,9 @@ To let the stamp obtain and renew a Let's Encrypt certificate itself, use `compo
 instead of the reverse-proxy override. It adds a [Caddy](https://caddyserver.com) container that
 terminates TLS for `HERBERGER_PUBLIC_HOST` with the [Caddyfile](Caddyfile) and forwards to the
 Platform. The Platform runs in trusted reverse-proxy mode, publishes no port of its own and needs
-no TLS secrets. The host name must resolve to this host and TCP 443 must reach it for both
+no TLS secrets. Only Caddy's fixed egress IP can supply forwarded headers. If its default subnet
+overlaps another network, set `HERBERGER_CADDY_SUBNET` to an unused subnet and `HERBERGER_CADDY_PEER`
+to a free IP inside it. The host name must resolve to this host and TCP 443 must reach it for both
 HTTPS traffic and the certificate challenge:
 
 ```sh

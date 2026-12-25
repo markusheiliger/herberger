@@ -49,4 +49,6 @@ public sealed class ReverseProxyOptions
 {
     /// <summary>Accept forwarded headers from the operator's reverse proxy instead of terminating TLS.</summary>
     public bool Trusted { get; set; }
+
+    public string? TrustedPeer { get; set; }
 }
