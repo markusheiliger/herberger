@@ -1126,7 +1126,7 @@ components:
           type: [string, "null"]
     MediaDeletion:
       type: object
-      required: [id, status, totalObjects, remainingObjects]
+      required: [id, status, totalObjects, remainingObjects, discovering]
       properties:
         id:
           type: string
@@ -1140,6 +1140,9 @@ components:
         remainingObjects:
           type: integer
           minimum: 0
+        discovering:
+          type: boolean
+          description: Whether more related files may still be discovered. The counts cover only files found so far.
     ManagedVideo:
       type: object
       required: [id, matchId, matchTitle, teamName, originalFileName, inspectionState, sizeBytes, createdAt, version]

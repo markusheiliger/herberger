@@ -271,6 +271,8 @@ function OperationProgress({ operation, update }: { operation: Operation; update
   }
 
   const { progress } = operation;
+  const removed = progress === undefined ? 0 : progress.totalObjects - progress.remainingObjects;
+  const retry = progress?.status === 'retrying' ? ' Retrying after a storage error.' : '';
   return (
     <p>
       {operation.label}:{' '}
@@ -279,9 +281,9 @@ function OperationProgress({ operation, update }: { operation: Operation; update
           ? 'Checking storage cleanup.'
           : progress.status === 'completed'
             ? 'Storage cleanup complete.'
-            : `${progress.totalObjects - progress.remainingObjects} of ${progress.totalObjects} stored files removed.${
-                progress.status === 'retrying' ? ' Retrying after a storage error.' : ''
-              }`)}
+            : progress.discovering
+              ? `Finding related files. ${removed} stored files removed so far.${retry}`
+              : `${removed} of ${progress.totalObjects} stored files removed.${retry}`)}
     </p>
   );
 }

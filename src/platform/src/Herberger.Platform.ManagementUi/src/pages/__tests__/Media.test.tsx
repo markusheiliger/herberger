@@ -39,6 +39,7 @@ test('deleting a video hides it immediately and resumes retry and cleanup tracki
   const deletion = {
     id: '00000000-0000-4000-8000-000000000002',
     status: 'pending',
+    discovering: false,
     totalObjects: 2,
     remainingObjects: 2,
   } as const;
@@ -147,11 +148,16 @@ test('reload recovers a video deletion whose receipt appears after the confirmat
   expect(screen.queryByRole('button', { name: /Dismiss result/ })).not.toBeInTheDocument();
   routes.push(
     { path: '/videos', body: page([]) },
-    { path, body: { id, status: 'pending', totalObjects: 2, remainingObjects: 1 } },
+    { path, body: { id, status: 'pending', discovering: true, totalObjects: 2, remainingObjects: 0 } },
   );
   await act(async () => vi.advanceTimersByTimeAsync(5000));
-  expect(screen.getByText(/1 of 2 stored files removed/)).toBeInTheDocument();
-  routes.push({ path, body: { id, status: 'completed', totalObjects: 2, remainingObjects: 0 } });
+  expect(screen.getByText(/Finding related files\. 2 stored files removed so far\./)).toBeInTheDocument();
+  expect(screen.queryByText(/2 of 2 stored files removed|storage cleanup complete/i)).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Dismiss result/ })).not.toBeInTheDocument();
+  routes.push({ path, body: { id, status: 'pending', discovering: false, totalObjects: 3, remainingObjects: 1 } });
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(screen.getByText(/2 of 3 stored files removed/)).toBeInTheDocument();
+  routes.push({ path, body: { id, status: 'completed', discovering: false, totalObjects: 3, remainingObjects: 0 } });
   await act(async () => vi.advanceTimersByTimeAsync(1000));
   expect(screen.getByText('game.mkv: storage cleanup complete.')).toBeInTheDocument();
   expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(1);

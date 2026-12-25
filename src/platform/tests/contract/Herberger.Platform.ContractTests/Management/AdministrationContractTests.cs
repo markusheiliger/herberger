@@ -3,6 +3,9 @@ using System.Net;
 using System.Text.Json;
 using Herberger.Platform.ContractTests.Client;
 using Herberger.Platform.ContractTests.Infrastructure;
+using Herberger.Platform.Persistence.Recovery;
+using Herberger.Platform.Persistence.Sql;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Herberger.Platform.ContractTests.Management;
 
@@ -121,7 +124,9 @@ public sealed class AdministrationContractTests(PostgresFixture postgres, RustFs
     [Fact]
     public async Task Analysis_listing_and_media_deletion_match_the_contract()
     {
-        await using var factory = await CreateAsync();
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
+            new Dictionary<string, string?> { ["Herberger:Media:CleanupEnabled"] = "false" });
         var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
         var (analysisId, artifactId, _) = await ClientAnalysesContractTests.CompletedAnalysisAsync(
             factory, club.VideoId, club.Coach.Id, club.Administrator.Id);
@@ -146,12 +151,45 @@ public sealed class AdministrationContractTests(PostgresFixture postgres, RustFs
             var operation = await ManagementSession.JsonAsync(deleted);
             var operationId = operation.GetProperty("id").GetGuid();
             Assert.Equal(requestedOperation, operationId);
+            var discovering = path.StartsWith("/videos/", StringComparison.Ordinal);
+            Assert.Equal(discovering, operation.GetProperty("discovering").GetBoolean());
             var progressPath = $"/media-deletions/{operationId}";
             Assert.Equal(ManagementSession.Prefix + progressPath, deleted.Headers.Location?.OriginalString);
             var progress = await SendAsync(admin, HttpMethod.Get, progressPath, HttpStatusCode.OK);
             Assert.Equal(operationId, progress.GetProperty("id").GetGuid());
+            Assert.Equal(discovering, progress.GetProperty("discovering").GetBoolean());
             await SendAsync(admin, HttpMethod.Delete, path, HttpStatusCode.NotFound, version: version);
+
+            var database = factory.Services.GetRequiredService<PlatformDatabase>();
+            await CompleteKnownFilesAsync(database, factory.Time.GetUtcNow(), ct);
+            if (discovering)
+            {
+                var betweenBatches = await SendAsync(admin, HttpMethod.Get, progressPath, HttpStatusCode.OK);
+                Assert.True(betweenBatches.GetProperty("discovering").GetBoolean());
+                Assert.Equal(0, betweenBatches.GetProperty("remainingObjects").GetInt32());
+                Assert.Equal("pending", betweenBatches.GetProperty("status").GetString());
+
+                await database.WriteAsync(s => MediaCleanupQueue.DiscoverAsync(s, factory.Time.GetUtcNow(), ct), ct);
+                var discovered = await SendAsync(admin, HttpMethod.Get, progressPath, HttpStatusCode.OK);
+                Assert.False(discovered.GetProperty("discovering").GetBoolean());
+                Assert.True(discovered.GetProperty("remainingObjects").GetInt32() > 0);
+                Assert.Equal("pending", discovered.GetProperty("status").GetString());
+                await CompleteKnownFilesAsync(database, factory.Time.GetUtcNow(), ct);
+            }
+
+            var completed = await SendAsync(admin, HttpMethod.Get, progressPath, HttpStatusCode.OK);
+            Assert.False(completed.GetProperty("discovering").GetBoolean());
+            Assert.Equal("completed", completed.GetProperty("status").GetString());
         }
+
+        private static Task CompleteKnownFilesAsync(PlatformDatabase database, DateTimeOffset now, CancellationToken ct) =>
+            database.WriteAsync(async session =>
+            {
+                foreach (var key in await MediaCleanupQueue.TakeAsync(session, now, ct))
+                {
+                    await MediaCleanupQueue.CompleteAsync(session, key, ct);
+                }
+            }, ct);
 
         await SendAsync(admin, HttpMethod.Get, $"/media-deletions/{Guid.Empty}", HttpStatusCode.NotFound);
     }

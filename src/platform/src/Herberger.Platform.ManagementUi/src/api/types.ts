@@ -60,6 +60,7 @@ export interface MediaDeletion {
   status: 'pending' | 'retrying' | 'completed';
   totalObjects: number;
   remainingObjects: number;
+  discovering: boolean;
 }
 
 export interface ManagedVideo {

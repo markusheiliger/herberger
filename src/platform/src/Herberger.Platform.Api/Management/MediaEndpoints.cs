@@ -21,13 +21,13 @@ public sealed record ManagedVideoResponse(
     }
 }
 
-public sealed record MediaDeletionResponse(Guid Id, string Status, int TotalObjects, int RemainingObjects)
+public sealed record MediaDeletionResponse(Guid Id, string Status, int TotalObjects, int RemainingObjects, bool Discovering)
 {
     public static MediaDeletionResponse From(MediaDeletionProgress progress)
     {
         ArgumentNullException.ThrowIfNull(progress);
         return new(progress.Id, progress.Retrying ? "retrying" : progress.Discovering || progress.RemainingObjects != 0 ? "pending" : "completed",
-            progress.TotalObjects, progress.RemainingObjects);
+            progress.TotalObjects, progress.RemainingObjects, progress.Discovering);
     }
 }
 

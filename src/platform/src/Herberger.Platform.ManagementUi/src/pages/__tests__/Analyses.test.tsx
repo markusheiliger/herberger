@@ -114,6 +114,7 @@ test('deleting results needs confirmation and sends If-Match', async () => {
     id: '00000000-0000-4000-8000-000000000003',
     status: 'pending',
     totalObjects: 1,
+    discovering: false,
     remainingObjects: 1,
   } as const;
   vi.spyOn(crypto, 'randomUUID').mockReturnValue(deletion.id);
@@ -162,9 +163,9 @@ test('reload reconciles an artifact deletion whose response has not arrived', as
   renderApp('/analyses');
   expect(await screen.findByText(/Checking whether the Platform accepted/)).toBeInTheDocument();
   await vi.waitFor(() => expect(calls.some((call) => call.path === path)).toBe(true), { timeout: 3000 });
-  routes.push({ path, body: { id, status: 'retrying', totalObjects: 1, remainingObjects: 1 } });
+  routes.push({ path, body: { id, status: 'retrying', discovering: false, totalObjects: 1, remainingObjects: 1 } });
   expect(await screen.findByText(/Retrying after a storage error/, {}, { timeout: 3000 })).toBeInTheDocument();
-  routes.push({ path, body: { id, status: 'completed', totalObjects: 1, remainingObjects: 0 } });
+  routes.push({ path, body: { id, status: 'completed', discovering: false, totalObjects: 1, remainingObjects: 0 } });
   expect(
     await screen.findByText('Overlay video of final.mp4: storage cleanup complete.', {}, { timeout: 3000 }),
   ).toBeInTheDocument();
