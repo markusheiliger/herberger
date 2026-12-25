@@ -91,9 +91,11 @@ public sealed class MediaReadTests(PostgresFixture postgres, RustFsFixture objec
     public async Task A_cancelled_read_stops_the_upstream_request()
     {
         const int size = 256 * 1024 * 1024;
-        await using var relay = new TcpRelay(objectStore.Endpoint);
+        await using var largeObjectStore = new RustFsFixture();
+        await largeObjectStore.InitializeAsync();
+        await using var relay = new TcpRelay(largeObjectStore.Endpoint);
         await using var factory = await PlatformFactory.CreateAsync(
-            postgres, objectStore, SmtpCaptureServer.UnreachablePort(), new Dictionary<string, string?> { ["Herberger:ObjectStore:Endpoint"] = relay.Endpoint.ToString() });
+            postgres, largeObjectStore, SmtpCaptureServer.UnreachablePort(), new Dictionary<string, string?> { ["Herberger:ObjectStore:Endpoint"] = relay.Endpoint.ToString() });
         var (client, videoId) = await LargeVideoAsync(factory, size);
         using var _ = client;
         var before = relay.DownstreamBytes;
@@ -119,7 +121,9 @@ public sealed class MediaReadTests(PostgresFixture postgres, RustFsFixture objec
     public async Task Platform_memory_stays_flat_while_reading_a_2_GiB_object()
     {
         const long size = 2L * 1024 * 1024 * 1024;
-        await using var factory = await CreateAsync();
+        await using var largeObjectStore = new RustFsFixture();
+        await largeObjectStore.InitializeAsync();
+        await using var factory = await PlatformFactory.CreateAsync(postgres, largeObjectStore, SmtpCaptureServer.UnreachablePort());
         var (client, videoId) = await LargeVideoAsync(factory, size);
         using var _ = client;
 
