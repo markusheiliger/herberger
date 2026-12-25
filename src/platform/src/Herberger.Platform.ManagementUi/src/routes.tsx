@@ -2,7 +2,7 @@ import { useEffect, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router';
 import { useNotify } from './components/Notices';
 import { PageTitle } from './components/PageTitle';
-import { PendingButton } from './components/PendingButton';
+import { SessionCheckUnavailable } from './components/SessionCheckUnavailable';
 import { useAction } from './components/useAction';
 import { AccessDenials } from './pages/AccessDenials';
 import { Analyses } from './pages/Analyses';
@@ -136,23 +136,15 @@ function SessionUnavailable() {
   const { refresh } = useSession();
   const retry = useAction();
   return (
-    <>
-      <PageTitle title="Session unavailable" />
-      <p role="alert">We couldn’t check your session. Check your connection and try again.</p>
-      <PendingButton
-        type="button"
-        pending={retry.pending}
-        pendingLabel="Checking session…"
-        onClick={() =>
-          void retry.run(async () => {
-            await refresh();
-            return undefined;
-          })
-        }
-      >
-        Try again
-      </PendingButton>
-    </>
+    <SessionCheckUnavailable
+      pending={retry.pending}
+      onRetry={() =>
+        void retry.run(async () => {
+          await refresh();
+          return undefined;
+        })
+      }
+    />
   );
 }
 

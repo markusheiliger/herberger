@@ -151,6 +151,65 @@ test.each(['initial load', 'sign-in'])('a failed session check after %s can be r
   expect(calls.filter((call) => call.path === '/auth/sign-in')).toHaveLength(when === 'sign-in' ? 1 : 0);
 });
 
+test.each(['administrator', 'coach', 'unavailable', 'signed out', 'rejected'] as const)(
+  'sign-in uses the authoritative session only after an accepted or lost response (%s)',
+  async (outcome) => {
+    const routes: FakeRoute[] = [
+      { path: '/me', status: 401 },
+      { path: '/teams', body: page([]) },
+      outcome === 'rejected'
+        ? {
+            method: 'POST',
+            path: '/auth/sign-in',
+            status: 401,
+            body: { title: 'Sign-in failed', detail: 'Check your email address and password.' },
+          }
+        : { method: 'POST', path: '/auth/sign-in', failure: 'transport' },
+    ];
+    const calls = fakeApi(routes);
+    const user = userEvent.setup();
+    renderApp('/teams');
+    await screen.findByRole('heading', { name: 'Sign in' });
+    routes.push(
+      outcome === 'unavailable'
+        ? { path: '/me', status: 503 }
+        : outcome === 'coach'
+          ? { path: '/me', status: 403, body: { title: 'No permission', contact: 'Ada Admin' } }
+          : outcome === 'signed out'
+            ? { path: '/me', status: 401 }
+            : { path: '/me', body: administrator },
+    );
+    await user.type(screen.getByLabelText('Email address'), administrator.email);
+    await user.type(screen.getByLabelText('Password'), 'test password');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    if (outcome === 'unavailable') {
+      await screen.findByRole('heading', { name: 'Session unavailable' });
+      expect(calls.some(({ path }) => path === '/teams')).toBe(false);
+      expect(screen.queryByLabelText('Password')).not.toBeInTheDocument();
+      routes.push({ path: '/me', body: administrator });
+      await user.click(screen.getByRole('button', { name: 'Try again' }));
+    }
+    if (outcome === 'coach') {
+      await screen.findByRole('heading', { name: 'No permission' });
+      expect(screen.getByText(/Ask Ada Admin/)).toBeInTheDocument();
+    } else if (outcome === 'rejected' || outcome === 'signed out') {
+      expect(
+        await screen.findByText(
+          outcome === 'rejected' ? /Check your email address and password/ : /No signed-in session/,
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
+    } else {
+      await screen.findByRole('heading', { name: 'Teams' });
+    }
+    expect(calls.filter(({ path }) => path === '/auth/sign-in')).toHaveLength(1);
+    expect(calls.filter(({ path }) => path === '/me')).toHaveLength(
+      outcome === 'rejected' ? 1 : outcome === 'unavailable' ? 3 : 2,
+    );
+  },
+);
+
 test.each(['initial load', 'sign-in'])(
   'a stalled session check after %s times out and can be retried',
   async (when) => {

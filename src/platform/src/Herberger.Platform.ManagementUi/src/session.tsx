@@ -12,7 +12,7 @@ export type SessionState =
 
 interface Session {
   state: SessionState;
-  refresh: () => Promise<void>;
+  refresh: () => Promise<SessionState | undefined>;
   signOut: () => Promise<void>;
   acknowledgeSignOut: () => void;
   update: (me: Me) => void;
@@ -62,9 +62,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [invalidate],
   );
 
-  const refresh = useCallback(async () => {
-    await checkSession();
-  }, [checkSession]);
+  const refresh = useCallback(() => checkSession(), [checkSession]);
 
   const signOut = useCallback(async () => {
     try {
