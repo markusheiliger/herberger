@@ -111,7 +111,6 @@ test('an administrator signs in, invites, assigns, revokes and archives using on
 });
 
 test('an unconfirmed member action keeps keyboard continuation on its status check', async ({ page }) => {
-  await signIn(page, administrator.email, administrator.password);
   const member = {
     id: randomUUID(),
     email: 'focus@example.org',
@@ -130,7 +129,7 @@ test('an unconfirmed member action keeps keyboard continuation on its status che
     checking = true;
     return route.fulfill({ status: 502 });
   });
-  await keyboardPress(page, page.getByRole('link', { name: 'Members' }));
+  await signIn(page, administrator.email, administrator.password);
   await keyboardPress(page, page.getByRole('button', { name: 'Grant administrator access for Focus Member' }));
   const check = page.getByRole('button', { name: 'Check current member: Focus Member' });
   await expect(check).toBeFocused();
