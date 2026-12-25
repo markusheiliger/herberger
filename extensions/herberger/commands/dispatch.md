@@ -54,7 +54,7 @@ lets `/speckit-implement` continue in this session, and skip the rest of that mo
   - Report outcome `local`.
 - **`github`**: run `{SCRIPT} github <feature directory>` and parse the JSON. It sets
   `speckit:implement:github` (removing `speckit:implement:local`). The Spec Kit orchestrate
-  workflow then starts implementation on GitHub within minutes, once the issue is
+  workflow then starts implementation on GitHub right away, once the issue is
   `speckit:status:ready` and every Blocked by issue is closed as completed.
   - Link `url` and say where to follow progress: the issue and, once created, its draft pull
     request.

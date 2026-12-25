@@ -1,0 +1,40 @@
+name: Issues
+run-name: "Issues - ${{ github.event.issue.title }} - ${{ github.event.action == 'closed' && 'closed' || github.event.label.name }}"
+
+# The only workflow that listens to issue events. A label keeps one value per speckit:<group>: group;
+# speckit:implement:github and a closed issue (which may unblock specs waiting for it)
+# start the orchestrate workflow. Other events skip the job.
+on:
+  issues:
+    types: [labeled, closed]
+
+# actions: write starts the orchestrate workflow.
+permissions:
+  actions: write
+  contents: read
+  issues: write
+
+concurrency:
+  group: speckit-issues-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  issues:
+    if: >-
+      (github.event.action == 'labeled' && startsWith(github.event.label.name, 'speckit:')) ||
+      github.event.action == 'closed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/workflows
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Handle the issue event
+        run: python .github/workflows/issues/issues.py
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
