@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router';
-import { api } from '../api/client';
+import { api, UnconfirmedMutation } from '../api/client';
 import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
 import { TextField } from '../components/TextField';
@@ -17,15 +17,33 @@ function RequestRecovery() {
   const action = useAction();
   const [email, setEmail] = useState('');
   const [accepted, setAccepted] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
+  const signIn = useRef<HTMLAnchorElement>(null);
+  const moveFocus = useRef(false);
+  const unconfirmed = action.error instanceof UnconfirmedMutation;
+
+  useLayoutEffect(() => {
+    if (accepted && moveFocus.current && document.activeElement === document.body) {
+      signIn.current?.focus();
+    }
+  }, [accepted]);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    void action
-      .run(async () => {
+    if (action.pending) return;
+    void action.run(async () => {
+      try {
         await api('/auth/recovery', { method: 'POST', body: { email } });
-        return 'Reset link request accepted.';
-      })
-      .then(setAccepted);
+      } catch (error) {
+        if (!(error instanceof UnconfirmedMutation)) throw error;
+        throw new UnconfirmedMutation(
+          'We couldn’t confirm your reset link request. Check your inbox before requesting another link.',
+        );
+      }
+      moveFocus.current = form.current?.contains(document.activeElement) ?? false;
+      setAccepted(true);
+      return 'Reset link request accepted.';
+    });
   };
 
   return (
@@ -34,7 +52,7 @@ function RequestRecovery() {
       {accepted ? (
         <p>If an active account uses this address, a password reset email is queued. The link works for 1 hour.</p>
       ) : (
-        <form onSubmit={submit} noValidate>
+        <form ref={form} onSubmit={submit} noValidate>
           <TextField
             label="Email address"
             type="email"
@@ -44,12 +62,14 @@ function RequestRecovery() {
             required
           />
           <PendingButton type="submit" pending={action.pending} pendingLabel="Requesting…">
-            Send reset link
+            {unconfirmed ? 'Request another reset link' : 'Send reset link'}
           </PendingButton>
         </form>
       )}
       <p>
-        <Link to="/sign-in">Back to sign in</Link>
+        <Link ref={signIn} to="/sign-in">
+          Back to sign in
+        </Link>
       </p>
     </>
   );

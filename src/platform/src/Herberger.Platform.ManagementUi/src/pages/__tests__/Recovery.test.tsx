@@ -1,20 +1,45 @@
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
-import { fakeApi } from '../../test/fakeApi';
+import { deferred, fakeApi } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
 afterEach(() => vi.unstubAllGlobals());
 
-test('an accepted recovery request does not confirm an account or email delivery', async () => {
-  fakeApi([{ method: 'POST', path: '/auth/recovery', status: 202 }]);
+test.each([false, true])(
+  'an accepted recovery request remains account-neutral and respects focus (moved away: %s)',
+  async (movedAway) => {
+    const response = deferred();
+    fakeApi([{ method: 'POST', path: '/auth/recovery', status: 202, delay: response.promise }]);
+    const user = userEvent.setup();
+    renderApp('/recovery');
+    await user.type(await screen.findByLabelText('Email address'), 'member@example.org');
+    await user.tab();
+    await user.keyboard('{Enter}');
+    const signIn = screen.getByRole('link', { name: 'Back to sign in' });
+    if (movedAway) {
+      screen.getByRole('link', { name: 'Skip to main content' }).focus();
+    }
+    const before = document.activeElement;
+    response.resolve();
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Reset link request accepted.');
+    expect(screen.getByText(/If an active account uses this address, a password reset email is queued/)).toBeVisible();
+    await waitFor(() => expect(movedAway ? before : signIn).toHaveFocus());
+  },
+);
+
+test('a lost reset link response suggests checking the inbox without replaying the request', async () => {
+  const calls = fakeApi([{ method: 'POST', path: '/auth/recovery', failure: 'transport' }]);
   const user = userEvent.setup();
   renderApp('/recovery');
   await user.type(await screen.findByLabelText('Email address'), 'member@example.org');
-  await user.click(screen.getByRole('button', { name: 'Send reset link' }));
+  await user.keyboard('{Enter}');
 
-  expect(await screen.findByRole('status')).toHaveTextContent('Reset link request accepted.');
-  expect(screen.getByText(/If an active account uses this address, a password reset email is queued/)).toBeVisible();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Check your inbox before requesting another link.');
+  expect(screen.getByRole('button', { name: 'Request another reset link' })).toBeVisible();
+  expect(screen.queryByText(/email is queued/)).not.toBeInTheDocument();
+  expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
 });
 
 test.each([false, true])('a submitted password reset provides a sign-in continuation (lost: %s)', async (lost) => {
