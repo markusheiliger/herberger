@@ -268,9 +268,14 @@ function OperationProgress({ operation, update }: { operation: Operation; update
         if (operation.confirmBy !== undefined) {
           if (Date.now() >= operation.confirmBy) {
             const unavailable =
-              'The Platform has not confirmed the request. This tab will keep checking automatically. If this persists, ask the Platform operator before trying again.';
+              'The request is still unconfirmed. This tab will keep checking automatically. If this persists, ask the Platform operator before trying again.';
             update({ ...operation, unconfirmed: true, unavailable });
-            if (operation.unavailable !== unavailable) notify('error', `${label}: ${unavailable}`);
+            if (!operation.unconfirmed) {
+              notify(
+                'error',
+                `${label}: The Platform has not confirmed the request. Check Background operations before trying again.`,
+              );
+            }
             return;
           }
           if (missing) {
