@@ -15,6 +15,16 @@ under [automatic HTTPS](#with-automatic-https-caddy):
 initialization hasn't succeeded for this start, `/health/ready`
 reports a non-ready status and non-health requests get `503 not-ready`.
 
+Initialization sets and reads back all four S3 Block Public Access settings on the media
+bucket, even if it already exists. This blocks new public ACLs and policies, ignores existing
+public ACLs on both the bucket and objects, and restricts public bucket policies. Initialization
+also removes any existing bucket policy. If the endpoint or credentials cannot establish these
+protections, initialization fails at the `object-store` step and the stamp stays non-ready.
+Use a dedicated bucket and an S3 endpoint that supports `PutPublicAccessBlock`,
+`GetPublicAccessBlock`, and `DeleteBucketPolicy`. The RustFS integration test checks that
+initializing an existing public bucket denies anonymous listing and reads of existing media
+without changing the media or club data.
+
 No host operating system, CPU architecture or hardware is claimed as supported. The images are
 Linux images; whether a given host runs them is for the operator to verify.
 

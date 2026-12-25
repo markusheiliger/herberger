@@ -1,4 +1,7 @@
 using System.Net;
+using Amazon.Runtime;
+using Amazon.S3;
+using Amazon.S3.Model;
 using Dapper;
 using Herberger.Platform.Api.Initialization;
 using Herberger.Platform.ContractTests.Infrastructure;
@@ -30,15 +33,55 @@ public sealed class InitializationTests(PostgresFixture postgres, RustFsFixture 
     }
 
     [Fact]
-    public async Task Running_again_changes_nothing_and_succeeds()
+    public async Task Running_again_restores_public_access_protections_without_changing_club_data()
     {
+        var ct = TestContext.Current.CancellationToken;
         await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(), migrate: false);
         Assert.Equal(0, (await factory.InitializeAsync()).ExitCode);
         var before = await ReadBootstrapRowsAsync(factory);
+        var store = factory.Services.GetRequiredService<ObjectStore>();
+        using var s3 = new AmazonS3Client(new BasicAWSCredentials(RustFsFixture.AccessKey, RustFsFixture.SecretKey),
+            new AmazonS3Config { ServiceURL = objectStore.Endpoint.ToString(), ForcePathStyle = true, AuthenticationRegion = "us-east-1" });
+        var bucket = store.Bucket;
+        const string key = "probe/existing.bin";
+        var bytes = "existing footage"u8.ToArray();
+        await using var content = new MemoryStream(bytes);
+        await store.PutAsync(key, content, "application/octet-stream", ct);
+        await s3.DeletePublicAccessBlockAsync(new DeletePublicAccessBlockRequest { BucketName = bucket }, ct);
+        await s3.PutBucketPolicyAsync(new PutBucketPolicyRequest
+        {
+            BucketName = bucket,
+            Policy = $$"""
+                {"Version":"2012-10-17","Statement":[
+                    {"Effect":"Allow","Principal":"*","Action":"s3:ListBucket","Resource":"arn:aws:s3:::{{bucket}}"},
+                    {"Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::{{bucket}}/*"}
+                ]}
+                """,
+        }, ct);
+
+        using var anonymous = new HttpClient();
+        var bucketUrl = new Uri(objectStore.Endpoint, $"{bucket}/");
+        using var publicListing = await anonymous.GetAsync(bucketUrl, ct);
+        using var publicRead = await anonymous.GetAsync(new Uri(bucketUrl, key), ct);
+        Assert.Equal(HttpStatusCode.OK, publicListing.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, publicRead.StatusCode);
 
         var again = await factory.InitializeAsync();
 
         Assert.Equal(InitializeResult.Success, again);
+        var access = await s3.GetPublicAccessBlockAsync(new GetPublicAccessBlockRequest { BucketName = bucket }, ct);
+        Assert.True(access.PublicAccessBlockConfiguration.BlockPublicAcls);
+        Assert.True(access.PublicAccessBlockConfiguration.IgnorePublicAcls);
+        Assert.True(access.PublicAccessBlockConfiguration.BlockPublicPolicy);
+        Assert.True(access.PublicAccessBlockConfiguration.RestrictPublicBuckets);
+        using var privateListing = await anonymous.GetAsync(bucketUrl, ct);
+        using var privateRead = await anonymous.GetAsync(new Uri(bucketUrl, key), ct);
+        Assert.Equal(HttpStatusCode.Forbidden, privateListing.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, privateRead.StatusCode);
+        var stored = new byte[bytes.Length];
+        Assert.Equal(bytes.Length, await store.ReadPrefixAsync(key, stored, ct));
+        Assert.Equal(bytes, stored);
+        Assert.Equal(InitializeResult.Success, await factory.InitializeAsync());
         Assert.Equal(before, await ReadBootstrapRowsAsync(factory));
     }
 

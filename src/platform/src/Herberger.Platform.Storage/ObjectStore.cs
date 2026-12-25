@@ -50,22 +50,42 @@ public sealed class ObjectStore : IDisposable
 
     public string Bucket => _options.Bucket;
 
-    /// <summary>Creates the media bucket when missing and removes any bucket policy, so nothing is public.</summary>
+    /// <summary>Creates the media bucket when missing and verifies that public ACLs and policies are blocked.</summary>
     public async Task EnsurePrivateBucketAsync(CancellationToken cancellationToken)
     {
         try
         {
             await _client.PutBucketAsync(new PutBucketRequest { BucketName = Bucket }, cancellationToken).ConfigureAwait(false);
         }
-        catch (AmazonS3Exception ex) when (ex.ErrorCode is "BucketAlreadyOwnedByYou" or "BucketAlreadyExists")
+        catch (AmazonS3Exception ex) when (ex.ErrorCode == "BucketAlreadyOwnedByYou")
         {
+        }
+
+        await _client.PutPublicAccessBlockAsync(new PutPublicAccessBlockRequest
+        {
+            BucketName = Bucket,
+            PublicAccessBlockConfiguration = new PublicAccessBlockConfiguration
+            {
+                BlockPublicAcls = true,
+                IgnorePublicAcls = true,
+                BlockPublicPolicy = true,
+                RestrictPublicBuckets = true,
+            },
+        }, cancellationToken).ConfigureAwait(false);
+
+        var response = await _client.GetPublicAccessBlockAsync(
+            new GetPublicAccessBlockRequest { BucketName = Bucket }, cancellationToken).ConfigureAwait(false);
+        if (response.PublicAccessBlockConfiguration is not
+            { BlockPublicAcls: true, IgnorePublicAcls: true, BlockPublicPolicy: true, RestrictPublicBuckets: true })
+        {
+            throw new InvalidOperationException("The object store did not confirm all public-access protections for the media bucket.");
         }
 
         try
         {
             await _client.DeleteBucketPolicyAsync(new DeleteBucketPolicyRequest { BucketName = Bucket }, cancellationToken).ConfigureAwait(false);
         }
-        catch (AmazonS3Exception ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.NotImplemented)
+        catch (AmazonS3Exception ex) when (ex.ErrorCode == "NoSuchBucketPolicy")
         {
         }
     }
