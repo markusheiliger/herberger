@@ -291,7 +291,7 @@ test('management actions acknowledge within 100 ms and 95% finish within 1 s', a
       );
 
       await page.getByRole('link', { name: 'Processing', exact: true }).click();
-      const filter = page.getByLabel('Show');
+      const filter = page.getByLabel('Show', { exact: true });
       const pending = { selector: '.list-status', text: 'Loading…' };
       await record('filter processing to failed', filter, '.empty', 'Nothing is in this stage.', {
         value: 'failed',
