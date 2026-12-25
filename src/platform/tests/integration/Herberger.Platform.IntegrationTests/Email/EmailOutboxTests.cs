@@ -91,6 +91,7 @@ public sealed class EmailOutboxTests(PostgresFixture postgres, RustFsFixture obj
 
         var message = Assert.Single(smtp.Messages);
         Assert.DoesNotContain("<script>", message.HtmlBody, StringComparison.Ordinal);
+        Assert.Contains("&lt;script&gt;", message.HtmlBody, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -113,7 +114,6 @@ public sealed class EmailOutboxTests(PostgresFixture postgres, RustFsFixture obj
         var link = $"https://club.example.org/recovery/{token}";
         Assert.Contains(link, message.TextBody, StringComparison.Ordinal);
         Assert.Contains($"href=\"{link}\"", message.HtmlBody, StringComparison.Ordinal);
-        Assert.Contains("&lt;script&gt;", message.HtmlBody, StringComparison.Ordinal);
     }
 
     [Theory]
