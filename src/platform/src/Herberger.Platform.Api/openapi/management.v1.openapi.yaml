@@ -26,6 +26,12 @@ paths:
       responses:
         "200":
           description: OK
+          headers:
+            Set-Cookie:
+              required: true
+              description: Sets __Host-herberger with Secure, HttpOnly, SameSite=Strict and Path=/.
+              schema:
+                type: string
           content:
             application/json:
               schema:
