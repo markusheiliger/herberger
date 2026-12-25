@@ -49,6 +49,7 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
     public const long MaxPartSize = 64L * 1024 * 1024;
     public const int MaxParts = 10_000;
     public const int FileNameMaxLength = 255;
+    public static readonly TimeSpan CreationCleanupDelay = TimeSpan.FromMinutes(5);
 
     /// <summary>The smallest whole-MiB part size of at least 8 MiB that needs no more than 10,000 parts.</summary>
     public static long ChoosePartSize(long sizeBytes)
@@ -85,42 +86,49 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         var id = Ids.New(time);
         var key = purpose == UploadPurpose.Video ? $"media/{id:N}/source" : $"artifacts/{id:N}/content";
         var contentType = request.ContentType!.Trim();
-        var s3UploadId = await objectStore.CreateMultipartUploadAsync(key, contentType, cancellationToken).ConfigureAwait(false);
-        var session = new UploadSessionRow
+        await database.WriteAsync(s => UploadCreationQueue.AddAsync(s, key, time.GetUtcNow() + CreationCleanupDelay, cancellationToken),
+            cancellationToken).ConfigureAwait(false);
+        var created = await database.WriteAsync<UploadSessionRow?>(async s =>
         {
-            Id = id,
-            Purpose = EnumText.ToText(purpose),
-            OwnerMemberId = owner.MemberId,
-            OwnerJobAttemptId = owner.JobAttemptId,
-            MatchId = matchId,
-            FileName = request.FileName!.Trim(),
-            ContentType = contentType,
-            TargetKey = key,
-            S3UploadId = s3UploadId,
-            DeclaredSize = size,
-            PartSize = partSize,
-            PartCount = (int)((size + partSize - 1) / partSize),
-            Status = "open",
-            CreatedAt = time.GetUtcNow(),
-            LastActivityAt = time.GetUtcNow(),
-        };
-        var authorized = await database.WriteAsync(async s =>
-        {
+            if (await UploadCreationQueue.LockAsync(s, key, cancellationToken).ConfigureAwait(false) is null)
+            {
+                throw new InvalidOperationException("The multipart creation intent expired before storage initiation.");
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            // Let an in-flight initiation settle even if the request is cancelled.
+            using var storageDeadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            var s3UploadId = await objectStore.CreateMultipartUploadAsync(key, contentType, storageDeadline.Token).ConfigureAwait(false);
+            var now = time.GetUtcNow();
+            var session = new UploadSessionRow
+            {
+                Id = id,
+                Purpose = EnumText.ToText(purpose),
+                OwnerMemberId = owner.MemberId,
+                OwnerJobAttemptId = owner.JobAttemptId,
+                MatchId = matchId,
+                FileName = request.FileName!.Trim(),
+                ContentType = contentType,
+                TargetKey = key,
+                S3UploadId = s3UploadId,
+                DeclaredSize = size,
+                PartSize = partSize,
+                PartCount = (int)((size + partSize - 1) / partSize),
+                Status = "open",
+                CreatedAt = now,
+                LastActivityAt = now,
+            };
             if (!await CanWriteAsync(s, session, cancellationToken).ConfigureAwait(false))
             {
-                return false;
+                return null;
             }
 
             await new CreateUploadSessionCommand(session).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
-            return true;
+            await UploadCreationQueue.RescheduleAsync(s, key, null, cancellationToken).ConfigureAwait(false);
+            return session;
         }, cancellationToken).ConfigureAwait(false);
-        if (!authorized)
-        {
-            await objectStore.AbortMultipartUploadAsync(key, s3UploadId, CancellationToken.None).ConfigureAwait(false);
-            return (null, Denials.InactiveJobClaim());
-        }
 
-        return (session, null);
+        return created is null ? (null, Denials.InactiveJobClaim()) : (created, null);
     }
 
     public Task<(UploadSessionRow Session, IReadOnlyList<UploadPartRow> Parts)?> GetAsync(Guid id, CancellationToken cancellationToken) =>

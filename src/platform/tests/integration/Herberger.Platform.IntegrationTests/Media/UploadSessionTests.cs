@@ -1,4 +1,7 @@
 using System.Net;
+using Amazon.Runtime;
+using Amazon.S3;
+using Amazon.S3.Model;
 using Herberger.Platform.Api.Uploads;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
@@ -142,6 +145,57 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task Failed_session_creation_is_reconciled_after_restart_without_aborting_a_tracked_upload(bool staff)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        PlatformDependencies dependencies;
+        string orphanKey, trackedKey;
+        await using (var before = await CreateAsync(("Herberger:Uploads:CleanupEnabled", "false")))
+        {
+            dependencies = before.Dependencies;
+            var (coach, matchId) = await CoachAndMatchAsync(before);
+            using var driver = new UploadDriver((await ClientSession.SignInAsync(before, coach), matchId));
+            if (staff)
+            {
+                var administrator = await Seed.MemberAsync(before, "Ada Admin", true);
+                var video = await MediaSeed.AcceptedVideoAsync(before, matchId, coach.Id, [1, 2, 3]);
+                var (_, jobId) = await StaffSeed.JobAsync(before, video.Id, coach.Id);
+                using var manager = StaffSession.For(before, (await StaffSeed.ManagerAsync(before, administrator.Id)).Secret);
+                var (_, credential) = await manager.ClaimAsync(jobId);
+                driver.UseStaff(StaffSession.For(before, credential));
+            }
+
+            var tracked = await driver.UploadAsync();
+            trackedKey = await Seed.QueryAsync<string>(before, "SELECT target_key FROM app.upload_session WHERE id = @tracked", new { tracked });
+            await Seed.ExecuteAsync(before, "ALTER TABLE app.upload_session ADD CONSTRAINT test_insert_failure CHECK (file_name NOT LIKE 'fail%')");
+            using var failed = await driver.CreateAsync("fail");
+            Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+            orphanKey = await Seed.QueryAsync<string>(before, "SELECT target_key FROM app.upload_creation");
+            Assert.Equal(1, await Seed.QueryAsync<int>(before, "SELECT count(*)::int FROM app.upload_session"));
+            Assert.True(await ExistsAsync(orphanKey));
+            Assert.True(await ExistsAsync(trackedKey));
+        }
+
+        await using var after = new PlatformFactory(dependencies,
+            new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false", ["Herberger:Uploads:CleanupEnabled"] = "false" });
+        after.Time.Advance(UploadSessionService.CreationCleanupDelay);
+        await after.Services.GetRequiredService<AbandonedUploadCleanup>().RunOnceAsync(ct);
+        Assert.False(await ExistsAsync(orphanKey));
+        Assert.True(await ExistsAsync(trackedKey));
+        Assert.Equal(0, await Seed.QueryAsync<int>(after, "SELECT count(*)::int FROM app.upload_creation"));
+
+        async Task<bool> ExistsAsync(string key)
+        {
+            using var s3 = new AmazonS3Client(new BasicAWSCredentials(RustFsFixture.AccessKey, RustFsFixture.SecretKey),
+                new AmazonS3Config { ServiceURL = dependencies.ObjectStoreEndpoint.ToString(), ForcePathStyle = true, AuthenticationRegion = "us-east-1" });
+            var page = await s3.ListMultipartUploadsAsync(new ListMultipartUploadsRequest { BucketName = dependencies.Bucket, Prefix = key }, ct);
+            return (page.MultipartUploads ?? []).Any(upload => upload.Key == key);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task Closed_uploads_recover_storage_cleanup_after_restart_without_deleting_committed_objects(bool staff)
     {
         var ct = TestContext.Current.CancellationToken;
@@ -235,12 +289,14 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
             _staff is null ? video.Client.SendAsync(method, $"/matches/{video.MatchId}/videos/uploads{suffix}", payload)
                 : _staff.SendAsync(method, $"/job/artifacts/uploads{suffix}", payload);
 
+        public Task<HttpResponseMessage> CreateAsync(string name) =>
+            SendAsync(HttpMethod.Post, "", _staff is null
+                ? (object)new { fileName = $"{name}.mkv", sizeBytes = 2L, contentType = "video/x-matroska" }
+                : new { fileName = $"{name}.json", sizeBytes = 2L, contentType = "application/json", kind = "detection-results" });
+
         public async Task<Guid> UploadAsync()
         {
-            var request = _staff is null
-                ? (object)new { fileName = "test.mkv", sizeBytes = 2L, contentType = "video/x-matroska" }
-                : new { fileName = "test.json", sizeBytes = 2L, contentType = "application/json", kind = "detection-results" };
-            using var created = await SendAsync(HttpMethod.Post, "", request);
+            using var created = await CreateAsync("test");
             Assert.Equal(HttpStatusCode.Created, created.StatusCode);
             var id = (await ManagementSession.JsonAsync(created)).GetProperty("uploadId").GetGuid();
             using var part = _staff is null ? await video.Client.PutPartAsync(video.MatchId, id, 1, "{}"u8.ToArray())

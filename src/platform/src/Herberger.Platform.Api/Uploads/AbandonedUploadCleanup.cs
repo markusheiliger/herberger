@@ -50,6 +50,27 @@ public sealed partial class AbandonedUploadCleanup(
                 await UploadCleanupQueue.RescheduleAsync(session, upload.Id, retryAt, cancellationToken).ConfigureAwait(false);
             }
         }, cancellationToken).ConfigureAwait(false);
+        await database.WriteAsync(async session =>
+        {
+            foreach (var key in await UploadCreationQueue.TakeAsync(session, now, cancellationToken).ConfigureAwait(false))
+            {
+                DateTimeOffset? retryAt = null;
+                try
+                {
+                    if (!await objectStore.AbortMultipartCreationsAsync(key, cancellationToken).ConfigureAwait(false))
+                    {
+                        retryAt = time.GetUtcNow().AddSeconds(30);
+                    }
+                }
+                catch (Exception ex) when (ex is Amazon.Runtime.AmazonServiceException or HttpRequestException or TimeoutException)
+                {
+                    retryAt = time.GetUtcNow().AddSeconds(30);
+                    LogCreationDeferred(logger, ex);
+                }
+
+                await UploadCreationQueue.RescheduleAsync(session, key, retryAt, cancellationToken).ConfigureAwait(false);
+            }
+        }, cancellationToken).ConfigureAwait(false);
         return aborted;
     }
 
@@ -88,4 +109,7 @@ public sealed partial class AbandonedUploadCleanup(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Cleanup for closed upload {UploadId} failed and will be retried")]
     private static partial void LogUploadDeferred(ILogger logger, Exception exception, Guid uploadId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Cleanup for an uncommitted upload creation failed and will be retried")]
+    private static partial void LogCreationDeferred(ILogger logger, Exception exception);
 }
