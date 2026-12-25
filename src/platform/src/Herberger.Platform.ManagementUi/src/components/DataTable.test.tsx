@@ -1,14 +1,19 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import { deferred, fakeApi, page, type FakeRoute } from '../test/fakeApi';
 import { DataTable } from './DataTable';
 import { usePagedList } from './usePagedList';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
-function Table({ path = '/items' }: { path?: string }) {
-  const list = usePagedList<string>(path);
+const itemKey = (item: string) => item;
+
+function Table({ path = '/items', live = false }: { path?: string; live?: boolean }) {
+  const list = usePagedList<string>(path, live ? itemKey : undefined);
   return (
     <>
       <button type="button" onClick={list.reload}>
@@ -25,10 +30,10 @@ function Table({ path = '/items' }: { path?: string }) {
       </button>
       <DataTable
         caption="Items"
-        columns={[{ header: 'Name', cell: (item) => item }]}
+        columns={[{ header: 'Name', cell: (item) => <button type="button">{item}</button> }]}
         empty="No items"
         list={list}
-        rowKey={(item) => item}
+        rowKey={itemKey}
       />
     </>
   );
@@ -88,6 +93,7 @@ test('keyboard paging announces progress and moves focus only after the final pa
   await user.tab();
   await user.tab();
   await user.tab();
+  await user.tab();
   expect(more).toHaveFocus();
   await user.keyboard('{Enter}');
   expect(await screen.findByText('1 more item loaded. 2 shown.')).toHaveAttribute('aria-live', 'polite');
@@ -111,9 +117,76 @@ test('a final page does not steal focus if the user moved away while waiting', a
   render(<Table />);
   await user.click(await screen.findByRole('button', { name: 'Load more' }));
   await user.tab({ shift: true });
-  const other = screen.getByRole('button', { name: 'Request twice' });
+  const other = screen.getByRole('button', { name: 'First' });
   expect(other).toHaveFocus();
   await act(async () => pending.resolve());
   expect(screen.getByRole('row', { name: 'Second' })).toBeInTheDocument();
   expect(other).toHaveFocus();
+});
+
+async function refreshTick() {
+  await act(async () => vi.advanceTimersByTimeAsync(1500));
+}
+
+test('live paging reconciles entering and leaving rows using fresh boundaries and keeps surviving focus', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const routes: FakeRoute[] = [
+    { path: /limit=50$/, body: page(['B', 'C'], 'C') },
+    { path: /cursor=C$/, body: page(['D', 'E'], 'E') },
+    { path: /cursor=E$/, body: page(['F']) },
+  ];
+  const calls = fakeApi(routes);
+  await act(async () => render(<Table live />));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Load more' })));
+  const surviving = screen.getByRole('button', { name: 'D' });
+  surviving.focus();
+
+  routes.push({ path: /limit=50$/, body: page(['A', 'B'], 'B') }, { path: /cursor=B$/, body: page(['C', 'D'], 'D') });
+  await refreshTick();
+  expect(calls.at(-1)?.path).toBe('/items?limit=50');
+  expect(screen.queryByRole('button', { name: 'A' })).not.toBeInTheDocument();
+  await refreshTick();
+  expect(calls.at(-1)?.path).toBe('/items?limit=50&cursor=B');
+  expect(screen.getAllByRole('row').slice(1)).toHaveLength(4);
+  expect(screen.getByRole('button', { name: 'C' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'E' })).not.toBeInTheDocument();
+  expect(surviving).toHaveFocus();
+
+  routes.push({ path: /cursor=D$/, status: 503, body: { title: 'Wait a moment and try again.' } });
+  const more = screen.getByRole('button', { name: 'Load more' });
+  more.focus();
+  await act(async () => fireEvent.click(more));
+  expect(calls.at(-1)?.path).toBe('/items?limit=50&cursor=D');
+  expect(screen.getByRole('button', { name: 'Retry loading more' })).toHaveFocus();
+
+  routes.push({ path: /limit=50$/, body: page(['B', 'C'], 'C') }, { path: /cursor=C$/, body: page(['D', 'F']) });
+  await refreshTick();
+  await refreshTick();
+  expect(screen.getByRole('button', { name: 'F' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'A' })).not.toBeInTheDocument();
+  expect(more).not.toBeInTheDocument();
+  expect(screen.getByText('Items')).toHaveFocus();
+  expect(screen.queryByText(/more items? loaded/)).not.toBeInTheDocument();
+});
+
+test('an append supersedes an overlapping poll and announces only newly displayed final rows', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const pending = deferred();
+  const routes: FakeRoute[] = [
+    { path: /limit=50$/, body: page(['First'], 'next') },
+    { path: /cursor=next$/, body: page(['First', 'Second']) },
+  ];
+  const calls = fakeApi(routes);
+  await act(async () => render(<Table live />));
+  routes.push({ path: /limit=50$/, body: page(['Stale']), delay: pending.promise });
+  await refreshTick();
+  const more = screen.getByRole('button', { name: 'Load more' });
+  more.focus();
+  await act(async () => fireEvent.click(more));
+  await act(async () => pending.resolve());
+  expect(calls.filter((call) => call.path.includes('cursor=next'))).toHaveLength(1);
+  expect(screen.queryByText('Stale')).not.toBeInTheDocument();
+  expect(screen.getByRole('row', { name: 'First' })).toBeInTheDocument();
+  expect(screen.getByRole('row', { name: 'Second' })).toHaveFocus();
+  expect(screen.getByText('1 more item loaded. 2 shown. No more items.')).toHaveAttribute('aria-live', 'polite');
 });

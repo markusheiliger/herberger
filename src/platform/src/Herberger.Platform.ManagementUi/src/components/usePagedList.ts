@@ -27,9 +27,15 @@ interface ListState<T> {
 
 type Loaded<T> = { page: Page<T> } | { error: ApiError };
 
-async function load<T>(path: string, cursor: string | null): Promise<Loaded<T>> {
+interface Refresh<T> {
+  pages: T[][];
+  cursor: string | null;
+  controller: AbortController;
+}
+
+async function load<T>(path: string, cursor: string | null, signal?: AbortSignal): Promise<Loaded<T>> {
   try {
-    return { page: (await api<Page<T>>(pagePath(path, cursor))).data };
+    return { page: (await api<Page<T>>(pagePath(path, cursor), { signal })).data };
   } catch (caught) {
     return {
       error:
@@ -40,17 +46,29 @@ async function load<T>(path: string, cursor: string | null): Promise<Loaded<T>> 
   }
 }
 
-function applied<T>(state: ListState<T>, loaded: Loaded<T>, append: boolean): ListState<T> {
-  return 'page' in loaded
-    ? {
-        ...state,
-        pages: append ? [...state.pages, loaded.page.items] : [loaded.page.items],
-        cursor: loaded.page.nextCursor,
-        loading: false,
-        error: null,
-        appended: append ? loaded.page.items.length : null,
-      }
-    : { ...state, loading: false, error: loaded.error };
+function unique<T>(items: T[], key?: (item: T) => string, seen = new Set<string>()): T[] {
+  return key === undefined
+    ? items
+    : items.filter((item) => {
+        const id = key(item);
+        if (seen.has(id)) return false;
+        seen.add(id);
+        return true;
+      });
+}
+
+function applied<T>(state: ListState<T>, loaded: Loaded<T>, append: boolean, key?: (item: T) => string): ListState<T> {
+  if ('error' in loaded) return { ...state, loading: false, error: loaded.error };
+  const seen = append && key !== undefined ? new Set(state.pages.flat().map(key)) : undefined;
+  const items = unique(loaded.page.items, key, seen);
+  return {
+    ...state,
+    pages: append ? [...state.pages, items] : [items],
+    cursor: loaded.page.nextCursor,
+    loading: false,
+    error: null,
+    appended: append ? items.length : null,
+  };
 }
 
 /** Loads a list page by page with "Load more" (docs/ux-conventions.md § Lists). */
@@ -69,8 +87,9 @@ export function usePagedList<T>(path: string, liveKey?: (item: T) => string): Pa
   const active = useRef<{
     source: string;
     cursor: string | null;
-    loadedCursors: (string | null)[];
+    depth: number;
     busy: boolean;
+    refresh: Refresh<T> | null;
   } | null>(null);
 
   // A new path or a reload starts over; resetting during render avoids showing the previous list's items.
@@ -79,12 +98,12 @@ export function usePagedList<T>(path: string, liveKey?: (item: T) => string): Pa
   }
 
   useEffect(() => {
-    const request = { source, cursor: null as string | null, loadedCursors: [] as (string | null)[], busy: true };
+    const request = { source, cursor: null as string | null, depth: 0, busy: true, refresh: null as Refresh<T> | null };
     active.current = request;
     void load<T>(path, null).then((loaded) => {
       if (active.current === request) {
         request.cursor = 'page' in loaded ? loaded.page.nextCursor : null;
-        if ('page' in loaded) request.loadedCursors.push(null);
+        if ('page' in loaded) request.depth = 1;
         request.busy = false;
         setState((current) => (current.source === source ? applied(current, loaded, false) : current));
       }
@@ -100,36 +119,40 @@ export function usePagedList<T>(path: string, liveKey?: (item: T) => string): Pa
     const request = active.current;
     if (liveKey === undefined || request === null) return;
     let stopped = false;
-    let index = 0;
     let timer: ReturnType<typeof setTimeout>;
     const refresh = async () => {
-      if (!request.busy && request.loadedCursors.length > 0) {
-        const pageIndex = index % request.loadedCursors.length;
-        const loaded = await load<T>(path, request.loadedCursors[pageIndex] ?? null);
+      if (!request.busy && request.depth > 0) {
+        // Walk fresh cursors from the head, one request per tick, and publish the prefix together.
+        const draft = (request.refresh ??= { pages: [], cursor: null, controller: new AbortController() });
+        const loaded = await load<T>(path, draft.cursor, draft.controller.signal);
         if (stopped || active.current !== request) return;
-        index = pageIndex + 1;
-        if ('page' in loaded) {
-          const latest = new Map(loaded.page.items.map((item) => [liveKey(item), item]));
-          // Keep the cursors of already loaded pages. A refreshed page may now overlap its neighbor.
-          const nextCursor =
-            request.cursor === null && !request.busy && pageIndex === request.loadedCursors.length - 1
-              ? loaded.page.nextCursor
-              : request.cursor;
-          request.cursor = nextCursor;
-          setState((current) =>
-            current.source === source
-              ? {
-                  ...current,
-                  pages: current.pages.map((items, i) =>
-                    i === pageIndex ? loaded.page.items : items.map((item) => latest.get(liveKey(item)) ?? item),
-                  ),
-                  cursor: nextCursor,
-                  refreshError: false,
-                }
-              : current,
-          );
-        } else {
-          setState((current) => (current.source === source ? { ...current, refreshError: true } : current));
+        if (request.refresh === draft) {
+          if ('page' in loaded) {
+            draft.pages.push(loaded.page.items);
+            draft.cursor = loaded.page.nextCursor;
+            if (draft.cursor === null || draft.pages.length === request.depth) {
+              request.refresh = null;
+              const cursor = draft.cursor;
+              request.cursor = cursor;
+              const seen = new Set<string>();
+              const pages = draft.pages.map((items) => unique(items, liveKey, seen));
+              setState((current) =>
+                current.source === source
+                  ? {
+                      ...current,
+                      pages,
+                      cursor,
+                      error: cursor === null ? null : current.error,
+                      appended: null,
+                      refreshError: false,
+                    }
+                  : current,
+              );
+            }
+          } else {
+            request.refresh = null;
+            setState((current) => (current.source === source ? { ...current, refreshError: true } : current));
+          }
         }
       }
       if (!stopped) timer = setTimeout(() => void refresh(), 1500);
@@ -138,6 +161,8 @@ export function usePagedList<T>(path: string, liveKey?: (item: T) => string): Pa
     return () => {
       stopped = true;
       clearTimeout(timer);
+      request.refresh?.controller.abort();
+      request.refresh = null;
     };
   }, [liveKey, path, source]);
 
@@ -154,37 +179,28 @@ export function usePagedList<T>(path: string, liveKey?: (item: T) => string): Pa
     }
     const cursor = request.cursor;
     request.busy = true;
+    request.refresh?.controller.abort();
+    request.refresh = null;
     setState((current) => ({ ...current, loading: true, error: null, appended: null }));
     void load<T>(path, cursor).then((loaded) => {
       if (active.current === request) {
         if ('page' in loaded) {
           request.cursor = loaded.page.nextCursor;
-          request.loadedCursors.push(cursor);
+          request.depth++;
         }
         request.busy = false;
-        setState((current) => (current.source === source ? applied(current, loaded, true) : current));
+        setState((current) => (current.source === source ? applied(current, loaded, true, liveKey) : current));
       }
     });
-  }, [path, source, state.cursor]);
+  }, [liveKey, path, source, state.cursor]);
 
   const reload = useCallback(() => {
     active.current = null;
     setGeneration((g) => g + 1);
   }, []);
 
-  const allItems = state.pages.flat();
-  const seen = new Set<string>();
-  const items =
-    liveKey === undefined
-      ? allItems
-      : allItems.filter((item) => {
-          const key = liveKey(item);
-          if (seen.has(key)) return false;
-          seen.add(key);
-          return true;
-        });
   return {
-    items,
+    items: unique(state.pages.flat(), liveKey),
     loading: state.loading,
     error: state.error,
     refreshError: state.refreshError,

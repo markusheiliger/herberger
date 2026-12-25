@@ -88,9 +88,10 @@ test('processing refreshes loaded pages in place and keeps the filter and keyboa
     { path: /cursor=second/, body: page([completed], 'third') },
   );
   await act(async () => vi.advanceTimersByTimeAsync(1500));
-  expect(screen.getByRole('cell', { name: "Detection didn't succeed after 3 attempts." })).toBeInTheDocument();
+  expect(screen.getByRole('cell', { name: 'Detecting' })).toBeInTheDocument();
   expect(screen.getByRole('cell', { name: 'Rendering' })).toBeInTheDocument();
   await act(async () => vi.advanceTimersByTimeAsync(1500));
+  expect(screen.getByRole('cell', { name: "Detection didn't succeed after 3 attempts." })).toBeInTheDocument();
   expect(screen.getByRole('cell', { name: 'Completed' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Load more' })).toHaveFocus();
 

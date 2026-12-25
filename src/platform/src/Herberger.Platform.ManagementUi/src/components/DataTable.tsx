@@ -19,13 +19,14 @@ export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTabl
   const focusedLoad = useRef(false);
   const firstNewRow = useRef<HTMLTableRowElement>(null);
   const tableCaption = useRef<HTMLTableCaptionElement>(null);
+  const emptyMessage = useRef<HTMLParagraphElement>(null);
   const finalPage = list.appended !== null && !list.hasMore;
   useLayoutEffect(() => {
-    if (finalPage && focusedLoad.current && document.activeElement === document.body) {
-      (firstNewRow.current ?? tableCaption.current)?.focus();
+    if (!list.hasMore && focusedLoad.current && document.activeElement === document.body) {
+      (firstNewRow.current ?? tableCaption.current ?? emptyMessage.current)?.focus();
     }
-    if (finalPage) focusedLoad.current = false;
-  }, [finalPage]);
+    if (!list.hasMore) focusedLoad.current = false;
+  }, [list.hasMore]);
 
   if (list.error !== null && !list.hasMore) {
     return (
@@ -41,7 +42,9 @@ export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTabl
   if (!list.loading && list.items.length === 0 && !list.hasMore && !finalPage) {
     return (
       <>
-        <p className="empty">{empty}</p>
+        <p className="empty" ref={emptyMessage} tabIndex={-1}>
+          {empty}
+        </p>
         {list.refreshError ? <RefreshError /> : null}
       </>
     );
@@ -50,7 +53,7 @@ export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTabl
   return (
     <div className="table-wrap">
       <table>
-        <caption ref={tableCaption} tabIndex={finalPage && list.appended === 0 ? -1 : undefined}>
+        <caption ref={tableCaption} tabIndex={-1}>
           {caption}
         </caption>
         <thead>
@@ -91,12 +94,14 @@ export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTabl
       {list.hasMore ? (
         <button
           type="button"
+          onFocus={() => {
+            focusedLoad.current = true;
+          }}
           onBlur={(event) => {
             if (event.relatedTarget !== null && event.relatedTarget !== document.body) focusedLoad.current = false;
           }}
-          onClick={(event) => {
+          onClick={() => {
             if (list.loading) return;
-            focusedLoad.current = document.activeElement === event.currentTarget;
             list.loadMore();
           }}
           aria-busy={list.loading}

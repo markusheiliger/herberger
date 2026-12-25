@@ -43,6 +43,7 @@ export interface Page<T> {
 export interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
   body?: unknown;
+  signal?: AbortSignal;
   /** The record's version, sent as `If-Match`. */
   ifMatch?: number;
 }
@@ -100,6 +101,7 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
       headers,
       credentials: 'same-origin',
       body: options.body === undefined ? null : JSON.stringify(options.body),
+      signal: options.signal,
     });
   } catch {
     throw new ApiError(networkProblem);
