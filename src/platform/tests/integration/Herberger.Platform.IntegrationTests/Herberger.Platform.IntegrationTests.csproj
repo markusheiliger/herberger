@@ -5,6 +5,10 @@
     <IsTestProject>true</IsTestProject>
   </PropertyGroup>
   <ItemGroup>
+    <!-- The referenced contract project compiles the shared fixture types. -->
+    <Compile Remove="Infrastructure\PlatformFactory.cs;Infrastructure\PostgresFixture.cs;Infrastructure\RustFsFixture.cs;Infrastructure\SmtpCaptureServer.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="xunit.runner.visualstudio" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />

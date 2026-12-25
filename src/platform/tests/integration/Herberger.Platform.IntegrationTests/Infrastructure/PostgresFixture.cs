@@ -3,7 +3,7 @@ using Testcontainers.PostgreSql;
 
 namespace Herberger.Platform.ContractTests.Infrastructure;
 
-/// <summary>A real PostgreSQL server in a container, shared by a test collection (FR-044).</summary>
+/// <summary>A real PostgreSQL server in a container, shared by an integration or contract test collection (FR-044).</summary>
 public sealed class PostgresFixture : IAsyncLifetime
 {
     private readonly PostgreSqlContainer _container = new PostgreSqlBuilder("postgres:17-alpine")

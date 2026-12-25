@@ -11,7 +11,7 @@ namespace Herberger.Platform.ContractTests.Infrastructure;
 public sealed record PlatformDependencies(string ConnectionString, Uri ObjectStoreEndpoint, string Bucket, int SmtpPort);
 
 /// <summary>
-/// The real Platform against real PostgreSQL and RustFS, with a <see cref="FakeTimeProvider"/>, test secrets
+/// The Platform against real PostgreSQL and RustFS, with a <see cref="FakeTimeProvider"/>, test secrets
 /// and the email dispatcher switched off so tests dispatch explicitly (research R15).
 /// </summary>
 public sealed class PlatformFactory(PlatformDependencies dependencies, IReadOnlyDictionary<string, string?>? settings = null)

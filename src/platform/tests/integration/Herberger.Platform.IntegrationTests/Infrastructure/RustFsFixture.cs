@@ -5,7 +5,7 @@ using DotNet.Testcontainers.Containers;
 
 namespace Herberger.Platform.ContractTests.Infrastructure;
 
-/// <summary>A real RustFS object store in a _container, shared by a test collection (FR-044).</summary>
+/// <summary>A real RustFS object store in a container, shared by a test collection (FR-044).</summary>
 public sealed class RustFsFixture : IAsyncLifetime
 {
     public const string AccessKey = "herberger-test";

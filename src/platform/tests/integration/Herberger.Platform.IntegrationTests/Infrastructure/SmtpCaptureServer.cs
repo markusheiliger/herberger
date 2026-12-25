@@ -18,10 +18,11 @@ public sealed class SmtpCaptureServer : IAsyncDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly SmtpServer.SmtpServer _server;
     private readonly Task _running;
-    private readonly CaptureStore _store = new();
+    private readonly CaptureStore _store;
 
-    public SmtpCaptureServer()
+    public SmtpCaptureServer(bool rejectMessages = false)
     {
+        _store = new CaptureStore(rejectMessages);
         Port = FreePort();
         var options = new SmtpServerOptionsBuilder().ServerName("localhost").Port(Port).Build();
         var services = new SmtpServer.ComponentModel.ServiceProvider();
@@ -59,7 +60,7 @@ public sealed class SmtpCaptureServer : IAsyncDisposable
         return ((IPEndPoint)listener.LocalEndpoint).Port;
     }
 
-    private sealed class CaptureStore : MessageStore
+    private sealed class CaptureStore(bool rejectMessages) : MessageStore
     {
         private readonly ConcurrentQueue<MimeMessage> _messages = new();
 
@@ -68,6 +69,11 @@ public sealed class SmtpCaptureServer : IAsyncDisposable
         public override async Task<SmtpResponse> SaveAsync(
             ISessionContext context, IMessageTransaction transaction, ReadOnlySequence<byte> buffer, CancellationToken cancellationToken)
         {
+            if (rejectMessages)
+            {
+                return new SmtpResponse(SmtpReplyCode.TransactionFailed, "Test relay rejected the message.");
+            }
+
             await using var stream = new MemoryStream(buffer.ToArray());
             _messages.Enqueue(await MimeMessage.LoadAsync(stream, cancellationToken));
             return SmtpResponse.Ok;
