@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { boundedRequest } from './api/boundedRequest';
 import { api, ApiError } from './api/client';
 import type { Me } from './api/types';
 
@@ -19,9 +20,9 @@ interface Session {
 
 const SessionContext = createContext<Session | null>(null);
 
-async function loadSession(): Promise<SessionState> {
+async function loadSession(request: AbortController): Promise<SessionState> {
   try {
-    const { data } = await api<Me>('/me');
+    const { data } = await boundedRequest<Me>('/me', request);
     return { kind: 'signed-in', me: data };
   } catch (caught) {
     if (caught instanceof ApiError) {
@@ -39,19 +40,23 @@ async function loadSession(): Promise<SessionState> {
 /** Who is signed in: an administrator, a member without administrator access, or nobody. */
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<SessionState>({ kind: 'loading' });
-  const version = useRef(0);
+  const active = useRef<AbortController | null>(null);
 
   const invalidate = useCallback(() => {
-    ++version.current;
+    active.current?.abort();
+    active.current = null;
   }, []);
 
   const refresh = useCallback(async () => {
-    const current = ++version.current;
-    const loaded = await loadSession();
-    if (current === version.current) {
+    invalidate();
+    const request = new AbortController();
+    active.current = request;
+    const loaded = await loadSession(request);
+    if (active.current === request) {
+      active.current = null;
       setState(loaded);
     }
-  }, []);
+  }, [invalidate]);
 
   const signOut = useCallback(async () => {
     await api('/auth/sign-out', { method: 'POST' });
@@ -62,7 +67,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const acknowledgeSignOut = useCallback(() => {
     setState((current) => (current.kind === 'signed-out' && current.confirmed ? { kind: 'signed-out' } : current));
   }, []);
-  const update = useCallback((me: Me) => setState({ kind: 'signed-in', me }), []);
+  const update = useCallback(
+    (me: Me) => {
+      invalidate();
+      setState({ kind: 'signed-in', me });
+    },
+    [invalidate],
+  );
 
   useEffect(() => {
     void refresh();

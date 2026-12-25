@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, ApiError, pagePath, type Page } from '../api/client';
+import { boundedRequest } from '../api/boundedRequest';
+import { ApiError, pagePath, type Page } from '../api/client';
 
 export interface PagedList<T> {
   items: T[];
@@ -35,28 +36,16 @@ interface Refresh<T> {
 
 async function load<T>(path: string, cursor: string | null, controller: AbortController): Promise<Loaded<T>> {
   const timedOut = new ApiError({ type: 'about:blank', status: 0, title: 'Loading the list timed out. Try again.' });
-  const timer = setTimeout(() => controller.abort(timedOut), 5000);
-  const { signal } = controller;
-  let cancel: (() => void) | undefined;
   try {
-    const cancelled = new Promise<never>((_, reject) => {
-      cancel = () => reject(signal.reason);
-      signal.addEventListener('abort', cancel, { once: true });
-    });
-    const result = await Promise.race([api<Page<T>>(pagePath(path, cursor), { signal }), cancelled]);
+    const result = await boundedRequest<Page<T>>(pagePath(path, cursor), controller, timedOut);
     return { page: result.data };
   } catch (caught) {
     return {
       error:
-        signal.reason === timedOut
-          ? timedOut
-          : caught instanceof ApiError
-            ? caught
-            : new ApiError({ type: 'about:blank', status: 0, title: 'The list could not be loaded. Try again.' }),
+        caught instanceof ApiError
+          ? caught
+          : new ApiError({ type: 'about:blank', status: 0, title: 'The list could not be loaded. Try again.' }),
     };
-  } finally {
-    clearTimeout(timer);
-    if (cancel !== undefined) signal.removeEventListener('abort', cancel);
   }
 }
 

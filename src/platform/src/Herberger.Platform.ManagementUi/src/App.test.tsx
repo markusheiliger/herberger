@@ -1,10 +1,13 @@
-import { screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import { administrator, deferred, fakeApi, page, type FakeRoute } from './test/fakeApi';
 import { renderApp } from './test/renderApp';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 test('a signed-out visitor is sent to sign-in', async () => {
   fakeApi([{ path: '/me', status: 401, body: { title: 'Sign in', status: 401 } }]);
@@ -97,3 +100,41 @@ test.each(['initial load', 'sign-in'])('a failed session check after %s can be r
   expect(await screen.findByRole('heading', { name: 'Teams' })).toBeInTheDocument();
   expect(calls.filter((call) => call.path === '/auth/sign-in')).toHaveLength(when === 'sign-in' ? 1 : 0);
 });
+
+test.each(['initial load', 'sign-in'])(
+  'a stalled session check after %s times out and can be retried',
+  async (when) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const late = deferred();
+    const stalled: FakeRoute = { path: '/me', status: 401, delay: late.promise };
+    const routes: FakeRoute[] = [
+      when === 'sign-in' ? { path: '/me', status: 401 } : stalled,
+      { path: '/teams', body: page([]) },
+      { method: 'POST', path: '/auth/sign-in', status: 204 },
+    ];
+    const calls = fakeApi(routes);
+    await act(async () => renderApp('/teams'));
+    if (when === 'sign-in') {
+      routes.push(stalled);
+      fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'ada@example.org' } });
+      fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'test password' } });
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Sign in' })));
+      expect(screen.getByRole('button', { name: 'Signing in…' })).toBeInTheDocument();
+    } else {
+      expect(screen.getByText('Loading…')).toBeInTheDocument();
+    }
+    const lastFetch = vi.mocked(fetch).mock.lastCall;
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(lastFetch?.[1]?.signal?.aborted).toBe(true);
+    expect(screen.getByRole('heading', { name: 'Session unavailable' })).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Check your connection and try again.');
+    expect(screen.queryByRole('heading', { name: 'Sign in' })).not.toBeInTheDocument();
+
+    routes.push({ path: '/me', body: administrator });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Try again' })));
+    expect(screen.getByRole('heading', { name: 'Teams' })).toBeInTheDocument();
+    await act(async () => late.resolve());
+    expect(screen.getByRole('heading', { name: 'Teams' })).toBeInTheDocument();
+    expect(calls.filter((call) => call.path === '/auth/sign-in')).toHaveLength(when === 'sign-in' ? 1 : 0);
+  },
+);
