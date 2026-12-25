@@ -11,6 +11,7 @@ export default tseslint.config(
       'dist',
       'build',
       'coverage',
+      '**/*.min.js',
       'playwright-report',
       'test-results',
       '../Herberger.Platform.Api/wwwroot',

@@ -10,7 +10,7 @@ export interface ActionState {
 }
 
 /** One user action with pending feedback and a final success or error notice (FR-016). */
-export function useAction(): ActionState {
+export function useAction({ inlineErrors = false } = {}): ActionState {
   const notify = useNotify();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
@@ -36,14 +36,16 @@ export function useAction(): ActionState {
                 detail: 'Something went wrong. Try again.',
               });
         setError(apiError);
-        notify('error', apiError.message);
+        if (!inlineErrors || (caught instanceof UnconfirmedMutation && onUnconfirmed !== undefined)) {
+          notify('error', apiError.message);
+        }
         if (caught instanceof UnconfirmedMutation) onUnconfirmed?.();
         return false;
       } finally {
         setPending(false);
       }
     },
-    [notify],
+    [inlineErrors, notify],
   );
 
   return { pending, error, run };

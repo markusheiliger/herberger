@@ -68,6 +68,80 @@ test('assigning a coach sends the selection with If-Match', async () => {
   expect(put?.headers['If-Match']).toBe('"2"');
 });
 
+test('a stale rename keeps the draft and can be retried with the checked version', async () => {
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team]) },
+    {
+      method: 'PATCH',
+      path: `/teams/${team.id}`,
+      status: 409,
+      body: { title: 'Conflict', status: 409, detail: 'Someone else changed this record. Reload it and try again.' },
+    },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await user.click(await screen.findByRole('button', { name: 'Rename U17' }));
+  const dialog = within(screen.getByRole('dialog', { hidden: true }));
+  const name = dialog.getByLabelText('New team name');
+  const save = dialog.getByRole('button', { name: 'Save name', hidden: true });
+  await user.clear(name);
+  await user.type(name, 'U18');
+  await user.click(save);
+  expect((await dialog.findByText(/Someone else changed/)).closest('[role="alert"]')).not.toBeNull();
+  expect(save).toHaveFocus();
+  expect(name).toHaveValue('U18');
+
+  routes.push({ path: '/teams', body: page([{ ...team, name: 'U19', version: 3 }]) });
+  await user.click(dialog.getByRole('button', { name: 'Check current team', hidden: true }));
+  expect(await dialog.findByText(/Current team name: U19/)).toBeInTheDocument();
+  expect(name).toHaveValue('U18');
+  routes.push({ method: 'PATCH', path: `/teams/${team.id}`, body: { ...team, name: 'U18', version: 4 } });
+  await user.click(save);
+  expect(await screen.findByRole('cell', { name: 'U18' })).toBeInTheDocument();
+  expect(calls.filter(({ method }) => method === 'PATCH').map(({ headers }) => headers['If-Match'])).toEqual([
+    '"2"',
+    '"3"',
+  ]);
+});
+
+test('a rejected coach save is announced in the dialog without losing the selection or focus', async () => {
+  const path = `/teams/${team.id}/coaches`;
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team]) },
+    { path: '/members', body: page([coach]) },
+    { path, body: page([]) },
+    {
+      method: 'PUT',
+      path,
+      status: 503,
+      body: { title: 'Unavailable', status: 503, detail: 'Coaches could not be saved. Try again.' },
+    },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await user.click(await screen.findByRole('button', { name: 'Edit coaches of U17' }));
+  const dialog = within(await screen.findByRole('dialog', { hidden: true }));
+  const choice = await dialog.findByLabelText(coach.displayName);
+  await user.click(choice);
+  const save = dialog.getByRole('button', { name: 'Save coaches', hidden: true });
+  await user.click(save);
+  expect((await dialog.findByText('Coaches could not be saved. Try again.')).closest('[role="alert"]')).not.toBeNull();
+  expect(save).toHaveFocus();
+  expect(choice).toBeChecked();
+
+  routes.push({ method: 'PUT', path, body: { ...team, version: 3 } });
+  await user.keyboard('{Enter}');
+  expect(await screen.findByText('The coaches of U17 are saved.')).toBeInTheDocument();
+  expect(calls.filter(({ method }) => method === 'PUT').map(({ body }) => body)).toEqual([
+    { memberIds: [coach.id] },
+    { memberIds: [coach.id] },
+  ]);
+});
+
 test('archiving needs confirmation', async () => {
   fakeApi([
     { path: '/me', body: administrator },

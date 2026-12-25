@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { boundedRequest } from '../api/boundedRequest';
 import { api, pagePath, type Page } from '../api/client';
+import { withRequestDeadline } from '../api/requestDeadline';
 import type { Member, Team, TeamCoach } from '../api/types';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog, Dialog } from '../components/Dialog';
@@ -73,6 +74,7 @@ export function Teams() {
       {renaming === null ? null : (
         <RenameDialog
           team={renaming}
+          onCurrent={(team) => list.replace(team, (t) => t.id)}
           onUnconfirmed={() => {
             setRenaming(null);
             list.reload();
@@ -88,6 +90,7 @@ export function Teams() {
       {coaching === null ? null : (
         <CoachesDialog
           team={coaching}
+          onCurrent={(team) => list.replace(team, (t) => t.id)}
           onUnconfirmed={() => {
             setCoaching(null);
             list.reload();
@@ -150,23 +153,115 @@ function CreateTeamForm({ onCreated }: { onCreated: (team: Team) => void }) {
   );
 }
 
-function RenameDialog({
-  team,
-  onDone,
-  onUnconfirmed,
-}: {
+interface TeamEditProps {
   team: Team;
   onDone: (team?: Team) => void;
+  onCurrent: (team: Team) => void;
   onUnconfirmed: () => void;
-}) {
-  const action = useAction();
+}
+
+async function readTeam(id: string, signal: AbortSignal): Promise<Team | undefined> {
+  let cursor: string | null = null;
+  do {
+    const { data }: { data: Page<Team> } = await api<Page<Team>>(pagePath('/teams', cursor), { signal });
+    const team = data.items.find((item) => item.id === id);
+    if (team !== undefined) return team;
+    cursor = data.nextCursor;
+  } while (cursor !== null);
+}
+
+async function readCoaches(id: string, readPage: (path: string) => Promise<Page<TeamCoach>>) {
+  const assignments: TeamCoach[] = [];
+  let cursor: string | null = null;
+  do {
+    const page = await readPage(pagePath(`/teams/${id}/coaches`, cursor));
+    assignments.push(...page.items);
+    cursor = page.nextCursor;
+  } while (cursor !== null);
+  return assignments;
+}
+
+function useTeamEdit({ team, onCurrent }: TeamEditProps, edit: 'name' | 'coaches') {
+  const action = useAction({ inlineErrors: true });
+  const check = useAction({ inlineErrors: true });
+  const [current, setCurrent] = useState<Team | undefined>(team);
+  const [review, setReview] = useState('');
+  const canCheck = action.error?.status === 409 || action.error?.status === 412;
+
+  const checkCurrent = () =>
+    check.run(async () => {
+      setReview('');
+      const { latest, summary } = await withRequestDeadline(
+        async (signal) => {
+          const latest = await readTeam(team.id, signal);
+          if (latest === undefined || latest.archived) return { latest, summary: '' };
+          if (edit === 'name') return { latest, summary: `Current team name: ${latest.name}.` };
+          const coaches = await readCoaches(
+            team.id,
+            async (path) => (await api<Page<TeamCoach>>(path, { signal })).data,
+          );
+          return {
+            latest,
+            summary: `Current coaches: ${coaches.map((coach) => coach.displayName).join(', ') || 'none'}.`,
+          };
+        },
+        new AbortController(),
+        new Error('Checking the team timed out.'),
+      );
+      setCurrent(latest);
+      if (latest !== undefined) onCurrent(latest);
+      setReview(
+        latest === undefined || latest.archived
+          ? 'This team is no longer editable. Close this dialog to return to the list.'
+          : `${summary} Your edits are still here. Review them before saving again.`,
+      );
+      return undefined;
+    });
+
+  return { action, check, checkCurrent, canCheck, current, review, setReview };
+}
+
+function TeamSaveFeedback({ edit }: { edit: ReturnType<typeof useTeamEdit> }) {
+  return (
+    <>
+      <div role="alert">
+        {edit.action.error !== null ? <p className="field-error">{edit.action.error.message}</p> : null}
+        {edit.check.error !== null && edit.canCheck ? (
+          <p className="field-error">The current team could not be checked. Try checking again before saving.</p>
+        ) : null}
+      </div>
+      {edit.canCheck ? (
+        <>
+          <PendingButton
+            type="button"
+            pending={edit.check.pending}
+            pendingLabel="Checking team…"
+            onClick={() => void edit.checkCurrent()}
+          >
+            Check current team
+          </PendingButton>
+          <p role="status">{edit.review}</p>
+        </>
+      ) : null}
+    </>
+  );
+}
+
+function RenameDialog(props: TeamEditProps) {
+  const { team, onDone, onUnconfirmed } = props;
+  const edit = useTeamEdit(props, 'name');
+  const { action, current } = edit;
   const [name, setName] = useState(team.name);
+  const blocked = current === undefined || current.archived || edit.check.pending;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (blocked || action.pending) return;
+    edit.setReview('');
     let renamed: Team | undefined;
     const ok = await action.run(async () => {
-      renamed = (await api<Team>(`/teams/${team.id}`, { method: 'PATCH', body: { name }, ifMatch: team.version })).data;
+      renamed = (await api<Team>(`/teams/${team.id}`, { method: 'PATCH', body: { name }, ifMatch: current.version }))
+        .data;
       return `The team is now called ${renamed.name}.`;
     }, onUnconfirmed);
     if (ok) {
@@ -182,31 +277,25 @@ function RenameDialog({
           value={name}
           maxLength={120}
           onChange={(e) => setName(e.target.value)}
-          error={action.error?.fieldError('name') ?? (action.error?.status === 409 ? action.error.message : undefined)}
+          error={action.error?.fieldError('name')}
           required
         />
         <div className="dialog-actions">
           <button type="button" onClick={() => onDone()}>
             Cancel
           </button>
-          <PendingButton type="submit" pending={action.pending} pendingLabel="Saving…">
+          <PendingButton type="submit" disabled={blocked} pending={action.pending} pendingLabel="Saving…">
             Save name
           </PendingButton>
         </div>
+        <TeamSaveFeedback edit={edit} />
       </form>
     </Dialog>
   );
 }
 
-function CoachesDialog({
-  team,
-  onDone,
-  onUnconfirmed,
-}: {
-  team: Team;
-  onDone: (team?: Team) => void;
-  onUnconfirmed: () => void;
-}) {
+function CoachesDialog(props: TeamEditProps) {
+  const { team, onDone } = props;
   const [assignments, setAssignments] = useState<TeamCoach[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -214,20 +303,11 @@ function CoachesDialog({
     const request = new AbortController();
     let cancelled = false;
     void (async () => {
-      const all: TeamCoach[] = [];
-      let cursor: string | null = null;
-      do {
-        const { data }: { data: Page<TeamCoach> } = await boundedRequest<Page<TeamCoach>>(
-          pagePath(`/teams/${team.id}/coaches`, cursor),
-          request,
-        );
-        if (cancelled) {
-          return;
-        }
-        all.push(...data.items);
-        cursor = data.nextCursor ?? null;
-      } while (cursor !== null);
-      setAssignments(all);
+      const all = await readCoaches(
+        team.id,
+        async (path) => (await boundedRequest<Page<TeamCoach>>(path, request)).data,
+      );
+      if (!cancelled) setAssignments(all);
     })().catch(() => {
       if (!cancelled) {
         setFailed(true);
@@ -242,7 +322,7 @@ function CoachesDialog({
   return (
     <Dialog title={`Coaches of ${team.name}`} open onClose={() => onDone()}>
       {assignments !== null ? (
-        <CoachesForm team={team} assignments={assignments} onDone={onDone} onUnconfirmed={onUnconfirmed} />
+        <CoachesForm {...props} assignments={assignments} />
       ) : (
         <>
           {failed ? (
@@ -275,23 +355,17 @@ function CoachesDialog({
   );
 }
 
-function CoachesForm({
-  team,
-  assignments,
-  onDone,
-  onUnconfirmed,
-}: {
-  team: Team;
-  assignments: TeamCoach[];
-  onDone: (team?: Team) => void;
-  onUnconfirmed: () => void;
-}) {
-  const action = useAction();
+function CoachesForm({ assignments, ...props }: TeamEditProps & { assignments: TeamCoach[] }) {
+  const { team, onDone, onUnconfirmed } = props;
+  const edit = useTeamEdit(props, 'coaches');
+  const { action, current } = edit;
   const members = usePagedList<Member>('/members?eligibleForCoaching=true');
   const [selected, setSelected] = useState(new Set(assignments.map((assignment) => assignment.memberId)));
   const firstNewMember = useRef<HTMLInputElement>(null);
   const picker = useRef<HTMLFieldSetElement>(null);
   const firstOnFinalPage = !members.hasMore && members.appended !== null ? members.items.length - members.appended : -1;
+  const blocked =
+    members.loading || members.error !== null || current === undefined || current.archived || edit.check.pending;
 
   const toggle = (id: string, checked: boolean) =>
     setSelected((current) => {
@@ -306,17 +380,18 @@ function CoachesForm({
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (members.loading || members.error !== null || action.pending) {
+    if (blocked || action.pending) {
       return;
     }
 
+    edit.setReview('');
     let updated: Team | undefined;
     const ok = await action.run(async () => {
       updated = (
         await api<Team>(`/teams/${team.id}/coaches`, {
           method: 'PUT',
           body: { memberIds: [...selected] },
-          ifMatch: team.version,
+          ifMatch: current.version,
         })
       ).data;
       return `The coaches of ${team.name} are saved.`;
@@ -376,15 +451,11 @@ function CoachesForm({
         <button type="button" onClick={() => onDone()}>
           Cancel
         </button>
-        <PendingButton
-          type="submit"
-          disabled={members.loading || members.error !== null}
-          pending={action.pending}
-          pendingLabel="Saving…"
-        >
+        <PendingButton type="submit" disabled={blocked} pending={action.pending} pendingLabel="Saving…">
           Save coaches
         </PendingButton>
       </div>
+      <TeamSaveFeedback edit={edit} />
     </form>
   );
 }
