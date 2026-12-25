@@ -147,7 +147,7 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
     }
 
     /// <summary>A completed analysis of the video with a stored overlay video artifact.</summary>
-    private static async Task<(Guid AnalysisId, Guid ArtifactId, string ObjectKey)> CompletedAnalysisAsync(
+    internal static async Task<(Guid AnalysisId, Guid ArtifactId, string ObjectKey)> CompletedAnalysisAsync(
         PlatformFactory factory, ObjectStore store, Guid videoId, Guid coachId, Guid administratorId)
     {
         var manager = await StaffSeed.ManagerAsync(factory, administratorId);
