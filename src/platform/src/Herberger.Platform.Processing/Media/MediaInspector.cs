@@ -10,7 +10,7 @@ namespace Herberger.Platform.Processing.Media;
 /// Reads a video's container, codecs, duration, resolution and frame rate with <c>ffprobe</c> (FR-024, research
 /// R10). Reports oversized output separately from files that can't be read as media.
 /// </summary>
-public sealed class MediaInspector(FfmpegSupervisor supervisor, ObjectStore objectStore)
+public sealed class MediaInspector(IMediaProcessRunner supervisor, ObjectStore objectStore, IHttpClientFactory clients)
 {
     private const string EbmlDemuxer = "matroska,webm";
     private const string IsoDemuxer = "mov,mp4,m4a,3gp,3g2,mj2";
@@ -24,7 +24,7 @@ public sealed class MediaInspector(FfmpegSupervisor supervisor, ObjectStore obje
             FfmpegSupervisor.Ffprobe,
             ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", sourceUrl],
             cancellationToken).ConfigureAwait(false);
-        MediaSourceRead.RequireAvailable(outcome);
+        await MediaSourceRead.RequireAvailableAsync(outcome, sourceUrl, clients, cancellationToken).ConfigureAwait(false);
         var properties = outcome.Succeeded && !outcome.StandardOutputTruncated ? Parse(outcome.StandardOutput) : null;
         if (properties?.Container == EbmlDemuxer)
         {

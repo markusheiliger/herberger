@@ -59,6 +59,9 @@ public sealed class InspectVideoStep(PlatformDatabase database, MediaInspector i
     public const string MetadataTooLargeReason =
         "The video contains too much metadata to inspect. Import it through the Client so it can be converted, then upload it again.";
 
+    internal const string InspectionTimeoutReason =
+        "The video took too long to inspect. Import it through the Client so it can be converted, then upload it again.";
+
     public MediaIntakeData Data { get; set; } = new();
 
     public override async Task<ExecutionResult> RunAsync(IStepExecutionContext context)
@@ -73,7 +76,18 @@ public sealed class InspectVideoStep(PlatformDatabase database, MediaInspector i
             return ExecutionResult.Next();
         }
 
-        var inspection = await inspector.InspectAsync(video.SourceKey, cancellationToken).ConfigureAwait(false);
+        (MediaProperties? Properties, bool OutputLimitExceeded) inspection;
+        try
+        {
+            inspection = await inspector.InspectAsync(video.SourceKey, cancellationToken).ConfigureAwait(false);
+        }
+        catch (MediaToolTimeoutException)
+        {
+            Data.Properties = null;
+            Data.RejectionReason = InspectionTimeoutReason;
+            return ExecutionResult.Next();
+        }
+
         Data.Properties = inspection.Properties;
         Data.RejectionReason = Data.Properties is null
             ? (inspection.OutputLimitExceeded ? MetadataTooLargeReason : MediaAcceptance.UnreadableReason)
@@ -87,6 +101,9 @@ public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore obje
 {
     public const string PreparationFailedReason =
         "The video could not be prepared for playback. Import it through the Client so it can be converted, then upload it again.";
+
+    internal const string PreparationTimeoutReason =
+        "The video took too long to prepare for playback. Import it through the Client so it can be converted, then upload it again.";
 
     internal static readonly TimeSpan MultipartCleanupDelay = TimeSpan.FromMinutes(5);
 
@@ -112,12 +129,19 @@ public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore obje
             }
 
             var url = await objectStore.GetPresignedReadUrlAsync(video.SourceKey, ObjectStore.ProcessingReadLifetime).ConfigureAwait(false);
-            if (await preparer.PrepareAsync(url, StorePlaybackAsync, cancellationToken).ConfigureAwait(false))
+            try
             {
-                return ExecutionResult.Next();
-            }
+                if (await preparer.PrepareAsync(url, StorePlaybackAsync, cancellationToken).ConfigureAwait(false))
+                {
+                    return ExecutionResult.Next();
+                }
 
-            reason = PreparationFailedReason;
+                reason = PreparationFailedReason;
+            }
+            catch (MediaToolTimeoutException)
+            {
+                reason = PreparationTimeoutReason;
+            }
         }
 
         await database.WriteAsync(

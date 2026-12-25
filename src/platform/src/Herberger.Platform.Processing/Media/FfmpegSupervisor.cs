@@ -21,7 +21,7 @@ public sealed record ProcessOutcome(int ExitCode, string StandardOutput, string 
 /// its exit code and its error output captured. A cancelled or timed-out
 /// process is killed with its children.
 /// </summary>
-public sealed partial class FfmpegSupervisor : IDisposable
+public sealed partial class FfmpegSupervisor : IMediaProcessRunner, IDisposable
 {
     public const string Ffmpeg = "ffmpeg";
     public const string Ffprobe = "ffprobe";
@@ -143,12 +143,19 @@ public sealed partial class FfmpegSupervisor : IDisposable
         var captured = new StringBuilder();
         var buffer = new char[4096];
         var truncated = false;
-        int read;
-        while ((read = await reader.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false)) != 0)
+        try
         {
-            var retain = Math.Min(read, limit - captured.Length);
-            captured.Append(buffer, 0, retain);
-            truncated |= retain < read;
+            int read;
+            while ((read = await reader.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false)) != 0)
+            {
+                var retain = Math.Min(read, limit - captured.Length);
+                captured.Append(buffer, 0, retain);
+                truncated |= retain < read;
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Keep transport diagnostics already captured when the process timed out.
         }
 
         return (captured.ToString(), truncated);

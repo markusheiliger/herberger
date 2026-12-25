@@ -19,7 +19,8 @@ public sealed record PlatformDependencies(string ConnectionString, Uri ObjectSto
 /// The Platform against real PostgreSQL and RustFS, with a <see cref="FakeTimeProvider"/>, test secrets
 /// and the email dispatcher switched off so tests dispatch explicitly (research R15).
 /// </summary>
-public sealed class PlatformFactory(PlatformDependencies dependencies, IReadOnlyDictionary<string, string?>? settings = null)
+public sealed class PlatformFactory(
+    PlatformDependencies dependencies, IReadOnlyDictionary<string, string?>? settings = null, Action<IServiceCollection>? configureServices = null)
     : WebApplicationFactory<Program>
 {
     public static readonly DateTimeOffset Start = new(2026, 12, 21, 9, 0, 0, TimeSpan.Zero);
@@ -104,6 +105,10 @@ public sealed class PlatformFactory(PlatformDependencies dependencies, IReadOnly
             builder.UseSetting(key, value);
         }
 
-        builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(Time));
+        builder.ConfigureTestServices(services =>
+        {
+            services.AddSingleton<TimeProvider>(Time);
+            configureServices?.Invoke(services);
+        });
     }
 }

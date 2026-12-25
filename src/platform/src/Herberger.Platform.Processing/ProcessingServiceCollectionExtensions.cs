@@ -20,6 +20,10 @@ public static class ProcessingServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(configuration);
         services.AddOptions<MediaLimits>().Bind(configuration.GetSection("Herberger:Media"));
         services.AddSingleton<FfmpegSupervisor>();
+        services.AddSingleton<IMediaProcessRunner>(s => s.GetRequiredService<FfmpegSupervisor>());
+        services.AddHttpClient(MediaSourceRead.ClientName)
+            .RemoveAllLoggers() // Requests include presigned URLs.
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
         services.AddSingleton<MediaInspector>();
         services.AddSingleton<MediaPreparer>();
         services.AddWorkflow(o =>
