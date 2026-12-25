@@ -1,18 +1,24 @@
 using Dapper;
 using Herberger.Platform.Persistence.Sql;
+using Herberger.Platform.Persistence.Teams;
 
 namespace Herberger.Platform.Persistence.Matches;
 
-/// <summary>Updates a match that isn't archived. Returns the new version, or null when the version is stale.</summary>
-public sealed record UpdateMatchCommand(Guid Id, string Title, DateTimeOffset? KickoffAt, string? Notes, int ExpectedVersion)
+/// <summary>Returns whether the coach can write and the new version if the conditional update succeeded.</summary>
+public sealed record UpdateMatchCommand(Guid Id, Guid MemberId, string Title, DateTimeOffset? KickoffAt, string? Notes, int ExpectedVersion)
 {
-    public Task<int?> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
+    public async Task<(bool Authorized, int? Version)> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
-        return session.Connection.QuerySingleOrDefaultAsync<int?>(new CommandDefinition(
+        if (!await CoachWriteAccess.LockAsync(session, MemberId, null, Id, cancellationToken).ConfigureAwait(false))
+        {
+            return (false, null);
+        }
+
+        return await session.Connection.QuerySingleAsync<(bool Authorized, int? Version)>(new CommandDefinition(
             SqlResource.For<UpdateMatchCommand>(),
-            new { Id, Title, KickoffAt, Notes, ExpectedVersion },
+            new { Id, MemberId, Title, KickoffAt, Notes, ExpectedVersion },
             session.Transaction,
-            cancellationToken: cancellationToken));
+            cancellationToken: cancellationToken)).ConfigureAwait(false);
     }
 }

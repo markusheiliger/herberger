@@ -77,11 +77,17 @@ public static class TeamsMatchesEndpoints
         var row = await database.WriteAsync(
             async s =>
             {
-                await new CreateMatchCommand(match).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
-                return await new GetMatchQuery(match.Id, null).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+                return await new CreateMatchCommand(match).ExecuteAsync(s, cancellationToken).ConfigureAwait(false)
+                    ? await new GetMatchQuery(match.Id, null).ExecuteAsync(s, cancellationToken).ConfigureAwait(false)
+                    : null;
             },
             cancellationToken).ConfigureAwait(false);
-        ETags.Set(http.Response, row!.Version);
+        if (row is null)
+        {
+            return await Denials.NotFoundAsync(http).ConfigureAwait(false);
+        }
+
+        ETags.Set(http.Response, row.Version);
         return TypedResults.Created(new Uri($"{Routing.ApiRoutes.Client}/matches/{row.Id}", UriKind.Relative), MatchResponse.From(row));
     }
 
@@ -115,12 +121,21 @@ public static class TeamsMatchesEndpoints
             return invalid;
         }
 
-        var row = await database.WriteAsync(
-            async s => await new UpdateMatchCommand(matchId, request.Title!.Trim(), request.KickoffAt, Match.NormalizeNotes(request.Notes), expected)
-                .ExecuteAsync(s, cancellationToken).ConfigureAwait(false) is null
-                    ? null
-                    : await new GetMatchQuery(matchId, null).ExecuteAsync(s, cancellationToken).ConfigureAwait(false),
+        var memberId = http.GetCurrentMember().Id;
+        var (authorized, row) = await database.WriteAsync(
+            async s =>
+            {
+                var (allowed, version) = await new UpdateMatchCommand(
+                    matchId, memberId, request.Title!.Trim(), request.KickoffAt, Match.NormalizeNotes(request.Notes), expected)
+                    .ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+                return (allowed, version is null ? null : await new GetMatchQuery(matchId, null).ExecuteAsync(s, cancellationToken).ConfigureAwait(false));
+            },
             cancellationToken).ConfigureAwait(false);
+        if (!authorized)
+        {
+            return await Denials.NotFoundAsync(http).ConfigureAwait(false);
+        }
+
         if (row is null)
         {
             return ETags.Stale();
