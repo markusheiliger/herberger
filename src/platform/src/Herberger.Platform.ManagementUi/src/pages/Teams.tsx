@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { boundedRequest } from '../api/boundedRequest';
-import { api, pagePath, UnconfirmedMutation, type Page } from '../api/client';
+import { api, ApiError, pagePath, UnconfirmedMutation, type Page } from '../api/client';
 import { withRequestDeadline } from '../api/requestDeadline';
 import type { Member, Team, TeamCoach } from '../api/types';
 import { DataTable } from '../components/DataTable';
-import { ConfirmDialog, Dialog } from '../components/Dialog';
+import { Dialog } from '../components/Dialog';
 import { PageContinuation } from '../components/PageContinuation';
 import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
@@ -18,32 +18,9 @@ const teamKey = (team: Team) => team.id;
 export function Teams() {
   const list = usePagedList('/teams', { key: teamKey });
   const [editor, setEditor] = useState<{ team: Team; kind: 'name' | 'coaches' } | null>(null);
-  const [archiving, setArchiving] = useState<Team | null>(null);
+  const [archiving, setArchiving] = useState<{ team: Team; needsCheck: boolean } | null>(null);
   const listHeading = useRef<HTMLHeadingElement>(null);
-  const archive = useAction();
-
-  const confirmArchive = async () => {
-    const team = archiving;
-    if (team === null) {
-      return;
-    }
-    await archive.run(async () => {
-      try {
-        const { data } = await api<Team>(`/teams/${team.id}/archive`, { method: 'POST', ifMatch: team.version });
-        list.replace(data, teamKey);
-      } catch (error) {
-        if (!(error instanceof UnconfirmedMutation)) throw error;
-        const { latest } = await readTeamState(team.id).catch(() => {
-          throw new UnconfirmedMutation(
-            'The archive could not be confirmed. Reload Teams to check before trying again.',
-          );
-        });
-        if (latest !== undefined) list.replace(latest, teamKey);
-        if (!latest?.archived) throw error;
-      }
-      return `${team.name} is archived.`;
-    });
-  };
+  const uncheckedArchives = useRef(new Set<string>());
 
   const finishEdit = (team?: Team) => {
     if (team !== undefined) list.replace(team, teamKey);
@@ -91,7 +68,7 @@ export function Teams() {
                     type="button"
                     className="danger"
                     aria-label={`Archive team ${t.name}`}
-                    onClick={() => setArchiving(t)}
+                    onClick={() => setArchiving({ team: t, needsCheck: uncheckedArchives.current.has(t.id) })}
                   >
                     Archive team
                   </button>
@@ -117,16 +94,19 @@ export function Teams() {
           onDone={finishEdit}
         />
       ) : null}
-      <ConfirmDialog
-        open={archiving !== null}
-        focusFallback={listHeading}
-        title="Archive team"
-        message={`Archive ${archiving?.name ?? ''}? Its coaches no longer see the team or its matches and videos. Nothing is deleted.`}
-        confirmLabel="Archive team"
-        pendingLabel="Archiving…"
-        onConfirm={confirmArchive}
-        onCancel={() => setArchiving(null)}
-      />
+      {archiving !== null && (
+        <ArchiveDialog
+          team={archiving.team}
+          focusFallback={listHeading}
+          onCurrent={updateTeam}
+          onDone={() => setArchiving(null)}
+          needsCheck={archiving.needsCheck}
+          onCheckRequired={(id, required) => {
+            if (required) uncheckedArchives.current.add(id);
+            else uncheckedArchives.current.delete(id);
+          }}
+        />
+      )}
     </>
   );
 }
@@ -179,6 +159,92 @@ interface TeamEditProps {
   focusFallback: RefObject<HTMLHeadingElement | null>;
   onDone: (team?: Team) => void;
   onCurrent: (team: Team) => void;
+}
+
+function ArchiveDialog({
+  team,
+  focusFallback,
+  onCurrent,
+  onDone,
+  needsCheck,
+  onCheckRequired,
+}: TeamEditProps & { needsCheck: boolean; onCheckRequired: (id: string, required: boolean) => void }) {
+  const action = useAction({ inlineErrors: true });
+  const [current, setCurrent] = useState(team);
+  const [step, setStep] = useState<'confirm' | 'check' | 'review'>(needsCheck ? 'check' : 'confirm');
+
+  const finish = (archived: Team) => {
+    onCurrent(archived);
+    onDone();
+    return `${archived.name} is archived.`;
+  };
+
+  const check = async () => {
+    const { latest } = await readTeamState(team.id).catch(() => {
+      throw new UnconfirmedMutation('The current team could not be checked. Use Check current team to try again.');
+    });
+    if (latest === undefined) {
+      throw new UnconfirmedMutation('The team could not be found. Use Check current team to try again.');
+    }
+    onCheckRequired(team.id, false);
+    if (latest.archived) return finish(latest);
+    onCurrent(latest);
+    setCurrent(latest);
+    setStep('review');
+  };
+
+  const submit = () => {
+    if (action.pending) return;
+    void action.run(async () => {
+      if (step === 'check') return check();
+      let archived: Team;
+      try {
+        ({ data: archived } = await api<Team>(`/teams/${team.id}/archive`, {
+          method: 'POST',
+          ifMatch: current.version,
+        }));
+      } catch (error) {
+        if (!(error instanceof UnconfirmedMutation) && !(error instanceof ApiError && error.status === 412))
+          throw error;
+        onCheckRequired(team.id, true);
+        setStep('check');
+        return check();
+      }
+      return finish(archived);
+    });
+  };
+
+  const cancel = () => {
+    if (!action.pending) onDone();
+  };
+
+  return (
+    <Dialog title="Archive team" open onClose={cancel} focusFallback={focusFallback}>
+      <p>Archive {current.name}? Its coaches no longer see the team or its matches and videos. Nothing is deleted.</p>
+      <p role="status">
+        {step === 'check'
+          ? 'Check the current team before trying to archive it again.'
+          : step === 'review'
+            ? 'The team is still active. Review the current team and confirm if you still want to archive it.'
+            : null}
+      </p>
+      <div role="alert">{action.error !== null && <p className="field-error">{action.error.message}</p>}</div>
+      <div className="dialog-actions">
+        <button type="button" data-initial-focus disabled={action.pending} onClick={cancel}>
+          Cancel
+        </button>
+        <PendingButton
+          type="button"
+          className={step === 'check' ? undefined : 'danger'}
+          pending={action.pending}
+          pendingLabel={step === 'check' ? 'Checking team…' : 'Archiving…'}
+          onClick={submit}
+        >
+          {step === 'check' ? 'Check current team' : 'Archive team'}
+        </PendingButton>
+      </div>
+    </Dialog>
+  );
 }
 
 async function readTeam(id: string, signal: AbortSignal): Promise<Team | undefined> {

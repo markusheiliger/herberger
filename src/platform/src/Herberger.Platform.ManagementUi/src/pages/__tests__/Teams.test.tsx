@@ -223,6 +223,74 @@ test('archiving needs confirmation', async () => {
   expect(screen.getByRole('cell', { name: 'Archived' })).toBeInTheDocument();
 });
 
+test('a lost response after committing the archive confirms the exact team and restores focus', async () => {
+  const archivePath = `/teams/${team.id}/archive`;
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team]) },
+    { method: 'POST', path: archivePath, failure: 'transport' },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await user.click(await screen.findByRole('button', { name: 'Archive team U17' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Archive team', hidden: true }));
+  routes.push(
+    { path: '/teams', body: page([{ ...team, id: 'different-team' }], 'next') },
+    { path: /\/teams\?.*cursor=next$/, body: page([{ ...team, archived: true, version: 3 }]) },
+  );
+  await user.tab();
+  expect(dialog.getByRole('button', { name: 'Archive team', hidden: true })).toHaveFocus();
+  await user.keyboard('{Enter}');
+
+  expect(await screen.findByText('U17 is archived.')).toBeVisible();
+  expect(screen.queryByRole('dialog', { hidden: true })).not.toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'All teams' })).toHaveFocus();
+  expect(screen.getByRole('cell', { name: 'Archived' })).toBeVisible();
+  expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
+});
+
+test('an unavailable archive check blocks another submission until the active team is reviewed', async () => {
+  const archivePath = `/teams/${team.id}/archive`;
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team]) },
+    { method: 'POST', path: archivePath, status: 504 },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  const opener = await screen.findByRole('button', { name: 'Archive team U17' });
+  await user.click(opener);
+  const openDialog = () => within(screen.getByRole('dialog', { name: 'Archive team', hidden: true }));
+  const dialog = openDialog();
+  routes.push({ path: '/teams', status: 503 });
+  await user.click(dialog.getByRole('button', { name: 'Archive team', hidden: true }));
+  expect(await dialog.findByText(/The current team could not be checked/)).toBeVisible();
+  expect(dialog.getByRole('button', { name: 'Check current team', hidden: true })).toHaveFocus();
+  expect(dialog.queryByRole('button', { name: 'Archive team', hidden: true })).not.toBeInTheDocument();
+  expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
+
+  await user.click(dialog.getByRole('button', { name: 'Cancel', hidden: true }));
+  expect(opener).toHaveFocus();
+  await user.keyboard('{Enter}');
+  const reopened = openDialog();
+  const latest = { ...team, name: 'U18', version: 4 };
+  routes.push({ path: '/teams', body: page([latest]) });
+  await user.click(reopened.getByRole('button', { name: 'Check current team', hidden: true }));
+  expect(await reopened.findByText(/The team is still active/)).toBeVisible();
+  expect(reopened.getByText(/Archive U18\?/)).toBeVisible();
+  expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
+
+  routes.push({ method: 'POST', path: archivePath, body: { ...latest, archived: true, version: 5 } });
+  await user.keyboard('{Enter}');
+  expect(await screen.findByText('U18 is archived.')).toBeVisible();
+  expect(calls.filter(({ method }) => method === 'POST').map(({ headers }) => headers['If-Match'])).toEqual([
+    '"2"',
+    '"4"',
+  ]);
+});
+
 test.each([
   { method: 'PATCH', suffix: '', opener: 'Rename U17', title: 'Rename U17', save: 'Save name' },
   { method: 'PUT', suffix: '/coaches', opener: 'Edit coaches of U17', title: 'Coaches of U17', save: 'Save coaches' },
