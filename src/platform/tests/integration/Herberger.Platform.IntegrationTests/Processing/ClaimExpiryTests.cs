@@ -18,7 +18,8 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
     public async Task Claim_without_progress_for_5_minutes_expires_and_the_job_is_available_again()
     {
         await using var factory = await CreateAsync();
-        var (jobId, manager) = await JobAndManagerAsync(factory);
+        var (jobId, session) = await JobAndManagerAsync(factory);
+        using var manager = session;
         var (attemptId, credential) = await manager.ClaimAsync(jobId);
 
         factory.Time.Advance(TimeSpan.FromMinutes(4) + TimeSpan.FromSeconds(59));
@@ -38,12 +39,18 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
     public async Task Progress_renews_the_claim()
     {
         await using var factory = await CreateAsync(sweep: false);
-        var (jobId, manager) = await JobAndManagerAsync(factory);
+        var (jobId, session) = await JobAndManagerAsync(factory);
+        using var manager = session;
         var (_, credential) = await manager.ClaimAsync(jobId);
         using var job = StaffSession.For(factory, credential);
 
         factory.Time.Advance(TimeSpan.FromMinutes(4));
-        var progress = await job.SendAsync(HttpMethod.Post, "/job/progress", new { percent = 10 });
+        var progress = await job.SendAsync(HttpMethod.Post, "/job/progress", new
+        {
+            percent = 10,
+            lastProgressAt = PlatformFactory.Start.AddYears(1),
+            claimExpiresAt = PlatformFactory.Start.AddYears(1),
+        });
         Assert.Equal(PlatformFactory.Start.AddMinutes(9), (await ManagementSession.JsonAsync(progress)).GetProperty("claimExpiresAt").GetDateTimeOffset());
         factory.Time.Advance(TimeSpan.FromMinutes(4));
         Assert.Equal(0, await ExpireAsync(factory));
@@ -58,7 +65,8 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
     public async Task Third_failed_or_expired_attempt_fails_the_job_and_emails_notifiable_administrators()
     {
         await using var factory = await CreateAsync(sweep: false);
-        var (jobId, manager) = await JobAndManagerAsync(factory);
+        var (jobId, session) = await JobAndManagerAsync(factory);
+        using var manager = session;
         var notified = await Seed.MemberAsync(factory, "Nora Notified", true);
         var muted = await Seed.MemberAsync(factory, "Mia Muted", true);
         await Seed.ExecuteAsync(factory, "UPDATE app.member SET notification_emails_enabled = false WHERE id = @Id", new { muted.Id });
