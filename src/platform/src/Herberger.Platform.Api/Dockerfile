@@ -15,9 +15,9 @@ WORKDIR /repo
 COPY global.json Directory.Build.props Directory.Packages.props .editorconfig ./
 COPY src/platform/src/ src/platform/src/
 COPY src/shared/platform-api/*.yaml src/shared/platform-api/
+COPY --from=ui /repo/src/platform/src/Herberger.Platform.Api/wwwroot/ src/platform/src/Herberger.Platform.Api/wwwroot/
 RUN dotnet publish src/platform/src/Herberger.Platform.Api/Herberger.Platform.Api.csproj \
     --configuration Release --output /app /p:UseAppHost=false
-COPY --from=ui /repo/src/platform/src/Herberger.Platform.Api/wwwroot/ /app/wwwroot/
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 # ffprobe and FFmpeg inspect and prepare media; curl serves the container health check.
