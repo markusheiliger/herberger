@@ -115,6 +115,45 @@ public sealed class CoachingWriteTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.match WHERE title = @title", new { title }));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Lost_coaching_access_denies_analysis_before_creating_detection_work(bool revokeMember)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
+        var member = await Seed.MemberAsync(factory, "Coach", false);
+        using var client = await ClientSession.SignInAsync(factory, member);
+        var teamId = await MediaSeed.TeamAsync(factory, "Race team", member.Id);
+        var matchId = await MediaSeed.MatchAsync(factory, teamId, member.Id);
+        var video = await MediaSeed.AcceptedVideoAsync(factory, matchId, member.Id, [1, 2, 3]);
+        var database = factory.Services.GetRequiredService<PlatformDatabase>();
+        Task<HttpResponseMessage>? request = null;
+        await database.WriteAsync(async session =>
+        {
+            if (revokeMember)
+            {
+                var version = await Seed.QueryAsync<int>(factory, "SELECT version FROM app.member WHERE id = @Id", new { member.Id });
+                Assert.Equal(version + 1, await new RevokeMemberCommand(member.Id, Guid.NewGuid().ToString("N"), PlatformFactory.Start, version)
+                    .ExecuteAsync(session, ct));
+            }
+            else
+            {
+                var version = await Seed.QueryAsync<int>(factory, "SELECT version FROM app.team WHERE id = @teamId", new { teamId });
+                Assert.Equal(version + 1, (await new SetTeamCoachesCommand(teamId, [], PlatformFactory.Start, version)
+                    .ExecuteAsync(session, ct)).Value);
+            }
+
+            request = client.SendAsync(HttpMethod.Post, $"/videos/{video.Id}/analyses");
+            await WaitForAuthorizationLockAsync(factory, request, revokeMember ? "member" : "team", ct);
+        }, ct);
+
+        using var denied = await request!;
+        await AssertOutOfScopeAsync(factory, denied, member.Id);
+        Assert.False(await Seed.QueryAsync<bool>(factory, "SELECT EXISTS (SELECT 1 FROM app.analysis)"));
+        Assert.False(await Seed.QueryAsync<bool>(factory, "SELECT EXISTS (SELECT 1 FROM app.job WHERE kind = 'detection')"));
+    }
+
     private static async Task WaitForAuthorizationLockAsync(
         PlatformFactory factory, Task<HttpResponseMessage> request, string table, CancellationToken cancellationToken)
     {

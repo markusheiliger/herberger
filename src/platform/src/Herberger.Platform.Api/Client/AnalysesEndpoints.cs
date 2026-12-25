@@ -61,22 +61,20 @@ public static class AnalysesEndpoints
             return await Denials.NotFoundAsync(http).ConfigureAwait(false);
         }
 
-        var analysisId = await analyses.RequestAsync(videoId, memberId, cancellationToken).ConfigureAwait(false);
+        var (analysisId, inspectionState) = await analyses.RequestAsync(videoId, memberId, cancellationToken).ConfigureAwait(false);
         if (analysisId is { } id)
         {
             return TypedResults.Accepted($"{Routing.ApiRoutes.Client}/analyses/{id}", new AnalysisRequestedResponse(id, "waiting"));
         }
 
-        var video = await database.ReadAsync(s => new GetVideoQuery(videoId, memberId).ExecuteAsync(s, cancellationToken), cancellationToken)
-            .ConfigureAwait(false);
-        if (video is null)
+        if (inspectionState is null)
         {
             return await Denials.NotFoundAsync(http).ConfigureAwait(false);
         }
 
         return ProblemMapping.Problem(
             ProblemTypes.Conflict,
-            video.InspectionState == EnumText.ToText(InspectionState.Rejected)
+            inspectionState == EnumText.ToText(InspectionState.Rejected)
                 ? "This video was rejected and can't be analysed. Check the rejection reason in the video details and upload a corrected file."
                 : "The video must be accepted before it can be analysed. Check its inspection status before trying again.");
     }
