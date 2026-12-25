@@ -7,6 +7,7 @@ using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Persistence.Hosting;
 using Herberger.Platform.Persistence.Sql;
+using Herberger.Platform.Persistence.Uploads;
 using Herberger.Platform.Storage;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -277,6 +278,93 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         Assert.NotNull(await recoveredStore.GetInfoAsync(committedKey, ct));
         Assert.True(await Seed.QueryAsync<bool>(after,
             "SELECT cleanup_due_at IS NULL AND result_id IS NULL FROM app.upload_session WHERE id = @orphanId", new { orphanId }));
+    }
+
+    [Fact]
+    public async Task Unpublished_staff_uploads_are_reclaimed_in_batches_after_retry_and_restart()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        PlatformDependencies dependencies;
+        Guid failedUpload, extraUpload, winner;
+        string failedKey, extraKey, winnerKey;
+        await using (var before = await CreateAsync(("Herberger:Uploads:CleanupEnabled", "false")))
+        {
+            dependencies = before.Dependencies;
+            var club = await StaffSeed.ClubAsync(before, [1, 2, 3]);
+            var (_, failingJob) = await StaffSeed.JobAsync(before, club.VideoId, club.Coach.Id);
+            var secondVideo = await MediaSeed.AcceptedVideoAsync(before, club.MatchId, club.Coach.Id, [4]);
+            var (analysisId, successfulJob) = await StaffSeed.JobAsync(before, secondVideo.Id, club.Coach.Id);
+            using var manager = StaffSession.For(before, (await StaffSeed.ManagerAsync(before, club.Administrator.Id)).Secret);
+            using var failing = StaffSession.For(before, (await manager.ClaimAsync(failingJob)).Credential);
+            using var successful = StaffSession.For(before, (await manager.ClaimAsync(successfulJob)).Credential);
+            failedUpload = await failing.UploadArtifactAsync("detection-results", "{}"u8.ToArray());
+            extraUpload = await successful.UploadArtifactAsync("detection-results", "{}"u8.ToArray());
+            winner = await successful.UploadArtifactAsync("detection-results", "{}"u8.ToArray());
+            using var failed = await failing.SendAsync(HttpMethod.Post, "/job/outcome",
+                new { result = "failed", failureReason = "Synthetic job failure", artifactUploadIds = new[] { failedUpload } });
+            Assert.Equal(HttpStatusCode.OK, failed.StatusCode);
+            using var succeeded = await successful.SendAsync(HttpMethod.Post, "/job/outcome",
+                new { result = "succeeded", artifactUploadIds = new[] { winner } });
+            Assert.Equal(HttpStatusCode.OK, succeeded.StatusCode);
+
+            failedKey = await KeyAsync(failedUpload);
+            extraKey = await KeyAsync(extraUpload);
+            winnerKey = await KeyAsync(winner);
+            var services = before.Services;
+            using var unavailable = new ObjectStore(Options.Create(new ObjectStoreOptions
+            {
+                Endpoint = dependencies.ObjectStoreEndpoint,
+                Bucket = dependencies.Bucket,
+                AccessKey = "synthetic-invalid-key",
+                SecretKey = "synthetic-invalid-secret",
+            }), before.Time);
+            var worker = new AbandonedUploadCleanup(services.GetRequiredService<PlatformDatabase>(), services.GetRequiredService<PlatformReadiness>(),
+                unavailable, before.Time, services.GetRequiredService<IConfiguration>(), NullLogger<AbandonedUploadCleanup>.Instance);
+            await worker.RunOnceAsync(ct);
+            Assert.Equal(2, await Seed.QueryAsync<int>(before, """
+                SELECT count(*)::int FROM app.upload_session
+                WHERE id IN (@failedUpload, @extraUpload) AND status = 'aborted' AND cleanup_due_at > @now
+                """, new { failedUpload, extraUpload, now = before.Time.GetUtcNow() }));
+            Assert.Equal("completed", await Seed.QueryAsync<string>(before, "SELECT status FROM app.upload_session WHERE id = @winner", new { winner }));
+            var store = services.GetRequiredService<ObjectStore>();
+            Assert.NotNull(await store.GetInfoAsync(failedKey, ct));
+            Assert.NotNull(await store.GetInfoAsync(extraKey, ct));
+            Assert.NotNull(await store.GetInfoAsync(winnerKey, ct));
+
+            await Seed.ExecuteAsync(before, """
+                INSERT INTO app.artifact (id, analysis_id, job_attempt_id, kind, object_key, content_type, size_bytes, created_at)
+                SELECT result_id, @analysisId, owner_job_attempt_id, 'detection-results', target_key, content_type, declared_size, created_at
+                FROM app.upload_session WHERE id = @winner;
+
+                INSERT INTO app.upload_session (id, purpose, owner_job_attempt_id, file_name, content_type, target_key,
+                    s3_upload_id, declared_size, part_size, part_count, status, result_id, created_at, last_activity_at, cleanup_due_at)
+                SELECT gen_random_uuid(), purpose, owner_job_attempt_id, file_name, content_type, 'unused-fixture/' || i,
+                    s3_upload_id, declared_size, part_size, part_count, 'completed', gen_random_uuid(), created_at,
+                    last_activity_at, @due
+                FROM app.upload_session CROSS JOIN generate_series(1, @size) AS i WHERE id = @failedUpload
+                """, new { analysisId, winner, failedUpload, size = UploadCleanupQueue.BatchSize + 1, due = before.Time.GetUtcNow().AddSeconds(31) });
+
+            Task<string> KeyAsync(Guid id) => Seed.QueryAsync<string>(before, "SELECT target_key FROM app.upload_session WHERE id = @id", new { id });
+        }
+
+        await using var after = new PlatformFactory(dependencies,
+            new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false", ["Herberger:Uploads:CleanupEnabled"] = "false" });
+        after.Time.Advance(TimeSpan.FromSeconds(31));
+        var cleanup = after.Services.GetRequiredService<AbandonedUploadCleanup>();
+        await cleanup.RunOnceAsync(ct);
+        Assert.Equal(2, await Seed.QueryAsync<int>(after, """
+            SELECT count(*)::int FROM app.upload_session WHERE target_key LIKE 'unused-fixture/%' AND status = 'completed'
+            """));
+        await cleanup.RunOnceAsync(ct);
+        Assert.Equal(0, await Seed.QueryAsync<int>(after, """
+            SELECT count(*)::int FROM app.upload_session
+            WHERE (target_key LIKE 'unused-fixture/%' OR id IN (@failedUpload, @extraUpload, @winner)) AND cleanup_due_at IS NOT NULL
+            """, new { failedUpload, extraUpload, winner }));
+        var recoveredStore = after.Services.GetRequiredService<ObjectStore>();
+        Assert.Null(await recoveredStore.GetInfoAsync(failedKey, ct));
+        Assert.Null(await recoveredStore.GetInfoAsync(extraKey, ct));
+        Assert.NotNull(await recoveredStore.GetInfoAsync(winnerKey, ct));
+        Assert.Equal(1, await Seed.QueryAsync<int>(after, "SELECT count(*)::int FROM app.artifact WHERE object_key = @winnerKey", new { winnerKey }));
     }
 
     private sealed class UploadDriver((ClientSession Client, Guid MatchId) video) : IDisposable

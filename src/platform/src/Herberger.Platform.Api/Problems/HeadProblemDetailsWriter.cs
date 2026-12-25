@@ -1,5 +1,3 @@
-using Microsoft.AspNetCore.Mvc;
-
 namespace Herberger.Platform.Api.Problems;
 
 internal sealed class HeadProblemDetailsWriter : IProblemDetailsWriter

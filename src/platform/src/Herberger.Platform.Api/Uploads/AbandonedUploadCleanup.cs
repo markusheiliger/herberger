@@ -22,6 +22,7 @@ public sealed partial class AbandonedUploadCleanup(
         var now = time.GetUtcNow();
         var aborted = await database.WriteAsync(async session =>
         {
+            await UploadCleanupQueue.QueueUnusedArtifactsAsync(session, now, now.AddSeconds(30), cancellationToken).ConfigureAwait(false);
             var ids = await new ListAbandonedUploadSessionsQuery(now - InactivityLimit)
                 .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
             foreach (var id in ids)
