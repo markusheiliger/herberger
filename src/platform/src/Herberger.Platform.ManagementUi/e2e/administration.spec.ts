@@ -103,12 +103,12 @@ test('keyboard paging announces each page and keeps the next row actions reachab
     { name: 'First team', cursor: 'next' },
     { name: 'Second team', cursor: 'last' },
     { name: 'Final team', cursor: null },
-  ];
+  ] as const;
   await page.route(
     (url) => url.pathname === '/api/management/v1/teams',
     async (route) => {
       const cursor = new URL(route.request().url()).searchParams.get('cursor');
-      const data = pages[cursor === 'last' ? 2 : cursor === 'next' ? 1 : 0]!;
+      const data = pages[cursor === 'last' ? 2 : cursor === 'next' ? 1 : 0];
       await route.fulfill({
         json: { items: [{ id: data.name, name: data.name, archived: false, version: 1 }], nextCursor: data.cursor },
       });
