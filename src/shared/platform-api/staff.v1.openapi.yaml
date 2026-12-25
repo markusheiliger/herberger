@@ -277,61 +277,12 @@ paths:
           $ref: "#/components/responses/DependencyUnavailable"
   /job/artifacts/uploads/{uploadId}:
     parameters:
-      Range:
-        name: Range
-        in: header
-        description: A single byte range, for example `bytes=0-1048575`.
-        schema:
-          type: string
-      IfRange:
-        name: If-Range
-        in: header
-        description: With Range, return 206 if the strong ETag or HTTP-date matches; otherwise ignore Range and return 200.
-        schema:
-          type: string
-      StreamIfMatch:
-        name: If-Match
-        in: header
-        description: Require a matching strong ETag (or `*` for an existing representation); otherwise return 412.
-        schema:
-          type: string
-      IfNoneMatch:
-        name: If-None-Match
-        in: header
-        description: Return 304 if an ETag matches (or `*` matches an existing representation).
-        schema:
-          type: string
-      IfModifiedSince:
-        name: If-Modified-Since
-        in: header
-        description: Return 304 if the representation has not changed since this HTTP-date; ignored with If-None-Match.
-        schema:
-          type: string
-      IfUnmodifiedSince:
-        name: If-Unmodified-Since
-        in: header
-        description: Return 412 if the representation has changed since this HTTP-date; ignored with If-Match.
-        schema:
-          type: string
       - $ref: "#/components/parameters/UploadId"
     get:
       operationId: getArtifactUpload
       summary: Which parts were received, to resume an upload.
       security:
         - jobCredential: []
-      headers:
-        StreamETag:
-          description: Entity tag for the stored representation.
-          schema:
-            type: string
-        StreamLastModified:
-          description: Last modification time of the stored representation as an HTTP-date.
-          schema:
-            type: string
-        RetryAfter:
-          description: Seconds to wait before retrying.
-          schema:
-            type: integer
       responses:
         "200":
           description: OK
@@ -764,6 +715,55 @@ components:
       description: The record's current ETag. Missing returns 428; stale returns 409.
       schema:
         type: string
+    Range:
+      name: Range
+      in: header
+      description: A single byte range, for example `bytes=0-1048575`.
+      schema:
+        type: string
+    IfRange:
+      name: If-Range
+      in: header
+      description: With Range, return 206 if the strong ETag or HTTP-date matches; otherwise ignore Range and return 200.
+      schema:
+        type: string
+    StreamIfMatch:
+      name: If-Match
+      in: header
+      description: Require a matching strong ETag (or `*` for an existing representation); otherwise return 412.
+      schema:
+        type: string
+    IfNoneMatch:
+      name: If-None-Match
+      in: header
+      description: Return 304 if an ETag matches (or `*` matches an existing representation).
+      schema:
+        type: string
+    IfModifiedSince:
+      name: If-Modified-Since
+      in: header
+      description: Return 304 if the representation has not changed since this HTTP-date; ignored with If-None-Match.
+      schema:
+        type: string
+    IfUnmodifiedSince:
+      name: If-Unmodified-Since
+      in: header
+      description: Return 412 if the representation has changed since this HTTP-date; ignored with If-Match.
+      schema:
+        type: string
+  headers:
+    StreamETag:
+      description: Entity tag for the stored representation.
+      schema:
+        type: string
+    StreamLastModified:
+      description: Last modification time of the stored representation as an HTTP-date.
+      schema:
+        type: string
+    RetryAfter:
+      description: Seconds to wait before retrying.
+      schema:
+        type: integer
   responses:
     ValidationFailed:
       description: "validation-failed or unsupported-version"
