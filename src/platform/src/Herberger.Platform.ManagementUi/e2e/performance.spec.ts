@@ -861,6 +861,8 @@ test('background resubmissions acknowledge within 100 ms and 95% finish within 1
         if (!email) await opener.click();
         await submission.click();
         await expect(page.getByRole('alert')).toContainText('The Platform did not confirm the request.');
+        // A failed deletion reloads the list; let that bounded read settle before skipping past its deadline.
+        if (!email) await expect(opener).toBeVisible();
         // Advance only the initial receipt poll; the timed resubmission runs at normal speed.
         await page.clock.fastForward(5000);
         await expect(opener).toHaveText(email ? 'Retry submission' : 'Retry deletion');
