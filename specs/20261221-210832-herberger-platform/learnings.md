@@ -65,6 +65,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T377
 - **Occurrences**: Management UI `e2e/performance.spec.ts` (job history opening, Processing stage changes, shared table continuation, and coach-picker continuation), `src/pages/StaffManagers.tsx` (`AttemptsDialog`), `src/pages/Analyses.tsx` (stage filter), `src/components/{DataTable,PageContinuation}.tsx` (shared pagination), and `src/pages/Teams.tsx` (eligible-member pagination).
 
+### Ordinary asynchronous submission timing
+
+- **Rule**: Measure an ordinary asynchronous submission's own visible pending feedback separately from its fresh final result. A fast result, a reconciliation check or an explicit resubmission does not establish that the original action acknowledged input on time.
+- **Sources**: Constitution IX, FR-016, US2/AC5, SC-006, `contracts/management-api.md`: Responsiveness, T060
+- **Tasks**: T378
+- **Occurrences**: Management UI `e2e/performance.spec.ts` (`management actions` timing matrix and `measure` result fallback); ordinary submissions in `src/pages/{SignIn,PasswordForm,Recovery,Members,Teams,StaffManagers,Media,Analyses,EmailDeliveries}.tsx` and `src/components/{SignOutButton,BackgroundOperations}.tsx`. The strict coverage for unconfirmed session actions, Settings saves, paged reads, reconciliation and resubmissions is separate.
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -87,3 +94,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-26 · Phase 96 · gaps 1 · settled 6 · new open decisions 0
 - 2026-12-26 · Phase 97 · gaps 1 · settled 7 · new open decisions 0
 - 2026-12-26 · Phase 98 · gaps 1 · settled 8 · new open decisions 0
+- 2026-12-26 · Phase 99 · gaps 1 · settled 2 · new open decisions 0
