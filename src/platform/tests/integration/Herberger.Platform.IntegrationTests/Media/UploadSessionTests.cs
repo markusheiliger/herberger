@@ -11,11 +11,13 @@ using Herberger.Platform.Persistence.Members;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Teams;
 using Herberger.Platform.Persistence.Uploads;
+using Herberger.Platform.Processing.Workflows;
 using Herberger.Platform.Storage;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using WorkflowCore.Models;
 
 namespace Herberger.Platform.IntegrationTests.Media;
 
@@ -198,13 +200,14 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         var (coach, matchId) = await CoachAndMatchAsync(factory);
         using var driver = new UploadDriver((await ClientSession.SignInAsync(factory, coach), matchId));
         StaffSession? job = null;
+        var analysis = new AnalysisData();
         if (staff)
         {
             var administrator = await Seed.MemberAsync(factory, "Ada Admin", true);
             var video = await MediaSeed.AcceptedVideoAsync(factory, matchId, coach.Id, [1, 2, 3]);
-            var (_, jobId) = await StaffSeed.JobAsync(factory, video.Id, coach.Id);
+            (analysis.AnalysisId, analysis.JobId) = await StaffSeed.JobAsync(factory, video.Id, coach.Id);
             using var manager = StaffSession.For(factory, (await StaffSeed.ManagerAsync(factory, administrator.Id)).Secret);
-            job = StaffSession.For(factory, (await manager.ClaimAsync(jobId)).Credential);
+            job = StaffSession.For(factory, (await manager.ClaimAsync(analysis.JobId)).Credential);
             driver.UseStaff(job);
         }
 
@@ -248,9 +251,14 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         if (job is not null)
         {
             Assert.Equal(HttpStatusCode.OK, completed.StatusCode);
-            using var published = await job.SendAsync(HttpMethod.Post, "/job/outcome",
+            using var reported = await job.SendAsync(HttpMethod.Post, "/job/outcome",
                 new { result = "succeeded", artifactUploadIds = new[] { fresh } });
-            Assert.Equal(HttpStatusCode.OK, published.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, reported.StatusCode);
+
+            // This fixture disables the workflow host; settlement publishes the artifact from the stored outcome.
+            var settlement = factory.Services.GetRequiredService<SettleJobStep>();
+            settlement.Data = analysis;
+            await settlement.RunAsync(new StepExecutionContext());
         }
         else
         {
