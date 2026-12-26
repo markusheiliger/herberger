@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using Herberger.Platform.Api.Configuration;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Microsoft.AspNetCore.Builder;
@@ -6,6 +7,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Npgsql;
 
 namespace Herberger.Platform.IntegrationTests.Operations;
 
@@ -132,10 +134,15 @@ public sealed class SecretsTests : IDisposable
         const string errorCode = "PrivateBackendError";
         const string privatePath = "/private/media-bucket/bootstrap.xml";
         var ct = TestContext.Current.CancellationToken;
-        WriteSecrets(("postgres_password", PostgresPassword), ("s3_access_key", AccessKey), ("s3_secret_key", SecretKey));
         await using var postgres = new PostgresFixture();
         await postgres.InitializeAsync();
-        var connectionString = await postgres.CreateDatabaseAsync();
+        var database = new NpgsqlConnectionStringBuilder(await postgres.CreateDatabaseAsync());
+        var password = database.Password;
+        Assert.NotNull(password);
+        Assert.NotNull(database.Host);
+        Assert.NotNull(database.Database);
+        Assert.NotNull(database.Username);
+        WriteSecrets(("postgres_password", password), ("s3_access_key", AccessKey), ("s3_secret_key", SecretKey));
 
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -151,7 +158,10 @@ public sealed class SecretsTests : IDisposable
         await storage.StartAsync(ct);
 
         var run = await RunPlatformAsync(["initialize"],
-            ("ConnectionStrings__herberger", connectionString),
+            ("Herberger__Database__Host", database.Host),
+            ("Herberger__Database__Port", database.Port.ToString(CultureInfo.InvariantCulture)),
+            ("Herberger__Database__Name", database.Database),
+            ("Herberger__Database__UserName", database.Username),
             ("Herberger__ObjectStore__Endpoint", Assert.Single(storage.Urls)));
 
         Assert.Equal(1, run.ExitCode);
@@ -159,7 +169,7 @@ public sealed class SecretsTests : IDisposable
         Assert.Contains("object-store HTTP 403", run.StandardError, StringComparison.Ordinal);
         Assert.DoesNotContain(errorCode, run.Output, StringComparison.Ordinal);
         Assert.DoesNotContain(privatePath, run.Output, StringComparison.Ordinal);
-        AssertNoSecretValues(run.Output);
+        AssertNoSecretValues(run.Output, password);
     }
 
     public void Dispose() => Directory.Delete(_secrets, recursive: true);
@@ -172,9 +182,9 @@ public sealed class SecretsTests : IDisposable
         }
     }
 
-    private static void AssertNoSecretValues(string output)
+    private static void AssertNoSecretValues(string output, string postgresPassword = PostgresPassword)
     {
-        foreach (var value in new[] { PostgresPassword, AccessKey, SecretKey })
+        foreach (var value in new[] { postgresPassword, AccessKey, SecretKey })
         {
             Assert.DoesNotContain(value, output, StringComparison.Ordinal);
         }
