@@ -58,6 +58,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T376
 - **Occurrences**: Management UI `src/pages/Teams.tsx` (`CoachesDialog` initial assigned-coach read and `CoachesForm` first eligible-member page), and `e2e/performance.spec.ts` (timing gate).
 
+### Paged administration read timing
+
+- **Rule**: Time user-triggered paged reads from activation to their own visible pending state and to fresh results, an explicit empty state, or actionable failure. A fast result does not establish that pending feedback appeared, and an acknowledgement check alone does not establish the completion budget.
+- **Sources**: Constitution IX, FR-016, US2/AC5, SC-006, `contracts/management-api.md`: Responsiveness
+- **Tasks**: T377
+- **Occurrences**: Management UI `e2e/performance.spec.ts` (job history opening, Processing stage changes, shared table continuation, and coach-picker continuation), `src/pages/StaffManagers.tsx` (`AttemptsDialog`), `src/pages/Analyses.tsx` (stage filter), `src/components/{DataTable,PageContinuation}.tsx` (shared pagination), and `src/pages/Teams.tsx` (eligible-member pagination).
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -79,3 +86,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-26 · Phase 95 · gaps 1 · settled 5 · new open decisions 1
 - 2026-12-26 · Phase 96 · gaps 1 · settled 6 · new open decisions 0
 - 2026-12-26 · Phase 97 · gaps 1 · settled 7 · new open decisions 0
+- 2026-12-26 · Phase 98 · gaps 1 · settled 8 · new open decisions 0
