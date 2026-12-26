@@ -3,7 +3,7 @@ import type { ComponentPropsWithRef } from 'react';
 interface PendingButtonProps extends ComponentPropsWithRef<'button'> {
   pending: boolean;
   pendingLabel: string;
-  pendingAnnouncement?: string;
+  pendingAnnouncement?: string | undefined;
 }
 
 /** A button that shows its pending state immediately: it is busy, disabled for input and says what is happening. */
