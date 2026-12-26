@@ -193,6 +193,7 @@ test('a stale video shows the conflict and reloads the list', async () => {
 
 test.each([
   'access denial',
+  'antiforgery rejection',
   'rejected resubmission',
   'ended session success',
   'receipt denial before acceptance',
@@ -240,8 +241,17 @@ test.each([
       : {
           method: 'DELETE',
           path: target,
-          status: accepted ? 202 : response === 'access denial' ? 401 : 422,
+          status: accepted
+            ? 202
+            : response === 'access denial'
+              ? 401
+              : response === 'antiforgery rejection'
+                ? 403
+                : 422,
           ...(accepted && { body: completed ? receipt : { ...receipt, status: 'pending', remainingObjects: 2 } }),
+          ...(response === 'antiforgery rejection' && {
+            body: { title: 'Forbidden', detail: 'The request could not be verified. Reload the page and try again.' },
+          }),
           ...(receiptDenied && { delay: late.promise }),
         },
   );
@@ -294,7 +304,9 @@ test.each([
     expect(background().queryByText(/Storage cleanup complete/)).not.toBeInTheDocument();
   } else {
     expect(screen.getByRole('alert')).toHaveTextContent(
-      'The Platform rejected the resubmission. This tab will keep checking whether it accepted the original request.',
+      response === 'antiforgery rejection'
+        ? 'Reload the page and try again. This tab will keep checking whether the Platform accepted the original request.'
+        : 'The Platform rejected the resubmission. This tab will keep checking whether it accepted the original request.',
     );
     expect(background().getByText(/Checking whether the Platform accepted the request/)).toBeInTheDocument();
   }

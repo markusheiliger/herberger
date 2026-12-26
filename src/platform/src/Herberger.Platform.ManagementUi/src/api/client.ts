@@ -39,7 +39,8 @@ export function isAccessDenial(error: unknown): error is ApiError & { readonly s
 export function isMutationAccessDenial(error: unknown): error is ApiError {
   return (
     isAccessDenial(error) &&
-    error.problem.detail !== 'The request could not be verified. Reload the page and try again.'
+    (error.status !== 403 ||
+      error.problem.detail !== 'The request could not be verified. Reload the page and try again.')
   );
 }
 

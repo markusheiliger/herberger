@@ -254,6 +254,7 @@ test('a temporary receipt-check failure announces that the original email retry 
 
 test.each([
   'access denial',
+  'antiforgery rejection',
   'ended session denial',
   'rejected resubmission',
   'receipt denial before acceptance',
@@ -295,7 +296,13 @@ test.each([
     path: target,
     ...(response === 'rejected resubmission' || receiptDenied
       ? { status: accepted ? 202 : 422 }
-      : { status: 403, body: { title: 'Forbidden', contact: 'Ada Admin' } }),
+      : {
+          status: 403,
+          body:
+            response === 'antiforgery rejection'
+              ? { title: 'Forbidden', detail: 'The request could not be verified. Reload the page and try again.' }
+              : { title: 'Forbidden', contact: 'Ada Admin' },
+        }),
     ...(receiptDenied || response === 'ended session denial' ? { delay: late.promise } : {}),
   });
   await act(async () => fireEvent.click(screen.getByRole('button', retryAction)));
@@ -342,7 +349,9 @@ test.each([
     expect(background().queryByRole('alert')).not.toBeInTheDocument();
   } else {
     expect(screen.getByRole('alert')).toHaveTextContent(
-      'The Platform rejected the resubmission. This tab will keep checking whether it accepted the original request.',
+      response === 'antiforgery rejection'
+        ? 'Reload the page and try again. This tab will keep checking whether the Platform accepted the original request.'
+        : 'The Platform rejected the resubmission. This tab will keep checking whether it accepted the original request.',
     );
     expect(background().getByText(/Checking whether the Platform accepted the request/)).toBeInTheDocument();
   }

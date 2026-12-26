@@ -1,5 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { ApiError, isAccessDenial, withReadDeadline, type ManagementRead, type Page } from '../api/client';
+import {
+  ApiError,
+  isAccessDenial,
+  isMutationAccessDenial,
+  withReadDeadline,
+  type ManagementRead,
+  type Page,
+} from '../api/client';
 import type { EmailDelivery, ManagedAnalysis, ManagedVideo, MediaDeletion } from '../api/types';
 import { useSession } from '../session';
 import { AccessDeniedNotice } from './AccessDeniedNotice';
@@ -292,7 +299,7 @@ function OperationTracker({
         } catch (error) {
           const tracked = findCurrentSubmission();
           if (tracked === undefined || tracked.denial !== undefined) return;
-          if (retrying && isAccessDenial(error)) {
+          if (retrying && isMutationAccessDenial(error)) {
             // Denial of the resubmission says nothing about whether the original committed.
             track(pausedOnDenial(tracked, error));
             return;
@@ -308,8 +315,9 @@ function OperationTracker({
               const rejection = new ApiError({
                 type: 'about:blank',
                 status: error.status,
-                title:
-                  'The Platform rejected the resubmission. This tab will keep checking whether it accepted the original request.',
+                title: isAccessDenial(error)
+                  ? `${error.message} This tab will keep checking whether the Platform accepted the original request.`
+                  : 'The Platform rejected the resubmission. This tab will keep checking whether it accepted the original request.',
               });
               if (awaiting) reject(rejection);
               else notify('error', rejection.message);
