@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test, type Locator } from '@playwright/test';
-import type { ManagedAnalysis } from '../src/api/types';
+import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
+import type { ManagedAnalysis, ManagerAttempt, StaffManager, Team } from '../src/api/types';
 import {
   accountTimingLinksVariable,
   administrator,
@@ -56,10 +56,8 @@ async function measure(
             let transitioned = transition === undefined;
             const sample = () => {
               const elapsed = performance.now() - started;
-              if (
-                (element.getAttribute('aria-busy') === 'true' && visible(element)) ||
-                (pending !== undefined && shown(pending))
-              ) {
+              const busyControl = element.getAttribute('aria-busy') === 'true' && visible(element);
+              if ((pending !== undefined && shown(pending)) || (busyControl && (!requirePending || !pending))) {
                 acknowledgement = Math.min(acknowledgement, elapsed);
               }
               if (transition !== undefined && Number.isFinite(acknowledgement) && shown(transition)) {
@@ -139,8 +137,6 @@ test('opening the coach-assignment editor meets the initial read budgets', async
     },
   };
   let outcome: keyof typeof results;
-  const nextPaint = () =>
-    page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
   const list = (items: unknown[]) => ({ json: { items, nextCursor: null } });
 
   await page.route('**/api/management/v1/me', (route) =>
@@ -153,7 +149,7 @@ test('opening the coach-assignment editor meets the initial read budgets', async
       const version = outcome === 'roster changed' && assignmentReads > 0 ? team.version + 1 : team.version;
       teamReads.push(version);
       // Let the frame-based measurement see pending feedback before the mocked response arrives.
-      if (teamReads.length === 1) await nextPaint();
+      if (teamReads.length === 1) await allowPendingPaint(page);
       return route.fulfill({ json: { ...team, version } });
     },
   );
@@ -174,7 +170,7 @@ test('opening the coach-assignment editor meets the initial read budgets', async
       expect(query.get('eligibleForCoaching')).toBe('true');
       expect(query.has('cursor')).toBe(false);
       memberReads++;
-      await nextPaint();
+      await allowPendingPaint(page);
       return outcome === 'eligible members unavailable'
         ? route.fulfill({ status: 503 })
         : route.fulfill(list([member]));
@@ -214,47 +210,254 @@ test('opening the coach-assignment editor meets the initial read budgets', async
   expectWithinBudget(timings);
 });
 
-test('coach picker promptly acknowledges paging and moves keyboard focus after the final page', async ({ page }) => {
-  const team = { id: 'picker-team', name: 'Picker team', archived: false, version: 1 };
-  const first = { id: 'first-coach', displayName: 'First coach', status: 'active', isAdministrator: false };
-  const last = { ...first, id: 'last-coach', displayName: 'Last coach' };
-  const dialog = page.getByRole('dialog', { name: 'Coaches of Picker team' });
-  const pagingStatus = 'dialog[open] .list-status';
+const pagedReadFailure = 'The list could not be loaded. Wait a moment and try again.';
+const fixtureDate = '2026-01-01T00:00:00Z';
 
+function unavailableList(route: Route) {
+  return route.fulfill({
+    status: 503,
+    contentType: 'application/problem+json',
+    json: {
+      type: 'https://herberger.app/problems/dependency-unavailable',
+      title: 'A required service is unavailable.',
+      status: 503,
+      detail: pagedReadFailure,
+    },
+  });
+}
+
+async function mockPagedReadSession(page: Page) {
   await page.route('**/api/management/v1/me', (route) =>
-    route.fulfill({ json: { ...first, displayName: 'Picker administrator', isAdministrator: true } }),
+    route.fulfill({
+      json: { id: 'timing-admin', displayName: 'Timing administrator', status: 'active', isAdministrator: true },
+    }),
   );
-  await page.route('**/api/management/v1/teams?*', (route) =>
-    route.fulfill({ json: { items: [team], nextCursor: null } }),
+}
+
+async function allowPendingPaint(page: Page) {
+  // Keep an immediate fixture response from replacing the pending state before the frame observer samples it.
+  await page.evaluate(
+    () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
   );
-  await page.route(`**/api/management/v1/teams/${team.id}`, (route) => route.fulfill({ json: team }));
-  await page.route('**/api/management/v1/teams/*/coaches?*', (route) =>
-    route.fulfill({ json: { items: [{ memberId: last.id }], nextCursor: null } }),
+}
+
+test('opening Staff Manager job history meets the paged read budgets', async ({ page }) => {
+  const timings: Array<Timing & { action: string }> = [];
+  const manager: StaffManager = {
+    id: 'history-manager',
+    displayName: 'History Manager',
+    contactEmail: 'history@example.org',
+    status: 'active',
+    registeredAt: fixtureDate,
+  };
+  const attempt: ManagerAttempt = {
+    id: 'history-attempt',
+    jobId: 'history-job',
+    jobKind: 'render',
+    attemptNumber: 1,
+    claimedAt: fixtureDate,
+  };
+  const dialog = page.getByRole('dialog', { name: `Jobs of ${manager.displayName}` });
+  const opener = page.getByRole('button', { name: `Show jobs of ${manager.displayName}` });
+  const pending = { selector: 'dialog[open] .list-status', text: 'Loading…' };
+  const results = {
+    loaded: { selector: 'dialog[open] tbody td', text: 'Rendering, attempt 1' },
+    empty: { selector: 'dialog[open] .empty', text: "This Manager hasn't claimed any jobs yet." },
+    unavailable: { selector: 'dialog[open] .table-wrap button:enabled', text: 'Try again' },
+  };
+  let outcome: keyof typeof results;
+  await mockPagedReadSession(page);
+  await page.route('**/api/management/v1/staff-managers?*', (route) =>
+    route.fulfill({ json: { items: [manager], nextCursor: null } }),
   );
-  await page.route('**/api/management/v1/members?*', async (route) => {
-    const next = new URL(route.request().url()).searchParams.has('cursor');
-    if (next) {
-      await expect(dialog.locator('.list-status')).toHaveText('Loading eligible members…');
-    }
-    await route.fulfill({ json: { items: [next ? last : first], nextCursor: next ? null : 'next' } });
+  await page.route(`**/api/management/v1/staff-managers/${manager.id}/attempts?*`, async (route) => {
+    await allowPendingPaint(page);
+    return outcome === 'unavailable'
+      ? unavailableList(route)
+      : route.fulfill({ json: { items: outcome === 'loaded' ? [attempt] : [], nextCursor: null } });
   });
 
-  await page.goto('/teams');
-  await page.getByRole('button', { name: 'Edit coaches of Picker team' }).click();
-  await dialog.getByRole('checkbox', { name: first.displayName }).check();
-  const more = dialog.getByRole('button', { name: 'Load more members' });
-  await more.focus();
-  const timing = await measure(
-    more,
-    { selector: pagingStatus, text: '1 more item loaded. 2 shown. No more items.' },
-    { pending: { selector: pagingStatus, text: 'Loading eligible members…' } },
-  );
-  expect(timing.acknowledgement).toBeLessThanOrEqual(100);
-  await expect(dialog.getByRole('checkbox', { name: first.displayName })).toBeChecked();
-  const finalCoach = dialog.getByRole('checkbox', { name: last.displayName });
-  await expect(finalCoach).toBeChecked();
-  await expect(finalCoach).toBeFocused();
+  await page.goto('/staff-managers');
+  for (let sample = 0; sample < timingSamples; sample++) {
+    for (outcome of ['loaded', 'empty', 'unavailable'] as const) {
+      timings.push({
+        action: `open job history: ${outcome}`,
+        ...(await measure(opener, results[outcome], { pending, requirePending: true })),
+      });
+      if (outcome === 'unavailable') {
+        await expect(dialog.getByRole('alert')).toHaveText(pagedReadFailure);
+        await expect(dialog.getByRole('button', { name: 'Try again' })).toBeEnabled();
+      }
+      await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+      await expect(opener).toBeFocused();
+    }
+  }
+  expectWithinBudget(timings);
 });
+
+test('switching Processing stages meets the paged read budgets', async ({ page }) => {
+  const timings: Array<Timing & { action: string }> = [];
+  const baseAnalysis: ManagedAnalysis = {
+    id: 'stage-analysis',
+    videoId: 'stage-video',
+    videoFileName: 'initial-stage.mkv',
+    matchId: 'stage-match',
+    matchTitle: 'Stage match',
+    teamName: 'Stage team',
+    requestedByName: 'Stage coach',
+    stage: 'completed',
+    stageChangedAt: fixtureDate,
+    createdAt: fixtureDate,
+    artifacts: [],
+  };
+  const completedFile = 'completed-stage.mkv';
+  const table = 'main .table-wrap';
+  const pending = { selector: `${table} .list-status`, text: 'Loading…' };
+  const cases = [
+    { value: 'completed', result: { selector: `${table} tbody td`, text: completedFile } },
+    { value: 'waiting', result: { selector: `${table} .empty`, text: 'Nothing is in this stage.' } },
+    { value: 'failed', result: { selector: `${table} button:enabled`, text: 'Try again' } },
+  ];
+  await mockPagedReadSession(page);
+  await page.route('**/api/management/v1/analyses?*', async (route) => {
+    const stage = new URL(route.request().url()).searchParams.get('stage');
+    if (stage !== null) await allowPendingPaint(page);
+    if (stage === 'failed') return unavailableList(route);
+    const items =
+      stage === 'waiting'
+        ? []
+        : [stage === 'completed' ? { ...baseAnalysis, videoFileName: completedFile } : baseAnalysis];
+    return route.fulfill({ json: { items, nextCursor: null } });
+  });
+
+  const filter = page.getByLabel('Show', { exact: true });
+  await page.goto('/analyses');
+  await expect(page.getByRole('cell', { name: baseAnalysis.videoFileName })).toBeVisible();
+  await filter.focus();
+  for (let sample = 0; sample < timingSamples; sample++) {
+    for (const { value, result } of cases) {
+      timings.push({
+        action: `switch Processing to ${value}`,
+        ...(await measure(filter, result, { value, pending, requirePending: true })),
+      });
+      await expect(page.getByRole('cell', { name: baseAnalysis.videoFileName })).toHaveCount(0);
+      if (value === 'failed') {
+        await expect(page.locator(table).getByRole('alert')).toHaveText(pagedReadFailure);
+        await expect(page.locator(table).getByRole('button', { name: 'Try again' })).toBeEnabled();
+      }
+      await expect(filter).toBeFocused();
+    }
+  }
+  expectWithinBudget(timings);
+});
+
+for (const picker of [false, true]) {
+  test(`${picker ? 'coach picker' : 'shared data table'} later page loads and retries meet the budgets`, async ({
+    page,
+  }) => {
+    const timings: Array<Timing & { action: string }> = [];
+    const team: Team = {
+      id: 'picker-team',
+      name: 'Picker team',
+      archived: false,
+      createdAt: fixtureDate,
+      version: 1,
+      coachAssignmentVersion: 1,
+    };
+    const lastTeam = { ...team, id: 'last-team', name: 'Last team' };
+    const first = { id: 'first-coach', displayName: 'First coach', status: 'active', isAdministrator: false };
+    const last = { ...first, id: 'last-coach', displayName: 'Last coach' };
+    const scope = picker ? 'dialog[open]' : 'main .table-wrap';
+    const list = page.locator(scope);
+    const status = `${scope} .list-status`;
+    const pending = { selector: status, text: picker ? 'Loading eligible members…' : 'Loading…' };
+    const load = list.getByRole('button', { name: picker ? 'Load more members' : 'Load more', exact: true });
+    const retryLabel = picker ? 'Retry members' : 'Retry loading more';
+    const retry = list.getByRole('button', { name: retryLabel, exact: true });
+    const firstCoach = list.getByRole('checkbox', { name: first.displayName });
+    const finalItem = picker
+      ? list.getByRole('checkbox', { name: last.displayName })
+      : list.getByRole('row').filter({ has: page.getByRole('cell', { name: lastTeam.name, exact: true }) });
+    const emptyFocus = picker ? list.getByRole('group') : list.locator('caption');
+    const cursor = 'next-page';
+    let outcome: 'loaded' | 'empty' | 'retry';
+    const cursors: string[] = [];
+    await mockPagedReadSession(page);
+    if (picker) {
+      await page.route('**/api/management/v1/teams?*', (route) =>
+        route.fulfill({ json: { items: [team], nextCursor: null } }),
+      );
+      await page.route(`**/api/management/v1/teams/${team.id}`, (route) => route.fulfill({ json: team }));
+      await page.route(`**/api/management/v1/teams/${team.id}/coaches?*`, (route) =>
+        route.fulfill({ json: { items: [{ memberId: last.id }], nextCursor: null } }),
+      );
+    }
+    await page.route(`**/api/management/v1/${picker ? 'members' : 'teams'}?*`, async (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      if (picker) expect(query.get('eligibleForCoaching')).toBe('true');
+      const requested = query.get('cursor');
+      if (requested === null) {
+        return route.fulfill({ json: { items: [picker ? first : team], nextCursor: cursor } });
+      }
+      expect(requested).toBe(cursor);
+      cursors.push(requested);
+      await allowPendingPaint(page);
+      if (outcome === 'retry' && cursors.length === 1) return unavailableList(route);
+      return route.fulfill({
+        json: { items: outcome === 'empty' ? [] : [picker ? last : lastTeam], nextCursor: null },
+      });
+    });
+
+    for (let sample = 0; sample < timingSamples; sample++) {
+      for (outcome of ['loaded', 'empty', 'retry'] as const) {
+        cursors.length = 0;
+        await page.goto('/teams');
+        if (picker) {
+          await page.getByRole('button', { name: `Edit coaches of ${team.name}` }).click();
+          await firstCoach.check();
+        }
+        await expect(finalItem).toHaveCount(0);
+        await load.focus();
+        const result = {
+          selector: status,
+          text:
+            outcome === 'empty'
+              ? '0 more items loaded. 1 shown. No more items.'
+              : '1 more item loaded. 2 shown. No more items.',
+        };
+        if (outcome === 'retry') {
+          timings.push({
+            action: 'load later page: unavailable',
+            ...(await measure(
+              load,
+              { selector: `${scope} button:enabled`, text: retryLabel },
+              { pending, requirePending: true },
+            )),
+          });
+          await expect(list.getByRole('alert')).toHaveText(
+            picker ? 'Eligible members could not be loaded. Try again to continue choosing coaches.' : pagedReadFailure,
+          );
+          await expect(retry).toBeEnabled();
+          await expect(retry).toBeFocused();
+        }
+        timings.push({
+          action: outcome === 'retry' ? 'retry later page: loaded' : `load later page: ${outcome}`,
+          ...(await measure(outcome === 'retry' ? retry : load, result, { pending, requirePending: true })),
+        });
+        if (outcome === 'empty') await expect(finalItem).toHaveCount(0);
+        if (picker) {
+          await expect(firstCoach).toBeChecked();
+          if (outcome !== 'empty') await expect(finalItem).toBeChecked();
+        } else {
+          await expect(list.getByRole('cell', { name: team.name, exact: true })).toBeVisible();
+        }
+        await expect(outcome === 'empty' ? emptyFocus : finalItem).toBeFocused();
+        expect(cursors).toEqual(outcome === 'retry' ? [cursor, cursor] : [cursor]);
+      }
+    }
+    expectWithinBudget(timings);
+  });
+}
 
 test('first-page retries and unconfirmed session actions meet the acknowledgement and completion budgets', async ({
   page,
@@ -472,9 +675,7 @@ for (const { name, resource } of navigationLists) {
       async (route) => {
         reads++;
         // Give even an immediate response a frame in which to show the destination's pending state.
-        await page.evaluate(
-          () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
-        );
+        await allowPendingPaint(page);
         if (outcome === 'live') return route.continue();
         if (outcome === 'empty') return route.fulfill({ json: { items: [], nextCursor: null } });
         return route.fulfill({
