@@ -81,12 +81,20 @@ public static class JobEndpoints
         var described = new List<JobInputResponse>(inputs.Count);
         foreach (var input in inputs)
         {
-            var size = input.SizeBytes
-                ?? (await objectStore.GetInfoAsync(input.ObjectKey, cancellationToken).ConfigureAwait(false))?.SizeBytes;
+            long? size;
+            try
+            {
+                size = input.SizeBytes
+                    ?? (await objectStore.GetInfoAsync(input.ObjectKey, cancellationToken).ConfigureAwait(false))?.SizeBytes;
+            }
+            catch (TimeoutException)
+            {
+                return MetadataUnavailable(http);
+            }
+
             if (size is null)
             {
-                http.Response.Headers.RetryAfter = "5";
-                return ProblemMapping.Problem(ProblemTypes.DependencyUnavailable, "The job input metadata is unavailable. Try again in a moment.");
+                return MetadataUnavailable(http);
             }
 
             described.Add(new JobInputResponse(input.InputId, input.Kind, input.ContentType, size.Value));
@@ -99,6 +107,12 @@ public static class JobEndpoints
             attempt.ClaimExpiresAt,
             described,
             new ResourceNeedsResponse(job!.RequiredCpuCores, job.RequiredMemoryMib, job.RequiresGpu)));
+    }
+
+    private static IResult MetadataUnavailable(HttpContext http)
+    {
+        http.Response.Headers.RetryAfter = "5";
+        return ProblemMapping.Problem(ProblemTypes.DependencyUnavailable, "The job input metadata is unavailable. Try again in a moment.");
     }
 
     private static async Task<IResult> ReadInputAsync(

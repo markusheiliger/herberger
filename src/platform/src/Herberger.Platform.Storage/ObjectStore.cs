@@ -23,6 +23,7 @@ public sealed class ObjectStore : IDisposable
     public static readonly TimeSpan PresignedReadLifetime = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan _writeAttemptBudget = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan _rangeReadBudget = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan _metadataReadBudget = TimeSpan.FromSeconds(5);
 
     private readonly AmazonS3Client _client;
     private readonly ObjectStoreOptions _options;
@@ -240,12 +241,14 @@ public sealed class ObjectStore : IDisposable
             Protocol = _options.Endpoint!.Scheme == Uri.UriSchemeHttp ? Protocol.HTTP : Protocol.HTTPS,
         });
 
+    /// <summary>Reads metadata within a storage deadline, returning null only if the object is missing.</summary>
     public async Task<ObjectInfo?> GetInfoAsync(string key, CancellationToken cancellationToken)
     {
         try
         {
-            var response = await _client.GetObjectMetadataAsync(
-                new GetObjectMetadataRequest { BucketName = Bucket, Key = key }, cancellationToken).ConfigureAwait(false);
+            var response = await StorageDeadline.RunAsync(ct => _client.GetObjectMetadataAsync(
+                new GetObjectMetadataRequest { BucketName = Bucket, Key = key }, ct),
+                _metadataReadBudget, _time, cancellationToken).ConfigureAwait(false);
             return new ObjectInfo(response.ContentLength, response.Headers.ContentType, response.ETag);
         }
         catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.NotFound)

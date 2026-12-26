@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Headers;
+using Amazon.Runtime;
 using Herberger.Platform.ContractTests.Infrastructure;
+using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Staff;
 using Herberger.Platform.Processing.Jobs;
@@ -18,11 +20,17 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
 {
     private static readonly ResponseSchemaValidator _contract = ResponseSchemaValidator.Staff;
 
-    [Fact]
-    public async Task Job_descriptor_can_be_retried_on_the_same_claim_when_the_playback_returns()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Job_descriptor_can_be_retried_on_the_same_claim_after_storage_recovers(bool stalled)
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var factory = await CreateAsync();
+        await using var original = await CreateAsync();
+        var fault = new StorageRequestPause(request =>
+            request.Method == HttpMethod.Head && request.RequestUri?.AbsolutePath.EndsWith("/playback.mp4", StringComparison.Ordinal) == true,
+            afterResponse: true);
+        await using var factory = new PlatformFactory(original.Dependencies, configureServices: services => services.AddSingleton<HttpClientFactory>(fault));
         byte[] content = [1, 2, 3, 4];
         var club = await StaffSeed.ClubAsync(factory, content);
         var (_, jobId) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id);
@@ -33,22 +41,40 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
 
         var store = await MediaSeed.StoreAsync(factory);
         var playbackKey = await Seed.QueryAsync<string>(factory, "SELECT playback_key FROM app.video WHERE id = @VideoId", new { club.VideoId });
-        await store.DeleteAsync(playbackKey, ct);
+        if (!stalled)
+        {
+            await store.DeleteAsync(playbackKey, ct);
+        }
 
         using var denied = await manager.GetAsync("/job");
         await _contract.AssertMatchesAsync(denied);
         Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
         Assert.Equal("https://herberger.app/problems/unauthenticated", await ManagementSession.ProblemTypeAsync(denied));
 
-        using var unavailable = await job.GetAsync("/job");
+        if (stalled)
+        {
+            fault.Arm();
+        }
+
+        var request = job.GetAsync("/job");
+        if (stalled)
+        {
+            await fault.Paused.WaitAsync(TimeSpan.FromSeconds(15), ct);
+            factory.Time.Advance(TimeSpan.FromSeconds(5));
+        }
+
+        using var unavailable = await request.WaitAsync(TimeSpan.FromSeconds(15), ct);
         await _contract.AssertMatchesAsync(unavailable);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
         Assert.Equal("https://herberger.app/problems/dependency-unavailable", await ManagementSession.ProblemTypeAsync(unavailable));
         Assert.True(unavailable.Headers.RetryAfter?.Delta > TimeSpan.Zero);
         Assert.DoesNotContain(playbackKey, await unavailable.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
 
-        using var restored = new MemoryStream(content);
-        await store.PutAsync(playbackKey, restored, "video/mp4", ct);
+        if (!stalled)
+        {
+            using var restored = new MemoryStream(content);
+            await store.PutAsync(playbackKey, restored, "video/mp4", ct);
+        }
 
         using var recovered = await job.GetAsync("/job");
         await _contract.AssertMatchesAsync(recovered);
