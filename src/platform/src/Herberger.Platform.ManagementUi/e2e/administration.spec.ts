@@ -579,6 +579,58 @@ test('dismissing background results continues at the next result and then the pa
   await expect(page.getByRole('heading', { level: 1, name: 'Media' })).toBeFocused();
 });
 
+test('a pending video deletion is announced inside its confirmation dialog without submitting again', async ({
+  page,
+}) => {
+  await signIn(page, administrator.email, administrator.password);
+  let finish!: () => void;
+  const response = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  let submissions = 0;
+  let deleted = false;
+  await page.route('**/api/management/v1/videos?*', (route) =>
+    route.fulfill({ json: { items: deleted ? [] : [receiptVideo], nextCursor: null } }),
+  );
+  await page.route('**/api/management/v1/media-deletions/*', (route) => route.fulfill({ status: 404 }));
+  const deletion = `**/api/management/v1/videos/${receiptVideo.id}?*`;
+  await page.route(deletion, async (route) => {
+    expect(route.request().method()).toBe('DELETE');
+    submissions++;
+    await response;
+    deleted = true;
+    await route.fulfill({ status: 202, json: { status: 'completed', totalObjects: 1, remainingObjects: 0 } });
+  });
+
+  try {
+    await keyboardPress(page, page.getByRole('link', { name: 'Media' }));
+    await keyboardPress(page, page.getByRole('button', { name: 'Delete video Receipt.mkv of Home game' }));
+    const dialog = page.getByRole('dialog', { name: 'Delete video' });
+    const announcement = dialog.locator('[aria-live="polite"][aria-atomic="true"]');
+    await expect(announcement).toBeEmpty();
+    await Promise.all([
+      page.waitForRequest(deletion),
+      keyboardPress(page, dialog.getByRole('button', { name: 'Delete video' })),
+    ]);
+    await expect(announcement).toHaveText('Deleting…');
+    const pending = dialog.getByRole('button', { name: 'Deleting…' });
+    await expect(pending).toBeFocused();
+    await expect(pending).toBeDisabled();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Space');
+    await expect(dialog).toBeVisible();
+
+    finish();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole('status')).toHaveText(
+      'Receipt.mkv was removed from coach access. Storage cleanup is queued.',
+    );
+    expect(submissions).toBe(1);
+  } finally {
+    finish();
+  }
+});
+
 test('a submitted archive cannot be cancelled or submitted again while the response is pending', async ({ page }) => {
   await signIn(page, administrator.email, administrator.password);
   const first = { id: randomUUID(), name: 'First team', archived: false, version: 1 };

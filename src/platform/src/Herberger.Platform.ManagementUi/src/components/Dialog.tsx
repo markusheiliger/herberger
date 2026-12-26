@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { PendingButton } from './PendingButton';
 
 interface DialogProps {
   title: string;
@@ -108,15 +109,16 @@ export function ConfirmDialog({
         <button type="button" data-initial-focus disabled={pending} onClick={cancel}>
           Cancel
         </button>
-        <button
+        <PendingButton
           type="button"
           className="danger"
-          aria-disabled={pending}
-          aria-busy={pending}
+          pending={pending}
+          pendingLabel={pendingLabel}
+          pendingAnnouncement={pendingLabel}
           onClick={() => void confirm()}
         >
-          {pending ? pendingLabel : confirmLabel}
-        </button>
+          {confirmLabel}
+        </PendingButton>
       </div>
     </Dialog>
   );
