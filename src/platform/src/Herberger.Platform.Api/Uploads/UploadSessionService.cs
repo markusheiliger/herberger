@@ -150,13 +150,15 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
 
             if (partNumber < 1 || partNumber > session.PartCount)
             {
-                return FieldErrors.ForField("partNumber", $"Use a part number from 1 to {session.PartCount}.");
+                return await WriteDenialAsync(s, session, authorizeWrite, cancellationToken).ConfigureAwait(false)
+                    ?? FieldErrors.ForField("partNumber", $"Use a part number from 1 to {session.PartCount}.");
             }
 
             var expected = session.ExpectedPartSize(partNumber);
             if (request.ContentLength != expected)
             {
-                return FieldErrors.ForField("body", $"Part {partNumber} must be exactly {expected} bytes. Send the part again.");
+                return await WriteDenialAsync(s, session, authorizeWrite, cancellationToken).ConfigureAwait(false)
+                    ?? FieldErrors.ForField("body", $"Part {partNumber} must be exactly {expected} bytes. Send the part again.");
             }
 
             if (request.HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } bodySize)
@@ -176,16 +178,18 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
             }
 
             cancellationToken.ThrowIfCancellationRequested();
+            if (stored is null)
+            {
+                var assembled = await HasAssembledObjectAsync(session, cancellationToken).ConfigureAwait(false);
+                return await WriteDenialAsync(s, session, authorizeWrite, cancellationToken).ConfigureAwait(false)
+                    ?? (assembled
+                        ? ProblemMapping.Problem(ProblemTypes.Conflict, "The file is already assembled. Complete this upload without sending more parts.")
+                        : MultipartLost());
+            }
+
             if (await WriteDenialAsync(s, session, authorizeWrite, cancellationToken).ConfigureAwait(false) is { } denial)
             {
                 return denial;
-            }
-
-            if (stored is null)
-            {
-                return await HasAssembledObjectAsync(session, cancellationToken).ConfigureAwait(false)
-                    ? ProblemMapping.Problem(ProblemTypes.Conflict, "The file is already assembled. Complete this upload without sending more parts.")
-                    : MultipartLost();
             }
 
             return await new RecordUploadPartCommand(session.Id, partNumber, stored.ETag, expected, time.GetUtcNow())

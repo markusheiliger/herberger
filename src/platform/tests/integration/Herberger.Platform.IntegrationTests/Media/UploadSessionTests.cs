@@ -748,16 +748,22 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task Completion_conflicts_require_current_authorization(bool staff, bool changedPart)
+    [InlineData(false, "missing")]
+    [InlineData(false, "changed")]
+    [InlineData(true, "missing")]
+    [InlineData(true, "changed")]
+    [InlineData(false, "lost")]
+    [InlineData(false, "assembled")]
+    [InlineData(true, "lost")]
+    [InlineData(true, "assembled")]
+    public async Task Multipart_reconciliation_conflicts_require_current_authorization(bool staff, string state)
     {
         var ct = TestContext.Current.CancellationToken;
+        var putPart = state is "lost" or "assembled";
         var pause = new StorageRequestPause(request =>
-            request.Method == HttpMethod.Get && request.RequestUri?.Query.Contains("uploadId=", StringComparison.Ordinal) == true,
-            afterResponse: true);
+            putPart ? request.Method == HttpMethod.Head
+                : request.Method == HttpMethod.Get && request.RequestUri?.Query.Contains("uploadId=", StringComparison.Ordinal) == true,
+            afterResponse: !putPart);
         await using var provisioned = await CreateAsync();
         await using var factory = new PlatformFactory(provisioned.Dependencies,
             new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false", ["Herberger:Uploads:CleanupEnabled"] = "false" },
@@ -783,29 +789,59 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var uploadId = (await ManagementSession.JsonAsync(created)).GetProperty("uploadId").GetGuid();
         var key = await Seed.QueryAsync<string>(factory, "SELECT target_key FROM app.upload_session WHERE id = @uploadId", new { uploadId });
-        if (changedPart)
+        var store = factory.Services.GetRequiredService<ObjectStore>();
+        if (state is "changed" or "assembled")
         {
             using var part = await upload.PutPartAsync(uploadId, "{}"u8.ToArray());
             Assert.Equal(HttpStatusCode.NoContent, part.StatusCode);
+        }
+
+        if (state == "changed")
+        {
             await Seed.ExecuteAsync(factory, "UPDATE app.upload_part SET etag = 'stale-fixture-etag' WHERE upload_session_id = @uploadId",
                 new { uploadId });
         }
 
-        using var conflict = await upload.SendAsync(HttpMethod.Post, $"/{uploadId}/complete");
+        if (putPart)
+        {
+            var multipartId = await Seed.QueryAsync<string>(factory, "SELECT s3_upload_id FROM app.upload_session WHERE id = @uploadId", new { uploadId });
+            if (state == "assembled")
+            {
+                var etag = await Seed.QueryAsync<string>(factory, "SELECT etag FROM app.upload_part WHERE upload_session_id = @uploadId", new { uploadId });
+                await store.CompleteMultipartUploadAsync(key, multipartId, [new UploadedPart(1, etag)], ct);
+            }
+            else
+            {
+                await store.AbortMultipartUploadAsync(key, multipartId, ct);
+            }
+        }
+
+        Task<HttpResponseMessage> RequestAsync() => putPart ? upload.PutPartAsync(uploadId, "{}"u8.ToArray())
+            : upload.SendAsync(HttpMethod.Post, $"/{uploadId}/complete");
+
+        using var conflict = await RequestAsync();
         Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
-        Assert.Equal(changedPart
-                ? "Parts 1 no longer match the recorded upload. Resend them, then complete the upload again."
-                : "Parts 1 haven't arrived. Send them, then complete the upload again.",
-            (await ManagementSession.JsonAsync(conflict)).GetProperty("detail").GetString());
+        Assert.Equal(state switch
+        {
+            "changed" => "Parts 1 no longer match the recorded upload. Resend them, then complete the upload again.",
+            "missing" => "Parts 1 haven't arrived. Send them, then complete the upload again.",
+            "lost" => "The stored parts for this upload are no longer available. Start a new upload.",
+            "assembled" => "The file is already assembled. Complete this upload without sending more parts.",
+            _ => throw new ArgumentOutOfRangeException(nameof(state)),
+        }, (await ManagementSession.JsonAsync(conflict)).GetProperty("detail").GetString());
 
         using var guard = CancellationTokenSource.CreateLinkedTokenSource(ct);
         guard.CancelAfter(TimeSpan.FromSeconds(15));
         pause.Arm();
-        var request = upload.SendAsync(HttpMethod.Post, $"/{uploadId}/complete");
+        var request = RequestAsync();
         try
         {
             await pause.Paused.WaitAsync(guard.Token);
-            if (staff)
+            if (staff && putPart)
+            {
+                factory.Time.Advance(JobAttempt.ClaimLifetime);
+            }
+            else if (staff)
             {
                 var coordinator = factory.Services.GetRequiredService<JobCoordinator>();
                 Assert.True(await coordinator.ReleaseAsync(callerId, managerId, guard.Token));
@@ -838,7 +874,7 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         Assert.False(await Seed.QueryAsync<bool>(factory, """
             SELECT EXISTS (SELECT 1 FROM app.video WHERE source_key = @key UNION ALL SELECT 1 FROM app.artifact WHERE object_key = @key)
             """, new { key }));
-        Assert.Null(await factory.Services.GetRequiredService<ObjectStore>().GetInfoAsync(key, ct));
+        Assert.Equal(state == "assembled", await store.GetInfoAsync(key, ct) is not null);
     }
 
     [Theory]
@@ -846,11 +882,15 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
     [InlineData(false, "part-closing")]
     [InlineData(false, "complete")]
     [InlineData(false, "cancel")]
+    [InlineData(false, "part-number")]
+    [InlineData(false, "part-length")]
     [InlineData(true, "part")]
     [InlineData(true, "part-closing")]
     [InlineData(true, "complete")]
     [InlineData(true, "cancel")]
-    public async Task Closed_upload_conflicts_require_current_authorization(bool staff, string operation)
+    [InlineData(true, "part-number")]
+    [InlineData(true, "part-length")]
+    public async Task Upload_state_responses_require_current_authorization(bool staff, string operation)
     {
         var ct = TestContext.Current.CancellationToken;
         await using var factory = await CreateAsync(("Herberger:Uploads:CleanupEnabled", "false"));
@@ -874,12 +914,23 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         Task<HttpResponseMessage> RequestAsync() => operation switch
         {
             "part" or "part-closing" => upload.PutPartAsync(uploadId, "{}"u8.ToArray()),
+            "part-number" => upload.PutPartAsync(uploadId, "{}"u8.ToArray(), partNumber: 2),
+            "part-length" => upload.PutPartAsync(uploadId, " "u8.ToArray()),
             "complete" => upload.SendAsync(HttpMethod.Post, $"{path}/complete"),
             "cancel" => upload.SendAsync(HttpMethod.Delete, path),
             _ => throw new ArgumentOutOfRangeException(nameof(operation)),
         };
 
-        if (operation != "part-closing")
+        if (operation is "part-number" or "part-length")
+        {
+            using var invalid = await RequestAsync();
+            Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+            var number = operation == "part-number";
+            var errors = (await ManagementSession.JsonAsync(invalid)).GetProperty("errors");
+            Assert.Equal(number ? "Use a part number from 1 to 1." : "Part 1 must be exactly 2 bytes. Send the part again.",
+                errors.GetProperty(number ? "partNumber" : "body")[0].GetString());
+        }
+        else if (operation != "part-closing")
         {
             var completed = operation == "cancel";
             using var closed = completed
@@ -1065,8 +1116,8 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
                 ? (object)new { fileName = $"{name}.mkv", sizeBytes = 2L, contentType = "video/x-matroska" }
                 : new { fileName = $"{name}.json", sizeBytes = 2L, contentType = "application/json", kind = "detection-results" });
 
-        public Task<HttpResponseMessage> PutPartAsync(Guid id, byte[] content) =>
-            _staff is null ? video.Client.PutPartAsync(video.MatchId, id, 1, content) : _staff.PutPartAsync(id, 1, content);
+        public Task<HttpResponseMessage> PutPartAsync(Guid id, byte[] content, int partNumber = 1) =>
+            _staff is null ? video.Client.PutPartAsync(video.MatchId, id, partNumber, content) : _staff.PutPartAsync(id, partNumber, content);
 
         public async Task<Guid> UploadAsync()
         {
