@@ -18,12 +18,10 @@ export function EmailDeliveries() {
   const retry = useAction();
   const [busyId, setBusyId] = useState<string | null>(null);
   const filter = useRef<HTMLSelectElement>(null);
-  const retryOpener = useRef<HTMLButtonElement | null>(null);
+  // A list reload remounts rows, so any focused retry control that disappears hands focus to the filter.
   const retryButton = useCallback((button: HTMLButtonElement | null) => {
     return () => {
-      if (button !== retryOpener.current || button === null) return;
-      retryOpener.current = null;
-      if (document.activeElement === button) filter.current?.focus();
+      if (button !== null && document.activeElement === button) filter.current?.focus();
     };
   }, []);
   const { operations, submit } = useBackgroundOperations();
@@ -117,10 +115,7 @@ export function EmailDeliveries() {
                   pendingLabel="Retrying…"
                   pendingAnnouncement={`Retrying email to ${d.recipient}.`}
                   aria-label={`${action} email to ${d.recipient}`}
-                  onClick={(event) => {
-                    retryOpener.current = event.currentTarget;
-                    void retryDelivery(d);
-                  }}
+                  onClick={() => void retryDelivery(d)}
                 >
                   {action}
                 </PendingButton>
