@@ -728,6 +728,7 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
   const assignmentTimings: typeof timings = [];
   const recoveredRegistrationTimings: typeof timings = [];
   const preferenceAcceptanceTimings: typeof timings = [];
+  const preferenceSaveTimings: typeof timings = [];
   const status = '[role="status"]';
   const alert = '[role="alert"]';
   const prefix = '/api/management/v1';
@@ -1128,12 +1129,39 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
     await expect(draft).toBeChecked();
     await expect(page.getByText('Last confirmed preference: Off.')).toBeVisible();
     expect(preferencePatches).toBe(1);
+
+    const preferencePath = '/me/notification-settings';
+    const saveError = 'Settings could not be saved. Try again.';
+    delayed.add(`PATCH ${preferencePath}`);
+    try {
+      for (const successful of [true, false]) {
+        mock('PATCH', preferencePath, (body) => {
+          expect(body).toEqual({ enabled: true });
+          return successful
+            ? { json: { ...me, notificationEmailsEnabled: true } }
+            : { status: 400, json: { title: saveError } };
+        });
+        const result = successful
+          ? { selector: status, text: 'You will receive notification emails.' }
+          : { selector: alert, text: saveError };
+        for (const repeated of [false, true]) {
+          preferenceSaveTimings.push({
+            action: `${repeated ? 'Repeat' : 'First'} Settings save (${successful ? 'success' : 'error'})`,
+            ...(await measure(save, result, { requirePending: true, allowRepeatedResult: repeated })),
+          });
+          await expect(page.locator(result.selector)).toHaveText(result.text);
+        }
+      }
+    } finally {
+      delayed.delete(`PATCH ${preferencePath}`);
+    }
   }
   expectWithinBudget(timings);
   expectWithinBudget(retryTimings);
   expectWithinBudget(assignmentTimings);
   expectWithinBudget(recoveredRegistrationTimings);
   expectWithinBudget(preferenceAcceptanceTimings);
+  expectWithinBudget(preferenceSaveTimings);
 });
 
 test('background resubmissions acknowledge within 100 ms and 95% finish within 1 s', async ({ page }) => {

@@ -1,10 +1,43 @@
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import { administrator, deferred, fakeApi, type FakeRoute } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
 afterEach(() => vi.unstubAllGlobals());
+
+test.each(['success', 'error'] as const)('consecutive Settings saves announce the same %s afresh', async (result) => {
+  const success = result === 'success';
+  const message = success ? 'You will receive notification emails.' : 'Settings could not be saved. Try again.';
+  const first = deferred();
+  const second = deferred();
+  const reply: FakeRoute = {
+    method: 'PATCH',
+    path: '/me/notification-settings',
+    ...(success ? { body: administrator } : { status: 400, body: { title: message } }),
+  };
+  const routes: FakeRoute[] = [{ path: '/me', body: administrator }];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/settings');
+  const save = await screen.findByRole('button', { name: 'Save settings' });
+  const region = screen.getByRole(success ? 'status' : 'alert');
+  const otherRegion = screen.getByRole(success ? 'alert' : 'status');
+
+  for (const response of [first, second]) {
+    routes.push({ ...reply, delay: response.promise });
+    await user.click(save);
+    expect(save).toHaveAttribute('aria-busy', 'true');
+    expect(region).toBeEmptyDOMElement();
+    await act(async () => response.resolve());
+    expect(screen.getByRole(success ? 'status' : 'alert')).toBe(region);
+    expect(screen.getByRole(success ? 'alert' : 'status')).toBe(otherRegion);
+    expect(region).toHaveTextContent(message);
+    expect(otherRegion).toBeEmptyDOMElement();
+    expect(screen.getAllByText(message)).toHaveLength(1);
+  }
+  expect(calls.filter(({ method }) => method === 'PATCH')).toHaveLength(2);
+});
 
 test.each(['committed', 'unavailable', 'different value'] as const)(
   'an unconfirmed notification preference save checks /me (%s)',

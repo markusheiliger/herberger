@@ -249,7 +249,8 @@ test.each([
     expect(screen.getByRole('status')).toHaveTextContent(`Invitation email queued for ${email}.`);
   } else {
     const status = screen.getByRole('status');
-    expect(status).toHaveTextContent('You are signed out.');
+    if (when === 'after sign-out') expect(status).toHaveTextContent('You are signed out.');
+    else expect(status).toBeEmptyDOMElement();
     expect(status).not.toHaveTextContent(invitation ? email : teamName);
     expect(screen.getByRole('alert')).toBeEmptyDOMElement();
   }

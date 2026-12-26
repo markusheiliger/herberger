@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { ApiError } from '../api/client';
-import { useNotify } from './Notices';
+import { useNoticeActions } from './Notices';
 
 export interface ActionState {
   pending: boolean;
@@ -13,13 +13,14 @@ export interface ActionState {
 export function useAction({
   inlineErrors = false,
   audience,
-}: { inlineErrors?: boolean; audience?: Parameters<typeof useNotify>[0] } = {}): ActionState {
-  const notify = useNotify(audience);
+}: { inlineErrors?: boolean; audience?: Parameters<typeof useNoticeActions>[0] } = {}): ActionState {
+  const { notify, clear } = useNoticeActions(audience);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
 
   const run = useCallback(
     async (work: () => Promise<string | undefined>) => {
+      clear();
       setPending(true);
       setError(null);
       try {
@@ -45,7 +46,7 @@ export function useAction({
         setPending(false);
       }
     },
-    [inlineErrors, notify],
+    [clear, inlineErrors, notify],
   );
 
   return { pending, error, run };
