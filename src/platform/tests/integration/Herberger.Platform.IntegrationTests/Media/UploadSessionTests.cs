@@ -634,10 +634,15 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         await using var provisioned = await CreateAsync();
         var failure = new StorageRequestFailure(request =>
             request.Method == HttpMethod.Delete && request.RequestUri?.Query.Contains("uploadId=", StringComparison.Ordinal) == true,
-            HttpStatusCode.NotFound, "NoSuchBucket");
+            HttpStatusCode.NotFound, "NoSuchBucket", includeObjectPath: true);
+        using var logs = DiagnosticLogs.Create();
         await using var factory = new PlatformFactory(provisioned.Dependencies,
             new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false", ["Herberger:Uploads:CleanupEnabled"] = "false" },
-            services => services.AddSingleton<HttpClientFactory>(failure));
+            services =>
+            {
+                services.AddSingleton<HttpClientFactory>(failure);
+                DiagnosticLogs.Capture(services, logs);
+            });
         using var upload = new UploadDriver(await CoachWithMatchAsync(factory));
         var uploadId = await upload.UploadAsync();
         var key = await Seed.QueryAsync<string>(factory, "SELECT target_key FROM app.upload_session WHERE id = @uploadId", new { uploadId });
@@ -659,6 +664,10 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         var cleanup = services.GetRequiredService<AbandonedUploadCleanup>();
         failure.FailRequests();
         await cleanup.RunOnceAsync(ct);
+        Assert.Contains(logs.Entries, entry => entry.Contains($"Cleanup for closed upload {uploadId}", StringComparison.Ordinal)
+            && entry.Contains("HTTP 404", StringComparison.Ordinal));
+        Assert.DoesNotContain(logs.Entries, entry => entry.Contains(key, StringComparison.Ordinal)
+            || entry.Contains("private storage diagnostic", StringComparison.Ordinal));
         Assert.True(await Seed.QueryAsync<bool>(factory,
             "SELECT status = 'aborted' AND result_id IS NULL AND cleanup_due_at > @now FROM app.upload_session WHERE id = @uploadId",
             new { uploadId, now = factory.Time.GetUtcNow() }));

@@ -714,6 +714,55 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         Assert.Equal(MediaPreparer.PlaybackContentType, playback.Content.Headers.ContentType?.MediaType);
     }
 
+    [Fact]
+    public async Task Rendition_storage_failure_keeps_private_diagnostics_out_of_workflow_retry()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var provisioned = await CreateAsync();
+        var failure = new StorageRequestFailure(request => request.Method == HttpMethod.Put
+            && request.RequestUri?.AbsolutePath.EndsWith("/playback.mp4", StringComparison.Ordinal) == true,
+            HttpStatusCode.Forbidden, "AccessDenied", includeObjectPath: true);
+        using var logs = DiagnosticLogs.Create();
+        await using var factory = new PlatformFactory(provisioned.Dependencies, configureServices: services =>
+        {
+            services.AddSingleton<HttpClientFactory>(failure);
+            DiagnosticLogs.Capture(services, logs);
+        });
+        var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
+        using var session = client;
+        var clip = await GenerateClipAsync("mkv", "-c:v", "libx264", "-pix_fmt", "yuv420p");
+        failure.FailRequests();
+        using var completed = await client.UploadVideoAsync(matchId, "rendition-retry.mkv", clip);
+        Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
+        var videoId = (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid();
+        var key = MediaIntakeWorkflow.PlaybackKey(videoId);
+
+        await AnalysisDriver.WaitForAsync(async () =>
+        {
+            var instanceId = await Seed.QueryAsync<string?>(factory,
+                "SELECT intake_workflow_id FROM app.video WHERE id = @videoId", new { videoId });
+            if (instanceId is null)
+            {
+                return false;
+            }
+
+            var instance = await factory.Services.GetRequiredService<IPersistenceProvider>().GetWorkflowInstance(instanceId, ct);
+            return instance.ExecutionPointers.Any(pointer => pointer.RetryCount > 0);
+        });
+        Assert.Equal("pending", await Seed.QueryAsync<string>(factory,
+            "SELECT inspection_state FROM app.video WHERE id = @videoId", new { videoId }));
+        Assert.Null(await factory.Services.GetRequiredService<ObjectStore>().GetInfoAsync(key, ct));
+        Assert.Contains(logs.Entries, entry => entry.Contains("Playback rendition storage failed", StringComparison.Ordinal)
+            && entry.Contains("HTTP 403", StringComparison.Ordinal));
+        Assert.DoesNotContain(logs.Entries, entry => entry.Contains(key, StringComparison.Ordinal)
+            || entry.Contains("private storage diagnostic", StringComparison.Ordinal));
+
+        failure.RestoreRequests();
+        Assert.Equal("accepted", (await WaitForInspectionAsync(client, videoId)).GetProperty("inspectionState").GetString());
+        using var playback = await client.GetAsync($"/videos/{videoId}/playback");
+        Assert.Equal(HttpStatusCode.OK, playback.StatusCode);
+    }
+
     [Theory]
     [InlineData("put")]
     [InlineData("initiate")]
@@ -820,6 +869,7 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         var dependencies = original.Dependencies;
         var failStorage = 1;
         var failedAborts = 0;
+        using var logs = DiagnosticLogs.Create();
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddHttpForwarder();
@@ -842,6 +892,10 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
                 {
                     Interlocked.Increment(ref failedAborts);
                     context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                    context.Response.ContentType = "application/xml";
+                    await context.Response.WriteAsync(
+                        $"<Error><Code>AccessDenied</Code><Message>private storage diagnostic: {request.Path}</Message></Error>",
+                        context.RequestAborted);
                     return;
                 }
             }
@@ -857,7 +911,7 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         string key;
         SeededMember coach;
         var playback = "committed playback"u8.ToArray();
-        await using (var before = new PlatformFactory(viaProxy, settings))
+        await using (var before = new PlatformFactory(viaProxy, settings, services => DiagnosticLogs.Capture(services, logs)))
         {
             Guid matchId;
             (coach, matchId) = await UploadSessionTests.CoachAndMatchAsync(before);
@@ -868,7 +922,11 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
             await using var sparse = File.Create(Path.GetTempFileName(), 4096, FileOptions.DeleteOnClose);
             sparse.SetLength(64L * 1024 * 1024 + 1);
 
-            await Assert.ThrowsAsync<AggregateException>(() => step.StorePlaybackAsync(sparse, ct));
+            var failure = await Assert.ThrowsAsync<IOException>(() => step.StorePlaybackAsync(sparse, ct));
+            Assert.Contains("HTTP 400", failure.Message, StringComparison.Ordinal);
+            Assert.Contains("HTTP 403", failure.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain(key, failure.ToString(), StringComparison.Ordinal);
+            Assert.DoesNotContain("private storage diagnostic", failure.ToString(), StringComparison.Ordinal);
             Assert.True(Volatile.Read(ref failedAborts) > 0);
             Assert.Single(await UploadsAsync(key));
             Assert.Equal("pending", await Seed.QueryAsync<string>(before, "SELECT inspection_state FROM app.video WHERE id = @videoId", new { videoId }));
@@ -876,6 +934,10 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
             before.Time.Advance(FinishIntakeStep.MultipartCleanupDelay);
             var attempts = Volatile.Read(ref failedAborts);
             await before.Services.GetRequiredService<AbandonedUploadCleanup>().RunOnceAsync(ct);
+            Assert.Contains(logs.Entries, entry => entry.Contains("Cleanup for an uncommitted upload creation failed", StringComparison.Ordinal)
+                && entry.Contains("HTTP 403", StringComparison.Ordinal));
+            Assert.DoesNotContain(logs.Entries, entry => entry.Contains(key, StringComparison.Ordinal)
+                || entry.Contains("private storage diagnostic", StringComparison.Ordinal));
             Assert.True(Volatile.Read(ref failedAborts) > attempts);
             Assert.Single(await UploadsAsync(key));
             Assert.True(await Seed.QueryAsync<bool>(before,

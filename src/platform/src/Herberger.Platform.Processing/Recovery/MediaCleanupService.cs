@@ -64,7 +64,7 @@ public sealed partial class MediaCleanupService(
                 catch (Exception ex) when (ex is not OperationCanceledException)
 #pragma warning restore CA1031
                 {
-                    LogDeleteFailed(logger, ex);
+                    LogDeleteFailed(logger, StorageFailure.Describe(ex));
                     await MediaCleanupQueue.RetryAsync(session, key, time.GetUtcNow().AddSeconds(30), cancellationToken).ConfigureAwait(false);
                     continue;
                 }
@@ -73,8 +73,8 @@ public sealed partial class MediaCleanupService(
             }
         }, cancellationToken);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Media object cleanup failed; the object will be retried.")]
-    private static partial void LogDeleteFailed(ILogger logger, Exception exception);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Media object cleanup failed; the object will be retried: {Failure}")]
+    private static partial void LogDeleteFailed(ILogger logger, string failure);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "The media cleanup batch failed and will be retried.")]
     private static partial void LogSweepFailed(ILogger logger, Exception exception);

@@ -109,8 +109,18 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         Guid videoId;
         string playbackKey;
         string cleanupPath = string.Empty;
-        await using (var before = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
-            new Dictionary<string, string?> { ["Herberger:Media:CleanupEnabled"] = "false" }))
+        await using var provisioned = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
+        var failure = new StorageRequestFailure(request => request.Method == HttpMethod.Delete
+            && request.RequestUri?.AbsolutePath.EndsWith("/playback.mp4", StringComparison.Ordinal) == true,
+            HttpStatusCode.Forbidden, "AccessDenied", includeObjectPath: true);
+        using var logs = DiagnosticLogs.Create();
+        await using (var before = new PlatformFactory(provisioned.Dependencies,
+            new Dictionary<string, string?> { ["Herberger:Media:CleanupEnabled"] = "false" },
+            services =>
+            {
+                services.AddSingleton<HttpClientFactory>(failure);
+                DiagnosticLogs.Capture(services, logs);
+            }))
         {
             dependencies = before.Dependencies;
             Guid matchId;
@@ -123,6 +133,7 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
             var services = before.Services;
             var database = services.GetRequiredService<PlatformDatabase>();
             var liveStore = services.GetRequiredService<ObjectStore>();
+            var worker = ActivatorUtilities.CreateInstance<MediaCleanupService>(services);
             var version = await Seed.QueryAsync<int>(before, "SELECT version FROM app.video WHERE id = @videoId", new { videoId });
             await database.WriteAsync(async session =>
             {
@@ -134,7 +145,7 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
                 cleanupPath = $"/media-deletions/{operation.GetProperty("id").GetGuid()}";
                 Assert.Equal(ManagementSession.Prefix + cleanupPath, deleted.Headers.Location?.OriginalString);
                 Assert.Equal("pending", operation.GetProperty("status").GetString());
-                await Worker(liveStore).SweepAsync(ct);
+                await worker.SweepAsync(ct);
                 using var late = new MemoryStream([1, 2, 3]);
                 await liveStore.PutAsync(playbackKey, late, "video/mp4", ct);
             }, ct);
@@ -147,14 +158,12 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
             Assert.Equal(1, pending.GetProperty("remainingObjects").GetInt32());
 
             before.Time.Advance(TimeSpan.FromSeconds(1));
-            using var unavailable = new ObjectStore(Options.Create(new ObjectStoreOptions
-            {
-                Endpoint = dependencies.ObjectStoreEndpoint,
-                Bucket = dependencies.Bucket,
-                AccessKey = "synthetic-invalid-key",
-                SecretKey = "synthetic-invalid-secret",
-            }), before.Time);
-            await Worker(unavailable).SweepAsync(ct);
+            failure.FailRequests();
+            await worker.SweepAsync(ct);
+            Assert.Contains(logs.Entries, entry => entry.Contains("Media object cleanup failed", StringComparison.Ordinal)
+                && entry.Contains("HTTP 403", StringComparison.Ordinal));
+            Assert.DoesNotContain(logs.Entries, entry => entry.Contains(playbackKey, StringComparison.Ordinal)
+                || entry.Contains("private storage diagnostic", StringComparison.Ordinal));
             var retrying = await ReadCleanupAsync(admin, cleanupPath);
             Assert.Equal("retrying", retrying.GetProperty("status").GetString());
             Assert.Equal(1, retrying.GetProperty("remainingObjects").GetInt32());
@@ -163,11 +172,7 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
                 new { now = before.Time.GetUtcNow(), playbackKey }));
             using var cancelled = new CancellationTokenSource();
             await cancelled.CancelAsync();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Worker(liveStore).SweepAsync(cancelled.Token));
-
-            MediaCleanupService Worker(ObjectStore store) =>
-                new(database, services.GetRequiredService<PlatformReadiness>(), store, services.GetRequiredService<IConfiguration>(),
-                    before.Time, NullLogger<MediaCleanupService>.Instance);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => worker.SweepAsync(cancelled.Token));
         }
 
         await using var after = new PlatformFactory(dependencies);

@@ -183,7 +183,24 @@ public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore obje
 
             // An unconfirmed write rolls back this transaction and releases its locks for retry and cleanup.
             // The separately committed multipart intent only aborts unfinished uploads, never the object.
-            await objectStore.PutRenditionAsync(key, file, MediaPreparer.PlaybackContentType, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await objectStore.PutRenditionAsync(key, file, MediaPreparer.PlaybackContentType, cancellationToken).ConfigureAwait(false);
+            }
+#pragma warning disable CA1031 // Workflow Core logs and persists step exceptions, so only the safe summary can escape this write.
+            catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var message = $"Playback rendition storage failed and will be retried: {StorageFailure.Describe(ex)}";
+                if (ex is TimeoutException)
+                {
+                    throw new TimeoutException(message);
+                }
+
+                throw new IOException(message);
+            }
+
             await new RecordInspectionCommand(Data.VideoId, InspectionState.Accepted, null, key, Data.Properties)
                 .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
             // A successful retry can still leave an earlier multipart upload to reconcile for the same key.

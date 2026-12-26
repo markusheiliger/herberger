@@ -48,7 +48,7 @@ public sealed partial class AbandonedUploadCleanup(
                 }
                 catch (Exception ex) when (ex is Amazon.Runtime.AmazonServiceException or HttpRequestException or TimeoutException)
                 {
-                    LogUploadDeferred(logger, ex, upload.Id);
+                    LogUploadDeferred(logger, upload.Id, StorageFailure.Describe(ex));
                     await UploadCleanupQueue.RescheduleAsync(session, upload.Id, time.GetUtcNow().AddSeconds(30), cancellationToken)
                         .ConfigureAwait(false);
                     continue;
@@ -73,7 +73,7 @@ public sealed partial class AbandonedUploadCleanup(
                 catch (Exception ex) when (ex is Amazon.Runtime.AmazonServiceException or HttpRequestException or TimeoutException)
                 {
                     retryAt = time.GetUtcNow().AddSeconds(30);
-                    LogCreationDeferred(logger, ex);
+                    LogCreationDeferred(logger, StorageFailure.Describe(ex));
                 }
 
                 await UploadCreationQueue.RescheduleAsync(session, key, retryAt, cancellationToken).ConfigureAwait(false);
@@ -115,9 +115,9 @@ public sealed partial class AbandonedUploadCleanup(
     [LoggerMessage(Level = LogLevel.Warning, Message = "Cleaning up abandoned uploads failed; it runs again later")]
     private static partial void LogFailed(ILogger logger, Exception exception);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Cleanup for closed upload {UploadId} failed and will be retried")]
-    private static partial void LogUploadDeferred(ILogger logger, Exception exception, Guid uploadId);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Cleanup for closed upload {UploadId} failed and will be retried: {Failure}")]
+    private static partial void LogUploadDeferred(ILogger logger, Guid uploadId, string failure);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Cleanup for an uncommitted upload creation failed and will be retried")]
-    private static partial void LogCreationDeferred(ILogger logger, Exception exception);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Cleanup for an uncommitted upload creation failed and will be retried: {Failure}")]
+    private static partial void LogCreationDeferred(ILogger logger, string failure);
 }
