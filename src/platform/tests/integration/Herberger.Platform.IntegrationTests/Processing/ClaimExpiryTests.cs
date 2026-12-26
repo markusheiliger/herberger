@@ -70,6 +70,60 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
         Assert.Equal("available", await StateAsync(factory, jobId));
     }
 
+    [Theory]
+    [InlineData(1, "available")]
+    [InlineData(Job.MaxAttempts, "failed")]
+    public async Task Release_at_the_deadline_is_denied_before_the_sweep(int attemptNumber, string settledState)
+    {
+        await using var factory = await CreateAsync(sweep: false);
+        var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
+        var (_, jobId) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id);
+        var registration = await StaffSeed.ManagerAsync(factory, club.Administrator.Id);
+        using var manager = StaffSession.For(factory, registration.Secret);
+        for (var i = 1; i < attemptNumber; i++)
+        {
+            var (previousId, previousCredential) = await manager.ClaimAsync(jobId);
+            using var previousJob = StaffSession.For(factory, previousCredential);
+            factory.Time.Advance(TimeSpan.FromMinutes(4));
+            using var progress = await previousJob.SendAsync(HttpMethod.Post, "/job/progress", new { percent = 10 });
+            Assert.Equal(HttpStatusCode.OK, progress.StatusCode);
+            factory.Time.Advance(TimeSpan.FromMinutes(4));
+            using var released = await manager.SendAsync(HttpMethod.Delete, $"/manager/claims/{previousId}");
+            Assert.Equal(HttpStatusCode.NoContent, released.StatusCode);
+        }
+
+        var (attemptId, credential) = await manager.ClaimAsync(jobId);
+        if (attemptNumber > 1)
+        {
+            using var job = StaffSession.For(factory, credential);
+            factory.Time.Advance(TimeSpan.FromMinutes(4));
+            using var progress = await job.SendAsync(HttpMethod.Post, "/job/progress", new { percent = 10 });
+            Assert.Equal(HttpStatusCode.OK, progress.StatusCode);
+        }
+
+        factory.Time.Advance(TimeSpan.FromMinutes(5));
+        using var denied = await manager.SendAsync(HttpMethod.Delete, $"/manager/claims/{attemptId}");
+        Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+        await ResponseSchemaValidator.Staff.AssertMatchesAsync(denied);
+        var problem = await ManagementSession.JsonAsync(denied);
+        Assert.Equal("This Manager has no open claim with this ID.", problem.GetProperty("detail").GetString());
+        Assert.Equal(1L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.access_denial"));
+        Assert.Equal(
+            ("manager", registration.Id, "DELETE /api/staff/v1/manager/claims/{attemptId:guid}", "out-of-scope"),
+            await Seed.QueryAsync<(string Kind, Guid CallerId, string Operation, string Reason)>(
+                factory, "SELECT caller_kind, caller_id, operation, reason FROM app.access_denial"));
+        Assert.Equal("claimed", await StateAsync(factory, jobId));
+        Assert.True(await Seed.QueryAsync<bool>(
+            factory, "SELECT ended_at IS NULL FROM app.job_attempt WHERE id = @attemptId", new { attemptId }));
+
+        Assert.Equal(1, await ExpireAsync(factory));
+        Assert.Equal(settledState, await StateAsync(factory, jobId));
+        Assert.Equal(
+            ("expired", JobAttempt.ExpiredReason),
+            await Seed.QueryAsync<(string Result, string Reason)>(
+                factory, "SELECT result, failure_reason FROM app.job_attempt WHERE id = @attemptId", new { attemptId }));
+    }
+
     [Fact]
     public async Task Staff_diagnostics_are_not_exposed_in_management_history_or_job_failure_email()
     {

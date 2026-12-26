@@ -79,10 +79,9 @@ public sealed partial class JobCoordinator(
         return new ClaimResult(status, attemptId, JobAttempt.ExpiresAt(now, null));
     }
 
-    /// <summary>Releases a Manager's own open claim; it counts as a failed attempt. Returns false when there is no such claim.</summary>
+    /// <summary>Releases a Manager's own unexpired claim as a failed attempt. Returns false when there is no such claim.</summary>
     public async Task<bool> ReleaseAsync(Guid attemptId, Guid managerId, CancellationToken cancellationToken)
     {
-        var now = time.GetUtcNow();
         var ended = await database.WriteAsync(
             async session =>
             {
@@ -91,6 +90,7 @@ public sealed partial class JobCoordinator(
                     return [];
                 }
 
+                var now = time.GetUtcNow();
                 var attempt = await new ReleaseClaimCommand(attemptId, managerId, JobAttempt.ReleasedReason, now)
                     .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
                 if (attempt is null)
