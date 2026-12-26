@@ -318,6 +318,9 @@ paths:
     put:
       operationId: putArtifactUploadPart
       summary: Send one part; re-sending a part replaces it.
+      description: >-
+        If the Platform returns 409 because the stored upload no longer exists, start a new upload.
+        If the file is already assembled, complete the existing upload without resending parts.
       security:
         - jobCredential: []
       parameters:
@@ -354,7 +357,9 @@ paths:
     post:
       operationId: completeArtifactUpload
       summary: Complete the upload. Completing it again returns the same result.
-      description: If an interrupted replacement left parts out of sync, resend the parts named in the 409 problem detail and retry completion.
+      description: >-
+        If an interrupted replacement left parts out of sync, resend the parts named in the 409 problem detail and retry completion.
+        If the stored upload no longer exists and no assembled file can be recovered, the 409 problem detail directs you to start a new upload.
       security:
         - jobCredential: []
       parameters:

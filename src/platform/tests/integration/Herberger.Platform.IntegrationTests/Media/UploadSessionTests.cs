@@ -187,6 +187,87 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Lost_multipart_upload_requires_a_fresh_session_and_cannot_publish_results(bool staff, bool partRecorded)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = await CreateAsync(("Herberger:Uploads:CleanupEnabled", "false"));
+        var (coach, matchId) = await CoachAndMatchAsync(factory);
+        using var driver = new UploadDriver((await ClientSession.SignInAsync(factory, coach), matchId));
+        StaffSession? job = null;
+        if (staff)
+        {
+            var administrator = await Seed.MemberAsync(factory, "Ada Admin", true);
+            var video = await MediaSeed.AcceptedVideoAsync(factory, matchId, coach.Id, [1, 2, 3]);
+            var (_, jobId) = await StaffSeed.JobAsync(factory, video.Id, coach.Id);
+            using var manager = StaffSession.For(factory, (await StaffSeed.ManagerAsync(factory, administrator.Id)).Secret);
+            job = StaffSession.For(factory, (await manager.ClaimAsync(jobId)).Credential);
+            driver.UseStaff(job);
+        }
+
+        using var created = await driver.CreateAsync("stale");
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var stale = (await ManagementSession.JsonAsync(created)).GetProperty("uploadId").GetGuid();
+        if (partRecorded)
+        {
+            using var part = await driver.PutPartAsync(stale, "{}"u8.ToArray());
+            Assert.Equal(HttpStatusCode.NoContent, part.StatusCode);
+        }
+
+        var store = factory.Services.GetRequiredService<ObjectStore>();
+        var key = await Seed.QueryAsync<string>(factory, "SELECT target_key FROM app.upload_session WHERE id = @stale", new { stale });
+        var multipart = await Seed.QueryAsync<string>(factory, "SELECT s3_upload_id FROM app.upload_session WHERE id = @stale", new { stale });
+        Assert.True(await MultipartExistsAsync(factory.Dependencies, key, ct));
+        await store.AbortMultipartUploadAsync(key, multipart, ct);
+        Assert.False(await MultipartExistsAsync(factory.Dependencies, key, ct));
+
+        using var completionConflict = await driver.SendAsync(HttpMethod.Post, $"/{stale}/complete");
+        using var partConflict = await driver.PutPartAsync(stale, "{}"u8.ToArray());
+        foreach (var response in new[] { completionConflict, partConflict })
+        {
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+            await (staff ? ResponseSchemaValidator.Staff : ResponseSchemaValidator.Client).AssertMatchesAsync(response);
+            Assert.Equal("https://herberger.app/problems/conflict", await ManagementSession.ProblemTypeAsync(response));
+            Assert.Contains("Start a new upload.", (await ManagementSession.JsonAsync(response)).GetProperty("detail").GetString(),
+                StringComparison.Ordinal);
+        }
+
+        if (job is not null)
+        {
+            using var rejected = await job.SendAsync(HttpMethod.Post, "/job/outcome",
+                new { result = "succeeded", artifactUploadIds = new[] { stale } });
+            Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
+        }
+
+        var fresh = await driver.UploadAsync();
+        Assert.NotEqual(stale, fresh);
+        using var completed = await driver.SendAsync(HttpMethod.Post, $"/{fresh}/complete");
+        if (job is not null)
+        {
+            Assert.Equal(HttpStatusCode.OK, completed.StatusCode);
+            using var published = await job.SendAsync(HttpMethod.Post, "/job/outcome",
+                new { result = "succeeded", artifactUploadIds = new[] { fresh } });
+            Assert.Equal(HttpStatusCode.OK, published.StatusCode);
+        }
+        else
+        {
+            Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
+        }
+
+        var freshKey = await Seed.QueryAsync<string>(factory, "SELECT target_key FROM app.upload_session WHERE id = @fresh", new { fresh });
+        Assert.Equal("{}"u8.ToArray(), await ReadObjectAsync(factory, freshKey));
+        Assert.False(await PublishedAsync(key));
+        Assert.True(await PublishedAsync(freshKey));
+
+        Task<bool> PublishedAsync(string target) => Seed.QueryAsync<bool>(factory,
+            "SELECT EXISTS (SELECT 1 FROM app.video WHERE source_key = @target UNION ALL SELECT 1 FROM app.artifact WHERE object_key = @target)",
+            new { target });
+    }
+
+    [Theory]
     [InlineData(false, "initiate")]
     [InlineData(true, "initiate")]
     [InlineData(false, "list")]
@@ -262,6 +343,10 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         if (stage == "complete")
         {
             Assert.Equal("{}"u8.ToArray(), await ReadObjectAsync(factory, key));
+            using var assembled = await driver.PutPartAsync(uploadId, replacement);
+            Assert.Equal(HttpStatusCode.Conflict, assembled.StatusCode);
+            Assert.Contains("Complete this upload without sending more parts.",
+                (await ManagementSession.JsonAsync(assembled)).GetProperty("detail").GetString(), StringComparison.Ordinal);
         }
 
         if (stage == "part")

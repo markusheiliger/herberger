@@ -357,6 +357,9 @@ paths:
     put:
       operationId: putVideoUploadPart
       summary: Upload or replace one part.
+      description: >-
+        If the Platform returns 409 because the stored upload no longer exists, start a new upload.
+        If the file is already assembled, complete the existing upload without resending parts.
       requestBody:
         required: true
         content:
@@ -388,7 +391,9 @@ paths:
     post:
       operationId: completeVideoUpload
       summary: Finish the upload; the Platform then inspects the video. Repeating the call returns the same video.
-      description: If an interrupted replacement left parts out of sync, resend the parts named in the 409 problem detail and retry completion.
+      description: >-
+        If an interrupted replacement left parts out of sync, resend the parts named in the 409 problem detail and retry completion.
+        If the stored upload no longer exists and no assembled file can be recovered, the 409 problem detail directs you to start a new upload.
       responses:
         "202":
           description: Accepted

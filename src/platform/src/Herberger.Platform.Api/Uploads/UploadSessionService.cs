@@ -169,12 +169,28 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
                 return Closed(session with { Status = status ?? "aborted" });
             }
 
-            var stored = await objectStore.UploadPartAsync(session.TargetKey, session.S3UploadId, partNumber, request.Body, expected, cancellationToken)
-                .ConfigureAwait(false);
+            UploadedPart? stored;
+            try
+            {
+                stored = await objectStore.UploadPartAsync(session.TargetKey, session.S3UploadId, partNumber, request.Body, expected, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (AmazonS3Exception ex) when (ex.ErrorCode == "NoSuchUpload")
+            {
+                stored = null;
+            }
+
             cancellationToken.ThrowIfCancellationRequested();
             if (await WriteDenialAsync(s, session, authorizeWrite, cancellationToken).ConfigureAwait(false) is { } denial)
             {
                 return denial;
+            }
+
+            if (stored is null)
+            {
+                return await HasAssembledObjectAsync(session, cancellationToken).ConfigureAwait(false)
+                    ? ProblemMapping.Problem(ProblemTypes.Conflict, "The file is already assembled. Complete this upload without sending more parts.")
+                    : MultipartLost();
             }
 
             return await new RecordUploadPartCommand(session.Id, partNumber, stored.ETag, expected, time.GetUtcNow())
@@ -226,15 +242,15 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         var missing = Enumerable.Range(1, session.PartCount)
             .Where(n => !received.Contains(n))
             .ToArray();
-        if (missing.Length > 0)
+        var (changed, lost) = await WithStorageDeadlineAsync(
+            ct => ReconcileAndCompleteAsync(session, parts, missing.Length > 0, ct), cancellationToken).ConfigureAwait(false);
+        if (!lost && missing.Length > 0)
         {
             return new UploadCompletion(null, ProblemMapping.Problem(
                 ProblemTypes.Conflict,
                 $"Parts {ListPartNumbers(missing)} haven't arrived. Send them, then complete the upload again."));
         }
 
-        var changed = await WithStorageDeadlineAsync(
-            ct => ReconcileAndCompleteAsync(session, parts, ct), cancellationToken).ConfigureAwait(false);
         if (changed.Length > 0)
         {
             return new UploadCompletion(null, ProblemMapping.Problem(
@@ -256,6 +272,11 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
             }
 
             return new UploadCompletion(null, null, AccessLost: true);
+        }
+
+        if (lost)
+        {
+            return new UploadCompletion(null, MultipartLost());
         }
 
         var resultId = Ids.New(time);
@@ -287,21 +308,26 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         }
     }
 
-    private async Task<int[]> ReconcileAndCompleteAsync(
-        UploadSessionRow session, IReadOnlyList<UploadPartRow> parts, CancellationToken cancellationToken)
+    private async Task<(int[] Changed, bool Lost)> ReconcileAndCompleteAsync(
+        UploadSessionRow session, IReadOnlyList<UploadPartRow> parts, bool missingParts, CancellationToken cancellationToken)
     {
         try
         {
             // A failed database write can leave S3 holding a replacement for the recorded part.
             var stored = await objectStore.ListMultipartPartEtagsAsync(session.TargetKey, session.S3UploadId, cancellationToken)
                 .ConfigureAwait(false);
+            if (missingParts)
+            {
+                return ([], false);
+            }
+
             var changed = parts.Where(p => !stored.TryGetValue(p.PartNumber, out var etag)
                     || !string.Equals(p.Etag.Trim('"'), etag.Trim('"'), StringComparison.Ordinal))
                 .Select(p => p.PartNumber)
                 .ToArray();
             if (changed.Length > 0)
             {
-                return changed;
+                return (changed, false);
             }
 
             await objectStore.CompleteMultipartUploadAsync(
@@ -310,14 +336,14 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         catch (AmazonS3Exception ex) when (ex.ErrorCode == "NoSuchUpload")
         {
             // An earlier attempt may have completed the multipart upload without recording it; then the object is in place.
-            if ((await objectStore.GetInfoAsync(session.TargetKey, cancellationToken).ConfigureAwait(false))?.SizeBytes != session.DeclaredSize)
-            {
-                throw;
-            }
+            return ([], missingParts || !await HasAssembledObjectAsync(session, cancellationToken).ConfigureAwait(false));
         }
 
-        return [];
+        return ([], false);
     }
+
+    private async Task<bool> HasAssembledObjectAsync(UploadSessionRow session, CancellationToken cancellationToken) =>
+        (await objectStore.GetInfoAsync(session.TargetKey, cancellationToken).ConfigureAwait(false))?.SizeBytes == session.DeclaredSize;
 
     /// <summary>Aborts an open session and removes its parts. Cancelling a cancelled session succeeds.</summary>
     public Task<IResult?> AbortAsync(UploadSessionRow session, CancellationToken cancellationToken, UploadWriteAuthorization? authorizeWrite = null)
@@ -365,6 +391,9 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
 
     private static string ListPartNumbers(int[] parts) =>
         string.Join(", ", parts.Take(10)) + (parts.Length > 10 ? ", …" : string.Empty);
+
+    private static IResult MultipartLost() => ProblemMapping.Problem(
+        ProblemTypes.Conflict, "The stored parts for this upload are no longer available. Start a new upload.");
 
     private static IResult Closed(UploadSessionRow session) => ProblemMapping.Problem(
         ProblemTypes.Conflict,
