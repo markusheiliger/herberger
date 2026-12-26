@@ -43,24 +43,35 @@ test.each(['committed', 'unavailable', 'different value'] as const)(
   'an unconfirmed notification preference save checks /me (%s)',
   async (firstCheck) => {
     const saved = { path: '/me', body: { ...administrator, notificationEmailsEnabled: false } };
+    const patch = deferred();
+    const automaticCheck = deferred();
     const routes: FakeRoute[] = [
       { path: '/me', body: administrator },
-      { method: 'PATCH', path: '/me/notification-settings', failure: 'body' },
+      { method: 'PATCH', path: '/me/notification-settings', failure: 'body', delay: patch.promise },
     ];
     const calls = fakeApi(routes);
     const user = userEvent.setup();
     renderApp('/settings');
     const draft = await screen.findByRole('checkbox', { name: 'Send me notification emails' });
-    routes.push(
+    const checkResult =
       firstCheck === 'committed'
         ? saved
         : firstCheck === 'unavailable'
           ? { path: '/me', status: 503 }
-          : { path: '/me', body: administrator },
-    );
+          : { path: '/me', body: administrator };
+    routes.push({ ...checkResult, delay: automaticCheck.promise });
 
     await user.click(draft);
-    await user.click(screen.getByRole('button', { name: 'Save settings' }));
+    const save = screen.getByRole('button', { name: 'Save settings' });
+    await user.click(save);
+    const announcement = screen.getByText('Saving settings…', { selector: '[aria-live="polite"]' });
+    expect(save).toHaveFocus();
+    await user.keyboard('{Enter}');
+    await act(async () => patch.resolve());
+    expect(announcement).toHaveTextContent('Checking saved preference…');
+    expect(save).toHaveFocus();
+    await user.keyboard('{Enter}');
+    await act(async () => automaticCheck.resolve());
 
     if (firstCheck !== 'committed') {
       expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -71,10 +82,17 @@ test.each(['committed', 'unavailable', 'different value'] as const)(
       expect(draft).not.toBeChecked();
       await user.click(draft);
       await user.click(screen.getByRole('button', { name: 'Save settings' }));
-      routes.push(saved);
-      await user.click(screen.getByRole('button', { name: 'Check saved preference' }));
+      const explicitCheck = deferred();
+      routes.push({ ...saved, delay: explicitCheck.promise });
+      const check = screen.getByRole('button', { name: 'Check saved preference' });
+      await user.click(check);
+      expect(announcement).toHaveTextContent('Checking saved preference…');
+      expect(check).toHaveFocus();
+      await user.keyboard('{Enter}');
+      await act(async () => explicitCheck.resolve());
     }
-    expect(await screen.findByText('You will no longer receive notification emails.')).toBeVisible();
+    expect(announcement).toBeEmptyDOMElement();
+    expect(screen.getByText('You will no longer receive notification emails.')).toBeVisible();
     expect(screen.getByText('Last confirmed preference: Off.')).toBeVisible();
     expect(screen.queryByText(/not yet confirmed/)).not.toBeInTheDocument();
     if (firstCheck === 'committed') expect(draft).not.toBeChecked();

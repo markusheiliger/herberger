@@ -33,11 +33,15 @@ export function PendingButton({
           children
         )}
       </button>
-      {pendingAnnouncement && (
-        <span className="visually-hidden" aria-live="polite" aria-atomic="true">
-          {pending ? pendingAnnouncement : ''}
-        </span>
-      )}
+      {pendingAnnouncement && <PendingAnnouncement message={pending ? pendingAnnouncement : ''} />}
     </>
+  );
+}
+
+export function PendingAnnouncement({ message }: { message: string }) {
+  return (
+    <span className="visually-hidden" aria-live="polite" aria-atomic="true">
+      {message}
+    </span>
   );
 }

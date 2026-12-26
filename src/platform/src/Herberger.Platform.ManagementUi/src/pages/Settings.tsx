@@ -4,7 +4,7 @@ import { api, isAccessDenial, isMutationAccessDenial, UnconfirmedMutation } from
 import type { Me } from '../api/types';
 import { AccessDeniedNotice } from '../components/AccessDeniedNotice';
 import { PageTitle } from '../components/PageTitle';
-import { PendingButton } from '../components/PendingButton';
+import { PendingAnnouncement, PendingButton } from '../components/PendingButton';
 import { useAction } from '../components/useAction';
 import { useSession } from '../session';
 
@@ -13,6 +13,9 @@ function savedMessage(me: Me) {
     ? 'You will receive notification emails.'
     : 'You will no longer receive notification emails.';
 }
+
+const savingLabel = 'Saving settings…';
+const checkingLabel = 'Checking saved preference…';
 
 /** The administrator's own notification setting (FR-038b). */
 export function Settings() {
@@ -153,7 +156,7 @@ export function Settings() {
             ref={saveButton}
             type="submit"
             pending={action.pending && unconfirmed === null}
-            pendingLabel="Saving…"
+            pendingLabel={savingLabel}
             aria-disabled={unconfirmed !== null}
           >
             Save settings
@@ -167,7 +170,7 @@ export function Settings() {
                 ref={checkButton}
                 type="button"
                 pending={action.pending}
-                pendingLabel="Checking saved preference…"
+                pendingLabel={checkingLabel}
                 onClick={() => {
                   const preferenceUpdate = beginPreferenceUpdate();
                   void action.run(() => check(unconfirmed, preferenceUpdate));
@@ -183,6 +186,7 @@ export function Settings() {
             )}
           </>
         )}
+        <PendingAnnouncement message={action.pending ? (unconfirmed === null ? savingLabel : checkingLabel) : ''} />
       </form>
     </>
   );

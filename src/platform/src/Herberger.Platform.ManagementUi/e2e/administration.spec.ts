@@ -239,6 +239,7 @@ for (const moveAway of [false, true]) {
     const save = page.getByRole('button', { name: 'Save settings' });
     const check = page.getByRole('button', { name: 'Check saved preference' });
     const checking = page.getByRole('button', { name: 'Checking saved preference…' });
+    const pendingAnnouncement = page.locator('form [aria-live="polite"]');
     let checks = 0;
     let saves = 0;
     let releaseCheck!: () => void;
@@ -272,11 +273,14 @@ for (const moveAway of [false, true]) {
     await page.keyboard.press('Enter');
     await expect(checking).toBeFocused();
     try {
+      await expect(pendingAnnouncement).toHaveText('Checking saved preference…');
+      await page.keyboard.press('Enter');
       if (moveAway) await tabTo(page, preference);
     } finally {
       releaseCheck();
     }
     await expect(page.getByText('You will no longer receive notification emails.')).toBeVisible();
+    await expect(pendingAnnouncement).toBeEmpty();
     await expect(check).toHaveCount(0);
     await expect(save).toBeEnabled();
     await expect(moveAway ? preference : save).toBeFocused();
@@ -1160,9 +1164,13 @@ for (const moveAway of [false, true]) {
 
     const check = page.getByRole('button', { name: 'Check recovered registration' });
     const pending = page.getByRole('button', { name: 'Checking registration…', exact: true });
+    const pendingAnnouncement = page
+      .locator('[aria-live="polite"]')
+      .filter({ hasText: 'Checking recovered registration…' });
     await keyboardPress(page, check);
     try {
       await expect(pending).toBeFocused();
+      await expect(pendingAnnouncement).toHaveCount(1);
       await page.keyboard.press('Enter');
     } finally {
       releaseUnavailable();
@@ -1174,11 +1182,13 @@ for (const moveAway of [false, true]) {
     await page.keyboard.press('Enter');
     try {
       await expect(pending).toBeFocused();
+      await expect(pendingAnnouncement).toHaveCount(1);
       if (moveAway) await tabTo(page, name);
     } finally {
       releaseConfirmed();
     }
     await expect(page.getByRole('status').filter({ hasText: 'Recovered runner lost access' })).toBeVisible();
+    await expect(pendingAnnouncement).toHaveCount(0);
     await expect(check).toHaveCount(0);
     await expect(moveAway ? name : page.getByRole('heading', { name: 'All registrations' })).toBeFocused();
     expect(revocations).toBe(1);
