@@ -97,10 +97,14 @@ test('email retry status recovers from an outage but pauses on denial without lo
   expect(background().getByText(/Queued for delivery/)).toBeInTheDocument();
   routes.push({ path, status: 403, body: { title: 'Forbidden', contact: 'Ada Admin' } });
   await tick();
-  expect(background().getByRole('alert')).toHaveTextContent('Ask Ada Admin, one of the club’s administrators');
+  const denial = background().getByRole('alert');
+  expect(denial).toHaveTextContent('Ask Ada Admin, one of the club’s administrators');
+  expect(denial).toHaveTextContent('The Platform accepted the email retry, but delivery status could not be checked.');
+  expect(denial).not.toHaveTextContent(failed.recipient);
   expect(background().queryByText(/automatically|queued for delivery/i)).not.toBeInTheDocument();
   await act(async () => vi.advanceTimersByTimeAsync(15_000));
   expect(calls.filter((call) => call.path === path)).toHaveLength(3);
+  expect(calls.filter((call) => call.method === 'POST')).toEqual([post]);
 
   started.unmount();
   routes.push({ path, body: { status: 'sent' } });
@@ -229,11 +233,15 @@ test('a denied email resubmission pauses checks and a later session finds the or
     body: { title: 'Forbidden', contact: 'Ada Admin' },
   });
   await act(async () => fireEvent.click(screen.getByRole('button', retryAction)));
-  expect(background().getByRole('alert')).toHaveTextContent('Ask Ada Admin, one of the club’s administrators');
+  const denial = background().getByRole('alert');
+  expect(denial).toHaveTextContent('Ask Ada Admin, one of the club’s administrators');
+  expect(denial).toHaveTextContent('It is not known whether the Platform accepted the original email retry request.');
+  expect(denial).not.toHaveTextContent(failed.recipient);
   expect(screen.queryByRole('button', originalAction)).not.toBeInTheDocument();
   expect(screen.queryByRole('button', retryAction)).not.toBeInTheDocument();
   await act(async () => vi.advanceTimersByTimeAsync(15_000));
   expect(checks()).toHaveLength(1);
+  expect(posts()).toEqual([original, original]);
 
   started.unmount();
   routes.push({ path, body: { status: 'sent' } }, { path: /status=failed/, body: page([]) });

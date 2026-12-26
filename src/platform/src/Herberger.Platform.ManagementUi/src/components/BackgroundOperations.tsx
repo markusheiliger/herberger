@@ -524,13 +524,22 @@ function OperationProgress({
   }, [operation, update, notify]);
 
   if (operation.denial !== undefined) {
+    const confirmed = operation.confirmBy === undefined;
+    const context =
+      operation.kind === 'media'
+        ? confirmed
+          ? 'The Platform accepted the deletion, but storage cleanup status could not be checked.'
+          : 'It is not known whether the Platform accepted the original deletion request.'
+        : confirmed
+          ? 'The Platform accepted the email retry, but delivery status could not be checked.'
+          : 'It is not known whether the Platform accepted the original email retry request.';
     const resource =
       operation.kind === 'media'
-        ? operation.confirmBy === undefined
+        ? confirmed
           ? 'storage cleanup status'
           : 'the deletion receipt'
         : 'email retry status';
-    return <AccessDeniedNotice error={operation.denial} resource={resource} />;
+    return <AccessDeniedNotice error={operation.denial} resource={resource} context={context} />;
   }
   if (operation.targetUnavailable) {
     return (

@@ -141,14 +141,22 @@ test.each([
     routes.push({ path, status, body: { title: 'Denied' }, ...(stalls && { bodyDelay: pending.promise }) });
     await act(async () => vi.advanceTimersByTimeAsync(tick));
     if (stalls) await act(async () => vi.advanceTimersByTimeAsync(5000));
-    expect(background().getByRole('alert')).toHaveTextContent(
+    const denial = background().getByRole('alert');
+    expect(denial).toHaveTextContent(
       status === 401 ? 'Sign in again to view the deletion receipt' : 'Ask one of the club’s administrators',
     );
+    expect(denial).toHaveTextContent(
+      stage.startsWith('receipt')
+        ? 'It is not known whether the Platform accepted the original deletion request.'
+        : 'The Platform accepted the deletion, but storage cleanup status could not be checked.',
+    );
+    expect(denial).not.toHaveTextContent('game.mkv');
     expect(background().queryByText(/automatically/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Retry deletion/ })).not.toBeInTheDocument();
     await act(async () => pending.resolve());
     await act(async () => vi.advanceTimersByTimeAsync(15_000));
     expect(calls.filter((call) => call.path === path)).toHaveLength(2);
+    expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(1);
 
     started.unmount();
     routes.push({ path, body: { ...deletion, status: 'completed', remainingObjects: 0 } });
@@ -217,11 +225,15 @@ test('a denied deletion resubmission pauses checks and a later session finds the
   routes.push({ method: 'DELETE', path: target, status: 401 });
   fireEvent.click(screen.getByRole('button', { name: 'Retry deletion game.mkv of Home game' }));
   await confirm();
-  expect(background().getByRole('alert')).toHaveTextContent('Sign in again to view the deletion receipt');
+  const denial = background().getByRole('alert');
+  expect(denial).toHaveTextContent('Sign in again to view the deletion receipt');
+  expect(denial).toHaveTextContent('It is not known whether the Platform accepted the original deletion request.');
+  expect(denial).not.toHaveTextContent('game.mkv');
   expect(screen.queryByRole('button', { name: /Retry deletion/ })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Delete video game.mkv of Home game' })).toBeDisabled();
   await act(async () => vi.advanceTimersByTimeAsync(15_000));
   expect(checks()).toHaveLength(1);
+  expect(deletions()).toHaveLength(2);
 
   started.unmount();
   routes.push({ path, body: { id, status: 'completed', totalObjects: 2, remainingObjects: 0 } });
