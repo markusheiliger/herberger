@@ -33,6 +33,89 @@ const verificationProblem = {
   detail: 'The request could not be verified. Reload the page and try again.',
 };
 
+test.each(
+  [
+    { opener: null, submit: 'Create team', method: 'POST', suffix: null },
+    { opener: 'Rename U17', submit: 'Save name', method: 'PATCH', suffix: '' },
+    { opener: 'Edit coaches of U17', submit: 'Save coaches', method: 'PUT', suffix: '/coaches' },
+    { opener: 'Archive team U17', submit: 'Archive team', method: 'POST', suffix: '/archive' },
+  ].flatMap((operation) => ['success', 'unconfirmed', 'checking'].map((result) => ({ ...operation, result }))),
+)('a late $submit result ($result) cannot override a confirmed pagination denial', async (operation) => {
+  const next = deferred();
+  const late = deferred();
+  const deniedStatus = operation.result === 'success' ? 401 : 403;
+  const path = `/teams/${team.id}`;
+  const mutationPath = operation.suffix === null ? '/teams' : `${path}${operation.suffix}`;
+  const draftName = 'Draft team';
+  const updated = {
+    ...team,
+    name: operation.suffix === '' || operation.suffix === null ? draftName : team.name,
+    archived: operation.suffix === '/archive',
+    version: team.version + 1,
+  };
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team], 'later') },
+    { path: /\/teams\?.*cursor=later$/, status: deniedStatus, delay: next.promise },
+    { path, body: team },
+    { path: `${path}/coaches`, body: page([]) },
+    { path: '/members', body: page([coach]) },
+    {
+      method: operation.method,
+      path: mutationPath,
+      ...(operation.result === 'success' ? { body: updated } : { failure: 'transport' }),
+      ...(operation.result === 'checking' ? {} : { delay: late.promise }),
+    },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await user.click(await screen.findByRole('button', { name: 'Load more' }));
+
+  let submit: HTMLElement;
+  if (operation.opener === null) {
+    await user.type(screen.getByLabelText('Team name'), draftName);
+    submit = screen.getByRole('button', { name: operation.submit });
+  } else {
+    await user.click(screen.getByRole('button', { name: operation.opener }));
+    const dialog = within(screen.getByRole('dialog', { hidden: true }));
+    if (operation.method === 'PATCH') {
+      const field = dialog.getByLabelText('New team name');
+      await user.clear(field);
+      await user.type(field, draftName);
+    }
+    if (operation.method === 'PUT') await user.click(await dialog.findByLabelText(coach.displayName));
+    submit = dialog.getByRole('button', { name: operation.submit, hidden: true });
+  }
+
+  routes.push({ path: /^\/teams\/[^/]+$/, body: updated, delay: late.promise });
+  const before = calls.length;
+  await user.click(submit);
+  if (operation.result === 'checking') {
+    await vi.waitFor(() => expect(calls.slice(before).some(({ method }) => method === 'GET')).toBe(true));
+  }
+
+  await act(async () => next.resolve());
+  const main = within(screen.getByRole('main'));
+  expect(main.getByRole('alert')).toHaveTextContent(
+    deniedStatus === 401 ? 'Sign in again' : 'Ask one of the club’s administrators',
+  );
+  const focus = operation.opener === null ? submit : main.getByRole('heading', { name: 'All teams' });
+  expect(focus).toHaveFocus();
+
+  await act(async () => late.resolve());
+  expect(focus).toHaveFocus();
+  expect(screen.queryByRole('dialog', { hidden: true })).not.toBeInTheDocument();
+  expect(screen.queryByText(/U17|Draft team|could not be confirmed/i)).not.toBeInTheDocument();
+  if (operation.opener === null) {
+    expect(submit).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByLabelText('Team name')).toHaveValue(draftName);
+  }
+  expect(calls.slice(before).map(({ method }) => method)).toEqual(
+    operation.result === 'checking' ? [operation.method, 'GET'] : [operation.method],
+  );
+});
+
 test('a verification rejection on retry preserves the original team submission for checking', async () => {
   const id = '00000000-0000-4000-8000-0000000000a2';
   const random = vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce(id);

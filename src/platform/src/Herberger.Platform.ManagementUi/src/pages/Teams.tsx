@@ -47,7 +47,7 @@ export function Teams() {
   return (
     <>
       <PageTitle title="Teams" />
-      <CreateTeamForm onCreated={list.prepend} />
+      <CreateTeamForm onCreated={list.prepend} isDenied={list.isDenied} blocked={list.accessDenied === true} />
       <h2 ref={listHeading} tabIndex={-1}>
         All teams
       </h2>
@@ -97,6 +97,7 @@ export function Teams() {
         <RenameDialog
           key={editor.team.id}
           team={editor.team}
+          isDenied={list.isDenied}
           focusFallback={listHeading}
           onCurrent={updateTeam}
           onDone={finishEdit}
@@ -105,6 +106,7 @@ export function Teams() {
         <CoachesDialog
           key={editor.team.id}
           team={editor.team}
+          isDenied={list.isDenied}
           focusFallback={listHeading}
           onCurrent={updateTeam}
           onDone={finishEdit}
@@ -113,6 +115,7 @@ export function Teams() {
       {archiving !== null && (
         <ArchiveDialog
           team={archiving.team}
+          isDenied={list.isDenied}
           focusFallback={listHeading}
           onCurrent={updateTeam}
           onDone={() => setArchiving(null)}
@@ -127,7 +130,15 @@ export function Teams() {
   );
 }
 
-function CreateTeamForm({ onCreated }: { onCreated: (team: Team) => void }) {
+function CreateTeamForm({
+  onCreated,
+  isDenied,
+  blocked,
+}: {
+  onCreated: (team: Team) => void;
+  isDenied: () => boolean;
+  blocked: boolean;
+}) {
   const [name, setName] = useState('');
   const created = (team: Team, submitted: { name: string }) => {
     onCreated(team);
@@ -139,6 +150,7 @@ function CreateTeamForm({ onCreated }: { onCreated: (team: Team) => void }) {
     lookup: readTeam,
     onCreated: created,
     onRecovered: created,
+    isDenied,
   });
 
   const submit = (event: FormEvent) => {
@@ -160,6 +172,7 @@ function CreateTeamForm({ onCreated }: { onCreated: (team: Team) => void }) {
         />
         <CreationButtons
           action={action}
+          blocked={blocked}
           submitLabel="Create team"
           pendingLabel="Creating…"
           checkLabel="Check team"
@@ -173,6 +186,7 @@ function CreateTeamForm({ onCreated }: { onCreated: (team: Team) => void }) {
 
 interface TeamEditProps {
   team: Team;
+  isDenied: () => boolean;
   focusFallback: RefObject<HTMLHeadingElement | null>;
   onDone: (team?: Team) => void;
   onCurrent: (team: Team) => void;
@@ -180,13 +194,14 @@ interface TeamEditProps {
 
 function ArchiveDialog({
   team,
+  isDenied,
   focusFallback,
   onCurrent,
   onDone,
   needsCheck,
   onCheckRequired,
 }: TeamEditProps & { needsCheck: boolean; onCheckRequired: (id: string, required: boolean) => void }) {
-  const action = useAction({ inlineErrors: true });
+  const action = useAction({ inlineErrors: true, isDenied });
   const [current, setCurrent] = useState(team);
   const [step, setStep] = useState<'confirm' | 'check' | 'review'>(needsCheck ? 'check' : 'confirm');
   const denial = (step === 'check' ? isAccessDenial(action.error) : isMutationAccessDenial(action.error))
@@ -201,10 +216,12 @@ function ArchiveDialog({
   };
 
   const check = async () => {
-    const { latest } = await readTeamState(team.id).catch((error) => {
+    if (isDenied()) return;
+    const { latest } = await readTeamState(team.id, false, isDenied).catch((error) => {
       if (isAccessDenial(error)) throw error;
       throw new UnconfirmedMutation('The current team could not be checked. Use Check current team to try again.');
     });
+    if (isDenied()) return;
     if (latest === undefined) {
       throw new UnconfirmedMutation('The team could not be found. Use Check current team to try again.');
     }
@@ -216,7 +233,7 @@ function ArchiveDialog({
   };
 
   const submit = () => {
-    if (action.pending || denial !== null) return;
+    if (isDenied() || action.pending || denial !== null) return;
     void action.run(async () => {
       if (step === 'check') return check();
       let archived: Team;
@@ -226,12 +243,14 @@ function ArchiveDialog({
           ifMatch: current.version,
         }));
       } catch (error) {
+        if (isDenied()) return;
         const staleVersion = error instanceof ApiError && (error.status === 409 || error.status === 412);
         if (!(error instanceof UnconfirmedMutation) && !staleVersion) throw error;
         onCheckRequired(team.id, true);
         setStep('check');
         return check();
       }
+      if (isDenied()) return;
       return finish(archived);
     });
   };
@@ -351,9 +370,18 @@ async function readCoaches(team: Team, read: ManagementRead) {
   return assignments;
 }
 
-function readTeamState(id: string, includeCoaches = false, controller = new AbortController()) {
+function readTeamState(
+  id: string,
+  includeCoaches: boolean,
+  isDenied: () => boolean,
+  controller = new AbortController(),
+) {
   return withReadDeadline(
-    async (read) => {
+    async (request) => {
+      const read: ManagementRead = (path) => {
+        if (isDenied()) throw new DOMException('Team list access was denied.', 'AbortError');
+        return request(path);
+      };
       const latest = await readTeam(id, read);
       const coaches = includeCoaches && latest !== undefined && !latest.archived ? await readCoaches(latest, read) : [];
       return { latest, coaches };
@@ -363,9 +391,9 @@ function readTeamState(id: string, includeCoaches = false, controller = new Abor
   );
 }
 
-function useTeamEdit({ team, onCurrent, onDone }: TeamEditProps, edit: 'name' | 'coaches') {
-  const action = useAction({ inlineErrors: true });
-  const check = useAction({ inlineErrors: true });
+function useTeamEdit({ team, isDenied, onCurrent, onDone }: TeamEditProps, edit: 'name' | 'coaches') {
+  const action = useAction({ inlineErrors: true, isDenied });
+  const check = useAction({ inlineErrors: true, isDenied });
   const locked = useRef(false);
   const [current, setCurrent] = useState<Team | undefined>(team);
   const [review, setReview] = useState('');
@@ -379,7 +407,9 @@ function useTeamEdit({ team, onCurrent, onDone }: TeamEditProps, edit: 'name' | 
   const canCheck = denial === null && (unconfirmed || action.error?.status === 409 || action.error?.status === 412);
 
   const loadCurrent = async () => {
-    const { latest, coaches } = await readTeamState(team.id, edit === 'coaches');
+    if (isDenied()) return;
+    const { latest, coaches } = await readTeamState(team.id, edit === 'coaches', isDenied);
+    if (isDenied()) return;
     setCurrent(latest);
     if (latest !== undefined) onCurrent(latest);
     const summary =
@@ -395,7 +425,7 @@ function useTeamEdit({ team, onCurrent, onDone }: TeamEditProps, edit: 'name' | 
   };
 
   const checkCurrent = async () => {
-    if (locked.current || !canCheck) return;
+    if (isDenied() || locked.current || !canCheck) return;
     locked.current = true;
     try {
       await check.run(async () => {
@@ -417,7 +447,7 @@ function useTeamEdit({ team, onCurrent, onDone }: TeamEditProps, edit: 'name' | 
     matches: (latest: Team, coaches: TeamCoach[]) => boolean,
     success: (updated: Team) => string,
   ) => {
-    if (locked.current) return;
+    if (isDenied() || locked.current) return;
     locked.current = true;
     try {
       setReview('');
@@ -426,9 +456,11 @@ function useTeamEdit({ team, onCurrent, onDone }: TeamEditProps, edit: 'name' | 
         try {
           updated = await work();
         } catch (error) {
+          if (isDenied()) return;
           if (!(error instanceof UnconfirmedMutation)) throw error;
           setReconcilingSave(true);
-          const { latest, coaches } = await loadCurrent().catch((caught) => {
+          const result = await loadCurrent().catch((caught) => {
+            if (isDenied()) return;
             if (isAccessDenial(caught)) {
               setSaveCheckDenial(caught);
               throw caught;
@@ -439,6 +471,8 @@ function useTeamEdit({ team, onCurrent, onDone }: TeamEditProps, edit: 'name' | 
                 : 'The save could not be confirmed. Check current team before saving again.',
             );
           });
+          if (result === undefined || isDenied()) return;
+          const { latest, coaches } = result;
           if (latest === undefined || latest.archived || !matches(latest, coaches)) {
             throw new UnconfirmedMutation('The save could not be confirmed. Review the current team and your draft.');
           }
@@ -446,7 +480,7 @@ function useTeamEdit({ team, onCurrent, onDone }: TeamEditProps, edit: 'name' | 
         }
         return success(updated);
       });
-      if (ok) onDone(updated);
+      if (ok && !isDenied()) onDone(updated);
     } finally {
       setReconcilingSave(false);
       locked.current = false;
@@ -560,7 +594,7 @@ function RenameDialog(props: TeamEditProps) {
 }
 
 function CoachesDialog(props: TeamEditProps) {
-  const { team } = props;
+  const { team, isDenied } = props;
   const edit = useTeamEdit(props, 'coaches');
   const { setCurrent } = edit;
   const [assignments, setAssignments] = useState<TeamCoach[] | null>(null);
@@ -576,8 +610,8 @@ function CoachesDialog(props: TeamEditProps) {
     const request = new AbortController();
     let cancelled = false;
     void (async () => {
-      const { latest, coaches } = await readTeamState(team.id, true, request);
-      if (!cancelled) {
+      const { latest, coaches } = await readTeamState(team.id, true, isDenied, request);
+      if (!cancelled && !isDenied()) {
         if (latest === undefined || latest.archived) {
           setFailure('This team is no longer editable. Close this dialog to return to the list.');
           return;
@@ -587,7 +621,7 @@ function CoachesDialog(props: TeamEditProps) {
         setAssignments(coaches);
       }
     })().catch((error) => {
-      if (!cancelled) {
+      if (!cancelled && !isDenied()) {
         setFailure(
           isAccessDenial(error)
             ? error
@@ -601,7 +635,7 @@ function CoachesDialog(props: TeamEditProps) {
       cancelled = true;
       request.abort();
     };
-  }, [attempt, setCurrent, team.id]);
+  }, [attempt, isDenied, setCurrent, team.id]);
 
   const denial = typeof failure === 'string' ? edit.denial : failure;
   return (
