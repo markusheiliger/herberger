@@ -52,6 +52,45 @@ test('a pending next-page denial withdraws an open member revocation', async () 
   expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(0);
 });
 
+test.each(['committed', 'unconfirmed', 'checking'])(
+  'a member change (%s) cannot override a confirmed pagination denial',
+  async (result) => {
+    const next = deferred();
+    const late = deferred();
+    const path = `/members/${coach.id}`;
+    const updated = { ...coach, version: coach.version + 1, isAdministrator: true };
+    const calls = fakeApi([
+      { path: '/me', body: administrator },
+      { path: '/members', body: page([coach], 'next') },
+      { path: /\/members\?.*cursor=next$/, status: 403, delay: next.promise },
+      {
+        method: 'PATCH',
+        path,
+        ...(result === 'committed' ? { body: updated } : { failure: 'transport' }),
+        ...(result === 'checking' ? {} : { delay: late.promise }),
+      },
+      { path, body: updated, delay: late.promise },
+    ]);
+    const user = userEvent.setup();
+    renderApp('/members');
+    await user.click(await screen.findByRole('button', { name: 'Load more' }));
+    await user.click(screen.getByRole('button', { name: `Grant administrator access for ${coach.displayName}` }));
+    await act(async () => next.resolve());
+    const guidance = within(screen.getByRole('main')).getByRole('alert');
+    expect(guidance).toHaveTextContent('Ask one of the club’s administrators');
+    expect(guidance).toHaveFocus();
+
+    await act(async () => late.resolve());
+    expect(guidance).not.toHaveTextContent(coach.displayName);
+    expect(guidance).toHaveFocus();
+    expect(screen.queryByText(new RegExp(coach.displayName))).not.toBeInTheDocument();
+    expect(screen.queryByText(/could not be confirmed/i)).not.toBeInTheDocument();
+    expect(calls.filter((call) => call.path === path).map((call) => call.method)).toEqual(
+      result === 'checking' ? ['PATCH', 'GET'] : ['PATCH'],
+    );
+  },
+);
+
 test('an invitation sends the antiforgery token and reconciles with later member pages', async () => {
   document.cookie = 'XSRF-TOKEN=token-1';
   const invited = {

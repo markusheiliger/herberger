@@ -118,7 +118,10 @@ function initialList<T>(source: string, path: string, firstPageRetry = false): L
 }
 
 /** Loads a list page by page with "Load more" (docs/ux-conventions.md § Lists). */
-export function usePagedList<T>(path: string, { key, live = false }: PagedListOptions<T> = {}): PagedList<T> {
+export function usePagedList<T>(
+  path: string,
+  { key, live = false }: PagedListOptions<T> = {},
+): PagedList<T> & { isDenied: () => boolean } {
   const [generation, setGeneration] = useState({ id: 0, retry: false });
   const source = `${path}#${generation.id}`;
   const [state, setState] = useState(() => initialList<T>(source, path));
@@ -265,6 +268,7 @@ export function usePagedList<T>(path: string, { key, live = false }: PagedListOp
   }, []);
   const reload = useCallback(() => restart(false), [restart]);
   const retryFirstPage = useCallback(() => restart(true), [restart]);
+  const isDenied = useCallback(() => active.current?.denied === true, []);
 
   return {
     items: state.pages.flat(),
@@ -272,6 +276,7 @@ export function usePagedList<T>(path: string, { key, live = false }: PagedListOp
     error: state.error,
     refreshError: state.refreshError,
     accessDenied: isAccessDenial(state.error),
+    isDenied,
     hasMore: state.cursor !== null,
     appended: state.appended,
     firstPageRetry: state.firstPageRetry,

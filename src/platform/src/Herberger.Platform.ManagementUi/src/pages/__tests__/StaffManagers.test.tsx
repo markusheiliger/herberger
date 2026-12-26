@@ -19,6 +19,86 @@ const rig = {
   lastSeenAt: null,
 };
 
+test.each(['registered', 'unconfirmed', 'checking'])(
+  'a registration (%s) cannot override a confirmed pagination denial',
+  async (result) => {
+    const next = deferred();
+    const late = deferred();
+    const id = '00000000-0000-4000-8000-000000000003';
+    const random = vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce(id);
+    const registered = { ...rig, id, displayName: 'Attic rig', contactEmail: 'attic@example.net' };
+    const calls = fakeApi([
+      { path: '/me', body: administrator },
+      { path: '/staff-managers', body: page([rig], 'next') },
+      { path: /\/staff-managers\?.*cursor=next$/, status: 403, delay: next.promise },
+      {
+        method: 'POST',
+        path: '/staff-managers',
+        ...(result === 'registered'
+          ? { status: 201, body: { ...registered, secret: 'hm_one-time' } }
+          : {
+              failure: 'transport',
+            }),
+        ...(result === 'checking' ? {} : { delay: late.promise }),
+      },
+      { path: `/staff-managers/${id}`, body: registered, delay: late.promise },
+    ]);
+    const user = userEvent.setup();
+    renderApp('/staff-managers');
+    await user.click(await screen.findByRole('button', { name: 'Load more' }));
+    await user.type(screen.getByLabelText(/^Name/), registered.displayName);
+    await user.type(screen.getByLabelText(/^Contact email/), registered.contactEmail);
+    const submit = screen.getByRole('button', { name: 'Register Staff Manager' });
+    await user.click(submit);
+    await act(async () => next.resolve());
+    const guidance = within(screen.getByRole('main')).getByRole('alert');
+    expect(guidance).toHaveTextContent('Ask one of the club’s administrators');
+
+    await act(async () => late.resolve());
+    expect(submit).toHaveFocus();
+    expect(submit).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.queryByRole('dialog', { hidden: true })).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Attic rig|registration could not be confirmed|revoke recovered registration/i),
+    ).toBeNull();
+    expect(calls.filter((call) => call.path === `/staff-managers/${id}`)).toHaveLength(result === 'checking' ? 1 : 0);
+    expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1);
+    random.mockRestore();
+  },
+);
+
+test('a late confirmed revocation cannot override a denied registrations list', async () => {
+  const next = deferred();
+  const late = deferred();
+  const calls = fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/staff-managers', body: page([rig], 'next') },
+    { path: /\/staff-managers\?.*cursor=next$/, status: 401, delay: next.promise },
+    {
+      method: 'POST',
+      path: `/staff-managers/${rig.id}/revoke`,
+      body: { ...rig, status: 'revoked' },
+      delay: late.promise,
+    },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/staff-managers');
+  await user.click(await screen.findByRole('button', { name: 'Load more' }));
+  await user.click(screen.getByRole('button', { name: `Revoke ${rig.displayName}` }));
+  const dialog = within(screen.getByRole('dialog', { hidden: true }));
+  await user.click(dialog.getByRole('button', { name: 'Revoke', hidden: true }));
+  await act(async () => next.resolve());
+  expect(screen.getByRole('link', { name: 'Sign in again' })).toBeVisible();
+  const heading = screen.getByRole('heading', { name: 'All registrations' });
+  expect(heading).toHaveFocus();
+  await act(async () => late.resolve());
+  expect(heading).toHaveFocus();
+  expect(screen.queryByText(/Garage rig|revocation could not be confirmed/i)).toBeNull();
+  expect(calls.filter((call) => call.path.startsWith(`/staff-managers/${rig.id}`)).map((call) => call.method)).toEqual([
+    'POST',
+  ]);
+});
+
 test.each([
   ['success', 'Copied.'],
   ['failure', "Copying didn't work. Select the secret and copy it."],

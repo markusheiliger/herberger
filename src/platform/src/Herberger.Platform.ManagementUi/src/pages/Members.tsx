@@ -119,11 +119,13 @@ export function Members() {
   };
 
   const reconcile = async (change: UncheckedChange) => {
+    if (list.isDenied()) return false;
     const { member, operation } = change;
     let latest: Member;
     try {
       latest = await checkMember(member);
     } catch (error) {
+      if (list.isDenied()) return false;
       preserveFocus(member.id);
       if (isAccessDenial(error)) {
         setUnchecked((current) => new Map(current).set(member.id, { ...change, denial: { error, during: 'check' } }));
@@ -136,6 +138,7 @@ export function Members() {
       );
       return false;
     }
+    if (list.isDenied()) return false;
     preserveFocus(member.id);
     list.replace(latest, memberKey);
     setUnchecked((current) => {
@@ -155,7 +158,7 @@ export function Members() {
   };
 
   const change = (member: Member, operation: MemberChange) => {
-    if (unchecked.has(member.id)) return;
+    if (list.isDenied() || unchecked.has(member.id)) return;
     return run(member.id, operation, async () => {
       begin();
       try {
@@ -166,10 +169,12 @@ export function Members() {
           body: access ? { isAdministrator: !member.isAdministrator } : undefined,
           ifMatch: member.version,
         });
+        if (list.isDenied()) return;
         preserveFocus(member.id);
         list.replace(data, memberKey);
         notify('success', successMessage(member, operation));
       } catch (error) {
+        if (list.isDenied()) return;
         if (error instanceof UnconfirmedMutation) {
           await reconcile({ member, operation });
         } else if (isMutationAccessDenial(error)) {
@@ -193,7 +198,7 @@ export function Members() {
   return (
     <>
       <PageTitle title="Members" />
-      <InviteForm onInvited={list.prepend} />
+      <InviteForm onInvited={list.prepend} isDenied={list.isDenied} blocked={list.accessDenied === true} />
       <h2 ref={listHeading} tabIndex={-1}>
         All members
       </h2>
@@ -332,7 +337,15 @@ export function Members() {
 
 const emptyInvitation = { email: '', displayName: '', isAdministrator: false };
 
-function InviteForm({ onInvited }: { onInvited: (member: Member) => void }) {
+function InviteForm({
+  onInvited,
+  isDenied,
+  blocked,
+}: {
+  onInvited: (member: Member) => void;
+  isDenied: () => boolean;
+  blocked: boolean;
+}) {
   const [draft, setDraft] = useState(emptyInvitation);
   const invited = (member: Member, submitted: typeof draft) => {
     onInvited(member);
@@ -344,6 +357,7 @@ function InviteForm({ onInvited }: { onInvited: (member: Member) => void }) {
     lookup: readMember,
     onCreated: invited,
     onRecovered: invited,
+    isDenied,
   });
 
   const submit = (event: FormEvent) => {
@@ -382,6 +396,7 @@ function InviteForm({ onInvited }: { onInvited: (member: Member) => void }) {
         </div>
         <CreationButtons
           action={action}
+          blocked={blocked}
           submitLabel="Send invitation"
           pendingLabel="Queueing…"
           checkLabel="Check invitation"

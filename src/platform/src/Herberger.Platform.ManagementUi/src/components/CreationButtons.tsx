@@ -11,6 +11,7 @@ export function CreationButtons({
   checkingLabel,
   retryLabel,
   submitRef,
+  blocked = false,
 }: {
   action: {
     pending: boolean;
@@ -27,6 +28,7 @@ export function CreationButtons({
   checkingLabel: string;
   retryLabel: string;
   submitRef?: RefObject<HTMLButtonElement | null>;
+  blocked?: boolean;
 }) {
   const localSubmit = useRef<HTMLButtonElement>(null);
   const submit = submitRef ?? localSubmit;
@@ -60,7 +62,7 @@ export function CreationButtons({
         pending={action.pending && !action.unconfirmed}
         pendingLabel={pendingLabel}
         pendingAnnouncement={pendingLabel}
-        aria-disabled={action.unconfirmed}
+        aria-disabled={blocked || action.unconfirmed}
         onFocus={(event) => (focusedButton.current = event.currentTarget)}
       >
         {submitLabel}
@@ -70,7 +72,7 @@ export function CreationButtons({
           ref={check}
           type="button"
           pending={action.pending && action.operation === 'check'}
-          aria-disabled={action.pending}
+          aria-disabled={blocked || action.pending}
           pendingLabel={checkingLabel}
           pendingAnnouncement={checkingLabel}
           onFocus={(event) => (focusedButton.current = event.currentTarget)}
@@ -83,7 +85,7 @@ export function CreationButtons({
         <PendingButton
           type="button"
           pending={action.pending && action.operation === 'retry'}
-          aria-disabled={action.pending}
+          aria-disabled={blocked || action.pending}
           pendingLabel={pendingLabel}
           pendingAnnouncement={pendingLabel}
           onFocus={(event) => (focusedButton.current = event.currentTarget)}

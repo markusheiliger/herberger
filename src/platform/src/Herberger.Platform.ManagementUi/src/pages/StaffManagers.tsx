@@ -31,7 +31,7 @@ export function StaffManagers() {
   const listHeading = useRef<HTMLHeadingElement>(null);
   const registerButton = useRef<HTMLButtonElement>(null);
   const [inspecting, setInspecting] = useState<StaffManager | null>(null);
-  const revoke = useAction();
+  const revoke = useAction({ isDenied: list.isDenied });
   const { notify, begin } = useNoticeActions();
   const [unconfirmed, setUnconfirmed] = useState(new Map<string, RevocationDenial | null>());
   const [checking, setChecking] = useState(new Set<string>());
@@ -56,7 +56,7 @@ export function StaffManagers() {
     `${manager.displayName} lost access immediately. Open job attempts will be closed in the background. The revocation email is queued.`;
 
   const checkRevocation = async (manager: StaffManager, checkButton?: HTMLButtonElement) => {
-    if (checks.current.has(manager.id) || unconfirmed.get(manager.id)) return;
+    if (list.isDenied() || checks.current.has(manager.id) || unconfirmed.get(manager.id)) return;
     if (checkButton !== undefined) begin();
     const controller = new AbortController();
     checks.current.set(manager.id, controller);
@@ -67,6 +67,7 @@ export function StaffManagers() {
         controller,
         new Error('Checking the registration timed out.'),
       );
+      if (list.isDenied()) return;
       list.replace(data, managerKey);
       setUnconfirmed((current) => {
         const next = new Map(current);
@@ -84,7 +85,7 @@ export function StaffManagers() {
         );
       }
     } catch (error) {
-      if (!checks.current.has(manager.id)) return;
+      if (list.isDenied() || !checks.current.has(manager.id)) return;
       const denial = isAccessDenial(error) ? { error, during: 'check' as const } : null;
       setUnconfirmed((current) => new Map(current).set(manager.id, denial));
       if (denial !== null) {
@@ -107,16 +108,18 @@ export function StaffManagers() {
 
   const confirmRevoke = async () => {
     const manager = revoking;
-    if (manager === null || unconfirmed.has(manager.id)) {
+    if (list.isDenied() || manager === null || unconfirmed.has(manager.id)) {
       return;
     }
     await revoke.run(async () => {
       try {
         const { data } = await api<StaffManager>(`/staff-managers/${manager.id}/revoke`, { method: 'POST' });
+        if (list.isDenied()) return;
         list.replace(data, managerKey);
         setRecovered((current) => (current?.id === data.id ? null : current));
         return revokedMessage(manager);
       } catch (error) {
+        if (list.isDenied()) return;
         if (error instanceof UnconfirmedMutation) {
           await checkRevocation(manager);
         } else if (isMutationAccessDenial(error)) {
@@ -139,6 +142,8 @@ export function StaffManagers() {
       </p>
       <RegisterForm
         submitButton={registerButton}
+        isDenied={list.isDenied}
+        blocked={list.accessDenied === true}
         onRecovered={(manager) => {
           list.prepend(manager);
           setRecovered(manager.status === 'active' ? manager : null);
@@ -347,10 +352,14 @@ function RegisterForm({
   onRegistered,
   onRecovered,
   submitButton,
+  isDenied,
+  blocked,
 }: {
   onRegistered: (registered: StaffManagerRegistered) => void;
   onRecovered: (manager: StaffManager) => void;
   submitButton: RefObject<HTMLButtonElement | null>;
+  isDenied: () => boolean;
+  blocked: boolean;
 }) {
   const notify = useNotify();
   const [displayName, setDisplayName] = useState('');
@@ -366,6 +375,7 @@ function RegisterForm({
     idField: 'registrationId',
     lookup: async (id, read) => (await read<StaffManager>(`/staff-managers/${id}`)).data,
     unavailable: 'Registration could not be confirmed. Use Check new registration to try again.',
+    isDenied,
     onCreated: (data) => {
       onRegistered(data);
       resetFields();
@@ -416,6 +426,7 @@ function RegisterForm({
         />
         <CreationButtons
           action={action}
+          blocked={blocked}
           submitRef={submitButton}
           submitLabel="Register Staff Manager"
           pendingLabel="Registering…"

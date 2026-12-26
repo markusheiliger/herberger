@@ -13,9 +13,11 @@ export interface ActionState {
 export function useAction({
   inlineErrors = false,
   audience,
+  isDenied,
 }: {
   inlineErrors?: boolean | ((error: ApiError) => boolean);
   audience?: Parameters<typeof useNoticeActions>[0];
+  isDenied?: (() => boolean) | undefined;
 } = {}): ActionState {
   const { notify, begin } = useNoticeActions(audience);
   const [pending, setPending] = useState(false);
@@ -28,11 +30,12 @@ export function useAction({
       setError(null);
       try {
         const message = await work();
-        if (message !== undefined) {
+        if (message !== undefined && !isDenied?.()) {
           notify('success', message);
         }
         return true;
       } catch (caught) {
+        if (isDenied?.()) return false;
         const apiError =
           caught instanceof ApiError
             ? caught
@@ -51,7 +54,7 @@ export function useAction({
         setPending(false);
       }
     },
-    [begin, inlineErrors, notify],
+    [begin, inlineErrors, isDenied, notify],
   );
 
   return { pending, error, run };

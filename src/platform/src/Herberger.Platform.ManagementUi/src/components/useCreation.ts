@@ -16,6 +16,7 @@ export function useCreation<TDraft extends object, TRecord, TCreated = TRecord>(
   lookup,
   onCreated,
   onRecovered,
+  isDenied,
   unavailable = 'The check is unavailable. Check your connection and try checking again.',
 }: {
   path: string;
@@ -23,11 +24,13 @@ export function useCreation<TDraft extends object, TRecord, TCreated = TRecord>(
   lookup: (id: string, read: ManagementRead) => Promise<TRecord | undefined>;
   onCreated: (record: TCreated, draft: TDraft) => string;
   onRecovered: (record: TRecord, draft: TDraft) => string | undefined;
+  isDenied?: () => boolean;
   unavailable?: string;
 }) {
   const checking = useRef(false);
   const action = useAction({
     inlineErrors: (error) => (checking.current ? isAccessDenial(error) : isMutationAccessDenial(error)),
+    isDenied,
   });
   type Submission = { id: string; draft: TDraft };
   const [recovery, setRecovery] = useState<{
@@ -49,19 +52,19 @@ export function useCreation<TDraft extends object, TRecord, TCreated = TRecord>(
   const check = async (submission: Submission, conflict?: ApiError) => {
     checking.current = true;
     const view = lifetime.current?.signal;
-    if (!view || view.aborted) return;
+    if (!view || view.aborted || isDenied?.()) return;
     const record = await withReadDeadline(
       (read) => lookup(submission.id, read),
       new AbortController(),
       new Error('Checking the submission timed out.'),
       view,
     ).catch((error) => {
-      if (view.aborted || (error instanceof ApiError && error.status === 404)) return undefined;
+      if (view.aborted || isDenied?.() || (error instanceof ApiError && error.status === 404)) return undefined;
       setRecovery({ submission, notFound: false, conflict });
       if (isAccessDenial(error)) throw error;
       throw new UnconfirmedMutation(unavailable);
     });
-    if (view.aborted) return;
+    if (view.aborted || isDenied?.()) return;
     if (record === undefined) {
       if (conflict !== undefined) {
         setRecovery(null);
@@ -83,12 +86,14 @@ export function useCreation<TDraft extends object, TRecord, TCreated = TRecord>(
         body: { ...submission.draft, [idField]: submission.id },
       }));
     } catch (error) {
+      if (isDenied?.()) return;
       const conflict = retrying && error instanceof ApiError && error.status === 409 ? error : undefined;
       if (!(error instanceof UnconfirmedMutation) && conflict === undefined) throw error;
       setRecovery({ submission, notFound: retrying, conflict });
       setOperation('check');
       return check(submission, conflict);
     }
+    if (isDenied?.()) return;
     setRecovery(null);
     return onCreated(record, submission.draft);
   };
@@ -100,17 +105,17 @@ export function useCreation<TDraft extends object, TRecord, TCreated = TRecord>(
     unconfirmed: recovery !== null,
     canRetry: denial === null && recovery?.notFound === true,
     submit: (draft: TDraft) => {
-      if (action.pending || denial !== null || recovery !== null) return;
+      if (isDenied?.() || action.pending || denial !== null || recovery !== null) return;
       setOperation('submit');
       void action.run(() => send({ id: crypto.randomUUID(), draft }, false));
     },
     check: () => {
-      if (action.pending || denial !== null || recovery === null) return;
+      if (isDenied?.() || action.pending || denial !== null || recovery === null) return;
       setOperation('check');
       void action.run(() => check(recovery.submission, recovery.conflict));
     },
     retry: () => {
-      if (action.pending || denial !== null || !recovery?.notFound) return;
+      if (isDenied?.() || action.pending || denial !== null || !recovery?.notFound) return;
       setOperation('retry');
       void action.run(() => send(recovery.submission, true));
     },
