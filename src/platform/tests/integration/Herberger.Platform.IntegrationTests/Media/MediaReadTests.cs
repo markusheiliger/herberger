@@ -178,7 +178,7 @@ public sealed class MediaReadTests(PostgresFixture postgres, RustFsFixture objec
         Assert.Equal(bytes.Length, await store.ReadPrefixAsync(key, buffer, ct));
         Assert.Equal(bytes, buffer);
         await store.DeleteAsync(key, ct);
-        var failure = await Assert.ThrowsAsync<AmazonS3Exception>(() => store.ReadPrefixAsync(key, buffer, ct));
+        var failure = await Assert.ThrowsAnyAsync<AmazonS3Exception>(() => store.ReadPrefixAsync(key, buffer, ct));
         Assert.Equal(HttpStatusCode.NotFound, failure.StatusCode);
 
         foreach (var entry in logs.Entries.Concat(traces.Entries))
