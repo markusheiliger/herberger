@@ -71,6 +71,46 @@ test.each(['sent', 'failed'])('a requeued delivery leaves the failed filter and 
   expect(screen.getByRole('alert')).toBeEmptyDOMElement();
 });
 
+test('email retry status recovers from an outage but pauses on denial without losing its receipt', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/email-deliveries', body: page([failed]) },
+    { method: 'POST', path: `/email-deliveries/${failed.id}/retry`, status: 202 },
+  ];
+  const calls = fakeApi(routes);
+  const started = await act(async () => renderApp('/email-deliveries'));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Retry email to new@example.org' })));
+  const post = calls.find(({ method }) => method === 'POST');
+  assert.isDefined(post);
+  const retryId = new URLSearchParams(post.path.split('?')[1]).get('operationId');
+  assert.isNotNull(retryId);
+  const path = `/email-deliveries/${failed.id}/retries/${retryId}`;
+  const background = () => within(screen.getByRole('region', { name: 'Background operations' }));
+  const tick = () => act(async () => vi.advanceTimersByTimeAsync(1000));
+
+  routes.push({ path, status: 503 });
+  await tick();
+  expect(background().getByText(/Delivery status is unavailable/)).toHaveTextContent(/automatically/);
+  routes.push({ path, body: { status: 'queued' } });
+  await tick();
+  expect(background().getByText(/Queued for delivery/)).toBeInTheDocument();
+  routes.push({ path, status: 403, body: { title: 'Forbidden', contact: 'Ada Admin' } });
+  await tick();
+  expect(background().getByRole('alert')).toHaveTextContent('Ask Ada Admin, one of the club’s administrators');
+  expect(background().queryByText(/automatically|queued for delivery/i)).not.toBeInTheDocument();
+  await act(async () => vi.advanceTimersByTimeAsync(15_000));
+  expect(calls.filter((call) => call.path === path)).toHaveLength(3);
+
+  started.unmount();
+  routes.push({ path, body: { status: 'sent' } });
+  await act(async () => renderApp('/email-deliveries'));
+  await tick();
+  expect(background().getByText('Email to new@example.org: Sent.')).toBeInTheDocument();
+  expect(calls.filter((call) => call.path === path)).toHaveLength(4);
+  expect(calls.filter((call) => call.method === 'POST')).toEqual([post]);
+});
+
 test('no failed deliveries means nothing to do', async () => {
   fakeApi([
     { path: '/me', body: administrator },

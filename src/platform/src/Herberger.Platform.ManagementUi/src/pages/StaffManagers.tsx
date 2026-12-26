@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
-import { api, UnconfirmedMutation } from '../api/client';
+import { api, isAccessDenial, UnconfirmedMutation, type ApiError } from '../api/client';
 import { withRequestDeadline } from '../api/requestDeadline';
 import type { ManagerAttempt, StaffManager, StaffManagerRegistered } from '../api/types';
+import { AccessDeniedNotice } from '../components/AccessDeniedNotice';
 import { CreationButtons } from '../components/CreationButtons';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog, Dialog } from '../components/Dialog';
@@ -228,8 +229,9 @@ export function StaffManagers() {
 function AttemptSettlement({ manager }: { manager: StaffManager }) {
   const [observed, setObserved] = useState<StaffManager['settlementStatus']>();
   const [refreshError, setRefreshError] = useState<'timeout' | 'unavailable'>();
+  const [denial, setDenial] = useState<ApiError>();
   const status = observed ?? manager.settlementStatus;
-  const checking = status === 'pending' || status === 'retrying';
+  const checking = denial === undefined && (status === 'pending' || status === 'retrying');
   const { id } = manager;
   useEffect(() => {
     if (!checking) return;
@@ -246,8 +248,12 @@ function AttemptSettlement({ manager }: { manager: StaffManager }) {
         setObserved(data.settlementStatus);
         setRefreshError(undefined);
         if (data.settlementStatus === 'completed') return;
-      } catch {
+      } catch (error) {
         if (stopped) return;
+        if (isAccessDenial(error)) {
+          setDenial(error);
+          return;
+        }
         setRefreshError(request.signal.aborted ? 'timeout' : 'unavailable');
       } finally {
         clearTimeout(deadline);
@@ -262,6 +268,8 @@ function AttemptSettlement({ manager }: { manager: StaffManager }) {
       active?.abort();
     };
   }, [checking, id]);
+
+  if (denial !== undefined) return <AccessDeniedNotice error={denial} resource="attempt settlement status" />;
 
   const label =
     status === 'pending'

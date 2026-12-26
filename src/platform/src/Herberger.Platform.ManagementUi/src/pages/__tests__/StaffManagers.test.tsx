@@ -308,6 +308,34 @@ test('a stalled settlement check is cancelled before polling continues to comple
   expect(calls.filter((call) => call.path === path)).toHaveLength(1);
 });
 
+test.each([401, 403])('settlement recovers from an outage but stops checking after HTTP %i', async (status) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const revoked = { ...rig, status: 'revoked', settlementStatus: 'pending' };
+  const path = `/staff-managers/${rig.id}`;
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/staff-managers', body: page([revoked]) },
+    { path, status: 503 },
+  ];
+  const calls = fakeApi(routes);
+  await act(async () => renderApp('/staff-managers'));
+  const tick = () => act(async () => vi.advanceTimersByTimeAsync(1000));
+  await tick();
+  expect(screen.getByText(/Could not refresh settlement status/)).toHaveTextContent('Checking again automatically.');
+  routes.push({ path, body: revoked });
+  await tick();
+  expect(screen.getByText('Closing open attempts.')).toBeInTheDocument();
+  expect(screen.queryByText(/Could not refresh settlement status/)).not.toBeInTheDocument();
+  routes.push({ path, status });
+  await tick();
+  expect(screen.getByText(/view attempt settlement status/, { selector: '[role="alert"]' })).toHaveTextContent(
+    status === 401 ? 'Sign in again' : 'Ask one of the club’s administrators',
+  );
+  expect(screen.queryByText(/Closing open attempts|checking again automatically/i)).not.toBeInTheDocument();
+  await act(async () => vi.advanceTimersByTimeAsync(15_000));
+  expect(calls.filter((call) => call.path === path)).toHaveLength(3);
+});
+
 test('a lost revocation response on a later page checks that registration without reloading or replaying', async () => {
   const later = { ...rig, id: 'later', displayName: 'Later rig' };
   const revoked = { ...later, status: 'revoked', settlementStatus: 'pending' };

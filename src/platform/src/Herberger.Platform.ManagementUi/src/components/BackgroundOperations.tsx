@@ -1,13 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { api, ApiError, type Page } from '../api/client';
+import { api, ApiError, isAccessDenial, type Page } from '../api/client';
 import type { EmailDelivery, ManagedAnalysis, ManagedVideo, MediaDeletion } from '../api/types';
 import { useSession } from '../session';
+import { AccessDeniedNotice } from './AccessDeniedNotice';
 import { useNotify } from './Notices';
 
 type Operation = {
   id: string;
   label: string;
   unavailable?: string;
+  denial?: ApiError;
   confirmBy?: number;
   unconfirmed?: true;
   receiptMissing?: true;
@@ -168,7 +170,17 @@ function OperationTracker({ children, storageKey }: { children: ReactNode; stora
       if (storageKey === null || storageKey !== activeKey.current) return;
       current.current = operations;
       try {
-        sessionStorage.setItem(storageKey, JSON.stringify(operations));
+        sessionStorage.setItem(
+          storageKey,
+          JSON.stringify(
+            operations.map((operation) => {
+              // A new authorized session can check the same receipt without resubmitting it.
+              const stored = { ...operation };
+              delete stored.denial;
+              return stored;
+            }),
+          ),
+        );
         setState({ storageKey, operations, storageError: false });
       } catch {
         setState({ storageKey, operations, storageError: true });
@@ -218,6 +230,7 @@ function OperationTracker({ children, storageKey }: { children: ReactNode; stora
     );
     const retrying = previous?.confirmBy !== undefined;
     if (
+      previous?.denial ||
       (retrying && (!previous.receiptMissing || submissionKey(previous) !== submissionKey(operation))) ||
       (previous !== undefined && !retrying && !isFinished(previous)) ||
       previous?.targetUnavailable ||
@@ -242,14 +255,15 @@ function OperationTracker({ children, storageKey }: { children: ReactNode; stora
       void (async () => {
         try {
           const result = await send();
-          if (findCurrentSubmission() === undefined) return;
-          track(confirm(result));
+          const tracked = findCurrentSubmission();
+          if (tracked === undefined) return;
+          track({ ...confirm(result), denial: tracked.denial });
           notifyAccepted(notify, operation);
         } catch (error) {
           const tracked = findCurrentSubmission();
           if (tracked === undefined) return;
           if (retrying && error instanceof ApiError && [404, 409, 412].includes(error.status)) {
-            track({ ...draft, retryTarget });
+            track({ ...tracked, retryTarget });
             return;
           }
           const awaiting = pending.current.delete(key);
@@ -326,7 +340,7 @@ function cleanupProgress(progress: MediaDeletion | undefined) {
 
 function progressAnnouncement(operation: Operation) {
   // Errors and final results already have their own live notices.
-  if (isFinished(operation) || operation.unavailable !== undefined) return;
+  if (isFinished(operation) || operation.denial !== undefined || operation.unavailable !== undefined) return;
   if (operation.confirmBy !== undefined) return `${operation.label}: ${receiptProgress(operation)}`;
   if (operation.kind === 'media') return `${operation.label}: ${cleanupProgress(operation.progress)}`;
 }
@@ -340,9 +354,18 @@ function OperationProgress({
 }) {
   const notify = useNotify();
   useEffect(() => {
-    if (isFinished(operation)) return;
+    if (isFinished(operation) || operation.denial !== undefined) return;
     let stopped = false;
     const { id, label } = operation;
+    const pauseOnDenial = (error: unknown) => {
+      if (!isAccessDenial(error)) return false;
+      const next: Operation = { ...operation, denial: error };
+      delete next.unavailable;
+      delete next.receiptMissing;
+      if (next.confirmBy !== undefined) next.unconfirmed = true;
+      update(operation, next);
+      return true;
+    };
     const check = async (options: { signal: AbortSignal }, targetUnavailable = false): Promise<void> => {
       try {
         if (operation.kind === 'media') {
@@ -395,7 +418,7 @@ function OperationProgress({
           }
         }
       } catch (error) {
-        if (stopped) return;
+        if (stopped || pauseOnDenial(error)) return;
         let missing = isNotFound(error);
         if (operation.confirmBy !== undefined) {
           if (missing && operation.retryTarget) {
@@ -414,8 +437,8 @@ function OperationProgress({
               if (stopped) return;
               // The original submission could have committed between the receipt and target reads.
               if (!retryable) return check(options, true);
-            } catch {
-              if (stopped) return;
+            } catch (error) {
+              if (stopped || pauseOnDenial(error)) return;
               missing = false;
             }
           }
@@ -479,6 +502,15 @@ function OperationProgress({
     };
   }, [operation, update, notify]);
 
+  if (operation.denial !== undefined) {
+    const resource =
+      operation.kind === 'media'
+        ? operation.confirmBy === undefined
+          ? 'storage cleanup status'
+          : 'the deletion receipt'
+        : 'email retry status';
+    return <AccessDeniedNotice error={operation.denial} resource={resource} />;
+  }
   if (operation.targetUnavailable) {
     return (
       <p>

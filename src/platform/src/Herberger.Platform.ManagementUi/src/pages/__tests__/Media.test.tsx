@@ -103,6 +103,58 @@ test('deleting a video hides it immediately and resumes retry and cleanup tracki
   expect(screen.getByRole('status')).toBeEmptyDOMElement();
 });
 
+test.each([
+  ['receipt', 401, 5000, /The receipt check is unavailable/],
+  ['cleanup', 403, 1000, /Cleanup status is unavailable/],
+] as const)(
+  'media %s checks pause after HTTP %i and recover the same operation after sign-in',
+  async (stage, status, tick, temporaryError) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const deletion = {
+      id: '00000000-0000-4000-8000-000000000002',
+      status: 'pending',
+      discovering: false,
+      totalObjects: 2,
+      remainingObjects: 2,
+    };
+    vi.spyOn(crypto, 'randomUUID').mockReturnValue(deletion.id);
+    const path = `/media-deletions/${deletion.id}`;
+    const routes: FakeRoute[] = [
+      { path: '/me', body: administrator },
+      { path: '/videos', body: page([video]) },
+      stage === 'receipt'
+        ? { method: 'DELETE', path: `/videos/${video.id}`, failure: 'transport' }
+        : { method: 'DELETE', path: `/videos/${video.id}`, status: 202, body: deletion },
+      { path, status: 503 },
+    ];
+    const calls = fakeApi(routes);
+    const started = await act(async () => renderApp('/media'));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete video game.mkv of Home game' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Delete video', hidden: true }));
+    await act(async () => fireEvent.click(dialog.getByRole('button', { name: 'Delete video', hidden: true })));
+
+    await act(async () => vi.advanceTimersByTimeAsync(tick));
+    expect(background().getByText(temporaryError)).toHaveTextContent(/automatically/);
+    routes.push({ path, status });
+    await act(async () => vi.advanceTimersByTimeAsync(tick));
+    expect(background().getByRole('alert')).toHaveTextContent(
+      status === 401 ? 'Sign in again to view the deletion receipt' : 'Ask one of the club’s administrators',
+    );
+    expect(background().queryByText(/automatically/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Retry deletion/ })).not.toBeInTheDocument();
+    await act(async () => vi.advanceTimersByTimeAsync(15_000));
+    expect(calls.filter((call) => call.path === path)).toHaveLength(2);
+
+    started.unmount();
+    routes.push({ path, body: { ...deletion, status: 'completed', remainingObjects: 0 } });
+    await act(async () => renderApp('/media'));
+    await act(async () => vi.advanceTimersByTimeAsync(tick));
+    expect(background().getByText('game.mkv: Storage cleanup complete.')).toBeInTheDocument();
+    expect(calls.filter((call) => call.path === path)).toHaveLength(3);
+    expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(1);
+  },
+);
+
 test('a stale video shows the conflict and reloads the list', async () => {
   const calls = fakeApi([
     { path: '/me', body: administrator },
