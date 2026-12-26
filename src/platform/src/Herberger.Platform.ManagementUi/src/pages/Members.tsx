@@ -228,13 +228,15 @@ export function Members() {
               }
               if (unresolved !== undefined) {
                 return (
-                  <div className="row-actions">
+                  <div
+                    className="row-actions"
+                    ref={(element) => {
+                      if (element) rowActions.current.set(m.id, element);
+                      else rowActions.current.delete(m.id);
+                    }}
+                  >
                     <span>Change not confirmed.</span>
                     <PendingButton
-                      ref={(element) => {
-                        if (element) rowActions.current.set(m.id, element);
-                        else rowActions.current.delete(m.id);
-                      }}
                       type="button"
                       pending={operation === 'check'}
                       pendingLabel="Checking member…"
