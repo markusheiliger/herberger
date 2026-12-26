@@ -31,6 +31,11 @@ export function Teams() {
   const listHeading = useRef<HTMLHeadingElement>(null);
   const uncheckedArchives = useRef(new Set<string>());
 
+  if (list.accessDenied) {
+    if (editor !== null) setEditor(null);
+    if (archiving !== null) setArchiving(null);
+  }
+
   const finishEdit = (team?: Team) => {
     if (team !== undefined) list.replace(team, teamKey);
     setEditor((current) => (current === editor ? null : current));

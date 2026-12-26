@@ -30,7 +30,11 @@ export function Analyses() {
   const { submit, hidden, blocked, retryId } = useMediaDeletions(list.reload);
   const remove = useAction();
 
-  if (deleting?.receiptId !== undefined && !remove.pending && retryId(deleting.artifact.id) !== deleting.receiptId) {
+  if (
+    deleting !== null &&
+    (list.accessDenied ||
+      (deleting.receiptId !== undefined && !remove.pending && retryId(deleting.artifact.id) !== deleting.receiptId))
+  ) {
     setDeleting(null);
   }
 

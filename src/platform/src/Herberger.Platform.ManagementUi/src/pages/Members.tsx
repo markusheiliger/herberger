@@ -83,6 +83,8 @@ export function Members() {
   const rowActions = useRef(new Map<string, HTMLElement>());
   const focusReturn = useRef<{ id: string; control: Element } | null>(null);
 
+  if (list.accessDenied && revoking !== null) setRevoking(null);
+
   const preserveFocus = (id: string) => {
     const control = document.activeElement;
     if (control !== null && rowActions.current.get(id)?.contains(control)) {

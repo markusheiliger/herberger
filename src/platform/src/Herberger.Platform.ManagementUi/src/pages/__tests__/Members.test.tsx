@@ -29,6 +29,29 @@ test('an empty list says how to add members', async () => {
   expect(await screen.findByText(/There are no members yet\. Invite someone/)).toBeInTheDocument();
 });
 
+test('a pending next-page denial withdraws an open member revocation', async () => {
+  const next = deferred();
+  const calls = fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/members', body: page([coach], 'next') },
+    { path: /\/members\?.*cursor=next$/, status: 401, delay: next.promise },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/members');
+  await user.click(await screen.findByRole('button', { name: 'Load more' }));
+  await user.click(screen.getByRole('button', { name: `Revoke access for ${coach.displayName}` }));
+  const dialog = () => screen.queryByRole('dialog', { name: 'Revoke access', hidden: true });
+  expect(dialog()).toHaveTextContent(coach.displayName);
+
+  await act(async () => next.resolve());
+  expect(dialog()).not.toBeInTheDocument();
+  expect(screen.queryByText(coach.displayName)).not.toBeInTheDocument();
+  const guidance = within(screen.getByRole('main')).getByRole('alert');
+  expect(within(guidance).getByRole('link', { name: 'Sign in again' })).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'All members' })).toHaveFocus();
+  expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(0);
+});
+
 test('an invitation sends the antiforgery token and reconciles with later member pages', async () => {
   document.cookie = 'XSRF-TOKEN=token-1';
   const invited = {

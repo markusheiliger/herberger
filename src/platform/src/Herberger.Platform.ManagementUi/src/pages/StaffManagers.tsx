@@ -35,6 +35,13 @@ export function StaffManagers() {
   const [checking, setChecking] = useState(new Set<string>());
   const checks = useRef(new Map<string, AbortController>());
 
+  if (list.accessDenied) {
+    if (secret !== null) setSecret(null);
+    if (recovered !== null) setRecovered(null);
+    if (revoking !== null) setRevoking(null);
+    if (inspecting !== null) setInspecting(null);
+  }
+
   useEffect(() => {
     const active = checks.current;
     return () => {

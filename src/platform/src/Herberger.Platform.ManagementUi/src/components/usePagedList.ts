@@ -127,6 +127,7 @@ export function usePagedList<T>(path: string, { key, live = false }: PagedListOp
     cursor: string | null;
     depth: number;
     busy: boolean;
+    denied: boolean;
     foreground: AbortController;
     refresh: Refresh<T> | null;
   } | null>(null);
@@ -142,6 +143,7 @@ export function usePagedList<T>(path: string, { key, live = false }: PagedListOp
       cursor: null as string | null,
       depth: 0,
       busy: true,
+      denied: false,
       foreground: new AbortController(),
       refresh: null as Refresh<T> | null,
     };
@@ -150,6 +152,7 @@ export function usePagedList<T>(path: string, { key, live = false }: PagedListOp
       if (active.current === request) {
         request.cursor = 'page' in loaded ? loaded.page.nextCursor : null;
         if ('page' in loaded) request.depth = 1;
+        else request.denied = isAccessDenial(loaded.error);
         request.busy = false;
         setState((current) => (current.source === source ? applied(current, loaded, false, key) : current));
       }
@@ -200,6 +203,7 @@ export function usePagedList<T>(path: string, { key, live = false }: PagedListOp
           } else {
             request.refresh = null;
             if (isAccessDenial(loaded.error)) {
+              request.denied = true;
               request.cursor = null;
               request.depth = 0;
               const { error } = loaded;
@@ -244,6 +248,7 @@ export function usePagedList<T>(path: string, { key, live = false }: PagedListOp
           request.cursor = loaded.page.nextCursor;
           request.depth++;
         } else if (isAccessDenial(loaded.error)) {
+          request.denied = true;
           request.cursor = null;
           request.depth = 0;
         }
@@ -254,6 +259,7 @@ export function usePagedList<T>(path: string, { key, live = false }: PagedListOp
   }, [key, path, source, state.cursor]);
 
   const restart = useCallback((retry: boolean) => {
+    if (active.current?.denied) return;
     active.current = null;
     setGeneration((current) => ({ id: current.id + 1, retry }));
   }, []);

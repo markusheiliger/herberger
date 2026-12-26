@@ -154,6 +154,34 @@ test.each([401, 403])('processing stops live refresh and clears all loaded pages
   expect(calls).toHaveLength(before);
 });
 
+test('a denied live list refresh withdraws an open first-time deletion', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/analyses', body: page([completed]) },
+  ];
+  const calls = fakeApi(routes);
+  await act(async () => renderApp('/analyses'));
+  const opener = screen.getByRole('button', { name: 'Delete overlay video of final.mp4' });
+  opener.focus();
+  fireEvent.click(opener);
+  const dialog = () => screen.queryByRole('dialog', { name: 'Delete results', hidden: true });
+
+  routes.push({ path: '/analyses', status: 503 });
+  await act(async () => vi.advanceTimersByTimeAsync(1500));
+  expect(dialog()).toHaveTextContent('final.mp4');
+
+  routes.push({ path: '/analyses', status: 403 });
+  await act(async () => vi.advanceTimersByTimeAsync(1500));
+  expect(dialog()).not.toBeInTheDocument();
+  expect(screen.queryByText(/final\.mp4/)).not.toBeInTheDocument();
+  expect(within(screen.getByRole('main')).getByRole('alert')).toHaveTextContent(
+    'Ask one of the club’s administrators',
+  );
+  expect(screen.getByRole('heading', { name: 'Processing status' })).toHaveFocus();
+  expect(calls.filter(({ method }) => method === 'DELETE')).toHaveLength(0);
+});
+
 test('stalled initial and next pages can be retried without losing rows or focus', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const stalled = deferred();
