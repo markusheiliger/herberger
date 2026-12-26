@@ -3,6 +3,7 @@ import {
   ApiError,
   api,
   isAccessDenial,
+  isMutationAccessDenial,
   UnconfirmedMutation,
   withReadDeadline,
   type ManagementRead,
@@ -27,7 +28,7 @@ type MemberChange = 'administrator' | 'revoke' | 'reinvite';
 interface UncheckedChange {
   member: Member;
   operation: MemberChange;
-  denial?: ApiError;
+  denial?: { error: ApiError; during: 'submission' | 'check' };
 }
 
 async function readMember(id: string, read: ManagementRead) {
@@ -125,7 +126,7 @@ export function Members() {
     } catch (error) {
       preserveFocus(member.id);
       if (isAccessDenial(error)) {
-        setUnchecked((current) => new Map(current).set(member.id, { ...change, denial: error }));
+        setUnchecked((current) => new Map(current).set(member.id, { ...change, denial: { error, during: 'check' } }));
         return false;
       }
       setUnchecked((current) => new Map(current).set(member.id, change));
@@ -156,6 +157,7 @@ export function Members() {
   const change = (member: Member, operation: MemberChange) => {
     if (unchecked.has(member.id)) return;
     return run(member.id, operation, async () => {
+      begin();
       try {
         const path = `/members/${member.id}`;
         const access = operation === 'administrator';
@@ -170,6 +172,11 @@ export function Members() {
       } catch (error) {
         if (error instanceof UnconfirmedMutation) {
           await reconcile({ member, operation });
+        } else if (isMutationAccessDenial(error)) {
+          preserveFocus(member.id);
+          setUnchecked((current) =>
+            new Map(current).set(member.id, { member, operation, denial: { error, during: 'submission' } }),
+          );
         } else {
           notify('error', error instanceof ApiError ? error.message : 'The member change failed. Try again.');
         }
@@ -209,21 +216,19 @@ export function Members() {
               if (unresolved?.denial !== undefined) {
                 return (
                   <AccessDeniedNotice
-                    error={unresolved.denial}
+                    error={unresolved.denial.error}
                     resource="the current member record"
-                    context={`The change for ${m.displayName} could not be confirmed.`}
+                    context={
+                      unresolved.denial.during === 'submission'
+                        ? 'The member change was denied.'
+                        : `The change for ${m.displayName} could not be confirmed.`
+                    }
                   />
                 );
               }
               if (unresolved !== undefined) {
                 return (
-                  <div
-                    className="row-actions"
-                    ref={(element) => {
-                      if (element) rowActions.current.set(m.id, element);
-                      else rowActions.current.delete(m.id);
-                    }}
-                  >
+                  <div className="row-actions">
                     <span>Change not confirmed.</span>
                     <PendingButton
                       ref={(element) => {

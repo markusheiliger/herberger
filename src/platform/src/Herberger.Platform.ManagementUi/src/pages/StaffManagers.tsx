@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
-import { api, isAccessDenial, UnconfirmedMutation, type ApiError } from '../api/client';
+import { api, isAccessDenial, isMutationAccessDenial, UnconfirmedMutation, type ApiError } from '../api/client';
 import { boundedRequest } from '../api/boundedRequest';
 import type { ManagerAttempt, StaffManager, StaffManagerRegistered } from '../api/types';
 import { AccessDeniedNotice } from '../components/AccessDeniedNotice';
@@ -17,6 +17,8 @@ import { attemptResultLabel, formatDateTime, jobKindLabel, managerStatusLabel } 
 
 const managerKey = (manager: StaffManager) => manager.id;
 
+type RevocationDenial = { error: ApiError; during: 'submission' | 'check' };
+
 /**
  * Staff Manager registrations (FR-010): register a trusted contributor's Manager, show its secret once, see the
  * jobs it claimed, and revoke it.
@@ -31,7 +33,7 @@ export function StaffManagers() {
   const [inspecting, setInspecting] = useState<StaffManager | null>(null);
   const revoke = useAction();
   const { notify, begin } = useNoticeActions();
-  const [unconfirmed, setUnconfirmed] = useState(new Map<string, ApiError | null>());
+  const [unconfirmed, setUnconfirmed] = useState(new Map<string, RevocationDenial | null>());
   const [checking, setChecking] = useState(new Set<string>());
   const checks = useRef(new Map<string, AbortController>());
 
@@ -83,7 +85,7 @@ export function StaffManagers() {
       }
     } catch (error) {
       if (!checks.current.has(manager.id)) return;
-      const denial = isAccessDenial(error) ? error : null;
+      const denial = isAccessDenial(error) ? { error, during: 'check' as const } : null;
       setUnconfirmed((current) => new Map(current).set(manager.id, denial));
       if (denial !== null) {
         if (document.activeElement === checkButton) listHeading.current?.focus();
@@ -115,8 +117,13 @@ export function StaffManagers() {
         setRecovered((current) => (current?.id === data.id ? null : current));
         return revokedMessage(manager);
       } catch (error) {
-        if (!(error instanceof UnconfirmedMutation)) throw error;
-        await checkRevocation(manager);
+        if (error instanceof UnconfirmedMutation) {
+          await checkRevocation(manager);
+        } else if (isMutationAccessDenial(error)) {
+          setUnconfirmed((current) => new Map(current).set(manager.id, { error, during: 'submission' }));
+        } else {
+          throw error;
+        }
       }
     });
   };
@@ -143,9 +150,13 @@ export function StaffManagers() {
       />
       {recoveredDenial !== null ? (
         <AccessDeniedNotice
-          error={recoveredDenial}
+          error={recoveredDenial.error}
           resource="the recovered registration"
-          context="Revocation of the recovered registration could not be confirmed."
+          context={
+            recoveredDenial.during === 'submission'
+              ? 'Revocation was denied.'
+              : 'Revocation of the recovered registration could not be confirmed.'
+          }
         />
       ) : (
         recovered !== null && (
@@ -196,12 +207,16 @@ export function StaffManagers() {
                   </button>
                   {denial ? (
                     recovered?.id === m.id ? (
-                      <span>Revocation not confirmed.</span>
+                      <span>{denial.during === 'submission' ? 'Revocation denied.' : 'Revocation not confirmed.'}</span>
                     ) : (
                       <AccessDeniedNotice
-                        error={denial}
+                        error={denial.error}
                         resource="the current registration"
-                        context={`Revocation of ${m.displayName} could not be confirmed.`}
+                        context={
+                          denial.during === 'submission'
+                            ? 'Revocation was denied.'
+                            : `Revocation of ${m.displayName} could not be confirmed.`
+                        }
                       />
                     )
                   ) : unconfirmed.has(m.id) ? (

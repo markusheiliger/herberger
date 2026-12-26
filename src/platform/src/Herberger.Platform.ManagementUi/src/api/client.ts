@@ -35,6 +35,14 @@ export function isAccessDenial(error: unknown): error is ApiError & { readonly s
   return error instanceof ApiError && (error.status === 401 || error.status === 403);
 }
 
+/** Unsafe requests also return 403 if the antiforgery token could not be verified. */
+export function isMutationAccessDenial(error: unknown): error is ApiError {
+  return (
+    isAccessDenial(error) &&
+    error.problem.detail !== 'The request could not be verified. Reload the page and try again.'
+  );
+}
+
 export class UnconfirmedMutation extends ApiError {
   constructor(detail = 'The Platform did not confirm the change. Check the current state before trying again.') {
     super({

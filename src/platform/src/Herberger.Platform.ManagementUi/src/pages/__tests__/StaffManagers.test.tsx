@@ -489,6 +489,53 @@ test('a denied revocation check stops recovery and does not report the Staff Man
   expect(calls.filter((call) => call.path.startsWith(path)).map((call) => call.method)).toEqual(['POST', 'GET', 'GET']);
 });
 
+test.each([
+  { status: 401, denial: true, detail: 'Sign in again' },
+  { status: 403, denial: true, detail: 'Ask one of the club’s administrators' },
+  { status: 403, denial: false, detail: 'The request could not be verified. Reload the page and try again.' },
+])(
+  'revocation distinguishes authorization denial from request verification: $detail',
+  async ({ status, denial, detail }) => {
+    const response = deferred();
+    const path = `/staff-managers/${rig.id}`;
+    const calls = fakeApi([
+      { path: '/me', body: administrator },
+      { path: '/staff-managers', body: page([rig]) },
+      {
+        method: 'POST',
+        path: `${path}/revoke`,
+        status,
+        body: { title: 'Rejected', ...(denial ? {} : { detail }) },
+        delay: response.promise,
+      },
+    ]);
+    const user = userEvent.setup();
+    renderApp('/staff-managers');
+    const opener = await screen.findByRole('button', { name: 'Revoke Garage rig' });
+    await user.click(opener);
+    const dialog = within(screen.getByRole('dialog', { name: 'Revoke Staff Manager' }));
+    await user.click(dialog.getByRole('button', { name: 'Revoke' }));
+    await act(async () => response.resolve());
+
+    const row = within(screen.getByRole('row', { name: /^Garage rig / }));
+    if (denial) {
+      const notice = await row.findByRole('alert');
+      expect(notice).toHaveTextContent('Revocation was denied.');
+      expect(notice).toHaveTextContent(detail);
+      expect(opener).not.toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'All registrations' })).toHaveFocus();
+    } else {
+      expect(await screen.findByText(detail)).toBeVisible();
+      expect(opener).toHaveFocus();
+    }
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(row.queryByRole('button', { name: /check registration/i })).toBeNull();
+    expect(row.getByRole('cell', { name: 'Active' })).toBeVisible();
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    expect(calls.filter((call) => call.path.startsWith(path)).map((call) => call.method)).toEqual(['POST']);
+  },
+);
+
 test('open job attempts refresh through progress, a temporary error and a final result', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const path = `/staff-managers/${rig.id}/attempts`;

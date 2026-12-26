@@ -280,6 +280,42 @@ test.each(['complete', 'stalled'])('a denied member status check with a %s body 
   expect(calls.filter((call) => call.path === path).map((call) => call.method)).toEqual(['PATCH', 'GET']);
 });
 
+test.each([
+  { button: 'Grant administrator access for Cole Coach', suffix: '', method: 'PATCH', status: 401 },
+  { button: 'Revoke access for Cole Coach', suffix: '/revoke', method: 'POST', status: 403 },
+  { button: 'Invite again Cole Coach', suffix: '/reinvite', method: 'POST', status: 403 },
+])(
+  'a denied $method $suffix submission removes repeat actions without checking or claiming success',
+  async ({ button, suffix, method, status }) => {
+    const response = deferred();
+    const path = `/members/${coach.id}`;
+    const member = suffix === '/reinvite' ? { ...coach, status: 'revoked' } : coach;
+    const calls = fakeApi([
+      { path: '/me', body: administrator },
+      { path: '/members', body: page([member]) },
+      { path: `${path}${suffix}`, method, status, delay: response.promise },
+    ]);
+    const user = userEvent.setup();
+    renderApp('/members');
+    await user.click(await screen.findByRole('button', { name: button }));
+    if (suffix === '/revoke') {
+      const dialog = within(screen.getByRole('dialog', { name: 'Revoke access' }));
+      await user.click(dialog.getByRole('button', { name: 'Revoke access' }));
+    }
+    await act(async () => response.resolve());
+
+    const row = within(screen.getByRole('row', { name: /^Cole Coach / }));
+    const notice = await row.findByRole('alert');
+    expect(notice).toHaveTextContent('The member change was denied.');
+    expect(notice).toHaveTextContent(status === 401 ? 'Sign in again' : 'Ask one of the club’s administrators');
+    expect(row.queryByRole('button')).toBeNull();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'All members' })).toHaveFocus();
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    expect(calls.filter((call) => call.path.startsWith(path)).map((call) => call.method)).toEqual([method]);
+  },
+);
+
 test('a field error is shown next to its field', async () => {
   fakeApi([
     { path: '/me', body: administrator },
