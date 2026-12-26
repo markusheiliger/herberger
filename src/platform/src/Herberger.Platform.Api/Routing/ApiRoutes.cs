@@ -1,4 +1,5 @@
 using Herberger.Platform.Api.Problems;
+using Microsoft.AspNetCore.Http.Metadata;
 
 namespace Herberger.Platform.Api.Routing;
 
@@ -21,16 +22,16 @@ public static class ApiRoutes
     public static readonly IReadOnlyList<string> SupportedVersions = ["v1"];
 
     public static RouteGroupBuilder MapManagementApi(this IEndpointRouteBuilder app) =>
-        app.MapGroup(Management).WithGroupName(ManagementDocument);
+        MapApiGroup(app, Management, ManagementDocument);
 
     public static RouteGroupBuilder MapClientApi(this IEndpointRouteBuilder app) =>
-        app.MapGroup(Client).WithGroupName(ClientDocument);
+        MapApiGroup(app, Client, ClientDocument);
 
     public static RouteGroupBuilder MapStaffManagerApi(this IEndpointRouteBuilder app) =>
-        app.MapGroup(StaffManager).WithGroupName(StaffDocument);
+        MapApiGroup(app, StaffManager, StaffDocument);
 
     public static RouteGroupBuilder MapStaffJobApi(this IEndpointRouteBuilder app) =>
-        app.MapGroup(StaffJob).WithGroupName(StaffDocument);
+        MapApiGroup(app, StaffJob, StaffDocument);
 
     /// <summary>Answers requests that match no endpoint: unknown versions get 400, everything else 404.</summary>
     public static IEndpointRouteBuilder MapApiFallbacks(this IEndpointRouteBuilder app)
@@ -58,4 +59,25 @@ public static class ApiRoutes
 
     private static IResult NotFound() =>
         ProblemMapping.Problem(ProblemTypes.NotFound, "Nothing exists at this address. Check the address and the API version.");
+
+    private static RouteGroupBuilder MapApiGroup(IEndpointRouteBuilder app, string prefix, string document)
+    {
+        var group = app.MapGroup(prefix).WithGroupName(document);
+        ((IEndpointConventionBuilder)group).Finally(static endpoint =>
+        {
+            // Validate JSON after routing and authorization so the API fallback cannot turn a 415 into a 404.
+            if (endpoint.Metadata.OfType<IAcceptsMetadata>().LastOrDefault() is { ContentTypes: ["application/json"] } body)
+            {
+                endpoint.Metadata.Add(new HandlerValidatedJsonBody(body));
+            }
+        });
+        return group;
+    }
+}
+
+internal sealed record HandlerValidatedJsonBody(IAcceptsMetadata Declaration) : IAcceptsMetadata
+{
+    public IReadOnlyList<string> ContentTypes => [];
+    public Type? RequestType => Declaration.RequestType;
+    public bool IsOptional => Declaration.IsOptional;
 }

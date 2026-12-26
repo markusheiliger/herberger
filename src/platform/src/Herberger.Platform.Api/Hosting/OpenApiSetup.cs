@@ -160,6 +160,7 @@ internal static class OpenApiSetup
         var body = contract.Resolve(operation["requestBody"]);
         var requestContent = body?["content"]?.AsObject() ?? [];
         var implementedRequestContent = api.SupportedRequestFormats.Select(format => format.MediaType)
+            .Concat(api.ActionDescriptor.EndpointMetadata.OfType<HandlerValidatedJsonBody>().SelectMany(body => body.Declaration.ContentTypes))
             .Concat(api.ActionDescriptor.EndpointMetadata.OfType<RawRequestBody>().Select(body => body.ContentType));
         if (!requestContent.Select(entry => entry.Key).ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(implementedRequestContent))
         {
