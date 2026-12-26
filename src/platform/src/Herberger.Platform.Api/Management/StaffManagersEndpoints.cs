@@ -90,37 +90,40 @@ public static class StaffManagersEndpoints
         var id = request.RegistrationId ?? Ids.New(time);
         var (secret, hash) = StaffCredentials.NewManagerSecret();
         var command = new RegisterManagerCommand(id, request.DisplayName!.Trim(), request.ContactEmail!.Trim(), hash, http.GetCurrentMember().Id, time.GetUtcNow());
-        var row = await database.WriteAsync(
+        return await AdministratorWrite.ExecuteAsync(http, database,
             async s => await command.ExecuteAsync(s, cancellationToken).ConfigureAwait(false) == 0
                 ? null
                 : await new GetManagerQuery(id).ExecuteAsync(s, cancellationToken).ConfigureAwait(false),
+            row => row is null
+                ? ProblemMapping.Problem(ProblemTypes.Conflict, "This registration already exists. Check its status without submitting it again.")
+                : TypedResults.Created(
+                    new Uri($"{Routing.ApiRoutes.Management}/staff-managers/{id}", UriKind.Relative),
+                    new StaffManagerRegisteredResponse(row.Id, row.DisplayName, row.ContactEmail, row.Status, row.RegisteredAt, secret)),
             cancellationToken).ConfigureAwait(false);
-        if (row is null)
-        {
-            return ProblemMapping.Problem(ProblemTypes.Conflict, "This registration already exists. Check its status without submitting it again.");
-        }
-
-        return TypedResults.Created(
-            new Uri($"{Routing.ApiRoutes.Management}/staff-managers/{id}", UriKind.Relative),
-            new StaffManagerRegisteredResponse(row.Id, row.DisplayName, row.ContactEmail, row.Status, row.RegisteredAt, secret));
     }
 
-    private static async Task<IResult> RevokeAsync(
+    private static Task<IResult> RevokeAsync(
         Guid id, HttpContext http, PlatformDatabase database, JobCoordinator coordinator, CancellationToken cancellationToken)
     {
-        var existing = await database.ReadAsync(s => new GetManagerQuery(id).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
-        if (existing is null)
-        {
-            return ProblemMapping.Problem(ProblemTypes.NotFound, "This Staff Manager registration doesn't exist. Reload the list to see the current state.");
-        }
+        return AdministratorWrite.ExecuteAsync<(bool Found, StaffManagerRow? Revoked)>(http, database,
+            async session =>
+            {
+                var existing = await new GetManagerQuery(id).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+                if (existing is null)
+                {
+                    return (false, null);
+                }
 
-        if (!await coordinator.RevokeManagerAsync(id, http.GetCurrentMember().Id, cancellationToken).ConfigureAwait(false))
-        {
-            return ProblemMapping.Problem(ProblemTypes.Conflict, "This registration is already revoked. Register the Manager again if it needs access.");
-        }
-
-        var row = await database.ReadAsync(s => new GetManagerQuery(id).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
-        return TypedResults.Ok(StaffManagerResponse.From(row!));
+                return (true, await coordinator.RevokeManagerAsync(session, id, http.GetCurrentMember().Id, cancellationToken).ConfigureAwait(false)
+                    ? await new GetManagerQuery(id).ExecuteAsync(session, cancellationToken).ConfigureAwait(false)
+                    : null);
+            },
+            result => !result.Found
+                ? ProblemMapping.Problem(ProblemTypes.NotFound, "This Staff Manager registration doesn't exist. Reload the list to see the current state.")
+                : result.Revoked is null
+                    ? ProblemMapping.Problem(ProblemTypes.Conflict, "This registration is already revoked. Register the Manager again if it needs access.")
+                    : TypedResults.Ok(StaffManagerResponse.From(result.Revoked)),
+            cancellationToken);
     }
 
     private static async Task<IResult> ListAttemptsAsync(

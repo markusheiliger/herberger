@@ -210,31 +210,33 @@ public sealed partial class JobCoordinator(
     /// settles its open attempts separately (User Story 5 scenario 2, FR-038a). Returns false
     /// when the registration doesn't exist or was already revoked.
     /// </summary>
-    public Task<bool> RevokeManagerAsync(Guid managerId, Guid revokedBy, CancellationToken cancellationToken)
+    public async Task<bool> RevokeManagerAsync(DbSession session, Guid managerId, Guid revokedBy, CancellationToken cancellationToken)
     {
-        var now = time.GetUtcNow();
-        return database.WriteAsync(
-            async session =>
-            {
-                var manager = await new GetActiveManagerForUpdateQuery(managerId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-                if (manager is null)
-                {
-                    return false;
-                }
+        ArgumentNullException.ThrowIfNull(session);
+        if (session.Transaction is null)
+        {
+            throw new InvalidOperationException("Revoking a Staff Manager requires a transaction.");
+        }
 
-                if (!await new RevokeManagerCommand(managerId, revokedBy, now).ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
-                {
-                    throw new InvalidOperationException("A locked active Staff Manager registration changed unexpectedly.");
-                }
-                await outbox.EnqueueAsync(
-                    session,
-                    EmailTemplate.ManagerRevoked,
-                    NotificationRules.ManagerRevokedRecipient(manager.ContactEmail),
-                    new Dictionary<string, string?> { ["managerName"] = manager.DisplayName },
-                    cancellationToken).ConfigureAwait(false);
-                return true;
-            },
-            cancellationToken);
+        var now = time.GetUtcNow();
+        var manager = await new GetActiveManagerForUpdateQuery(managerId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+        if (manager is null)
+        {
+            return false;
+        }
+
+        if (!await new RevokeManagerCommand(managerId, revokedBy, now).ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
+        {
+            throw new InvalidOperationException("A locked active Staff Manager registration changed unexpectedly.");
+        }
+
+        await outbox.EnqueueAsync(
+            session,
+            EmailTemplate.ManagerRevoked,
+            NotificationRules.ManagerRevokedRecipient(manager.ContactEmail),
+            new Dictionary<string, string?> { ["managerName"] = manager.DisplayName },
+            cancellationToken).ConfigureAwait(false);
+        return true;
     }
 
     private async Task<IReadOnlyList<EndedAttempt>> SettleAsync(

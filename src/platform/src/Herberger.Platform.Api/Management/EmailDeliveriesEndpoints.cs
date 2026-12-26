@@ -38,16 +38,16 @@ public static class EmailDeliveriesEndpoints
         return TypedResults.Ok(result.ToResponse(EmailDeliveryResponse.From));
     }
 
-    private static async Task<IResult> RetryAsync(Guid id, Guid? operationId, PlatformDatabase database, TimeProvider time, CancellationToken cancellationToken)
-    {
-        var (found, retried) = await database.WriteAsync(
-            s => new RetryEmailDeliveryCommand(id, time.GetUtcNow(), operationId).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
-        return !found
-            ? ProblemMapping.Problem(ProblemTypes.NotFound, "This email delivery doesn't exist. Reload the list to see the current state.")
-            : retried
-                ? TypedResults.Accepted(operationId is { } operation ? $"/api/management/v1/email-deliveries/{id}/retries/{operation}" : null)
-                : ProblemMapping.Problem(ProblemTypes.Conflict, "Only failed deliveries can be retried. This one is queued or already sent.");
-    }
+    private static Task<IResult> RetryAsync(
+        Guid id, Guid? operationId, HttpContext http, PlatformDatabase database, TimeProvider time, CancellationToken cancellationToken) =>
+        AdministratorWrite.ExecuteAsync(http, database,
+            s => new RetryEmailDeliveryCommand(id, time.GetUtcNow(), operationId).ExecuteAsync(s, cancellationToken),
+            result => !result.Found
+                ? ProblemMapping.Problem(ProblemTypes.NotFound, "This email delivery doesn't exist. Reload the list to see the current state.")
+                : result.Retried
+                    ? TypedResults.Accepted(operationId is { } operation ? $"/api/management/v1/email-deliveries/{id}/retries/{operation}" : null)
+                    : ProblemMapping.Problem(ProblemTypes.Conflict, "Only failed deliveries can be retried. This one is queued or already sent."),
+            cancellationToken);
 
     private static async Task<IResult> GetRetryAsync(Guid id, Guid operationId, PlatformDatabase database, CancellationToken cancellationToken)
     {

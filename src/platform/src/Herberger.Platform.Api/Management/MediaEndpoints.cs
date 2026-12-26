@@ -73,7 +73,7 @@ public static class MediaEndpoints
             return problem!;
         }
 
-        var (exists, deletion) = await database.WriteAsync<(bool Exists, MediaDeletionProgress? Deletion)>(
+        return await AdministratorWrite.ExecuteAsync<(bool Exists, MediaDeletionProgress? Deletion)>(http, database,
             async s =>
             {
                 if (await new GetVideoQuery(id, null).ExecuteAsync(s, cancellationToken).ConfigureAwait(false) is null)
@@ -96,18 +96,8 @@ public static class MediaEndpoints
 
                 return (true, null);
             },
+            result => DeletionResult(result, "This video doesn't exist or was already deleted. Reload the list to see the current state."),
             cancellationToken).ConfigureAwait(false);
-        if (!exists)
-        {
-            return ProblemMapping.Problem(ProblemTypes.NotFound, "This video doesn't exist or was already deleted. Reload the list to see the current state.");
-        }
-
-        if (deletion is null)
-        {
-            return ETags.Stale();
-        }
-
-        return Accepted(deletion);
     }
 
     /// <summary>Deletes an artifact and its stored object; an analysis still running is withdrawn (FR-026).</summary>
@@ -120,7 +110,7 @@ public static class MediaEndpoints
             return problem!;
         }
 
-        var (exists, deletion) = await database.WriteAsync<(bool Exists, MediaDeletionProgress? Deletion)>(
+        return await AdministratorWrite.ExecuteAsync<(bool Exists, MediaDeletionProgress? Deletion)>(http, database,
             async s =>
             {
                 if (await new GetArtifactQuery(id, null).ExecuteAsync(s, cancellationToken).ConfigureAwait(false) is null)
@@ -140,19 +130,14 @@ public static class MediaEndpoints
 
                 return (true, null);
             },
+            result => DeletionResult(result, "This artifact doesn't exist or was already deleted. Reload the list to see the current state."),
             cancellationToken).ConfigureAwait(false);
-        if (!exists)
-        {
-            return ProblemMapping.Problem(ProblemTypes.NotFound, "This artifact doesn't exist or was already deleted. Reload the list to see the current state.");
-        }
-
-        if (deletion is null)
-        {
-            return ETags.Stale();
-        }
-
-        return Accepted(deletion);
     }
+
+    private static IResult DeletionResult((bool Exists, MediaDeletionProgress? Deletion) result, string notFound) =>
+        !result.Exists
+            ? ProblemMapping.Problem(ProblemTypes.NotFound, notFound)
+            : result.Deletion is null ? ETags.Stale() : Accepted(result.Deletion);
 
     private static Accepted<MediaDeletionResponse> Accepted(MediaDeletionProgress progress) =>
         TypedResults.Accepted($"/api/management/v1/media-deletions/{progress.Id}", MediaDeletionResponse.From(progress));

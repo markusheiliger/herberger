@@ -88,18 +88,21 @@ public static class TeamsEndpoints
         }
 
         var team = Team.Create(request.Name!, time, request.CreationId).Value!;
-        var row = await database.WriteAsync(
+        return await AdministratorWrite.ExecuteAsync(http, database,
             async session => await new CreateTeamCommand(team).ExecuteAsync(session, cancellationToken).ConfigureAwait(false)
                 ? await new GetTeamQuery(team.Id).ExecuteAsync(session, cancellationToken).ConfigureAwait(false)
                 : null,
-            cancellationToken).ConfigureAwait(false);
-        if (row is null)
-        {
-            return ProblemMapping.Problem(ProblemTypes.Conflict, DuplicateName);
-        }
+            row =>
+            {
+                if (row is null)
+                {
+                    return ProblemMapping.Problem(ProblemTypes.Conflict, DuplicateName);
+                }
 
-        ETags.Set(http.Response, row.Version);
-        return TypedResults.Created(new Uri($"{Routing.ApiRoutes.Management}/teams/{row.Id}", UriKind.Relative), TeamResponse.From(row));
+                ETags.Set(http.Response, row.Version);
+                return TypedResults.Created(new Uri($"{Routing.ApiRoutes.Management}/teams/{row.Id}", UriKind.Relative), TeamResponse.From(row));
+            },
+            cancellationToken).ConfigureAwait(false);
     }
 
     private static Task<IResult> RenameAsync(Guid id, TeamNameRequest request, HttpContext http, PlatformDatabase database, CancellationToken cancellationToken)
@@ -176,7 +179,7 @@ public static class TeamsEndpoints
                 : result.Error!.Code == Domain.Common.ErrorCodes.ValidationFailed
                     ? FieldErrors.ForField("memberIds", result.Error.Message)
                     : ETags.Stale();
-        }, cancellationToken).ConfigureAwait(false);
+        }, cancellationToken, lockCoachRoster: true).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -184,14 +187,15 @@ public static class TeamsEndpoints
     /// updated team. The change returns a problem, or null on success.
     /// </summary>
     private static async Task<IResult> ChangeAsync(
-        Guid id, HttpContext http, PlatformDatabase database, Func<DbSession, int, Task<IResult?>> change, CancellationToken cancellationToken)
+        Guid id, HttpContext http, PlatformDatabase database, Func<DbSession, int, Task<IResult?>> change, CancellationToken cancellationToken,
+        bool lockCoachRoster = false)
     {
         if (!ETags.TryGetExpectedVersion(http.Request, out var expected, out var problem))
         {
             return problem!;
         }
 
-        var (outcome, row) = await database.WriteAsync<(IResult? Outcome, TeamRow? Row)>(
+        return await AdministratorWrite.ExecuteAsync<(IResult? Outcome, TeamRow? Row)>(http, database,
             async session =>
             {
                 var team = await new GetTeamQuery(id).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
@@ -215,13 +219,17 @@ public static class TeamsEndpoints
                     ? (failed, null)
                     : (null, await new GetTeamQuery(id).ExecuteAsync(session, cancellationToken).ConfigureAwait(false));
             },
-            cancellationToken).ConfigureAwait(false);
-        if (outcome is not null)
-        {
-            return outcome;
-        }
+            result =>
+            {
+                var (outcome, row) = result;
+                if (outcome is not null)
+                {
+                    return outcome;
+                }
 
-        ETags.Set(http.Response, row!.Version);
-        return TypedResults.Ok(TeamResponse.From(row));
+                ETags.Set(http.Response, row!.Version);
+                return TypedResults.Ok(TeamResponse.From(row));
+            },
+            cancellationToken, lockCoachRoster: lockCoachRoster).ConfigureAwait(false);
     }
 }

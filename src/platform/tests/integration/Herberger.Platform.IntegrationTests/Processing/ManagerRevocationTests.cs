@@ -4,6 +4,7 @@ using Herberger.Platform.Api.Authentication;
 using Herberger.Platform.Api.Authorization;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Processing.Jobs;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Policy;
@@ -207,8 +208,10 @@ public sealed class ManagerRevocationTests(PostgresFixture postgres, RustFsFixtu
             {
                 Assert.True(authorizeResult.Succeeded);
                 Assert.True(context.User.Identity!.IsAuthenticated);
-                Assert.True(await context.RequestServices.GetRequiredService<JobCoordinator>()
-                    .RevokeManagerAsync(context.GetCurrentManager().Id, RevokedBy, context.RequestAborted));
+                var coordinator = context.RequestServices.GetRequiredService<JobCoordinator>();
+                Assert.True(await context.RequestServices.GetRequiredService<PlatformDatabase>().WriteAsync(
+                    session => coordinator.RevokeManagerAsync(session, context.GetCurrentManager().Id, RevokedBy, context.RequestAborted),
+                    context.RequestAborted));
                 Revocations++;
             }
 

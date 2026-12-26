@@ -1,8 +1,15 @@
 using System.Net;
 using Dapper;
+using Herberger.Platform.Api.Authentication;
+using Herberger.Platform.Api.Management;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.Persistence.Email;
+using Herberger.Platform.Persistence.Members;
 using Herberger.Platform.Persistence.Sql;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Herberger.Platform.IntegrationTests.Management;
@@ -12,6 +19,54 @@ namespace Herberger.Platform.IntegrationTests.Management;
 public sealed class EmailAndAuditEndpointsTests(PostgresFixture postgres, RustFsFixture objectStore)
 {
     private static readonly ResponseSchemaValidator _contract = ResponseSchemaValidator.Management;
+
+    [Theory]
+    [InlineData(false, StatusCodes.Status403Forbidden, "forbidden")]
+    [InlineData(true, StatusCodes.Status401Unauthorized, "revoked")]
+    public async Task Administrator_write_guard_refuses_stale_access_before_retrying_email(
+        bool rotateCredential, int expectedStatus, string expectedReason)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = await CreateAsync();
+        var actor = await Seed.MemberAsync(factory, "Former administrator", true);
+        await Seed.MemberAsync(factory, "Current administrator", true);
+        var database = factory.Services.GetRequiredService<PlatformDatabase>();
+        var snapshot = (await database.ReadAsync(s => GetMemberForAuthQuery.ById(actor.Id).ExecuteAsync(s, ct), ct))!;
+        var id = Guid.NewGuid();
+        var operationId = Guid.NewGuid();
+        await Seed.ExecuteAsync(factory, """
+            UPDATE app.member SET is_administrator = false,
+                security_stamp = CASE WHEN @rotateCredential THEN @stamp ELSE security_stamp END
+            WHERE id = @Id;
+            INSERT INTO app.email_delivery (id, template, recipient, model, status, attempt_count, created_at)
+            VALUES (@delivery, 'job-failed', 'admin@example.org', '{}', 'failed', 4, now());
+            """, new { actor.Id, rotateCredential, stamp = Guid.NewGuid().ToString("N"), delivery = id });
+
+        const string route = ManagementSession.Prefix + "/email-deliveries/{id:guid}/retry";
+        var http = new DefaultHttpContext
+        {
+            RequestServices = factory.Services,
+            User = PlatformClaims.ForMember(actor.Id, snapshot.SecurityStamp, PlatformClaims.ManagementScheme),
+            RequestAborted = ct,
+        };
+        http.Items[MemberValidationHandler.CurrentMemberKey] = snapshot;
+        http.Request.Method = HttpMethods.Post;
+        http.Request.Path = $"{ManagementSession.Prefix}/email-deliveries/{id}/retry";
+        http.SetEndpoint(new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse(route), 0, null, null));
+
+        var result = await AdministratorWrite.ExecuteAsync(http, database,
+            s => new RetryEmailDeliveryCommand(id, DateTimeOffset.UnixEpoch, operationId).ExecuteAsync(s, ct),
+            _ => TypedResults.Accepted(), ct);
+
+        Assert.Equal(expectedStatus, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
+        Assert.Equal(("failed", 4), await Seed.QueryAsync<(string, int)>(factory,
+            "SELECT status, attempt_count FROM app.email_delivery WHERE id = @id", new { id }));
+        Assert.False(await Seed.QueryAsync<bool>(factory,
+            "SELECT EXISTS (SELECT 1 FROM app.email_retry WHERE id = @operationId)", new { operationId }));
+        Assert.Equal(expectedReason, await Seed.QueryAsync<string>(factory, """
+            SELECT reason FROM app.access_denial WHERE caller_id = @Id AND operation = @operation
+            """, new { actor.Id, operation = $"POST {route}" }));
+    }
 
     [Fact]
     public async Task Failed_deliveries_are_listed_and_can_be_retried()
