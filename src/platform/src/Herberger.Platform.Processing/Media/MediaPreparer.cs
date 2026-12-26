@@ -32,7 +32,7 @@ public sealed class MediaPreparer(IMediaProcessRunner supervisor, IHttpClientFac
                  "-movflags", "+faststart", "-f", "mp4", output],
                 cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            if (HasScratchWriteFailure(outcome.StandardError))
+            if (outcome.ScratchWriteFailed)
             {
                 throw new IOException("FFmpeg could not write the playback scratch file. Check local disk space and permissions. Intake will retry.");
             }
@@ -52,32 +52,19 @@ public sealed class MediaPreparer(IMediaProcessRunner supervisor, IHttpClientFac
         }
     }
 
-    private static bool HasScratchWriteFailure(string stderr)
+    internal static bool IsScratchWriteError(ReadOnlySpan<char> prefix, ReadOnlySpan<char> tail)
     {
-        foreach (var rawLine in stderr.Split('\n'))
-        {
-            var line = rawLine.TrimEnd('\r');
-            var separator = line.LastIndexOf(": ", StringComparison.Ordinal);
-            if (separator < 0 || line.AsSpan(separator + 2) is not
+        var separator = tail.LastIndexOf(": ", StringComparison.Ordinal);
+        // Only output-side diagnostics count; an input or codec failure is not a local write failure.
+        return separator >= 0 && tail[(separator + 2)..] is
                 ("No space left on device" or "Disk quota exceeded" or "Read-only file system"
-                or "Permission denied" or "Input/output error" or "File too large" or "No such file or directory"))
-            {
-                continue;
-            }
-
-            // Only output-side diagnostics count; an input or codec failure is not a local write failure.
-            if (line.StartsWith("[out#", StringComparison.Ordinal)
-                || line.StartsWith("Error opening output", StringComparison.Ordinal)
-                || line.StartsWith("Error muxing a packet", StringComparison.Ordinal)
-                || line.StartsWith("Error writing header", StringComparison.Ordinal)
-                || line.StartsWith("Error writing trailer", StringComparison.Ordinal)
-                || line.StartsWith("Error closing file", StringComparison.Ordinal)
-                || line.StartsWith("av_interleaved_write_frame()", StringComparison.Ordinal))
-            {
-                return true;
-            }
-        }
-
-        return false;
+                or "Permission denied" or "Input/output error" or "File too large" or "No such file or directory")
+            && (prefix.StartsWith("[out#", StringComparison.Ordinal)
+                || prefix.StartsWith("Error opening output", StringComparison.Ordinal)
+                || prefix.StartsWith("Error muxing a packet", StringComparison.Ordinal)
+                || prefix.StartsWith("Error writing header", StringComparison.Ordinal)
+                || prefix.StartsWith("Error writing trailer", StringComparison.Ordinal)
+                || prefix.StartsWith("Error closing file", StringComparison.Ordinal)
+                || prefix.StartsWith("av_interleaved_write_frame()", StringComparison.Ordinal));
     }
 }

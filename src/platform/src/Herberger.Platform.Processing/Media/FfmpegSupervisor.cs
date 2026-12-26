@@ -13,6 +13,10 @@ public sealed record ProcessOutcome(int ExitCode, string StandardOutput, string 
 
     public bool StandardErrorTruncated { get; init; }
 
+    internal bool SourceReadFailed { get; init; }
+
+    internal bool ScratchWriteFailed { get; init; }
+
     public bool Succeeded => ExitCode == 0 && !TimedOut;
 }
 
@@ -83,7 +87,8 @@ public sealed partial class FfmpegSupervisor : IMediaProcessRunner, IDisposable
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(_timeout);
         var output = DrainAsync(process.StandardOutput, MaxCapturedOutputLength, timeout.Token);
-        var error = DrainAsync(process.StandardError, MaxCapturedErrorLength, timeout.Token);
+        var diagnostics = new DiagnosticScan();
+        var error = DrainAsync(process.StandardError, MaxCapturedErrorLength, timeout.Token, diagnostics);
         var timedOut = false;
         try
         {
@@ -114,6 +119,8 @@ public sealed partial class FfmpegSupervisor : IMediaProcessRunner, IDisposable
         {
             StandardOutputTruncated = stdout.Truncated,
             StandardErrorTruncated = stderr.Truncated,
+            SourceReadFailed = diagnostics.SourceReadFailed,
+            ScratchWriteFailed = diagnostics.ScratchWriteFailed,
         };
         if (!outcome.Succeeded)
         {
@@ -138,7 +145,8 @@ public sealed partial class FfmpegSupervisor : IMediaProcessRunner, IDisposable
         while (Interlocked.CompareExchange(ref _maxObserved, running, observed) != observed);
     }
 
-    private static async Task<(string Text, bool Truncated)> DrainAsync(StreamReader reader, int limit, CancellationToken cancellationToken)
+    private static async Task<(string Text, bool Truncated)> DrainAsync(
+        StreamReader reader, int limit, CancellationToken cancellationToken, DiagnosticScan? diagnostics = null)
     {
         var captured = new StringBuilder();
         var buffer = new char[4096];
@@ -151,6 +159,7 @@ public sealed partial class FfmpegSupervisor : IMediaProcessRunner, IDisposable
                 var retain = Math.Min(read, limit - captured.Length);
                 captured.Append(buffer, 0, retain);
                 truncated |= retain < read;
+                diagnostics?.Append(buffer.AsSpan(0, read));
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -158,7 +167,74 @@ public sealed partial class FfmpegSupervisor : IMediaProcessRunner, IDisposable
             // Keep transport diagnostics already captured when the process timed out.
         }
 
+        diagnostics?.EndLine();
         return (captured.ToString(), truncated);
+    }
+
+    private sealed class DiagnosticScan
+    {
+        private const string RangeNotSatisfiable = "HTTP error 416";
+        private readonly char[] _prefix = new char[64];
+        private readonly char[] _tail = new char[64];
+        private int _prefixLength;
+        private int _tailLength;
+        private bool _rangeNotSatisfiable;
+
+        public bool SourceReadFailed { get; private set; }
+
+        public bool ScratchWriteFailed { get; private set; }
+
+        public void Append(ReadOnlySpan<char> text)
+        {
+            int newline;
+            while ((newline = text.IndexOf('\n')) >= 0)
+            {
+                AppendLinePart(text[..newline]);
+                EndLine();
+                text = text[(newline + 1)..];
+            }
+
+            AppendLinePart(text);
+        }
+
+        public void EndLine()
+        {
+            var prefix = _prefix.AsSpan(0, _prefixLength);
+            var tail = ((ReadOnlySpan<char>)_tail.AsSpan(0, _tailLength)).TrimEnd('\r');
+            SourceReadFailed |= MediaSourceRead.IsTransportError(prefix, tail, _rangeNotSatisfiable);
+            ScratchWriteFailed |= MediaPreparer.IsScratchWriteError(prefix, tail);
+            _prefixLength = _tailLength = 0;
+            _rangeNotSatisfiable = false;
+        }
+
+        private void AppendLinePart(ReadOnlySpan<char> part)
+        {
+            if (part.IsEmpty)
+            {
+                return;
+            }
+
+            // Diagnostics use a line prefix and suffix, even when a URL makes the line arbitrarily long.
+            var prefixCount = Math.Min(part.Length, _prefix.Length - _prefixLength);
+            part[..prefixCount].CopyTo(_prefix.AsSpan(_prefixLength));
+            _prefixLength += prefixCount;
+            if (!_rangeNotSatisfiable)
+            {
+                Span<char> boundary = stackalloc char[2 * (RangeNotSatisfiable.Length - 1)];
+                var left = Math.Min(_tailLength, RangeNotSatisfiable.Length - 1);
+                var right = Math.Min(part.Length, RangeNotSatisfiable.Length - 1);
+                _tail.AsSpan(_tailLength - left, left).CopyTo(boundary);
+                part[..right].CopyTo(boundary[left..]);
+                _rangeNotSatisfiable = part.Contains(RangeNotSatisfiable, StringComparison.Ordinal)
+                    || boundary[..(left + right)].Contains(RangeNotSatisfiable, StringComparison.Ordinal);
+            }
+
+            var incoming = Math.Min(part.Length, _tail.Length);
+            var retained = Math.Min(_tailLength, _tail.Length - incoming);
+            _tail.AsSpan(_tailLength - retained, retained).CopyTo(_tail);
+            part[^incoming..].CopyTo(_tail.AsSpan(retained));
+            _tailLength = retained + incoming;
+        }
     }
 
     public void Dispose() => _slots.Dispose();

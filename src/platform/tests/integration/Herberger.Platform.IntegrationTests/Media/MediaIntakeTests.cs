@@ -352,10 +352,21 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         Assert.Equal(HttpStatusCode.Conflict, analysis.StatusCode);
     }
 
-    [Fact]
-    public async Task A_file_that_is_not_video_is_rejected()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_file_that_is_not_video_is_rejected(bool noisyProbe)
     {
-        await using var factory = await CreateAsync();
+        await using var dependencies = await CreateAsync();
+        await using var factory = new PlatformFactory(dependencies.Dependencies, configureServices: services =>
+        {
+            if (noisyProbe)
+            {
+                services.AddSingleton<IMediaProcessRunner>(s => new NoisyProcessFailure(
+                    s.GetRequiredService<FfmpegSupervisor>(), FfmpegSupervisor.Ffprobe,
+                    () => $"[http @ 0x123] {new string('x', 8192)} HTTP error 416\r\ninput: Invalid data found when processing input"));
+            }
+        });
         var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
         using var _ = client;
 
@@ -388,16 +399,21 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
     }
 
     [Theory]
-    [InlineData("Error writing trailer: No space left on device")]
-    [InlineData("[out#0/mp4 @ 0x123] Error closing file: Disk quota exceeded")]
-    public async Task A_local_remux_write_failure_leaves_intake_pending_until_recovery(string stderr)
+    [InlineData(FfmpegSupervisor.Ffmpeg, "Error writing trailer: No space left on device")]
+    [InlineData(FfmpegSupervisor.Ffmpeg, "[out#0/mp4 @ 0x123] Error closing file: Disk quota exceeded")]
+    [InlineData(FfmpegSupervisor.Ffmpeg, "[tcp @ 0x123] Connection refused")]
+    [InlineData(FfmpegSupervisor.Ffprobe, "[https @ 0x123] HTTP error 503 Service Unavailable")]
+    [InlineData(FfmpegSupervisor.Ffprobe, "https://storage.invalid/{padding}: Connection reset by peer")]
+    public async Task A_late_transport_or_scratch_diagnostic_leaves_intake_pending_until_recovery(string tool, string stderr)
     {
         await using var dependencies = await CreateAsync();
         var ct = TestContext.Current.CancellationToken;
         var restored = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var factory = new PlatformFactory(dependencies.Dependencies, configureServices: services =>
-            services.AddSingleton<IMediaProcessRunner>(s => new RemuxFailureProcess(
-                s.GetRequiredService<FfmpegSupervisor>(), () => restored.Task.IsCompleted ? null : stderr)));
+            services.AddSingleton<IMediaProcessRunner>(s => new NoisyProcessFailure(
+                s.GetRequiredService<FfmpegSupervisor>(), tool, () => restored.Task.IsCompleted
+                    ? null
+                    : stderr.Replace("{padding}", new string('x', 8192), StringComparison.Ordinal))));
         var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
         using var _ = client;
         var clip = await GenerateClipAsync("mkv", "-c:v", "libx264", "-pix_fmt", "yuv420p");
@@ -823,11 +839,12 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
                 : supervisor.RunAsync(tool, arguments, cancellationToken);
     }
 
-    private sealed class RemuxFailureProcess(FfmpegSupervisor supervisor, Func<string?> failure) : IMediaProcessRunner
+    private sealed class NoisyProcessFailure(FfmpegSupervisor supervisor, string target, Func<string?> failure) : IMediaProcessRunner
     {
         public Task<ProcessOutcome> RunAsync(string tool, IReadOnlyList<string> arguments, CancellationToken cancellationToken) =>
-            tool == FfmpegSupervisor.Ffmpeg && failure() is { } stderr
-                ? Task.FromResult(new ProcessOutcome(1, string.Empty, stderr, TimedOut: false))
+            tool == target && failure() is { } stderr
+                ? supervisor.RunAsync("sh", ["-c", "printf '%s\\n%s' \"$1\" \"$2\" >&2; exit 1", "test",
+                    new string('x', FfmpegSupervisor.MaxCapturedErrorLength + 512), stderr], cancellationToken)
                 : supervisor.RunAsync(tool, arguments, cancellationToken);
     }
 

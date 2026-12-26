@@ -11,16 +11,9 @@ internal static class MediaSourceRead
         ProcessOutcome outcome, string sourceUrl, IHttpClientFactory clients, CancellationToken cancellationToken)
     {
         // Check even after a zero exit: the tool can return partial metadata or a shortened rendition.
-        foreach (var line in outcome.StandardError.Split('\n'))
+        if (outcome.SourceReadFailed)
         {
-            if (line.StartsWith("[tcp @ ", StringComparison.Ordinal)
-                || line.StartsWith("[tls @ ", StringComparison.Ordinal)
-                || ((line.StartsWith("[http @ ", StringComparison.Ordinal) || line.StartsWith("[https @ ", StringComparison.Ordinal))
-                    && !line.Contains("HTTP error 416", StringComparison.Ordinal))
-                || IsUnprefixedTransportError(line.TrimEnd('\r')))
-            {
-                throw new IOException("The object store could not serve the video source. Intake will retry.");
-            }
+            throw new IOException("The object store could not serve the video source. Intake will retry.");
         }
 
         if (outcome.TimedOut)
@@ -63,11 +56,15 @@ internal static class MediaSourceRead
 
     internal sealed class MediaToolTimeoutException() : TimeoutException("The media tool timed out while the source was available.");
 
-    private static bool IsUnprefixedTransportError(string line)
+    internal static bool IsTransportError(ReadOnlySpan<char> prefix, ReadOnlySpan<char> tail, bool rangeNotSatisfiable)
     {
         // FFmpeg can report a failed HTTP read only in the input error, without a protocol log line.
-        var separator = line.LastIndexOf(": ", StringComparison.Ordinal);
-        return separator >= 0 && line.AsSpan(separator + 2) is
-            "Connection reset by peer" or "Connection timed out" or "Server returned 5XX Server Error reply";
+        return prefix.StartsWith("[tcp @ ", StringComparison.Ordinal)
+            || prefix.StartsWith("[tls @ ", StringComparison.Ordinal)
+            || (!rangeNotSatisfiable && (prefix.StartsWith("[http @ ", StringComparison.Ordinal)
+                || prefix.StartsWith("[https @ ", StringComparison.Ordinal)))
+            || tail.EndsWith(": Connection reset by peer", StringComparison.Ordinal)
+            || tail.EndsWith(": Connection timed out", StringComparison.Ordinal)
+            || tail.EndsWith(": Server returned 5XX Server Error reply", StringComparison.Ordinal);
     }
 }
