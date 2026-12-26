@@ -192,8 +192,8 @@ public sealed partial class ReadinessGate(IReadinessProbe probe, ILogger<Readine
     {
         PostgresException
         {
-            SqlState: PostgresErrorCodes.ConnectionException or PostgresErrorCodes.SqlclientUnableToEstablishSqlconnection
-            or PostgresErrorCodes.ConnectionDoesNotExist or PostgresErrorCodes.SqlserverRejectedEstablishmentOfSqlconnection
+            SqlState: PostgresErrorCodes.ConnectionException or PostgresErrorCodes.SqlClientUnableToEstablishSqlConnection
+            or PostgresErrorCodes.ConnectionDoesNotExist or PostgresErrorCodes.SqlServerRejectedEstablishmentOfSqlConnection
             or PostgresErrorCodes.ConnectionFailure or PostgresErrorCodes.AdminShutdown
             or PostgresErrorCodes.CrashShutdown or PostgresErrorCodes.CannotConnectNow or PostgresErrorCodes.TooManyConnections
         } postgres => $"SQLSTATE {postgres.SqlState}",
