@@ -34,7 +34,9 @@ export class SmtpCapture {
   /** Waits for a message to the recipient and returns the token of the link with the given path prefix. */
   async waitForLink(recipient: string, pathPrefix: string): Promise<string> {
     const url = await this.waitForUrl(recipient, pathPrefix);
-    return decodeURIComponent(new URL(url).pathname.split('/').at(-1)!);
+    const token = new URL(url).pathname.split('/').at(-1);
+    if (!token) throw new Error(`The ${pathPrefix} link has no token.`);
+    return decodeURIComponent(token);
   }
 
   /** Returns the actual URL as sent in a message to the recipient. */
