@@ -286,80 +286,6 @@ test('a stalled settlement check is cancelled before polling continues to comple
           { once: true },
         );
       });
-
-      test('a lost revocation response on a later page checks that registration without reloading or replaying', async () => {
-        const later = { ...rig, id: 'later', displayName: 'Later rig' };
-        const revoked = { ...later, status: 'revoked', settlementStatus: 'pending' };
-        const routes: FakeRoute[] = [
-          { path: '/me', body: administrator },
-          { path: '/staff-managers', body: page([rig], 'later') },
-          { path: /cursor=later$/, body: page([later]) },
-          { method: 'POST', path: '/staff-managers/later/revoke', failure: 'transport' },
-          { path: '/staff-managers/later', body: revoked },
-        ];
-        const calls = fakeApi(routes);
-        const user = userEvent.setup();
-        renderApp('/staff-managers');
-        await user.click(await screen.findByRole('button', { name: 'Load more' }));
-        await user.click(await screen.findByRole('button', { name: 'Revoke Later rig' }));
-        const dialog = screen.getByRole('dialog', { name: 'Revoke Staff Manager' });
-        await user.click(within(dialog).getByRole('button', { name: 'Revoke' }));
-        expect(await screen.findByRole('status')).toHaveTextContent('Later rig lost access immediately.');
-        expect(screen.getByRole('cell', { name: 'Garage rig' })).toBeVisible();
-        expect(
-          within(screen.getByRole('row', { name: /^Later rig / })).getByRole('cell', { name: 'Revoked' }),
-        ).toBeVisible();
-        expect(screen.getByText('Closing open attempts.')).toBeVisible();
-        expect(calls.filter(({ path }) => path === '/staff-managers?limit=50')).toHaveLength(1);
-        expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
-        routes.push({ path: '/staff-managers/later', body: { ...revoked, settlementStatus: 'completed' } });
-        expect(await screen.findByText('All open attempts closed.', {}, { timeout: 3000 })).toBeVisible();
-      });
-
-      test('a stalled revocation status check is bounded and retryable without repeating the mutation', async () => {
-        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-        const routes: FakeRoute[] = [
-          { path: '/me', body: administrator },
-          { path: '/staff-managers', body: page([rig]) },
-          { method: 'POST', path: `/staff-managers/${rig.id}/revoke`, failure: 'body' },
-          { path: `/staff-managers/${rig.id}`, delay: deferred().promise },
-        ];
-        const calls = fakeApi(routes);
-        await act(async () => renderApp('/staff-managers'));
-        await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Revoke Garage rig' })));
-        await act(async () =>
-          fireEvent.click(
-            within(screen.getByRole('dialog', { name: 'Revoke Staff Manager' })).getByRole('button', {
-              name: 'Revoke',
-            }),
-          ),
-        );
-        const signal = vi.mocked(fetch).mock.lastCall?.[1]?.signal;
-        await act(async () => vi.advanceTimersByTimeAsync(5000));
-        expect(signal?.aborted).toBe(true);
-        expect(screen.getByRole('alert')).toHaveTextContent('could not be confirmed. Use Check registration');
-        expect(screen.queryByRole('button', { name: 'Revoke Garage rig' })).not.toBeInTheDocument();
-        expect(screen.queryByText('Garage rig lost access immediately.')).not.toBeInTheDocument();
-        routes.push({ path: `/staff-managers/${rig.id}`, status: 503, body: { detail: 'Unavailable. Try again.' } });
-        await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Check registration: Garage rig' })));
-        expect(screen.getByRole('alert')).toHaveTextContent('could not be confirmed');
-        const response = deferred();
-        routes.push({
-          path: `/staff-managers/${rig.id}`,
-          body: { ...rig, status: 'revoked', settlementStatus: 'completed' },
-          delay: response.promise,
-        });
-        const check = screen.getByRole('button', { name: 'Check registration: Garage rig' });
-        await act(async () => fireEvent.click(check));
-        expect(check).toHaveTextContent('Checking registration…');
-        expect(screen.getByText('Checking registration: Garage rig.')).toHaveAttribute('aria-live', 'polite');
-        await act(async () => response.resolve());
-        expect(screen.queryByText('Checking registration: Garage rig.')).not.toBeInTheDocument();
-        expect(screen.getByRole('status')).toHaveTextContent('Garage rig lost access immediately.');
-        expect(screen.getByText('All open attempts closed.')).toBeVisible();
-        expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
-        expect(calls.filter(({ path }) => path === '/staff-managers?limit=50')).toHaveLength(1);
-      });
     }
     return respond(input, init);
   });
@@ -380,6 +306,78 @@ test('a stalled settlement check is cancelled before polling continues to comple
   expect(screen.queryByText(/timed out/)).not.toBeInTheDocument();
   await act(async () => vi.advanceTimersByTimeAsync(10000));
   expect(calls.filter((call) => call.path === path)).toHaveLength(1);
+});
+
+test('a lost revocation response on a later page checks that registration without reloading or replaying', async () => {
+  const later = { ...rig, id: 'later', displayName: 'Later rig' };
+  const revoked = { ...later, status: 'revoked', settlementStatus: 'pending' };
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/staff-managers', body: page([rig], 'later') },
+    { path: /cursor=later$/, body: page([later]) },
+    { method: 'POST', path: '/staff-managers/later/revoke', failure: 'transport' },
+    { path: '/staff-managers/later', body: revoked },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/staff-managers');
+  await user.click(await screen.findByRole('button', { name: 'Load more' }));
+  await user.click(await screen.findByRole('button', { name: 'Revoke Later rig' }));
+  const dialog = screen.getByRole('dialog', { name: 'Revoke Staff Manager' });
+  await user.click(within(dialog).getByRole('button', { name: 'Revoke' }));
+  expect(await screen.findByRole('status')).toHaveTextContent('Later rig lost access immediately.');
+  expect(screen.getByRole('cell', { name: 'Garage rig' })).toBeVisible();
+  expect(within(screen.getByRole('row', { name: /^Later rig / })).getByRole('cell', { name: 'Revoked' })).toBeVisible();
+  expect(screen.getByText('Closing open attempts.')).toBeVisible();
+  expect(calls.filter(({ path }) => path === '/staff-managers?limit=50')).toHaveLength(1);
+  expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
+  routes.push({ path: '/staff-managers/later', body: { ...revoked, settlementStatus: 'completed' } });
+  expect(await screen.findByText('All open attempts closed.', {}, { timeout: 3000 })).toBeVisible();
+});
+
+test('a stalled revocation status check is bounded and retryable without repeating the mutation', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/staff-managers', body: page([rig]) },
+    { method: 'POST', path: `/staff-managers/${rig.id}/revoke`, failure: 'body' },
+    { path: `/staff-managers/${rig.id}`, delay: deferred().promise },
+  ];
+  const calls = fakeApi(routes);
+  await act(async () => renderApp('/staff-managers'));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Revoke Garage rig' })));
+  await act(async () =>
+    fireEvent.click(
+      within(screen.getByRole('dialog', { name: 'Revoke Staff Manager' })).getByRole('button', {
+        name: 'Revoke',
+      }),
+    ),
+  );
+  const signal = vi.mocked(fetch).mock.lastCall?.[1]?.signal;
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(signal?.aborted).toBe(true);
+  expect(screen.getByRole('alert')).toHaveTextContent('could not be confirmed. Use Check registration');
+  expect(screen.queryByRole('button', { name: 'Revoke Garage rig' })).not.toBeInTheDocument();
+  expect(screen.queryByText('Garage rig lost access immediately.')).not.toBeInTheDocument();
+  routes.push({ path: `/staff-managers/${rig.id}`, status: 503, body: { detail: 'Unavailable. Try again.' } });
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Check registration: Garage rig' })));
+  expect(screen.getByRole('alert')).toHaveTextContent('could not be confirmed');
+  const response = deferred();
+  routes.push({
+    path: `/staff-managers/${rig.id}`,
+    body: { ...rig, status: 'revoked', settlementStatus: 'completed' },
+    delay: response.promise,
+  });
+  const check = screen.getByRole('button', { name: 'Check registration: Garage rig' });
+  await act(async () => fireEvent.click(check));
+  expect(check).toHaveTextContent('Checking registration…');
+  expect(screen.getByText('Checking registration: Garage rig.')).toHaveAttribute('aria-live', 'polite');
+  await act(async () => response.resolve());
+  expect(screen.queryByText('Checking registration: Garage rig.')).not.toBeInTheDocument();
+  expect(screen.getByRole('status')).toHaveTextContent('Garage rig lost access immediately.');
+  expect(screen.getByText('All open attempts closed.')).toBeVisible();
+  expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
+  expect(calls.filter(({ path }) => path === '/staff-managers?limit=50')).toHaveLength(1);
 });
 
 test('a registration lists the jobs it claimed', async () => {
