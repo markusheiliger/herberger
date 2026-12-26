@@ -659,64 +659,114 @@ const navigationLists = [
   { name: 'Access denials', resource: 'access-denials' },
 ];
 
+async function checkInitialListNavigation(
+  page: Page,
+  action: string,
+  resource: string,
+  openOrigin: () => Promise<Locator>,
+  fixture?: { row: (sample: number) => ManagedAnalysis; empty: string },
+) {
+  const timings: Array<Timing & { action: string }> = [];
+  const table = 'main .table-wrap';
+  const pending = { selector: `${table} .list-status`, text: 'Loading…' };
+  const results: Record<'loaded' | 'empty' | 'unavailable', Signal> = {
+    loaded: { selector: `${table} :is(tbody tr, .empty)`, text: /\S/ },
+    empty: { selector: `${table} .empty`, text: fixture?.empty ?? /\S/ },
+    unavailable: { selector: `${table}:has([role="alert"]) button:enabled`, text: 'Try again' },
+  };
+  await page.goto('/sign-in');
+  await page.getByLabel('Email address').fill(administrator.email);
+  await page.getByLabel('Password').fill(administrator.password);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Members', exact: true })).toBeVisible();
+  let destination = await openOrigin();
+
+  let outcome: keyof typeof results = 'loaded';
+  let row: ManagedAnalysis | undefined;
+  let reads = 0;
+  await page.route(
+    (url) => url.pathname === `/api/management/v1/${resource}`,
+    async (route) => {
+      expect(new URL(route.request().url()).searchParams.has('cursor')).toBe(false);
+      reads++;
+      await allowPendingPaint(page);
+      if (outcome === 'unavailable') return unavailableList(route);
+      if (outcome === 'loaded' && row === undefined) return route.continue();
+      return route.fulfill({ json: { items: outcome === 'loaded' ? [row] : [], nextCursor: null } });
+    },
+  );
+
+  for (let sample = 0; sample < timingSamples; sample++) {
+    row = fixture?.row(sample);
+    for (outcome of ['loaded', 'empty', 'unavailable'] as const) {
+      await expect(page.locator(pending.selector).filter({ hasText: /^Loading…$/ })).toBeHidden();
+      reads = 0;
+      const result =
+        outcome === 'loaded' && row ? { selector: `${table} tbody td`, text: row.videoFileName } : results[outcome];
+      const timing = await measure(destination, result, { pending, requirePending: true });
+      timings.push({ action: `${action}: ${outcome}`, ...timing });
+      if (outcome === 'unavailable') {
+        await expect(page.locator(table).getByRole('alert')).toHaveText(pagedReadFailure);
+      }
+      expect(reads).toBe(1);
+      destination = await openOrigin();
+    }
+  }
+  expectWithinBudget(timings);
+}
+
 for (const { name, resource } of navigationLists) {
   test(`opening ${name} from the main navigation meets the initial list read budgets`, async ({ page }) => {
-    const timings: Array<Timing & { action: string }> = [];
-    const unavailable = 'This list could not be loaded. Try again.';
-    const pending: Signal = { selector: 'main .table-wrap .list-status', text: 'Loading…' };
-    const results: Record<'live' | 'empty' | 'unavailable', Signal> = {
-      live: { selector: 'main .table-wrap :is(tbody tr, .empty)', text: /\S/ },
-      empty: { selector: 'main .table-wrap .empty', text: /\S/ },
-      unavailable: { selector: 'main .table-wrap:has([role="alert"]) button:enabled', text: 'Try again' },
-    };
-    await page.goto('/sign-in');
-    await page.getByLabel('Email address').fill(administrator.email);
-    await page.getByLabel('Password').fill(administrator.password);
-    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Members', exact: true })).toBeVisible();
     const navigation = page.getByRole('navigation', { name: 'Administration' });
-    const settings = navigation.getByRole('link', { name: 'Settings', exact: true });
-    const destination = navigation.getByRole('link', { name, exact: true });
-    await settings.click();
-    await expect(page).toHaveURL('/settings');
+    await checkInitialListNavigation(page, `initial ${name} list`, resource, async () => {
+      await navigation.getByRole('link', { name: 'Settings', exact: true }).click();
+      await expect(page).toHaveURL('/settings');
+      return navigation.getByRole('link', { name, exact: true });
+    });
+  });
+}
 
-    let outcome: keyof typeof results = 'live';
-    let reads = 0;
-    await page.route(
-      (url) => url.pathname === `/api/management/v1/${resource}`,
-      async (route) => {
-        reads++;
-        // Give even an immediate response a frame in which to show the destination's pending state.
-        await allowPendingPaint(page);
-        if (outcome === 'live') return route.continue();
-        if (outcome === 'empty') return route.fulfill({ json: { items: [], nextCursor: null } });
-        return route.fulfill({
-          status: 503,
-          contentType: 'application/problem+json',
-          json: {
-            type: 'https://herberger.app/problems/dependency-unavailable',
-            title: 'A required service is unavailable.',
-            status: 503,
-            detail: unavailable,
-          },
-        });
+const processingOrigins = [
+  { path: '/media', link: 'Delete an individual artifact in Processing' },
+  { path: '/analyses/source-analysis', link: 'Back to Processing' },
+];
+
+for (const { path, link } of processingOrigins) {
+  test(`opening Processing via "${link}" meets the initial list read budgets`, async ({ page }) => {
+    const analysis: ManagedAnalysis = {
+      id: 'source-analysis',
+      videoId: 'source-video',
+      videoFileName: 'Source analysis.mkv',
+      matchId: 'source-match',
+      matchTitle: 'Source match',
+      teamName: 'Source team',
+      requestedByName: 'Coach',
+      stage: 'completed',
+      stageChangedAt: fixtureDate,
+      createdAt: fixtureDate,
+      artifacts: [],
+    };
+    await page.route(`**/api/management/v1/analyses/${analysis.id}`, (route) => route.fulfill({ json: analysis }));
+    await checkInitialListNavigation(
+      page,
+      `initial Processing list via "${link}"`,
+      'analyses',
+      async () => {
+        await page.goto(path);
+        if (path === `/analyses/${analysis.id}`) {
+          await expect(page.getByRole('heading', { name: analysis.videoFileName, exact: true })).toBeVisible();
+        }
+        return page.getByRole('main').getByRole('link', { name: link, exact: true });
+      },
+      {
+        row: (sample) => ({
+          ...analysis,
+          id: `processing-list-${sample}`,
+          videoFileName: `Processing list ${sample}.mkv`,
+        }),
+        empty: 'Nothing has been processed yet. Coaches request processing in the Client.',
       },
     );
-
-    for (let sample = 0; sample < timingSamples; sample++) {
-      for (outcome of ['live', 'empty', 'unavailable'] as const) {
-        reads = 0;
-        const timing = await measure(destination, results[outcome], { pending, requirePending: true });
-        timings.push({ action: `initial ${name} list: ${outcome}`, ...timing });
-        if (outcome === 'unavailable') {
-          await expect(page.locator('main .table-wrap').getByRole('alert')).toHaveText(unavailable);
-        }
-        expect(reads).toBe(1);
-        await settings.click();
-        await expect(page).toHaveURL('/settings');
-      }
-    }
-    expectWithinBudget(timings);
   });
 }
 
