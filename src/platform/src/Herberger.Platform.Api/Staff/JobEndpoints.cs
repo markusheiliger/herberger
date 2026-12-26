@@ -7,6 +7,7 @@ using Herberger.Platform.Api.Media;
 using Herberger.Platform.Api.Problems;
 using Herberger.Platform.Api.Routing;
 using Herberger.Platform.Api.Uploads;
+using Herberger.Platform.Domain.Authorization;
 using Herberger.Platform.Domain.Common;
 using Herberger.Platform.Domain.Processing;
 using Herberger.Platform.Persistence.Sql;
@@ -208,7 +209,7 @@ public static class JobEndpoints
     }
 
     private static async Task<IResult> ReportOutcomeAsync(
-        HttpContext http, PlatformDatabase database, JobCoordinator coordinator, CancellationToken cancellationToken)
+        HttpContext http, PlatformDatabase database, JobCoordinator coordinator, AccessDenialRecorder denials, CancellationToken cancellationToken)
     {
         var attempt = http.GetCurrentAttempt();
         if (attempt.EndedAt is not null)
@@ -255,6 +256,7 @@ public static class JobEndpoints
                 || upload.Purpose != EnumText.ToText(UploadPurpose.Artifact)
                 || upload.OwnerJobAttemptId != attempt.Id)
             {
+                await denials.RecordAsync(http, DenialReason.OutOfScope).ConfigureAwait(false);
                 return ProblemMapping.Problem(ProblemTypes.Conflict, "An artifact upload doesn't belong to this job attempt. Report only uploads this attempt created.");
             }
 

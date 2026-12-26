@@ -40,7 +40,7 @@ public sealed class JobOutcomeContractTests(PostgresFixture postgres, RustFsFixt
     }
 
     [Fact]
-    public async Task Outcome_rejects_foreign_or_wrong_kind_uploads_and_records_unmet_resources_as_failure()
+    public async Task Outcome_rejects_invalid_uploads_audits_out_of_scope_references_and_records_unmet_resources_as_failure()
     {
         await using var factory = await CreateAsync();
         var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
@@ -60,13 +60,36 @@ public sealed class JobOutcomeContractTests(PostgresFixture postgres, RustFsFixt
         var openUpload = (await ManagementSession.JsonAsync(unfinished)).GetProperty("uploadId").GetGuid();
         await Seed.ExecuteAsync(factory, "UPDATE app.upload_session SET content_type = 'video/mp4' WHERE id = @wrongKind", new { wrongKind });
 
-        Guid[][] candidates = [[], [foreignUpload], [wrongKind], [openUpload], [wrongKind, openUpload]];
+        var unknownUpload = Guid.NewGuid();
+        foreach (var uploadId in new[] { foreignUpload, unknownUpload })
+        {
+            using var rejected = await job.SendAsync(HttpMethod.Post, "/job/outcome",
+                new { result = "succeeded", artifactUploadIds = new[] { uploadId } });
+            await _contract.AssertMatchesAsync(rejected);
+            Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
+            var problem = await ManagementSession.JsonAsync(rejected);
+            Assert.Equal("An artifact upload doesn't belong to this job attempt. Report only uploads this attempt created.",
+                problem.GetProperty("detail").GetString());
+        }
+
+        Guid[][] candidates = [[], [wrongKind], [openUpload], [wrongKind, openUpload]];
         foreach (var uploadIds in candidates)
         {
             using var rejected = await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded", artifactUploadIds = uploadIds });
             await _contract.AssertMatchesAsync(rejected);
             Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
         }
+
+        Assert.Equal(2, await Seed.QueryAsync<int>(factory, "SELECT count(*) FROM app.access_denial"));
+        Assert.Equal(2, await Seed.QueryAsync<int>(factory, """
+            SELECT count(*) FROM app.access_denial AS denial
+            WHERE caller_kind = 'job' AND caller_id = @attemptId AND reason = 'out-of-scope'
+              AND operation = @operation
+              AND strpos(row_to_json(denial)::text, @foreignUpload::text) = 0
+              AND strpos(row_to_json(denial)::text, @unknownUpload::text) = 0
+            """, new { attemptId, foreignUpload, unknownUpload, operation = $"POST {StaffSession.Prefix}/job/outcome" }));
+        Assert.Null(await Seed.QueryAsync<string?>(factory,
+            "SELECT outcome_payload::text FROM app.job_attempt WHERE id = @attemptId", new { attemptId }));
 
         using var reported = await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded", resourceNeedsUnmet = true });
         await _contract.AssertMatchesAsync(reported);
