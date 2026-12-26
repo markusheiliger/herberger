@@ -3,6 +3,8 @@ using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.Domain.Processing;
 using Herberger.Platform.Email.Dispatch;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.Persistence.Sql;
+using Herberger.Platform.Persistence.Staff;
 using Herberger.Platform.Processing.Jobs;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -71,9 +73,10 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
     }
 
     [Theory]
-    [InlineData(1, "available")]
-    [InlineData(Job.MaxAttempts, "failed")]
-    public async Task Release_at_the_deadline_is_denied_before_the_sweep(int attemptNumber, string settledState)
+    [InlineData(1, "available", false)]
+    [InlineData(Job.MaxAttempts, "failed", false)]
+    [InlineData(1, "available", true)]
+    public async Task Release_at_the_deadline_is_denied_before_the_sweep(int attemptNumber, string settledState, bool waitsForLock)
     {
         await using var factory = await CreateAsync(sweep: false);
         var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
@@ -101,8 +104,7 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
             Assert.Equal(HttpStatusCode.OK, progress.StatusCode);
         }
 
-        factory.Time.Advance(TimeSpan.FromMinutes(5));
-        using var denied = await manager.SendAsync(HttpMethod.Delete, $"/manager/claims/{attemptId}");
+        using var denied = await ReleaseAtDeadlineAsync(factory, manager, attemptId, waitsForLock);
         Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
         await ResponseSchemaValidator.Staff.AssertMatchesAsync(denied);
         var problem = await ManagementSession.JsonAsync(denied);
@@ -122,6 +124,40 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
             ("expired", JobAttempt.ExpiredReason),
             await Seed.QueryAsync<(string Result, string Reason)>(
                 factory, "SELECT result, failure_reason FROM app.job_attempt WHERE id = @attemptId", new { attemptId }));
+    }
+
+    private static async Task<HttpResponseMessage> ReleaseAtDeadlineAsync(
+        PlatformFactory factory, StaffSession manager, Guid attemptId, bool waitsForLock)
+    {
+        var path = $"/manager/claims/{attemptId}";
+        if (!waitsForLock)
+        {
+            factory.Time.Advance(JobAttempt.ClaimLifetime);
+            return await manager.SendAsync(HttpMethod.Delete, path);
+        }
+
+        var ct = TestContext.Current.CancellationToken;
+        var database = factory.Services.GetRequiredService<PlatformDatabase>();
+        factory.Time.Advance(JobAttempt.ClaimLifetime - TimeSpan.FromSeconds(1));
+        Task<HttpResponseMessage>? release = null;
+        await database.WriteAsync(async session =>
+        {
+            await new LockJobAttemptQuery(attemptId).ExecuteAsync(session, ct);
+            var blocker = session.Connection.ProcessID;
+            var pendingRelease = manager.SendAsync(HttpMethod.Delete, path);
+            release = pendingRelease;
+            await WaitForAsync(async () =>
+            {
+                Assert.False(pendingRelease.IsCompleted, "The release must wait for the attempt lock.");
+                return await Seed.QueryAsync<bool>(factory, """
+                    SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                        WHERE datname = current_database() AND wait_event_type = 'Lock'
+                          AND @blocker = ANY(pg_blocking_pids(pid)))
+                    """, new { blocker });
+            });
+            factory.Time.Advance(TimeSpan.FromSeconds(2));
+        }, ct);
+        return await release!;
     }
 
     [Fact]

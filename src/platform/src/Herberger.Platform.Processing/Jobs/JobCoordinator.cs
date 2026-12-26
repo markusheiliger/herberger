@@ -90,6 +90,11 @@ public sealed partial class JobCoordinator(
                     return [];
                 }
 
+                if (!await new LockOwnedOpenJobAttemptQuery(attemptId, managerId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
+                {
+                    return [];
+                }
+
                 var now = time.GetUtcNow();
                 var attempt = await new ReleaseClaimCommand(attemptId, managerId, JobAttempt.ReleasedReason, now)
                     .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
