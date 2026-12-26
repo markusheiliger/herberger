@@ -13,24 +13,29 @@ import { formatBytes, formatDateTime, inspectionStateLabel } from '../format';
 /** Media administration (FR-026): see the club's videos and delete one with its stored files. */
 export function Media() {
   const list = usePagedList<ManagedVideo>('/videos');
-  const [deleting, setDeleting] = useState<ManagedVideo | null>(null);
+  const [deleting, setDeleting] = useState<{ video: ManagedVideo; receiptId: string | undefined } | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const { submit, hidden, blocked, retryId } = useMediaDeletions(list.reload);
   const remove = useAction();
 
+  if (deleting?.receiptId !== undefined && !remove.pending && retryId(deleting.video.id) !== deleting.receiptId) {
+    setDeleting(null);
+  }
+
   const confirmDelete = async () => {
-    const video = deleting;
-    if (video === null) {
+    if (deleting === null) {
       return;
     }
+    const { video, receiptId } = deleting;
     const ok = await remove.run(async () => {
       const label = video.originalFileName;
-      const id = retryId(video.id) ?? crypto.randomUUID();
+      const id = receiptId ?? crypto.randomUUID();
       await submit(
         { kind: 'media', id, label, resourceId: video.id },
         () => api<MediaDeletion>(`/videos/${video.id}?operationId=${id}`, { method: 'DELETE', ifMatch: video.version }),
         ({ data }) => ({ kind: 'media', id, progress: data, label, resourceId: video.id }),
         { kind: 'video' },
+        receiptId !== undefined,
       );
     });
     if (!ok) {
@@ -64,7 +69,8 @@ export function Media() {
           {
             header: 'Actions',
             cell: (v) => {
-              const action = retryId(v.id) ? 'Retry deletion' : 'Delete video';
+              const receiptId = retryId(v.id);
+              const action = receiptId ? 'Retry deletion' : 'Delete video';
               return (
                 <button
                   key={action}
@@ -72,7 +78,7 @@ export function Media() {
                   className="danger"
                   aria-label={`${action} ${v.originalFileName} of ${v.matchTitle}`}
                   disabled={remove.pending || blocked(v.id)}
-                  onClick={() => setDeleting(v)}
+                  onClick={() => setDeleting({ video: v, receiptId })}
                 >
                   {action}
                 </button>
@@ -85,7 +91,7 @@ export function Media() {
         open={deleting !== null}
         focusFallback={heading}
         title="Delete video"
-        message={`Delete ${deleting?.originalFileName ?? ''} of ${deleting?.matchTitle ?? ''} (${deleting?.teamName ?? ''})? Coaches lose access immediately. The video, its prepared copy and its processing results are removed from storage in the background. This can't be undone.`}
+        message={`Delete ${deleting?.video.originalFileName ?? ''} of ${deleting?.video.matchTitle ?? ''} (${deleting?.video.teamName ?? ''})? Coaches lose access immediately. The video, its prepared copy and its processing results are removed from storage in the background. This can't be undone.`}
         confirmLabel="Delete video"
         pendingLabel="Deleting…"
         onConfirm={confirmDelete}

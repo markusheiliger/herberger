@@ -29,6 +29,7 @@ interface Tracking {
     send: () => Promise<T>,
     confirm: (result: T) => Operation,
     retryTarget: RetryTarget,
+    resubmission?: boolean,
   ) => Promise<void>;
 }
 
@@ -248,7 +249,7 @@ function OperationTracker({
     },
     [isCurrentSession, track],
   );
-  const submit: Tracking['submit'] = (operation, send, confirm, retryTarget) => {
+  const submit: Tracking['submit'] = (operation, send, confirm, retryTarget, resubmission = false) => {
     if (!isCurrentSession()) return Promise.resolve();
     const previous = current.current.find((op) =>
       operation.kind === 'media'
@@ -258,7 +259,8 @@ function OperationTracker({
     const retrying = previous?.confirmBy !== undefined;
     if (
       previous?.denial ||
-      (retrying && (!previous.receiptMissing || submissionKey(previous) !== submissionKey(operation))) ||
+      ((retrying || resubmission) &&
+        (!previous?.receiptMissing || submissionKey(previous) !== submissionKey(operation))) ||
       (previous !== undefined && !retrying && !isFinished(previous)) ||
       previous?.targetUnavailable ||
       (previous?.kind === 'media' && previous.progress !== undefined)

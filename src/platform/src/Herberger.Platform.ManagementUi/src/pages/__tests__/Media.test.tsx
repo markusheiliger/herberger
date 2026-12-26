@@ -370,6 +370,48 @@ test.each(['in place', 'after reload'])('a late video deletion receipt is recove
   expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(1);
 });
 
+test.each([200, 401])('a video retry confirmation is retired when its receipt returns HTTP %i', async (status) => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  const id = '00000000-0000-4000-8000-000000000002';
+  vi.spyOn(crypto, 'randomUUID').mockReturnValue(id);
+  const path = `/media-deletions/${id}`;
+  const target = `/videos/${video.id}`;
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/videos', body: page([video]) },
+    { method: 'DELETE', path: target, failure: 'transport' },
+    { path, status: 404 },
+  ];
+  const calls = fakeApi(routes);
+  await act(async () => renderApp('/media'));
+  const dialogName = { name: 'Delete video', hidden: true };
+  const dialog = () => within(screen.getByRole('dialog', dialogName));
+  fireEvent.click(screen.getByRole('button', { name: 'Delete video game.mkv of Home game' }));
+  await act(async () => fireEvent.click(dialog().getByRole('button', dialogName)));
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+
+  const retry = screen.getByRole('button', { name: 'Retry deletion game.mkv of Home game' });
+  retry.focus();
+  fireEvent.click(retry);
+  expect(dialog().getByRole('button', { name: 'Cancel', hidden: true })).toHaveFocus();
+
+  routes.push({ path, status, body: { id, status: 'completed', totalObjects: 1, remainingObjects: 0 } });
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+
+  expect(screen.queryByRole('dialog', dialogName)).not.toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Media' })).toHaveFocus();
+  expect(calls.filter(({ method }) => method === 'DELETE').map(({ path }) => path)).toEqual([
+    `${target}?operationId=${id}`,
+  ]);
+  if (status === 200) {
+    expect(background().getByText('game.mkv: Storage cleanup complete.')).toBeVisible();
+  } else {
+    const guidance = background().getByRole('alert');
+    expect(guidance).toHaveTextContent('Sign in again to view the deletion receipt');
+    expect(guidance).not.toHaveTextContent('game.mkv');
+  }
+});
+
 test.each(['late receipt', 'competing deletion'])(
   'a deliberate video resubmission after reload reconciles a %s',
   async (result) => {

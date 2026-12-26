@@ -12,6 +12,7 @@ import { artifactKindLabel, formatBytes, formatDateTime, stageLabel } from '../f
 interface Deleting {
   analysis: ManagedAnalysis;
   artifact: ManagedArtifact;
+  receiptId: string | undefined;
 }
 
 const analysisKey = (analysis: ManagedAnalysis) => analysis.id;
@@ -29,15 +30,19 @@ export function Analyses() {
   const { submit, hidden, blocked, retryId } = useMediaDeletions(list.reload);
   const remove = useAction();
 
+  if (deleting?.receiptId !== undefined && !remove.pending && retryId(deleting.artifact.id) !== deleting.receiptId) {
+    setDeleting(null);
+  }
+
   const confirmDelete = async () => {
     const target = deleting;
     if (target === null) {
       return;
     }
-    const { analysis, artifact } = target;
+    const { analysis, artifact, receiptId } = target;
     const ok = await remove.run(async () => {
       const label = `${artifactKindLabel(artifact.kind)} of ${analysis.videoFileName}`;
-      const id = retryId(artifact.id) ?? crypto.randomUUID();
+      const id = receiptId ?? crypto.randomUUID();
       await submit(
         { kind: 'media', id, label, resourceId: artifact.id },
         () =>
@@ -47,6 +52,7 @@ export function Analyses() {
           }),
         ({ data }) => ({ kind: 'media', id, progress: data, label, resourceId: artifact.id }),
         { kind: 'artifact', analysisId: analysis.id },
+        receiptId !== undefined,
       );
     });
     if (!ok) {
@@ -105,7 +111,8 @@ export function Analyses() {
               ) : (
                 <ul className="plain">
                   {a.artifacts.map((artifact) => {
-                    const action = retryId(artifact.id) ? 'Retry deletion' : 'Delete';
+                    const receiptId = retryId(artifact.id);
+                    const action = receiptId ? 'Retry deletion' : 'Delete';
                     return (
                       <li key={artifact.id}>
                         {artifactKindLabel(artifact.kind)} ({formatBytes(artifact.sizeBytes)}){' '}
@@ -115,7 +122,7 @@ export function Analyses() {
                           className="danger"
                           aria-label={`${action} ${artifactKindLabel(artifact.kind).toLowerCase()} of ${a.videoFileName}`}
                           disabled={remove.pending || blocked(artifact.id)}
-                          onClick={() => setDeleting({ analysis: a, artifact })}
+                          onClick={() => setDeleting({ analysis: a, artifact, receiptId })}
                         >
                           {action}
                         </button>
