@@ -1,10 +1,12 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Text.Json;
 using Amazon.Runtime;
 using Herberger.Platform.Api.Initialization;
 using Herberger.Platform.Api.Readiness;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.Persistence.Club;
 using Herberger.Platform.Persistence.Migrations;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Storage;
@@ -127,6 +129,69 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
         await AssertNotReadyAsync(factory, "dependency-unavailable", "postgres");
     }
 
+    [Theory]
+    [InlineData("socket", "socket error ConnectionRefused")]
+    [InlineData("timeout", "probe timed out")]
+    [InlineData("shutdown", "SQLSTATE 57P01")]
+    public async Task Postgres_outage_withholds_readiness_and_logs_only_safe_context(string failure, string reason)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        const string sensitive = "private connection details";
+        var probe = new PostgresProbe(() => throw failure switch
+        {
+            "socket" => new NpgsqlException(sensitive, new SocketException((int)SocketError.ConnectionRefused)),
+            "timeout" => new NpgsqlException(sensitive, new TimeoutException(sensitive)),
+            _ => new PostgresException(sensitive, "FATAL", "FATAL", PostgresErrorCodes.AdminShutdown),
+        });
+        var logger = new ProbeLogger<ReadinessGate>();
+        using var gate = new ReadinessGate(probe, logger);
+
+        Assert.Equal(new ReadinessReport("dependency-unavailable", "postgres"), await gate.CheckAsync(ct));
+        Assert.False(await gate.AllowsRequestsAsync(ct));
+        Assert.Equal(0, probe.ObjectStoreChecks);
+        Assert.Equal(($"The PostgreSQL readiness probe failed: {reason}", null), Assert.Single(logger.Entries));
+
+        probe.Check = () => { };
+        Assert.True((await gate.CheckAsync(ct)).IsReady);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Unexpected_postgres_probe_failure_surfaces(bool sqlError)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var fault = sqlError
+            ? new PostgresException("Broken readiness query", "ERROR", "ERROR", PostgresErrorCodes.UndefinedColumn)
+            : new NpgsqlException("Broken readiness probe");
+        var probe = new PostgresProbe(() => throw fault);
+        var logger = new ProbeLogger<ReadinessGate>();
+        using var gate = new ReadinessGate(probe, logger);
+
+        Assert.Same(fault, await Record.ExceptionAsync(() => gate.CheckAsync(ct)));
+        Assert.False(gate.Last.IsReady);
+        Assert.Equal(0, probe.ObjectStoreChecks);
+        Assert.Empty(logger.Entries);
+    }
+
+    [Fact]
+    public async Task Postgres_timeout_does_not_mask_caller_cancellation()
+    {
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var probe = new PostgresProbe(() =>
+        {
+            caller.Cancel();
+            throw new NpgsqlException("Probe timed out", new TimeoutException());
+        });
+        var logger = new ProbeLogger<ReadinessGate>();
+        using var gate = new ReadinessGate(probe, logger);
+
+        var cancellation = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => gate.CheckAsync(caller.Token));
+        Assert.Equal(caller.Token, cancellation.CancellationToken);
+        Assert.Equal(0, probe.ObjectStoreChecks);
+        Assert.Empty(logger.Entries);
+    }
+
     [Fact]
     public async Task Unreachable_object_store_is_dependency_unavailable()
     {
@@ -150,8 +215,9 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
             Content = new StringContent("<Error><Code>AccessDenied</Code><Message>private-endpoint</Message></Error>"),
         });
         using var storage = ProbeStorage(factory, transport);
-        var logger = new ProbeLogger();
-        using var gate = new ReadinessGate(new DependencyReadinessProbe(new PlatformDatabase(source), storage, logger));
+        var logger = new ProbeLogger<DependencyReadinessProbe>();
+        using var gate = new ReadinessGate(new DependencyReadinessProbe(new PlatformDatabase(source), storage, logger),
+            NullLogger<ReadinessGate>.Instance);
 
         Assert.Equal(new ReadinessReport("dependency-unavailable", "object-store"), await gate.CheckAsync(ct));
         Assert.Equal(("The object-store readiness probe failed: HTTP 403", null), Assert.Single(logger.Entries));
@@ -173,8 +239,9 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
         await using var source = NpgsqlDataSource.Create(factory.Dependencies.ConnectionString);
         var pause = new StorageRequestPause(_ => true);
         using var storage = ProbeStorage(factory, pause);
-        var logger = new ProbeLogger();
-        using var gate = new ReadinessGate(new DependencyReadinessProbe(new PlatformDatabase(source), storage, logger));
+        var logger = new ProbeLogger<DependencyReadinessProbe>();
+        using var gate = new ReadinessGate(new DependencyReadinessProbe(new PlatformDatabase(source), storage, logger),
+            NullLogger<ReadinessGate>.Instance);
         using var caller = CancellationTokenSource.CreateLinkedTokenSource(ct);
 
         pause.Arm();
@@ -203,7 +270,7 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
         var fault = new InvalidOperationException("Broken probe handler");
         using var storage = ProbeStorage(factory, new ProbeTransport(() => throw fault));
         using var gate = new ReadinessGate(new DependencyReadinessProbe(new PlatformDatabase(source), storage,
-            NullLogger<DependencyReadinessProbe>.Instance));
+            NullLogger<DependencyReadinessProbe>.Instance), NullLogger<ReadinessGate>.Instance);
 
         Assert.Same(fault, await Assert.ThrowsAsync<InvalidOperationException>(() => gate.CheckAsync(ct)));
     }
@@ -230,7 +297,28 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
         }
     }
 
-    private sealed class ProbeLogger : ILogger<DependencyReadinessProbe>
+    private sealed class PostgresProbe(Action check) : IReadinessProbe
+    {
+        public Action Check { get; set; } = check;
+        public int ObjectStoreChecks { get; private set; }
+
+        public Task<long?> GetAppliedVersionAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<long?>(MigrationRunner.LatestVersion);
+
+        public Task<BootstrapState?> GetBootstrapStateAsync(CancellationToken cancellationToken)
+        {
+            Check();
+            return Task.FromResult<BootstrapState?>(new(MigrationRunner.LatestVersion, null));
+        }
+
+        public Task<bool> IsObjectStoreAvailableAsync(CancellationToken cancellationToken)
+        {
+            ObjectStoreChecks++;
+            return Task.FromResult(true);
+        }
+    }
+
+    private sealed class ProbeLogger<T> : ILogger<T>
     {
         public List<(string Message, Exception? Error)> Entries { get; } = [];
 

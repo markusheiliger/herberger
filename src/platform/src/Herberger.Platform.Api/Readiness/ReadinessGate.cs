@@ -84,7 +84,7 @@ public sealed partial class DependencyReadinessProbe(
 /// Decides whether the Platform may serve requests: the database must be at exactly the migration version this
 /// build ships, and PostgreSQL and the object store must be reachable (FR-035, FR-039).
 /// </summary>
-public sealed class ReadinessGate(IReadinessProbe probe) : IDisposable
+public sealed partial class ReadinessGate(IReadinessProbe probe, ILogger<ReadinessGate> logger) : IDisposable
 {
     private static readonly TimeSpan _recheckInterval = TimeSpan.FromSeconds(1);
     private readonly SemaphoreSlim _checking = new(1, 1);
@@ -128,8 +128,10 @@ public sealed class ReadinessGate(IReadinessProbe probe) : IDisposable
                 }
             }
         }
-        catch (Exception ex) when (ex is NpgsqlException or TimeoutException or System.Net.Sockets.SocketException)
+        catch (Exception ex) when (DescribePostgresOutage(ex) is { } reason)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            LogPostgresUnavailable(logger, reason);
             return Remember(new ReadinessReport(ReadinessReport.DependencyUnavailable, "postgres"));
         }
 
@@ -185,6 +187,26 @@ public sealed class ReadinessGate(IReadinessProbe probe) : IDisposable
     public ReadinessReport Last => _last;
 
     public void Dispose() => _checking.Dispose();
+
+    private static string? DescribePostgresOutage(Exception exception) => exception switch
+    {
+        PostgresException
+        {
+            SqlState: PostgresErrorCodes.ConnectionException or PostgresErrorCodes.SqlclientUnableToEstablishSqlconnection
+            or PostgresErrorCodes.ConnectionDoesNotExist or PostgresErrorCodes.SqlserverRejectedEstablishmentOfSqlconnection
+            or PostgresErrorCodes.ConnectionFailure or PostgresErrorCodes.AdminShutdown
+            or PostgresErrorCodes.CrashShutdown or PostgresErrorCodes.CannotConnectNow or PostgresErrorCodes.TooManyConnections
+        } postgres => $"SQLSTATE {postgres.SqlState}",
+        PostgresException => null,
+        TimeoutException or NpgsqlException { InnerException: TimeoutException } => "probe timed out",
+        SocketException socket => $"socket error {socket.SocketErrorCode}",
+        NpgsqlException { InnerException: SocketException socket } => $"socket error {socket.SocketErrorCode}",
+        NpgsqlException { InnerException: IOException } => "transport error",
+        _ => null,
+    };
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The PostgreSQL readiness probe failed: {Reason}")]
+    private static partial void LogPostgresUnavailable(ILogger logger, string reason);
 
     private ReadinessReport Remember(ReadinessReport report)
     {
