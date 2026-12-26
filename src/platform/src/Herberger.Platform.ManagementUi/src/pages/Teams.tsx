@@ -1,5 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
-import { api, ApiError, pagePath, UnconfirmedMutation, type ApiResponse, type Page } from '../api/client';
+import {
+  api,
+  ApiError,
+  isAccessDenial,
+  pagePath,
+  UnconfirmedMutation,
+  type ApiResponse,
+  type Page,
+} from '../api/client';
 import { withRequestDeadline } from '../api/requestDeadline';
 import type { Member, Team, TeamCoach } from '../api/types';
 import { AccessDeniedNotice } from '../components/AccessDeniedNotice';
@@ -174,6 +182,7 @@ function ArchiveDialog({
   const action = useAction({ inlineErrors: true });
   const [current, setCurrent] = useState(team);
   const [step, setStep] = useState<'confirm' | 'check' | 'review'>(needsCheck ? 'check' : 'confirm');
+  const denial = isAccessDenial(action.error) ? action.error : null;
 
   const finish = (archived: Team) => {
     onCurrent(archived);
@@ -182,7 +191,8 @@ function ArchiveDialog({
   };
 
   const check = async () => {
-    const { latest } = await readTeamState(team.id).catch(() => {
+    const { latest } = await readTeamState(team.id).catch((error) => {
+      if (isAccessDenial(error)) throw error;
       throw new UnconfirmedMutation('The current team could not be checked. Use Check current team to try again.');
     });
     if (latest === undefined) {
@@ -196,7 +206,7 @@ function ArchiveDialog({
   };
 
   const submit = () => {
-    if (action.pending) return;
+    if (action.pending || denial !== null) return;
     void action.run(async () => {
       if (step === 'check') return check();
       let archived: Team;
@@ -224,29 +234,46 @@ function ArchiveDialog({
     <Dialog title="Archive team" open onClose={cancel} focusFallback={focusFallback}>
       <p>Archive {current.name}? Its coaches no longer see the team or its matches and videos. Nothing is deleted.</p>
       <p role="status">
-        {step === 'check'
-          ? 'Check the current team before trying to archive it again.'
-          : step === 'review'
-            ? 'The team is still active. Review the current team and confirm if you still want to archive it.'
-            : null}
+        {denial !== null
+          ? step === 'check' && 'The archive could not be confirmed.'
+          : step === 'check'
+            ? 'Check the current team before trying to archive it again.'
+            : step === 'review'
+              ? 'The team is still active. Review the current team and confirm if you still want to archive it.'
+              : null}
       </p>
-      <div role="alert">{action.error !== null && <p className="field-error">{action.error.message}</p>}</div>
+      {denial !== null ? (
+        <TeamAccessDenied error={denial} resource="the current team" />
+      ) : (
+        <div role="alert">{action.error !== null && <p className="field-error">{action.error.message}</p>}</div>
+      )}
       <div className="dialog-actions">
         <button type="button" data-initial-focus disabled={action.pending} onClick={cancel}>
           Cancel
         </button>
-        <PendingButton
-          type="button"
-          className={step === 'check' ? undefined : 'danger'}
-          pending={action.pending}
-          pendingLabel={step === 'check' ? 'Checking team…' : 'Archiving…'}
-          onClick={submit}
-        >
-          {step === 'check' ? 'Check current team' : 'Archive team'}
-        </PendingButton>
+        {denial === null && (
+          <PendingButton
+            type="button"
+            className={step === 'check' ? undefined : 'danger'}
+            pending={action.pending}
+            pendingLabel={step === 'check' ? 'Checking team…' : 'Archiving…'}
+            onClick={submit}
+          >
+            {step === 'check' ? 'Check current team' : 'Archive team'}
+          </PendingButton>
+        )}
       </div>
     </Dialog>
   );
+}
+
+function TeamAccessDenied({ error, resource }: { error: ApiError; resource: string }) {
+  const notice = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    const focused = document.activeElement;
+    if (focused === document.body || focused === notice.current?.closest('dialog')) notice.current?.focus();
+  }, []);
+  return <AccessDeniedNotice ref={notice} error={error} resource={resource} />;
 }
 
 async function readTeam(id: string, signal: AbortSignal): Promise<Team | undefined> {
@@ -301,7 +328,8 @@ function useTeamEdit({ team, onCurrent, onDone }: TeamEditProps, edit: 'name' | 
   const [current, setCurrent] = useState<Team | undefined>(team);
   const [review, setReview] = useState('');
   const unconfirmed = action.error instanceof UnconfirmedMutation;
-  const canCheck = unconfirmed || action.error?.status === 409 || action.error?.status === 412;
+  const denial = [check.error, action.error].find(isAccessDenial) ?? null;
+  const canCheck = denial === null && (unconfirmed || action.error?.status === 409 || action.error?.status === 412);
 
   const loadCurrent = async () => {
     const { latest, coaches } = await readTeamState(team.id, edit === 'coaches');
@@ -320,7 +348,7 @@ function useTeamEdit({ team, onCurrent, onDone }: TeamEditProps, edit: 'name' | 
   };
 
   const checkCurrent = async () => {
-    if (locked.current) return;
+    if (locked.current || !canCheck) return;
     locked.current = true;
     try {
       await check.run(async () => {
@@ -353,6 +381,7 @@ function useTeamEdit({ team, onCurrent, onDone }: TeamEditProps, edit: 'name' | 
         } catch (error) {
           if (!(error instanceof UnconfirmedMutation)) throw error;
           const { latest, coaches } = await loadCurrent().catch((caught) => {
+            if (isAccessDenial(caught)) throw caught;
             throw new UnconfirmedMutation(
               caught instanceof RosterChanged
                 ? 'The save could not be confirmed because the team changed during the check. Check current team before saving again.'
@@ -373,6 +402,7 @@ function useTeamEdit({ team, onCurrent, onDone }: TeamEditProps, edit: 'name' | 
   };
 
   const blocked =
+    denial !== null ||
     current === undefined ||
     current.archived ||
     check.pending ||
@@ -383,6 +413,7 @@ function useTeamEdit({ team, onCurrent, onDone }: TeamEditProps, edit: 'name' | 
     check,
     checkCurrent,
     canCheck,
+    denial,
     current,
     setCurrent,
     review,
@@ -394,6 +425,7 @@ function useTeamEdit({ team, onCurrent, onDone }: TeamEditProps, edit: 'name' | 
 }
 
 function TeamSaveFeedback({ edit }: { edit: ReturnType<typeof useTeamEdit> }) {
+  if (edit.denial !== null) return <TeamAccessDenied error={edit.denial} resource="the current team" />;
   return (
     <>
       <div role="alert">
@@ -442,7 +474,7 @@ function RenameDialog(props: TeamEditProps) {
         <TextField
           label="New team name"
           value={name}
-          readOnly={action.pending}
+          readOnly={action.pending || edit.denial !== null}
           maxLength={120}
           onChange={(e) => setName(e.target.value)}
           error={action.error?.fieldError('name')}
@@ -452,9 +484,11 @@ function RenameDialog(props: TeamEditProps) {
           <button type="button" disabled={edit.busy} onClick={edit.cancel}>
             Cancel
           </button>
-          <PendingButton type="submit" aria-disabled={edit.blocked} pending={action.pending} pendingLabel="Saving…">
-            Save name
-          </PendingButton>
+          {edit.denial === null && (
+            <PendingButton type="submit" aria-disabled={edit.blocked} pending={action.pending} pendingLabel="Saving…">
+              Save name
+            </PendingButton>
+          )}
         </div>
         <TeamSaveFeedback edit={edit} />
       </form>
@@ -467,7 +501,7 @@ function CoachesDialog(props: TeamEditProps) {
   const edit = useTeamEdit(props, 'coaches');
   const { setCurrent } = edit;
   const [assignments, setAssignments] = useState<TeamCoach[] | null>(null);
-  const [failure, setFailure] = useState('');
+  const [failure, setFailure] = useState<string | ApiError>('');
   const [attempt, setAttempt] = useState(0);
   const cancel = useRef<HTMLButtonElement>(null);
   const restoreCancel = useRef(false);
@@ -492,9 +526,11 @@ function CoachesDialog(props: TeamEditProps) {
     })().catch((error) => {
       if (!cancelled) {
         setFailure(
-          error instanceof RosterChanged
-            ? 'The team changed while assignments were loading. Retry assignments to load the current roster.'
-            : 'The assigned coaches could not be loaded. Try again before editing them.',
+          isAccessDenial(error)
+            ? error
+            : error instanceof RosterChanged
+              ? 'The team changed while assignments were loading. Retry assignments to load the current roster.'
+              : 'The assigned coaches could not be loaded. Try again before editing them.',
         );
       }
     });
@@ -510,7 +546,9 @@ function CoachesDialog(props: TeamEditProps) {
         <CoachesForm team={team} edit={edit} assignments={assignments} cancelRef={cancel} />
       ) : (
         <>
-          {failure ? (
+          {isAccessDenial(failure) ? (
+            <TeamAccessDenied error={failure} resource="assigned coaches" />
+          ) : failure ? (
             <>
               <p role="alert">{failure}</p>
               <button
@@ -531,9 +569,11 @@ function CoachesDialog(props: TeamEditProps) {
             <button ref={cancel} type="button" data-initial-focus onClick={edit.cancel}>
               Cancel
             </button>
-            <button type="button" disabled>
-              Save coaches
-            </button>
+            {!isAccessDenial(failure) && (
+              <button type="button" disabled>
+                Save coaches
+              </button>
+            )}
           </div>
         </>
       )}
@@ -607,7 +647,7 @@ function CoachesForm({
 
   return (
     <form onSubmit={(event) => void submit(event)} noValidate>
-      <fieldset ref={picker} tabIndex={-1} disabled={action.pending}>
+      <fieldset ref={picker} tabIndex={-1} disabled={action.pending || edit.denial !== null}>
         <legend>Choose the members who coach this team. Administrators can coach too.</legend>
         {!members.loading && members.error === null && members.items.length === 0 ? (
           <p ref={emptyPicker} tabIndex={-1}>
@@ -645,7 +685,7 @@ function CoachesForm({
         firstPageRetryLabel="Retry members"
         firstPageLoadedLabel="Eligible members loaded."
         firstPageEmptyLabel="No eligible members found."
-        disabled={action.pending}
+        disabled={action.pending || edit.denial !== null}
         focusAfterLastPage={() =>
           (accessNotice.current ?? firstNewMember.current ?? emptyPicker.current ?? picker.current)?.focus()
         }
@@ -664,15 +704,17 @@ function CoachesForm({
         <button ref={cancelRef} type="button" disabled={edit.busy} onClick={edit.cancel}>
           Cancel
         </button>
-        <PendingButton
-          type="submit"
-          disabled={membersUnavailable}
-          aria-disabled={edit.blocked}
-          pending={action.pending}
-          pendingLabel="Saving…"
-        >
-          Save coaches
-        </PendingButton>
+        {edit.denial === null && (
+          <PendingButton
+            type="submit"
+            disabled={membersUnavailable}
+            aria-disabled={edit.blocked}
+            pending={action.pending}
+            pendingLabel="Saving…"
+          >
+            Save coaches
+          </PendingButton>
+        )}
       </div>
       <TeamSaveFeedback edit={edit} />
     </form>

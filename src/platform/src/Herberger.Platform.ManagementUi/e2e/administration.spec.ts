@@ -602,6 +602,48 @@ test('a keyboard user can review a stale rename and retry a coach save without l
   await expect(coachesOpener).toBeFocused();
 });
 
+for (const operation of ['assignments', 'archive'] as const) {
+  test(`team dialog handles denied ${operation} without offering a retry`, async ({ page }) => {
+    const team = { id: randomUUID(), name: 'Denied team', archived: false, version: 2 };
+    let archiveRequests = 0;
+    await page.route('**/api/management/v1/me', (route) =>
+      route.fulfill({ json: { id: 'admin', email: administrator.email, displayName: 'Admin', isAdministrator: true } }),
+    );
+    await page.route('**/api/management/v1/teams**', async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith('/archive')) {
+        archiveRequests++;
+        await route.abort();
+      } else if (path.endsWith('/coaches')) {
+        await route.fulfill({ status: 401 });
+      } else if (path.endsWith(`/${team.id}`)) {
+        if (operation === 'archive') await route.fulfill({ status: 403 });
+        else await route.fulfill({ json: team });
+      } else {
+        await route.fulfill({ json: { items: [team], nextCursor: null } });
+      }
+    });
+    await page.goto('/teams');
+    const opener = page.getByRole('button', {
+      name: operation === 'archive' ? 'Archive team Denied team' : 'Edit coaches of Denied team',
+    });
+    await keyboardPress(page, opener);
+    const dialog = page.getByRole('dialog');
+    if (operation === 'archive') await keyboardPress(page, dialog.getByRole('button', { name: 'Archive team' }));
+    const notice = dialog.getByRole('alert');
+    await expect(notice).toContainText(
+      operation === 'archive' ? 'Ask one of the club’s administrators' : 'Sign in again',
+    );
+    await expect(
+      dialog.getByRole('button', { name: /retry assignments|check current team|save coaches|archive team/i }),
+    ).toHaveCount(0);
+    await expect(operation === 'archive' ? notice : dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(opener).toBeFocused();
+    expect(archiveRequests).toBe(operation === 'archive' ? 1 : 0);
+  });
+}
+
 for (const picker of [false, true]) {
   for (const result of ['loaded', 'empty', 'failed'] as const) {
     for (const moveAway of [false, true]) {

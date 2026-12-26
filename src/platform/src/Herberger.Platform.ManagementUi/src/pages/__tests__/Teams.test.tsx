@@ -583,6 +583,68 @@ test.each([401, 403])('coach picker denial (%i) clears loaded choices and remove
   expect(calls.filter(({ path }) => path.includes('cursor=next'))).toHaveLength(1);
 });
 
+test.each([
+  { operation: 'load assignments', status: 401 },
+  { operation: 'rename', status: 403 },
+  { operation: 'save coaches', status: 401 },
+  { operation: 'archive', status: 403 },
+])('a denied team check stops $operation ($status) without repeating it', async ({ operation, status }) => {
+  const teamPath = `/teams/${team.id}`;
+  const coachPath = `${teamPath}/coaches`;
+  const rename = operation === 'rename';
+  const archive = operation === 'archive';
+  const loading = operation === 'load assignments';
+  const opener = rename ? 'Rename U17' : archive ? 'Archive team U17' : 'Edit coaches of U17';
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team]) },
+    { path: teamPath, body: team },
+    { path: coachPath, ...(loading ? { status } : { body: page([]) }) },
+    { path: '/members', body: page([coach]) },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await user.click(await screen.findByRole('button', { name: opener }));
+  const dialog = within(await screen.findByRole('dialog', { hidden: true }));
+  let draft: HTMLElement | undefined;
+  if (!loading) {
+    if (rename) {
+      draft = dialog.getByLabelText('New team name');
+      await user.type(draft, ' draft');
+    } else if (!archive) {
+      draft = await dialog.findByLabelText(coach.displayName);
+      await user.click(draft);
+    }
+    routes.push(
+      { path: teamPath, status },
+      rename
+        ? { path: teamPath, method: 'PATCH', status: 409 }
+        : { path: archive ? `${teamPath}/archive` : coachPath, method: archive ? 'POST' : 'PUT', failure: 'transport' },
+    );
+    await user.click(
+      dialog.getByRole('button', {
+        name: rename ? 'Save name' : archive ? 'Archive team' : 'Save coaches',
+        hidden: true,
+      }),
+    );
+    if (rename) await user.click(await dialog.findByRole('button', { name: 'Check current team', hidden: true }));
+  }
+
+  const notice = await dialog.findByText(
+    status === 401 ? /Your session is no longer valid/ : /Ask one of the club’s administrators/,
+  );
+  expect(notice).toHaveAttribute('role', 'alert');
+  expect(notice).not.toHaveTextContent(/try again/i);
+  expect(
+    dialog.queryByRole('button', { name: /retry assignments|check current team|save|archive team/i, hidden: true }),
+  ).toBeNull();
+  expect(loading ? dialog.getByRole('button', { name: 'Cancel', hidden: true }) : notice).toHaveFocus();
+  if (rename) expect(draft).toHaveValue('U17 draft');
+  if (operation === 'save coaches') expect(draft).toBeChecked();
+  expect(calls.filter(({ method }) => method !== 'GET')).toHaveLength(loading ? 0 : 1);
+});
+
 test('a stalled later assignment page is cancelled and retry saves the complete snapshot', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const stalled = deferred();
