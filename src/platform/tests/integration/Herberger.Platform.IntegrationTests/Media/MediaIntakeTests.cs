@@ -501,6 +501,99 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         Assert.Equal(container, accepted.GetProperty("container").GetString());
     }
 
+    [Theory]
+    [InlineData("put")]
+    [InlineData("initiate")]
+    [InlineData("complete")]
+    public async Task Unconfirmed_rendition_write_releases_locks_and_can_be_retried(string stage)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var settings = new Dictionary<string, string?>
+        {
+            ["Herberger:Workflows:Enabled"] = "false",
+            ["Herberger:Uploads:CleanupEnabled"] = "false",
+        };
+        await using var original = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(), settings);
+        var fault = new StorageRequestPause(request =>
+        {
+            var uri = request.RequestUri;
+            if (uri?.AbsolutePath.EndsWith("/playback.mp4", StringComparison.Ordinal) != true)
+            {
+                return false;
+            }
+
+            return stage switch
+            {
+                "put" => request.Method == HttpMethod.Put && !uri.Query.Contains("partNumber=", StringComparison.Ordinal),
+                "initiate" => request.Method == HttpMethod.Post && uri.Query.Contains("uploads", StringComparison.Ordinal),
+                "complete" => request.Method == HttpMethod.Post && uri.Query.Contains("uploadId=", StringComparison.Ordinal),
+                _ => throw new InvalidOperationException($"Unknown rendition write stage: {stage}"),
+            };
+        }, afterResponse: true);
+        await using var factory = new PlatformFactory(original.Dependencies, settings, services => services.AddSingleton<HttpClientFactory>(fault));
+        var (coach, matchId) = await UploadSessionTests.CoachAndMatchAsync(factory);
+        var videoId = await MediaSeed.PendingVideoAsync(factory, matchId, coach.Id);
+        var key = MediaIntakeWorkflow.PlaybackKey(videoId);
+        var step = ActivatorUtilities.CreateInstance<FinishIntakeStep>(factory.Services);
+        step.Data = new MediaIntakeData { VideoId = videoId };
+        var length = stage == "put" ? 32 : 64L * 1024 * 1024 + 1;
+        var prefix = "playback"u8.ToArray();
+        var store = factory.Services.GetRequiredService<ObjectStore>();
+        using var s3 = new AmazonS3Client(new BasicAWSCredentials(RustFsFixture.AccessKey, RustFsFixture.SecretKey),
+            new AmazonS3Config { ServiceURL = original.Dependencies.ObjectStoreEndpoint.ToString(), ForcePathStyle = true, AuthenticationRegion = "us-east-1" });
+
+        await using var first = await PreparedAsync();
+        fault.Arm();
+        var write = step.StorePlaybackAsync(first, ct);
+        await fault.Paused.WaitAsync(TimeSpan.FromSeconds(30), ct);
+        factory.Time.Advance(TimeSpan.FromMinutes(2));
+        await Assert.ThrowsAsync<TimeoutException>(() => write.WaitAsync(TimeSpan.FromSeconds(15), ct));
+        Assert.Equal("pending", await Seed.QueryAsync<string>(factory, "SELECT inspection_state FROM app.video WHERE id = @videoId", new { videoId }));
+        Assert.Null(await Seed.QueryAsync<string?>(factory, "SELECT playback_key FROM app.video WHERE id = @videoId", new { videoId }));
+
+        var committed = await store.GetInfoAsync(key, ct);
+        if (stage == "initiate")
+        {
+            Assert.Null(committed);
+            Assert.Single(await UploadsAsync());
+        }
+        else
+        {
+            Assert.Equal(length, committed?.SizeBytes);
+        }
+
+        factory.Time.Advance(FinishIntakeStep.MultipartCleanupDelay);
+        var cleanup = factory.Services.GetRequiredService<AbandonedUploadCleanup>();
+        await cleanup.RunOnceAsync(ct);
+        Assert.Empty(await UploadsAsync());
+        Assert.Equal(committed, await store.GetInfoAsync(key, ct));
+
+        await using var retry = await PreparedAsync();
+        await step.StorePlaybackAsync(retry, ct).WaitAsync(TimeSpan.FromSeconds(30), ct);
+        factory.Time.Advance(FinishIntakeStep.MultipartCleanupDelay);
+        await cleanup.RunOnceAsync(ct);
+        Assert.Empty(await UploadsAsync());
+        Assert.Equal("accepted", await Seed.QueryAsync<string>(factory, "SELECT inspection_state FROM app.video WHERE id = @videoId", new { videoId }));
+        Assert.Equal(length, (await store.GetInfoAsync(key, ct))?.SizeBytes);
+        var read = new byte[prefix.Length];
+        Assert.Equal(read.Length, await store.ReadPrefixAsync(key, read, ct));
+        Assert.Equal(prefix, read);
+
+        async Task<FileStream> PreparedAsync()
+        {
+            var file = File.Create(Path.GetTempFileName(), 4096, FileOptions.DeleteOnClose | FileOptions.Asynchronous);
+            file.SetLength(length);
+            await file.WriteAsync(prefix, ct);
+            return file;
+        }
+
+        async Task<List<MultipartUpload>> UploadsAsync()
+        {
+            var page = await s3.ListMultipartUploadsAsync(new ListMultipartUploadsRequest { BucketName = store.Bucket, Prefix = key }, ct);
+            return page.MultipartUploads ?? [];
+        }
+    }
+
     [Fact]
     public async Task Stranded_rendition_uploads_are_reconciled_after_abort_failure_and_restart()
     {

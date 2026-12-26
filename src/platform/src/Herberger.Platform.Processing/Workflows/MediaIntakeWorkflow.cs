@@ -176,6 +176,8 @@ public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore obje
                 throw new InvalidOperationException("The rendition upload intent was already reconciled. Retry preparing the rendition.");
             }
 
+            // An unconfirmed write rolls back this transaction and releases its locks for retry and cleanup.
+            // The separately committed multipart intent only aborts unfinished uploads, never the object.
             await objectStore.PutRenditionAsync(key, file, MediaPreparer.PlaybackContentType, cancellationToken).ConfigureAwait(false);
             await new RecordInspectionCommand(Data.VideoId, InspectionState.Accepted, null, key, Data.Properties)
                 .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);

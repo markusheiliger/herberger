@@ -21,7 +21,7 @@ public sealed class ObjectStore : IDisposable
     private const long RenditionPartSize = 64L * 1024 * 1024;
     /// <summary>Lifetime of internal presigned reads used by the media proxy and inspection (research R6).</summary>
     public static readonly TimeSpan PresignedReadLifetime = TimeSpan.FromSeconds(60);
-    private static readonly TimeSpan _partWriteBudget = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan _writeAttemptBudget = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan _rangeReadBudget = TimeSpan.FromSeconds(5);
 
     private readonly AmazonS3Client _client;
@@ -159,7 +159,7 @@ public sealed class ObjectStore : IDisposable
                 DisablePayloadSigning = _unsignedPayloads,
                 UseChunkEncoding = false,
             },
-            ct), _partWriteBudget, _time, cancellationToken).ConfigureAwait(false);
+            ct), _writeAttemptBudget, _time, cancellationToken).ConfigureAwait(false);
         return new UploadedPart(partNumber, response.ETag);
     }
 
@@ -289,7 +289,7 @@ public sealed class ObjectStore : IDisposable
 
     public static bool RequiresMultipartRendition(long length) => length > RenditionPartSize;
 
-    /// <summary>Stores a prepared, seekable rendition without exceeding the S3 single-PUT limit.</summary>
+    /// <summary>Stores a prepared, seekable rendition with a separate deadline for each S3 write.</summary>
     public async Task PutRenditionAsync(string key, Stream content, string contentType, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(content);
@@ -302,11 +302,13 @@ public sealed class ObjectStore : IDisposable
         content.Position = 0;
         if (!RequiresMultipartRendition(length))
         {
-            await PutAsync(key, content, contentType, cancellationToken).ConfigureAwait(false);
+            await StorageDeadline.RunAsync(ct => PutAsync(key, content, contentType, ct),
+                _writeAttemptBudget, _time, cancellationToken).ConfigureAwait(false);
             return;
         }
 
-        var upload = await CreateMultipartUploadAsync(key, contentType, cancellationToken).ConfigureAwait(false);
+        var upload = await StorageDeadline.RunAsync(ct => CreateMultipartUploadAsync(key, contentType, ct),
+            _writeAttemptBudget, _time, cancellationToken).ConfigureAwait(false);
         try
         {
             var parts = new List<UploadedPart>();
@@ -317,7 +319,8 @@ public sealed class ObjectStore : IDisposable
                     cancellationToken).ConfigureAwait(false));
             }
 
-            await CompleteMultipartUploadAsync(key, upload, parts, cancellationToken).ConfigureAwait(false);
+            await StorageDeadline.RunAsync(ct => CompleteMultipartUploadAsync(key, upload, parts, ct),
+                _writeAttemptBudget, _time, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception uploadError)
         {
