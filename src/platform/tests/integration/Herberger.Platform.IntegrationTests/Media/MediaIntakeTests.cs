@@ -756,7 +756,7 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         {
             persistedError = await Seed.QueryAsync<string?>(factory, """
                 SELECT e."Message"
-                FROM wfc."ExecutionError" e JOIN app.video v ON e."WorkflowId" = v.intake_workflow_id
+                FROM app.video v LEFT JOIN wfc."ExecutionError" e ON e."WorkflowId" = v.intake_workflow_id
                 WHERE v.id = @videoId
                 ORDER BY e."PersistenceId"
                 LIMIT 1
