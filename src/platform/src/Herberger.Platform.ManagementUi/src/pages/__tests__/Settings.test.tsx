@@ -143,7 +143,18 @@ test('an antiforgery rejection keeps the preference draft and Save available wit
   const detail = 'The request could not be verified. Reload the page and try again.';
   const calls = fakeApi([
     { path: '/me', body: administrator },
-    { method: 'PATCH', path: '/me/notification-settings', status: 403, body: { detail }, delay: rejection.promise },
+    {
+      method: 'PATCH',
+      path: '/me/notification-settings',
+      status: 403,
+      body: {
+        type: 'https://herberger.app/problems/forbidden',
+        title: "You don't have access to this.",
+        status: 403,
+        detail,
+      },
+      delay: rejection.promise,
+    },
   ]);
   const user = userEvent.setup();
   renderApp('/settings');
