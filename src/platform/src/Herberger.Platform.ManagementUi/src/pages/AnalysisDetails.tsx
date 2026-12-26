@@ -26,12 +26,12 @@ function AnalysisDetailsPage({ id }: { id: string }) {
   const retry = useRef<HTMLButtonElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const summary = useRef<HTMLHeadingElement>(null);
-  const removedRetry = useRef<HTMLButtonElement | null>(null);
+  const removedFocus = useRef<HTMLElement | null>(null);
 
   useLayoutEffect(() => {
-    const control = removedRetry.current;
-    removedRetry.current = null;
-    if (control !== null && !control.isConnected && document.activeElement === document.body) {
+    const element = removedFocus.current;
+    removedFocus.current = null;
+    if (element !== null && !element.isConnected && document.activeElement === document.body) {
       (summary.current ?? title.current)?.focus();
     }
   }, [state]);
@@ -46,7 +46,9 @@ function AnalysisDetailsPage({ id }: { id: string }) {
     const finish = (result: AnalysisState) => {
       const stillRetryable = result.kind === 'failed' || (result.kind === 'loaded' && result.refresh === 'failed');
       if (!stillRetryable && document.activeElement === retry.current) {
-        removedRetry.current = retry.current;
+        removedFocus.current = retry.current;
+      } else if (result.kind !== 'loaded' && document.activeElement === summary.current) {
+        removedFocus.current = summary.current;
       }
       setState(result);
     };

@@ -1002,6 +1002,75 @@ for (const outcome of ['loaded', 'moved away', 'missing', 'timed out', 'signed o
   });
 }
 
+for (const [status, moveAway, guidance] of [
+  [403, false, /Ask one of the club’s administrators/],
+  [404, false, /This analysis is no longer available/],
+  [404, true, /This analysis is no longer available/],
+  [503, false, /The analysis could not be refreshed/],
+] as const) {
+  test(`live analysis refresh ${status} preserves keyboard continuation${moveAway ? ' after moving focus' : ''}`, async ({
+    page,
+  }) => {
+    const analysis: ManagedAnalysis = {
+      id: 'refresh-focus-analysis',
+      videoId: 'video',
+      videoFileName: 'Live focus.mkv',
+      matchId: 'match',
+      matchTitle: 'Friendly',
+      teamName: 'U15',
+      requestedByName: 'Coach',
+      stage: 'waiting',
+      stageChangedAt: '2026-01-01T00:00:00Z',
+      createdAt: '2026-01-01T00:00:00Z',
+      artifacts: [],
+    };
+    let attempts = 0;
+    let finish!: () => void;
+    const stalled = new Promise<void>((resolve) => (finish = resolve));
+    await page.route('**/api/management/v1/me', (route) =>
+      route.fulfill({ json: { id: 'admin', displayName: 'Admin', isAdministrator: true } }),
+    );
+    await page.route(`**/api/management/v1/analyses/${analysis.id}`, async (route) => {
+      switch (++attempts) {
+        case 1:
+          return route.fulfill({ status: 503 });
+        case 2:
+          return route.fulfill({ json: analysis });
+        default:
+          await stalled;
+          return route.fulfill({ status });
+      }
+    });
+    try {
+      await page.goto(`/analyses/${analysis.id}`);
+      const main = page.getByRole('main');
+      const summary = main.getByRole('heading', { name: analysis.videoFileName });
+      const back = main.getByRole('link', { name: 'Back to Processing' });
+      await keyboardPress(page, main.getByRole('button', { name: 'Try again' }));
+      await expect(summary).toBeFocused();
+      if (moveAway) {
+        await page.keyboard.press('Shift+Tab');
+        await expect(back).toBeFocused();
+      }
+      finish();
+
+      await expect(main.getByRole('alert')).toHaveText(guidance);
+      if (status === 503) {
+        await expect(summary).toBeFocused();
+      } else {
+        await expect(summary).toHaveCount(0);
+        await expect(moveAway ? back : main.getByRole('heading', { name: 'Analysis details' })).toBeFocused();
+        if (!moveAway) {
+          await page.keyboard.press('Tab');
+          await expect(back).toBeFocused();
+        }
+      }
+    } finally {
+      finish();
+    }
+  });
+}
+
 test('open analysis details recover from a refresh failure and show final results without reloading', async ({
   page,
 }) => {
