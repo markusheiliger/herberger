@@ -37,7 +37,21 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Sources**: `contracts/http-conventions.md` (Errors and Media reads), FR-017/023/041, SC-009
 - **Tasks**: T370
 
+### Actionable API error details
+
+- **Rule**: A user-facing API error must explain the failure and give a next step its caller can take, without weakening the existing denial or disclosure rules.
+- **Sources**: Constitution VIII, FR-017, `contracts/http-conventions.md`: Errors, T028
+- **Tasks**: T374
+- **Occurrences**: `DenialResultHandler` (Staff Manager and job challenges, write-time inactive job claim), `ManagerEndpoints` (missing job claim, unknown or foreign claim release), `JobEndpoints` (wrong artifact kind), `EmailDeliveriesEndpoints` (non-failed delivery retry), and `Member.Reinvite` → `MembersEndpoints` (member still has access).
+
 ## Open spec decisions
+
+### OD1: Notification delivery after uncertain SMTP acceptance
+
+- **Quality word**: one email.
+- **Requirement**: FR-038a, US4/AC6–7, US5/AC2.
+- **Open question**: If relay acceptance cannot be confirmed or durably recorded, should the Platform retry with a risk of duplicate delivery, or withhold an automatic retry with a risk of missed delivery?
+- **Evidence**: `Herberger.Platform.Email/Dispatch/EmailDispatcher.cs` sends before committing the delivery status in PostgreSQL. `ClaimDueEmailsQuery.sql` makes an expired queued lease eligible again. Clean acceptance followed by a failed SMTP teardown is already handled; losing the acceptance response or the durable status update is a separate case.
 
 ## Round log
 
@@ -48,3 +62,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-26 · Phase 92 · gaps 1 · settled 5 · new open decisions 0
 - 2026-12-26 · Phase 93 · gaps 1 · settled 5 · new open decisions 0
 - 2026-12-26 · Phase 94 · gaps 1 · settled 5 · new open decisions 0
+- 2026-12-26 · Phase 95 · gaps 1 · settled 5 · new open decisions 1
