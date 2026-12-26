@@ -168,16 +168,17 @@ public sealed partial class ReadinessGate : IDisposable
     /// <summary>Once initialized, operations handle dependency failures; until then ordinary requests wait.</summary>
     public async Task<bool> AllowsRequestsAsync(CancellationToken cancellationToken)
     {
-        if (_initialized)
+        // Throttle dependency probes, not bootstrap marker reads: the marker can change between requests.
+        if (_readInitializationStatus() is { } report)
         {
-            if (_readInitializationStatus() is not { } report)
-            {
-                return true;
-            }
-
             _initialized = false;
             Remember(report);
             return false;
+        }
+
+        if (_initialized)
+        {
+            return true;
         }
 
         if (Environment.TickCount64 - Interlocked.Read(ref _lastCheckTicks) < _recheckInterval.TotalMilliseconds)
