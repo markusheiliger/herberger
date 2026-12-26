@@ -6,6 +6,7 @@ import {
   administrator,
   baseURL,
   coach,
+  failedAnalysisLinkVariable,
   timingSamples,
   type AccountTimingLinks,
 } from './environment';
@@ -324,6 +325,90 @@ test('first-page retries and unconfirmed session actions meet the acknowledgemen
       }
       expect(sessionChecks).toBe(session.results.length + 1);
       expect(signOutPosts).toBe(1);
+    }
+  }
+  expectWithinBudget(timings);
+});
+
+test('opening the job failure email link meets the initial analysis read budgets', async ({ page }) => {
+  const renderedLink = process.env[failedAnalysisLinkVariable];
+  if (!renderedLink) throw new Error(`Provide the rendered job failure email link via ${failedAnalysisLinkVariable}.`);
+  const link = new URL(renderedLink);
+  const filename = 'failed-analysis.mkv';
+  const unavailable = 'This analysis is no longer available. Check the link or look for it in Processing.';
+  const temporaryError = 'The analysis could not be loaded. Check your connection and try again.';
+  const timings: Array<Timing & { action: string }> = [];
+
+  await page.goto('/sign-in');
+  await page.getByLabel('Email address').fill(administrator.email);
+  await page.getByLabel('Password').fill(administrator.password);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Members', exact: true })).toBeVisible();
+
+  await page.addInitScript(
+    ({ href, filename, unavailable, temporaryError }) => {
+      if (location.href !== href) return;
+      const shown = (selector: string, text: string) =>
+        Array.from(document.querySelectorAll(selector)).some(
+          (target) =>
+            target.textContent?.trim() === text &&
+            target.getClientRects().length > 0 &&
+            getComputedStyle(target).visibility === 'visible',
+        );
+      const sample = () => {
+        if (
+          performance.getEntriesByName('analysis-pending').length === 0 &&
+          shown('main [role="status"]', 'Loading the analysis…')
+        ) {
+          performance.mark('analysis-pending');
+        }
+        if (
+          (shown('main h2', filename) && shown('main dd', 'The detection job failed.')) ||
+          shown('main [role="alert"]', unavailable) ||
+          (shown('main [role="alert"]', temporaryError) && shown('main button', 'Try again'))
+        ) {
+          performance.mark('analysis-result');
+        } else {
+          requestAnimationFrame(sample);
+        }
+      };
+      requestAnimationFrame(sample);
+    },
+    { href: link.href, filename, unavailable, temporaryError },
+  );
+
+  let status = 200;
+  let reads = 0;
+  await page.route(new URL(`/api/management/v1${link.pathname}`, link).href, async (route) => {
+    reads++;
+    // Give even an immediate dependency response a chance to show the read's pending state.
+    await page.evaluate(
+      () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+    );
+    return status === 200 ? route.continue() : route.fulfill({ status });
+  });
+
+  for (let sample = 0; sample < timingSamples; sample++) {
+    for (status of [200, 404, 503]) {
+      reads = 0;
+      await page.goto(link.href);
+      await page.waitForFunction(() => performance.getEntriesByName('analysis-result').length > 0, null, {
+        timeout: 5000,
+      });
+      // Navigation timing starts when the email link is opened, before the app checks the existing session.
+      const timing = await page.evaluate(() => ({
+        acknowledgement: performance.getEntriesByName('analysis-pending')[0]?.startTime ?? Number.POSITIVE_INFINITY,
+        result: performance.getEntriesByName('analysis-result')[0].startTime,
+      }));
+      timings.push({ action: `initial analysis details: ${status}`, ...timing });
+      const main = page.getByRole('main');
+      if (status === 200) {
+        await expect(main.getByRole('heading', { name: filename })).toBeVisible();
+      } else {
+        await expect(main.getByRole('alert')).toHaveText(status === 404 ? unavailable : temporaryError);
+        if (status === 503) await expect(main.getByRole('button', { name: 'Try again' })).toBeEnabled();
+      }
+      expect(reads).toBe(1);
     }
   }
   expectWithinBudget(timings);
