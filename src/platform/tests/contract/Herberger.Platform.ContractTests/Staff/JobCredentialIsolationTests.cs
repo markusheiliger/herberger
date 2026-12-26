@@ -1,12 +1,15 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using Amazon.Runtime;
+using Herberger.Platform.Api.Staff;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Staff;
 using Herberger.Platform.Processing.Jobs;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Herberger.Platform.ContractTests.Staff;
 
@@ -34,8 +37,13 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
         var pause = new StorageRequestPause(IsPlaybackMetadata, afterResponse: true);
         var failure = storageError is { } status ? new StorageRequestFailure(IsPlaybackMetadata, status) : null;
         var missing = !stalled && failure is null;
+        var logger = new JobDescriptorLogger();
         await using var factory = new PlatformFactory(original.Dependencies,
-            configureServices: services => services.AddSingleton<HttpClientFactory>(failure is null ? pause : failure));
+            configureServices: services =>
+            {
+                services.AddSingleton<HttpClientFactory>(failure is null ? pause : failure);
+                services.AddLogging(logging => logging.AddProvider(logger));
+            });
         byte[] content = [1, 2, 3, 4];
         var club = await StaffSeed.ClubAsync(factory, content);
         var (_, jobId) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id);
@@ -55,6 +63,7 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
         await _contract.AssertMatchesAsync(denied);
         Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
         Assert.Equal("https://herberger.app/problems/unauthenticated", await ManagementSession.ProblemTypeAsync(denied));
+        Assert.Empty(logger.Entries);
 
         if (stalled)
         {
@@ -73,8 +82,22 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
         await _contract.AssertMatchesAsync(unavailable);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
         Assert.Equal("https://herberger.app/problems/dependency-unavailable", await ManagementSession.ProblemTypeAsync(unavailable));
-        Assert.True(unavailable.Headers.RetryAfter?.Delta > TimeSpan.Zero);
+        Assert.Equal(TimeSpan.FromSeconds(5), unavailable.Headers.RetryAfter?.Delta);
         Assert.DoesNotContain(playbackKey, await unavailable.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+
+        if (missing || stalled)
+        {
+            var entry = Assert.Single(logger.Entries);
+            Assert.Equal(LogLevel.Warning, entry.Level);
+            Assert.Equal(stalled
+                ? "Staff job descriptor is unavailable: object-store metadata lookup exceeded its deadline"
+                : "Staff job descriptor is unavailable: job input metadata is missing", entry.Message);
+            Assert.Null(entry.Error);
+        }
+        else
+        {
+            Assert.Empty(logger.Entries);
+        }
 
         failure?.RestoreRequests();
         if (missing)
@@ -92,6 +115,21 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
         var input = Assert.Single(descriptor.GetProperty("inputs").EnumerateArray());
         Assert.Equal(club.VideoId, input.GetProperty("inputId").GetGuid());
         Assert.Equal(content.LongLength, input.GetProperty("sizeBytes").GetInt64());
+        Assert.Equal(missing || stalled ? 1 : 0, logger.Entries.Count);
+    }
+
+    private sealed class JobDescriptorLogger : ILoggerProvider, ILogger
+    {
+        public ConcurrentQueue<(LogLevel Level, string Message, Exception? Error)> Entries { get; } = new();
+
+        public ILogger CreateLogger(string categoryName) =>
+            categoryName == typeof(JobEndpoints).FullName ? this : Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Entries.Enqueue((logLevel, formatter(state, exception), exception));
+        public void Dispose() { }
     }
 
     [Fact]

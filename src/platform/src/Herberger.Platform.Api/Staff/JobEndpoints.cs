@@ -43,7 +43,7 @@ public sealed record OutcomeResponse(string Result, IReadOnlyList<Guid> Artifact
 /// the credential alone; paths never name a job, so a container can't reach another job's data (User Story 5
 /// scenario 5, FR-029).
 /// </summary>
-public static class JobEndpoints
+public static partial class JobEndpoints
 {
     private const string Uploads = "/artifacts/uploads";
     private const int MaxOutcomeBytes = 16 * 1024;
@@ -71,7 +71,8 @@ public static class JobEndpoints
         return group;
     }
 
-    private static async Task<IResult> DescribeAsync(HttpContext http, PlatformDatabase database, ObjectStore objectStore, CancellationToken cancellationToken)
+    private static async Task<IResult> DescribeAsync(
+        HttpContext http, PlatformDatabase database, ObjectStore objectStore, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
     {
         var attempt = http.GetCurrentAttempt();
         var (job, inputs) = await database.ReadAsync(
@@ -90,12 +91,12 @@ public static class JobEndpoints
             }
             catch (TimeoutException)
             {
-                return MetadataUnavailable(http);
+                return MetadataUnavailable(http, loggerFactory, "object-store metadata lookup exceeded its deadline", cancellationToken);
             }
 
             if (size is null)
             {
-                return MetadataUnavailable(http);
+                return MetadataUnavailable(http, loggerFactory, "job input metadata is missing", cancellationToken);
             }
 
             described.Add(new JobInputResponse(input.InputId, input.Kind, input.ContentType, size.Value));
@@ -110,11 +111,16 @@ public static class JobEndpoints
             new ResourceNeedsResponse(job!.RequiredCpuCores, job.RequiredMemoryMib, job.RequiresGpu)));
     }
 
-    private static IResult MetadataUnavailable(HttpContext http)
+    private static IResult MetadataUnavailable(HttpContext http, ILoggerFactory loggerFactory, string reason, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        LogMetadataUnavailable(loggerFactory.CreateLogger(typeof(JobEndpoints).FullName!), reason);
         http.Response.Headers.RetryAfter = "5";
         return ProblemMapping.Problem(ProblemTypes.DependencyUnavailable, "The job input metadata is unavailable. Try again in a moment.");
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Staff job descriptor is unavailable: {Reason}")]
+    private static partial void LogMetadataUnavailable(ILogger logger, string reason);
 
     private static async Task<IResult> ReadInputAsync(
         Guid inputId, HttpContext http, PlatformDatabase database, MediaReadForwarder forwarder, CancellationToken cancellationToken)
