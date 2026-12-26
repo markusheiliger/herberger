@@ -51,6 +51,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T375
 - **Occurrences**: `ProblemMapping.Customize` (framework request binding through status-code pages; Client notification settings, Management team creation, Staff progress), `ProblemMapping.FromError` (domain-validation mapping), and the Client, Staff, and Management OpenAPI problem schemas.
 
+### Initial coach-assignment editor timing
+
+- **Rule**: Measure the initial Edit coaches action from activation to its own visible pending feedback and to usable choices, an explicit empty result, or an actionable error. Timings for retries, pagination and saves do not cover opening the editor.
+- **Sources**: Constitution IX, FR-016, US2/AC5, SC-006, plan: Responsiveness
+- **Tasks**: T376
+- **Occurrences**: Management UI `src/pages/Teams.tsx` (`CoachesDialog` initial assigned-coach read and `CoachesForm` first eligible-member page), and `e2e/performance.spec.ts` (timing gate).
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -71,3 +78,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-26 · Phase 94 · gaps 1 · settled 5 · new open decisions 0
 - 2026-12-26 · Phase 95 · gaps 1 · settled 5 · new open decisions 1
 - 2026-12-26 · Phase 96 · gaps 1 · settled 6 · new open decisions 0
+- 2026-12-26 · Phase 97 · gaps 1 · settled 7 · new open decisions 0
