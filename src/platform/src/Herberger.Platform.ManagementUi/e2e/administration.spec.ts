@@ -804,20 +804,35 @@ test('a keyboard user can review a stale rename and retry a coach save without l
   await expect(coachesOpener).toBeFocused();
 });
 
-for (const operation of ['assignments', 'archive'] as const) {
+for (const operation of ['assignments', 'archive', 'rename', 'save coaches'] as const) {
   test(`team dialog handles denied ${operation} without offering a retry`, async ({ page }) => {
     const team = { id: randomUUID(), name: 'Denied team', archived: false, version: 2 };
-    let archiveRequests = 0;
+    let mutations = 0;
     await page.route('**/api/management/v1/me', (route) =>
       route.fulfill({ json: { id: 'admin', email: administrator.email, displayName: 'Admin', isAdministrator: true } }),
+    );
+    await page.route('**/api/management/v1/members?*', (route) =>
+      route.fulfill({
+        json: {
+          items: [{ id: 'coach', displayName: coach.displayName, status: 'active', isAdministrator: false }],
+          nextCursor: null,
+        },
+      }),
     );
     await page.route('**/api/management/v1/teams**', async (route) => {
       const path = new URL(route.request().url()).pathname;
       if (path.endsWith('/archive')) {
-        archiveRequests++;
+        mutations++;
         await route.abort();
+      } else if (route.request().method() !== 'GET') {
+        mutations++;
+        await route.fulfill({ status: operation === 'rename' ? 403 : 401 });
       } else if (path.endsWith('/coaches')) {
-        await route.fulfill({ status: 401 });
+        if (operation === 'assignments') await route.fulfill({ status: 401 });
+        else
+          await route.fulfill({
+            json: { items: [{ memberId: 'coach', displayName: coach.displayName }], nextCursor: null },
+          });
       } else if (path.endsWith(`/${team.id}`)) {
         if (operation === 'archive') await route.fulfill({ status: 403 });
         else await route.fulfill({ json: team });
@@ -827,22 +842,44 @@ for (const operation of ['assignments', 'archive'] as const) {
     });
     await page.goto('/teams');
     const opener = page.getByRole('button', {
-      name: operation === 'archive' ? 'Archive team Denied team' : 'Edit coaches of Denied team',
+      name:
+        operation === 'archive'
+          ? 'Archive team Denied team'
+          : operation === 'rename'
+            ? 'Rename Denied team'
+            : 'Edit coaches of Denied team',
     });
     await keyboardPress(page, opener);
     const dialog = page.getByRole('dialog');
     if (operation === 'archive') await keyboardPress(page, dialog.getByRole('button', { name: 'Archive team' }));
+    if (operation === 'rename') {
+      await dialog.getByLabel('New team name').fill('Private draft');
+      await keyboardPress(page, dialog.getByRole('button', { name: 'Save name' }));
+    }
+    if (operation === 'save coaches') {
+      await expect(dialog.getByRole('checkbox', { name: coach.displayName })).toBeChecked();
+      await keyboardPress(page, dialog.getByRole('button', { name: 'Save coaches' }));
+    }
     const notice = dialog.getByRole('alert');
     await expect(notice).toContainText(
-      operation === 'archive' ? 'Ask one of the club’s administrators' : 'Sign in again',
+      operation === 'archive' || operation === 'rename' ? 'Ask one of the club’s administrators' : 'Sign in again',
     );
     await expect(
-      dialog.getByRole('button', { name: /retry assignments|check current team|save coaches|archive team/i }),
+      dialog.getByRole('button', { name: /retry assignments|check current team|save|archive team/i }),
     ).toHaveCount(0);
-    await expect(operation === 'archive' ? notice : dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
-    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveAccessibleName(
+      operation === 'archive' ? 'Archive team' : operation === 'rename' ? 'Rename team' : 'Edit coaches',
+    );
+    await expect(dialog).not.toContainText('Denied team');
+    await expect(dialog).not.toContainText('Nothing is deleted');
+    await expect(dialog).not.toContainText(coach.displayName);
+    await expect(dialog.getByRole('textbox')).toHaveCount(0);
+    await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Close' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(dialog).toHaveCount(0);
     await expect(opener).toBeFocused();
-    expect(archiveRequests).toBe(operation === 'archive' ? 1 : 0);
+    expect(mutations).toBe(operation === 'assignments' ? 0 : 1);
   });
 }
 

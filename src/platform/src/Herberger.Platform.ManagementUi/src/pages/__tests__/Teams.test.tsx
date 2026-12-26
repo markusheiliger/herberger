@@ -607,14 +607,11 @@ test.each([
   renderApp('/teams');
   await user.click(await screen.findByRole('button', { name: opener }));
   const dialog = within(await screen.findByRole('dialog', { hidden: true }));
-  let draft: HTMLElement | undefined;
   if (!loading) {
     if (rename) {
-      draft = dialog.getByLabelText('New team name');
-      await user.type(draft, ' draft');
+      await user.type(dialog.getByLabelText('New team name'), ' draft');
     } else if (!archive) {
-      draft = await dialog.findByLabelText(coach.displayName);
-      await user.click(draft);
+      await user.click(await dialog.findByLabelText(coach.displayName));
     }
     routes.push(
       { path: teamPath, status },
@@ -639,9 +636,14 @@ test.each([
   expect(
     dialog.queryByRole('button', { name: /retry assignments|check current team|save|archive team/i, hidden: true }),
   ).toBeNull();
-  expect(loading ? dialog.getByRole('button', { name: 'Cancel', hidden: true }) : notice).toHaveFocus();
-  if (rename) expect(draft).toHaveValue('U17 draft');
-  if (operation === 'save coaches') expect(draft).toBeChecked();
+  expect(dialog.getByText(rename ? 'Rename team' : archive ? 'Archive team' : 'Edit coaches')).toBeInTheDocument();
+  expect(dialog.queryByText(/U17|Nothing is deleted/)).toBeNull();
+  expect(dialog.queryByLabelText('New team name')).toBeNull();
+  expect(dialog.queryByLabelText(coach.displayName)).toBeNull();
+  const close = dialog.getByRole('button', { name: 'Close', hidden: true });
+  expect(close).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(screen.queryByRole('dialog', { hidden: true })).toBeNull();
   expect(calls.filter(({ method }) => method !== 'GET')).toHaveLength(loading ? 0 : 1);
 });
 

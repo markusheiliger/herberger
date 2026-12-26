@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
 import {
   api,
   ApiError,
@@ -236,49 +236,80 @@ function ArchiveDialog({
   };
 
   return (
-    <Dialog title="Archive team" open onClose={cancel} focusFallback={focusFallback}>
+    <TeamDialog
+      title="Archive team"
+      deniedTitle="Archive team"
+      denial={denial}
+      denialContext={step === 'check' ? 'The archive could not be confirmed.' : undefined}
+      onClose={cancel}
+      focusFallback={focusFallback}
+    >
       <p>Archive {current.name}? Its coaches no longer see the team or its matches and videos. Nothing is deleted.</p>
       <p role="status">
-        {denial !== null
-          ? step === 'check' && 'The archive could not be confirmed.'
-          : step === 'check'
-            ? 'Check the current team before trying to archive it again.'
-            : step === 'review'
-              ? 'The team is still active. Review the current team and confirm if you still want to archive it.'
-              : null}
+        {step === 'check'
+          ? 'Check the current team before trying to archive it again.'
+          : step === 'review'
+            ? 'The team is still active. Review the current team and confirm if you still want to archive it.'
+            : null}
       </p>
-      {denial !== null ? (
-        <TeamAccessDenied error={denial} resource="the current team" />
-      ) : (
-        <div role="alert">{action.error !== null && <p className="field-error">{action.error.message}</p>}</div>
-      )}
+      <div role="alert">{action.error !== null && <p className="field-error">{action.error.message}</p>}</div>
       <div className="dialog-actions">
         <button type="button" data-initial-focus disabled={action.pending} onClick={cancel}>
           Cancel
         </button>
-        {denial === null && (
-          <PendingButton
-            type="button"
-            className={step === 'check' ? undefined : 'danger'}
-            pending={action.pending}
-            pendingLabel={step === 'check' ? 'Checking team…' : 'Archiving…'}
-            onClick={submit}
-          >
-            {step === 'check' ? 'Check current team' : 'Archive team'}
-          </PendingButton>
-        )}
+        <PendingButton
+          type="button"
+          className={step === 'check' ? undefined : 'danger'}
+          pending={action.pending}
+          pendingLabel={step === 'check' ? 'Checking team…' : 'Archiving…'}
+          onClick={submit}
+        >
+          {step === 'check' ? 'Check current team' : 'Archive team'}
+        </PendingButton>
       </div>
-    </Dialog>
+    </TeamDialog>
   );
 }
 
-function TeamAccessDenied({ error, resource }: { error: ApiError; resource: string }) {
-  const notice = useRef<HTMLParagraphElement>(null);
+function TeamDialog({
+  title,
+  deniedTitle,
+  denial,
+  denialContext,
+  onClose,
+  focusFallback,
+  children,
+}: {
+  title: string;
+  deniedTitle: string;
+  denial: ApiError | null;
+  denialContext?: string;
+  onClose: () => void;
+  focusFallback: TeamEditProps['focusFallback'];
+  children: ReactNode;
+}) {
+  const close = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
+    if (denial === null) return;
     const focused = document.activeElement;
-    if (focused === document.body || focused === notice.current?.closest('dialog')) notice.current?.focus();
-  }, []);
-  return <AccessDeniedNotice ref={notice} error={error} resource={resource} />;
+    if (focused === document.body || focused === close.current?.closest('dialog')) close.current?.focus();
+  }, [denial]);
+  return (
+    <Dialog title={denial === null ? title : deniedTitle} open onClose={onClose} focusFallback={focusFallback}>
+      {denial === null ? (
+        children
+      ) : (
+        <>
+          <AccessDeniedNotice error={denial} resource="team details" context={denialContext} />
+          <div className="dialog-actions">
+            <button ref={close} type="button" onClick={onClose}>
+              Close
+            </button>
+          </div>
+        </>
+      )}
+    </Dialog>
+  );
 }
 
 async function readTeam(id: string, read: ManagementRead): Promise<Team | undefined> {
@@ -425,7 +456,6 @@ function useTeamEdit({ team, onCurrent, onDone }: TeamEditProps, edit: 'name' | 
 }
 
 function TeamSaveFeedback({ edit }: { edit: ReturnType<typeof useTeamEdit> }) {
-  if (edit.denial !== null) return <TeamAccessDenied error={edit.denial} resource="the current team" />;
   return (
     <>
       <div role="alert">
@@ -469,12 +499,18 @@ function RenameDialog(props: TeamEditProps) {
   };
 
   return (
-    <Dialog title={`Rename ${team.name}`} open onClose={edit.cancel} focusFallback={props.focusFallback}>
+    <TeamDialog
+      title={`Rename ${team.name}`}
+      deniedTitle="Rename team"
+      denial={edit.denial}
+      onClose={edit.cancel}
+      focusFallback={props.focusFallback}
+    >
       <form onSubmit={(event) => void submit(event)} noValidate>
         <TextField
           label="New team name"
           value={name}
-          readOnly={action.pending || edit.denial !== null}
+          readOnly={action.pending}
           maxLength={120}
           onChange={(e) => setName(e.target.value)}
           error={action.error?.fieldError('name')}
@@ -484,15 +520,13 @@ function RenameDialog(props: TeamEditProps) {
           <button type="button" disabled={edit.busy} onClick={edit.cancel}>
             Cancel
           </button>
-          {edit.denial === null && (
-            <PendingButton type="submit" aria-disabled={edit.blocked} pending={action.pending} pendingLabel="Saving…">
-              Save name
-            </PendingButton>
-          )}
+          <PendingButton type="submit" aria-disabled={edit.blocked} pending={action.pending} pendingLabel="Saving…">
+            Save name
+          </PendingButton>
         </div>
         <TeamSaveFeedback edit={edit} />
       </form>
-    </Dialog>
+    </TeamDialog>
   );
 }
 
@@ -540,16 +574,20 @@ function CoachesDialog(props: TeamEditProps) {
     };
   }, [attempt, setCurrent, team.id]);
 
-  const denied = typeof failure !== 'string';
+  const denial = typeof failure === 'string' ? edit.denial : failure;
   return (
-    <Dialog title={`Coaches of ${team.name}`} open onClose={edit.cancel} focusFallback={props.focusFallback}>
+    <TeamDialog
+      title={`Coaches of ${team.name}`}
+      deniedTitle="Edit coaches"
+      denial={denial}
+      onClose={edit.cancel}
+      focusFallback={props.focusFallback}
+    >
       {assignments !== null ? (
         <CoachesForm team={team} edit={edit} assignments={assignments} cancelRef={cancel} />
       ) : (
         <>
-          {denied ? (
-            <TeamAccessDenied error={failure} resource="assigned coaches" />
-          ) : failure ? (
+          {typeof failure === 'string' && failure ? (
             <>
               <p role="alert">{failure}</p>
               <button
@@ -570,15 +608,13 @@ function CoachesDialog(props: TeamEditProps) {
             <button ref={cancel} type="button" data-initial-focus onClick={edit.cancel}>
               Cancel
             </button>
-            {!denied && (
-              <button type="button" disabled>
-                Save coaches
-              </button>
-            )}
+            <button type="button" disabled>
+              Save coaches
+            </button>
           </div>
         </>
       )}
-    </Dialog>
+    </TeamDialog>
   );
 }
 
@@ -648,7 +684,7 @@ function CoachesForm({
 
   return (
     <form onSubmit={(event) => void submit(event)} noValidate>
-      <fieldset ref={picker} tabIndex={-1} disabled={action.pending || edit.denial !== null}>
+      <fieldset ref={picker} tabIndex={-1} disabled={action.pending}>
         <legend>Choose the members who coach this team. Administrators can coach too.</legend>
         {!members.loading && members.error === null && members.items.length === 0 ? (
           <p ref={emptyPicker} tabIndex={-1}>
@@ -686,7 +722,7 @@ function CoachesForm({
         firstPageRetryLabel="Retry members"
         firstPageLoadedLabel="Eligible members loaded."
         firstPageEmptyLabel="No eligible members found."
-        disabled={action.pending || edit.denial !== null}
+        disabled={action.pending}
         focusAfterLastPage={() =>
           (accessNotice.current ?? firstNewMember.current ?? emptyPicker.current ?? picker.current)?.focus()
         }
@@ -705,17 +741,15 @@ function CoachesForm({
         <button ref={cancelRef} type="button" disabled={edit.busy} onClick={edit.cancel}>
           Cancel
         </button>
-        {edit.denial === null && (
-          <PendingButton
-            type="submit"
-            disabled={membersUnavailable}
-            aria-disabled={edit.blocked}
-            pending={action.pending}
-            pendingLabel="Saving…"
-          >
-            Save coaches
-          </PendingButton>
-        )}
+        <PendingButton
+          type="submit"
+          disabled={membersUnavailable}
+          aria-disabled={edit.blocked}
+          pending={action.pending}
+          pendingLabel="Saving…"
+        >
+          Save coaches
+        </PendingButton>
       </div>
       <TeamSaveFeedback edit={edit} />
     </form>
