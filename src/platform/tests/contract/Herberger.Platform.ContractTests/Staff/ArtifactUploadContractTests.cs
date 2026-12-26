@@ -11,9 +11,10 @@ namespace Herberger.Platform.ContractTests.Staff;
 public sealed class ArtifactUploadContractTests(PostgresFixture postgres, RustFsFixture objectStore)
 {
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Artifact_mutation_rechecks_claim_after_authentication(bool complete)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Artifact_mutation_rechecks_claim_after_authentication(bool complete, bool replay)
     {
         var ct = TestContext.Current.CancellationToken;
         await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
@@ -31,6 +32,13 @@ public sealed class ArtifactUploadContractTests(PostgresFixture postgres, RustFs
         {
             using var part = await job.PutPartAsync(uploadId, 1, "{}"u8.ToArray());
             Assert.Equal(HttpStatusCode.NoContent, part.StatusCode);
+        }
+
+        var completePath = $"/job/artifacts/uploads/{uploadId}/complete";
+        if (replay)
+        {
+            using var completed = await job.SendAsync(HttpMethod.Post, completePath);
+            Assert.Equal(HttpStatusCode.OK, completed.StatusCode);
         }
 
         var locked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -52,11 +60,11 @@ public sealed class ArtifactUploadContractTests(PostgresFixture postgres, RustFs
         {
             await locked.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
             response = complete
-                ? job.SendAsync(HttpMethod.Post, $"/job/artifacts/uploads/{uploadId}/complete")
+                ? job.SendAsync(HttpMethod.Post, completePath)
                 : job.PutPartAsync(uploadId, 1, "{}"u8.ToArray());
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(10));
-            while (!await Seed.QueryAsync<bool>(factory,
+            while (!response.IsCompleted && !await Seed.QueryAsync<bool>(factory,
                 """
                 SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
                     AND wait_event_type = 'Lock' AND query LIKE '%SELECT 1 FROM app.job_attempt%')
@@ -85,7 +93,8 @@ public sealed class ArtifactUploadContractTests(PostgresFixture postgres, RustFs
             WHERE caller_kind = 'job' AND caller_id = @attemptId AND starts_with(operation, @route)
               AND reason = 'unauthenticated'
             """, new { attemptId, route = $"{operation} {StaffSession.Prefix}/job/artifacts/uploads/{{uploadId:" }));
-        Assert.Equal("open", await Seed.QueryAsync<string>(factory, "SELECT status FROM app.upload_session WHERE id = @uploadId", new { uploadId }));
+        Assert.Equal(replay ? "completed" : "open", await Seed.QueryAsync<string>(
+            factory, "SELECT status FROM app.upload_session WHERE id = @uploadId", new { uploadId }));
         Assert.Equal(complete ? 1 : 0, await Seed.QueryAsync<int>(factory,
             "SELECT count(*) FROM app.upload_part WHERE upload_session_id = @uploadId", new { uploadId }));
     }

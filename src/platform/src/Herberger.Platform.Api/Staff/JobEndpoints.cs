@@ -189,15 +189,14 @@ public static class JobEndpoints
             return await Denials.NotFoundAsync(http).ConfigureAwait(false);
         }
 
-        // Completion revalidates the owning claim before the analysis workflow can use the upload.
+        // Take the progress snapshot under the same claim guard as completion, including replays.
         var completion = await uploads.CompleteAsync(uploadId, (_, _, _) => Task.CompletedTask, cancellationToken).ConfigureAwait(false);
         if (completion.Problem is not null)
         {
             return completion.Problem;
         }
 
-        var found = await uploads.GetAsync(uploadId, cancellationToken).ConfigureAwait(false);
-        return TypedResults.Ok(UploadProgressResponse.From(found!.Value.Session, found.Value.Parts));
+        return TypedResults.Ok(completion.Progress ?? throw new InvalidOperationException("A completed Staff upload must have progress."));
     }
 
     private static async Task<IResult> CancelUploadAsync(Guid uploadId, HttpContext http, UploadSessionService uploads, CancellationToken cancellationToken)

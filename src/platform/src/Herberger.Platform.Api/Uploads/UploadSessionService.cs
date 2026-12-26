@@ -38,7 +38,7 @@ public sealed record UploadProgressResponse(Guid UploadId, string Status, long P
 }
 
 /// <summary>The record a completed upload produced, or the problem that stopped completion.</summary>
-public sealed record UploadCompletion(Guid? ResultId, IResult? Problem, bool AccessLost = false);
+public sealed record UploadCompletion(Guid? ResultId, IResult? Problem, bool AccessLost = false, UploadProgressResponse? Progress = null);
 
 /// <summary>
 /// Resumable uploads (research R5): numbered parts of 8–64 MiB stream straight into an S3 multipart upload, so
@@ -207,9 +207,14 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
 
         if (session.Status == "completed")
         {
+            if (!await CanWriteAsync(transaction, session, cancellationToken).ConfigureAwait(false))
+            {
+                return new UploadCompletion(null, Denials.InactiveJobClaim());
+            }
+
             return authorizeResult is not null && !await authorizeResult(transaction, session).ConfigureAwait(false)
                 ? new UploadCompletion(null, null, AccessLost: true)
-                : new UploadCompletion(session.ResultId, null);
+                : Completed(session, parts);
         }
 
         if (session.Status != "open")
@@ -260,8 +265,11 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         }
 
         await createResult(transaction, session, resultId).ConfigureAwait(false);
-        return new UploadCompletion(resultId, null);
+        return Completed(session with { Status = "completed", ResultId = resultId }, parts);
     }
+
+    private static UploadCompletion Completed(UploadSessionRow session, IReadOnlyList<UploadPartRow> parts) =>
+        new(session.ResultId, null, Progress: session.OwnerJobAttemptId is null ? null : UploadProgressResponse.From(session, parts));
 
     private async Task<T> WithStorageDeadlineAsync<T>(Func<CancellationToken, Task<T>> operation, CancellationToken cancellationToken)
     {
