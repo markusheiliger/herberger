@@ -5,6 +5,7 @@ using Herberger.Platform.Processing.Recovery;
 using Herberger.Platform.Processing.Workflows;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using WorkflowCore.Interface;
 
 namespace Herberger.Platform.Processing;
@@ -32,6 +33,7 @@ public static class ProcessingServiceCollectionExtensions
             o.UsePostgreSQL(connectionString, canCreateDB: false, canMigrateDB: false, WorkflowSchema.Name);
             o.UsePollInterval(TimeSpan.FromSeconds(5));
         });
+        services.Replace(ServiceDescriptor.Singleton<IWorkflowHost>(StartupReconciler.CreateWorkflowHost));
         services.AddTransient<InspectVideoStep>();
         services.AddTransient<FinishIntakeStep>();
         services.AddHostedService<MediaIntake>();

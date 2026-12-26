@@ -1,12 +1,15 @@
+using System.Data.Common;
 using Herberger.Platform.Persistence.Hosting;
 using Herberger.Platform.Persistence.Recovery;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Processing.Jobs;
 using Herberger.Platform.Processing.Workflows;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using WorkflowCore.Interface;
+using WorkflowCore.Services;
 
 namespace Herberger.Platform.Processing.Recovery;
 
@@ -28,7 +31,6 @@ public sealed partial class StartupReconciler(
 {
     private const int BatchSize = 50;
     private static readonly TimeSpan _retryInterval = TimeSpan.FromSeconds(5);
-    private int _running;
     private Guid _afterAnalysis;
     private Guid _afterJob;
 
@@ -43,10 +45,54 @@ public sealed partial class StartupReconciler(
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await readiness.WhenReadyAsync(stoppingToken).ConfigureAwait(false);
-        await host.StartAsync(stoppingToken).ConfigureAwait(false);
-        Volatile.Write(ref _running, 1);
-        LogStarted(logger);
+        await StartHostAsync(stoppingToken).ConfigureAwait(false);
+        try
+        {
+            LogStarted(logger);
+            await ReconcileUntilStoppedAsync(stoppingToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            try
+            {
+                await host.StopAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+                // The lifecycle publisher can already be disposed during host teardown.
+            }
+        }
+    }
 
+    private async Task StartHostAsync(CancellationToken stoppingToken)
+    {
+        while (true)
+        {
+            stoppingToken.ThrowIfCancellationRequested();
+            try
+            {
+                await host.StartAsync(stoppingToken).ConfigureAwait(false);
+                return;
+            }
+#pragma warning disable CA1031 // Undo any partial start before retrying transient failures or surfacing permanent ones.
+            catch (Exception ex)
+#pragma warning restore CA1031
+            {
+                await host.StopAsync(CancellationToken.None).ConfigureAwait(false);
+                if (ex is not (DbException { IsTransient: true } or TimeoutException))
+                {
+                    throw;
+                }
+
+                LogStartFailed(logger, ex);
+            }
+
+            await Task.Delay(_retryInterval, stoppingToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task ReconcileUntilStoppedAsync(CancellationToken stoppingToken)
+    {
         using var timer = new PeriodicTimer(_retryInterval);
         do
         {
@@ -110,30 +156,38 @@ public sealed partial class StartupReconciler(
         return (started, announced);
     }
 
-    public override async Task StopAsync(CancellationToken cancellationToken)
+    internal static IWorkflowHost CreateWorkflowHost(IServiceProvider services)
     {
-        await base.StopAsync(cancellationToken).ConfigureAwait(false);
+        IEnumerable<IBackgroundTask> workers = services.GetServices<IBackgroundTask>().Select(worker => new StartTrackedWorker(worker)).ToArray();
+        return ActivatorUtilities.CreateInstance<WorkflowHost>(services, workers);
+    }
 
-        // The generic host can be stopped twice (by the app's own Run and by its owner); Workflow Core's
-        // lifecycle publisher throws when stopped again, so only the first stop reaches the workflow host.
-        if (Interlocked.Exchange(ref _running, 0) == 0)
+    // Workflow Core stops every registered worker, even those a failed start never reached.
+    private sealed class StartTrackedWorker(IBackgroundTask worker) : IBackgroundTask
+    {
+        private bool _started;
+
+        public void Start()
         {
-            return;
+            worker.Start();
+            _started = true;
         }
 
-        try
+        public void Stop()
         {
-            await host.StopAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (ObjectDisposedException)
-        {
-            // Workflow Core's lifecycle publisher is also a transient background task and may already be disposed
-            // at shutdown; the workers have stopped by then and persisted state is unaffected.
+            if (_started)
+            {
+                worker.Stop();
+                _started = false;
+            }
         }
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "The workflow engine started")]
     private static partial void LogStarted(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The workflow engine could not start; it will retry")]
+    private static partial void LogStartFailed(ILogger logger, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Workflow reconciliation started {Started} missing workflows and announced {Announced} job ends")]
     private static partial void LogReconciled(ILogger logger, int started, int announced);

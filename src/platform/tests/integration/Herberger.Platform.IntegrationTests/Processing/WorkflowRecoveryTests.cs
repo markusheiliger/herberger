@@ -11,6 +11,7 @@ using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Processing.Recovery;
 using Herberger.Platform.Processing.Workflows;
 using Microsoft.Extensions.DependencyInjection;
+using WorkflowCore.Interface;
 using WorkflowCore.Models;
 
 namespace Herberger.Platform.IntegrationTests.Processing;
@@ -93,6 +94,61 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
         await AllowOutcomeEventsAsync(factory);
         await club.WaitForJobAsync(analysisId, "render");
         Assert.Equal(1L, await RenderJobsAsync(factory, analysisId));
+    }
+
+    [Fact]
+    public async Task Transient_workflow_startup_failure_rolls_back_workers_and_resumes_persisted_work()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        PlatformDependencies dependencies;
+        Guid analysisId;
+        await using (var before = await AnalysisWorkflowTests.CreateAsync(postgres, objectStore))
+        {
+            dependencies = before.Dependencies;
+            using var club = await AnalysisDriver.ClubAsync(before);
+            analysisId = await club.RequestAsync();
+            var detection = await club.WaitForJobAsync(analysisId, "detection");
+            var (_, credential) = await club.Manager.ClaimAsync(detection);
+            await BlockOutcomeEventsAsync(before);
+            await AnalysisDriver.SucceedAsync(before, credential, "detection-results", _detections);
+        }
+
+        var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var restarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var active = 0;
+        var starts = 0;
+        await using var after = new PlatformFactory(dependencies, configureServices: services =>
+        {
+            services.AddSingleton<IBackgroundTask>(new StartupProbe(
+                () => Assert.Equal(0, Interlocked.Exchange(ref active, 1)),
+                () =>
+                {
+                    Assert.Equal(1, Interlocked.Exchange(ref active, 0));
+                    stopped.TrySetResult();
+                }));
+            services.AddSingleton<IBackgroundTask>(new StartupProbe(() =>
+            {
+                if (Interlocked.Increment(ref starts) == 1)
+                {
+                    throw new TimeoutException("The test dependency is temporarily unavailable.");
+                }
+
+                restarted.TrySetResult();
+            }, () => { }));
+        });
+        using var client = after.CreateClient();
+        using var ready = await client.GetAsync("/health/ready", ct);
+        Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
+        var clock = Stopwatch.StartNew();
+        await stopped.Task.WaitAsync(TimeSpan.FromSeconds(15), ct);
+        Assert.Equal("detecting", await StageAsync(after, analysisId));
+        Assert.Equal(0L, await RenderJobsAsync(after, analysisId));
+
+        await AllowOutcomeEventsAsync(after);
+        await restarted.Task.WaitAsync(TimeSpan.FromSeconds(15), ct);
+        await AnalysisDriver.WaitForAsync(async () => await RenderJobsAsync(after, analysisId) == 1);
+        Assert.Equal(2, Volatile.Read(ref starts));
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(60), $"Work resumed after {clock.Elapsed}.");
     }
 
     [Fact]
@@ -450,4 +506,11 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
 
     private static Task AllowOutcomeEventsAsync(PlatformFactory factory) =>
         Seed.ExecuteAsync(factory, """ALTER TABLE wfc."Event" DROP CONSTRAINT test_stop_outcomes""");
+
+    private sealed class StartupProbe(Action start, Action stop) : IBackgroundTask
+    {
+        public void Start() => start();
+
+        public void Stop() => stop();
+    }
 }
