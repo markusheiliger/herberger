@@ -116,7 +116,7 @@ test.each([
       discovering: false,
       totalObjects: 2,
       remainingObjects: 2,
-    };
+    } as const;
     vi.spyOn(crypto, 'randomUUID').mockReturnValue(deletion.id);
     const path = `/media-deletions/${deletion.id}`;
     const routes: FakeRoute[] = [
