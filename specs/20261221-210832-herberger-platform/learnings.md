@@ -28,8 +28,8 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 
 - **Rule**: Diagnostics for object-store failures must use safe operation and failure context, not raw exceptions that can contain private keys or destinations. Keep durable retry and cancellation behavior.
 - **Sources**: Constitution II, FR-022/037, plan: private media
-- **Tasks**: T369, T371, T372
-- **Occurrences**: `AbandonedUploadCleanup` (closed sessions and uncommitted upload creations), `MediaCleanupService` (object deletion), `FinishIntakeStep` (rendition write), `MediaInspector` → `InspectVideoStep` (Matroska prefix, legacy QuickTime atom header and movie payload), and `InitializeCommand` (private-bucket bootstrap result, logs and stderr).
+- **Tasks**: T369, T371, T372, T373
+- **Occurrences**: `AbandonedUploadCleanup` (closed sessions and uncommitted upload creations, including fallback failures), `MediaCleanupService` (object deletion), `FinishIntakeStep` (rendition write), `MediaInspector` → `InspectVideoStep` (Matroska prefix, legacy QuickTime atom header and movie payload), `InitializeCommand` (private-bucket bootstrap result, logs and stderr), `UploadSessionService` (multipart creation, part write and completion reconciliation), `JobEndpoints.DescribeAsync` (fallback input metadata), `DependencyReadinessProbe` (HTTP request and `ReadinessWatcher`), and `ObjectStore.GetPresignedReadUrlAsync` (media forwarding, intake inspection and rendition preparation).
 
 ### Media protocol errors
 
@@ -47,3 +47,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-26 · Phase 91 · gaps 1 · settled 4 · new open decisions 0
 - 2026-12-26 · Phase 92 · gaps 1 · settled 5 · new open decisions 0
 - 2026-12-26 · Phase 93 · gaps 1 · settled 5 · new open decisions 0
+- 2026-12-26 · Phase 94 · gaps 1 · settled 5 · new open decisions 0
