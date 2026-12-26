@@ -244,7 +244,7 @@ public sealed partial class JobCoordinator(
             session,
             EmailTemplate.ManagerRevoked,
             NotificationRules.ManagerRevokedRecipient(manager.ContactEmail),
-            new Dictionary<string, string?> { ["managerName"] = manager.DisplayName },
+            new Dictionary<string, string?>(),
             cancellationToken).ConfigureAwait(false);
         return true;
     }

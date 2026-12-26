@@ -26,6 +26,7 @@ public sealed class ManagerRevocationTests(PostgresFixture postgres, RustFsFixtu
     public async Task Revocation_ends_open_attempts_invalidates_credentials_and_emails_the_contact()
     {
         const string clubName = "Distinctive Cedar Valley Club";
+        const string registrationName = clubName + " garage rig";
         var settings = ManualMaintenance();
         settings["Herberger:Club:Name"] = clubName;
         await using var smtp = new SmtpCaptureServer();
@@ -38,7 +39,7 @@ public sealed class ManagerRevocationTests(PostgresFixture postgres, RustFsFixtu
         var (_, second) = await StaffSeed.JobAsync(factory, otherVideo.Id, club.Coach.Id);
         var (_, finished) = await StaffSeed.JobAsync(factory, finishedVideo.Id, club.Coach.Id);
         await Seed.ExecuteAsync(factory, "UPDATE app.member SET notification_emails_enabled = false");
-        var registration = await StaffSeed.ManagerAsync(factory, club.Administrator.Id, "Garage rig");
+        var registration = await StaffSeed.ManagerAsync(factory, club.Administrator.Id, registrationName);
         var bystander = await StaffSeed.ManagerAsync(factory, club.Administrator.Id, "Other rig");
         using var manager = StaffSession.For(factory, registration.Secret);
         using var otherManager = StaffSession.For(factory, bystander.Secret);
@@ -54,6 +55,32 @@ public sealed class ManagerRevocationTests(PostgresFixture postgres, RustFsFixtu
         Assert.Equal(HttpStatusCode.OK, (await administrator.SendAsync(HttpMethod.Post, $"/staff-managers/{registration.Id}/revoke")).StatusCode);
         using var revokedJob = StaffSession.For(factory, credentialA);
         Assert.Equal(HttpStatusCode.Unauthorized, (await revokedJob.GetAsync("/job")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await manager.GetAsync("/manager/me")).StatusCode);
+
+        var email = await Seed.QueryAsync<(string Recipient, string Model)>(
+            factory, "SELECT recipient::text, model::text FROM app.email_delivery WHERE template = 'manager-revoked'");
+        Assert.Equal(registration.ContactEmail, email.Recipient, ignoreCase: true);
+        Assert.Equal(1L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.email_delivery"));
+        using var model = JsonDocument.Parse(email.Model);
+        Assert.Empty(model.RootElement.EnumerateObject());
+        Assert.Equal(1, await factory.Services.GetRequiredService<EmailDispatcher>()
+            .DispatchDueAsync(TestContext.Current.CancellationToken));
+        var message = Assert.Single(smtp.Messages);
+        Assert.Equal(registration.ContactEmail, message.To.Mailboxes.Single().Address, ignoreCase: true);
+        Assert.Equal("Your Staff Manager registration was revoked", message.Subject);
+        foreach (var body in new[] { message.HtmlBody, message.TextBody })
+        {
+            Assert.Contains("Your Staff Manager registration was revoked. Its secret and job credentials no longer work.", body, StringComparison.Ordinal);
+            Assert.DoesNotContain("were stopped", body, StringComparison.OrdinalIgnoreCase);
+        }
+
+        foreach (var clubData in new[] { registrationName, clubName, "Under 12", "Derby day", "Carl", "Ada", club.VideoId.ToString(), first.ToString() })
+        {
+            Assert.DoesNotContain(clubData, message.Subject, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(clubData, message.HtmlBody, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(clubData, message.TextBody, StringComparison.OrdinalIgnoreCase);
+        }
+
         Assert.Equal("claimed", await Seed.QueryAsync<string>(factory, "SELECT state FROM app.job WHERE id = @first", new { first }));
         Assert.Equal(2, await factory.Services.GetRequiredService<JobCoordinator>().SettleRevokedClaimsAsync(TestContext.Current.CancellationToken));
 
@@ -77,33 +104,13 @@ public sealed class ManagerRevocationTests(PostgresFixture postgres, RustFsFixtu
             Assert.Equal(HttpStatusCode.Unauthorized, (await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded" })).StatusCode);
         }
 
-        Assert.Equal(HttpStatusCode.Unauthorized, (await manager.GetAsync("/manager/me")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await done.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded" })).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await otherManager.GetAsync("/manager/me")).StatusCode);
         var staleClaim = await factory.Services.GetRequiredService<JobCoordinator>()
             .ClaimAsync(first, registration.Id, new byte[32], TestContext.Current.CancellationToken);
         Assert.NotEqual(ClaimStatus.Claimed, staleClaim.Status);
 
-        var email = await Seed.QueryAsync<(string Recipient, string Model)>(
-            factory, "SELECT recipient::text, model::text FROM app.email_delivery WHERE template = 'manager-revoked'");
-        Assert.Equal(registration.ContactEmail, email.Recipient, ignoreCase: true);
         Assert.Equal(1L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.email_delivery"));
-        var model = JsonDocument.Parse(email.Model).RootElement;
-        Assert.Equal(["managerName"], model.EnumerateObject().Select(p => p.Name));
-        Assert.Equal(1, await factory.Services.GetRequiredService<EmailDispatcher>()
-            .DispatchDueAsync(TestContext.Current.CancellationToken));
-        var message = Assert.Single(smtp.Messages);
-        Assert.Equal(registration.ContactEmail, message.To.Mailboxes.Single().Address, ignoreCase: true);
-        Assert.Equal("Your Staff Manager registration was revoked", message.Subject);
-        Assert.Contains("Garage rig", message.HtmlBody, StringComparison.Ordinal);
-        Assert.Contains("Garage rig", message.TextBody, StringComparison.Ordinal);
-        foreach (var clubData in new[] { clubName, "Under 12", "Derby day", "Carl", "Ada", club.VideoId.ToString(), first.ToString() })
-        {
-            Assert.DoesNotContain(clubData, email.Model, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain(clubData, message.Subject, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain(clubData, message.HtmlBody, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain(clubData, message.TextBody, StringComparison.OrdinalIgnoreCase);
-        }
     }
 
     [Theory]
