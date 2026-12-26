@@ -330,6 +330,79 @@ test('first-page retries and unconfirmed session actions meet the acknowledgemen
   expectWithinBudget(timings);
 });
 
+const navigationLists = [
+  { name: 'Members', resource: 'members' },
+  { name: 'Teams', resource: 'teams' },
+  { name: 'Media', resource: 'videos' },
+  { name: 'Processing', resource: 'analyses' },
+  { name: 'Staff Managers', resource: 'staff-managers' },
+  { name: 'Email deliveries', resource: 'email-deliveries' },
+  { name: 'Access denials', resource: 'access-denials' },
+];
+
+for (const { name, resource } of navigationLists) {
+  test(`opening ${name} from the main navigation meets the initial list read budgets`, async ({ page }) => {
+    const timings: Array<Timing & { action: string }> = [];
+    const unavailable = 'This list could not be loaded. Try again.';
+    const pending: Signal = { selector: 'main .table-wrap .list-status', text: 'Loading…' };
+    const results: Record<'live' | 'empty' | 'unavailable', Signal> = {
+      live: { selector: 'main .table-wrap :is(tbody tr, .empty)', text: /\S/ },
+      empty: { selector: 'main .table-wrap .empty', text: /\S/ },
+      unavailable: { selector: 'main .table-wrap:has([role="alert"]) button:enabled', text: 'Try again' },
+    };
+    await page.goto('/sign-in');
+    await page.getByLabel('Email address').fill(administrator.email);
+    await page.getByLabel('Password').fill(administrator.password);
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Members', exact: true })).toBeVisible();
+    const navigation = page.getByRole('navigation', { name: 'Administration' });
+    const settings = navigation.getByRole('link', { name: 'Settings', exact: true });
+    const destination = navigation.getByRole('link', { name, exact: true });
+    await settings.click();
+    await expect(page).toHaveURL('/settings');
+
+    let outcome: keyof typeof results = 'live';
+    let reads = 0;
+    await page.route(
+      (url) => url.pathname === `/api/management/v1/${resource}`,
+      async (route) => {
+        reads++;
+        // Give even an immediate response a frame in which to show the destination's pending state.
+        await page.evaluate(
+          () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+        );
+        if (outcome === 'live') return route.continue();
+        if (outcome === 'empty') return route.fulfill({ json: { items: [], nextCursor: null } });
+        return route.fulfill({
+          status: 503,
+          contentType: 'application/problem+json',
+          json: {
+            type: 'https://herberger.app/problems/dependency-unavailable',
+            title: 'A required service is unavailable.',
+            status: 503,
+            detail: unavailable,
+          },
+        });
+      },
+    );
+
+    for (let sample = 0; sample < timingSamples; sample++) {
+      for (outcome of ['live', 'empty', 'unavailable'] as const) {
+        reads = 0;
+        const timing = await measure(destination, results[outcome], { pending, requirePending: true });
+        timings.push({ action: `initial ${name} list: ${outcome}`, ...timing });
+        if (outcome === 'unavailable') {
+          await expect(page.locator('main .table-wrap').getByRole('alert')).toHaveText(unavailable);
+        }
+        expect(reads).toBe(1);
+        await settings.click();
+        await expect(page).toHaveURL('/settings');
+      }
+    }
+    expectWithinBudget(timings);
+  });
+}
+
 test('opening the job failure email link meets the initial analysis read budgets', async ({ page }) => {
   const renderedLink = process.env[failedAnalysisLinkVariable];
   if (!renderedLink) throw new Error(`Provide the rendered job failure email link via ${failedAnalysisLinkVariable}.`);
