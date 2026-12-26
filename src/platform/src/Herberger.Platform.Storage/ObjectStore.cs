@@ -22,6 +22,7 @@ public sealed class ObjectStore : IDisposable
     /// <summary>Lifetime of internal presigned reads used by the media proxy and inspection (research R6).</summary>
     public static readonly TimeSpan PresignedReadLifetime = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan _partWriteBudget = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan _rangeReadBudget = TimeSpan.FromSeconds(5);
 
     private readonly AmazonS3Client _client;
     private readonly ObjectStoreOptions _options;
@@ -258,16 +259,19 @@ public sealed class ObjectStore : IDisposable
         ReadRangeAsync(key, 0, buffer, cancellationToken);
 
     /// <summary>Reads at most the supplied buffer's length starting at the given offset in a private object.</summary>
-    public async Task<int> ReadRangeAsync(string key, long offset, Memory<byte> buffer, CancellationToken cancellationToken)
+    public Task<int> ReadRangeAsync(string key, long offset, Memory<byte> buffer, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(offset);
         ArgumentOutOfRangeException.ThrowIfZero(buffer.Length);
-        using var response = await _client.GetObjectAsync(
-            new GetObjectRequest { BucketName = Bucket, Key = key, ByteRange = new ByteRange(offset, checked(offset + buffer.Length - 1)) },
-            cancellationToken).ConfigureAwait(false);
-        var length = (int)Math.Min(buffer.Length, response.ContentLength);
-        await response.ResponseStream.ReadExactlyAsync(buffer[..length], cancellationToken).ConfigureAwait(false);
-        return length;
+        return StorageDeadline.RunAsync(async ct =>
+        {
+            using var response = await _client.GetObjectAsync(
+                new GetObjectRequest { BucketName = Bucket, Key = key, ByteRange = new ByteRange(offset, checked(offset + buffer.Length - 1)) },
+                ct).ConfigureAwait(false);
+            var length = (int)Math.Min(buffer.Length, response.ContentLength);
+            await response.ResponseStream.ReadExactlyAsync(buffer[..length], ct).ConfigureAwait(false);
+            return length;
+        }, _rangeReadBudget, _time, cancellationToken);
     }
 
     public async Task PutAsync(string key, Stream content, string contentType, CancellationToken cancellationToken) =>

@@ -17,6 +17,7 @@ public sealed class MediaInspector(IMediaProcessRunner supervisor, ObjectStore o
     private const string BrandlessIso = "brandless-iso";
     private const int MaxEbmlHeaderLength = 4096;
 
+    /// <summary>Inspects the source, letting storage read failures propagate so intake can retry instead of rejecting it.</summary>
     public async Task<(MediaProperties? Properties, bool OutputLimitExceeded)> InspectAsync(string sourceKey, CancellationToken cancellationToken)
     {
         var sourceUrl = await objectStore.GetPresignedReadUrlAsync(sourceKey, ObjectStore.ProcessingReadLifetime).ConfigureAwait(false);

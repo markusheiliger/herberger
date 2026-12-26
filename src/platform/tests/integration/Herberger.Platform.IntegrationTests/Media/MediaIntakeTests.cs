@@ -460,6 +460,47 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         Assert.Equal("accepted", (await WaitForInspectionAsync(client, videoId)).GetProperty("inspectionState").GetString());
     }
 
+    [Theory]
+    [InlineData("mkv", "matroska")]
+    [InlineData("mov", "mov")]
+    public async Task Stalled_container_range_body_leaves_intake_pending_until_storage_recovers(string extension, string container)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var clip = await GenerateClipAsync(extension, "-c:v", "libx264", "-pix_fmt", "yuv420p");
+        if (extension == "mov")
+        {
+            RemoveFileType(clip);
+        }
+
+        await using var original = await CreateAsync();
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddHttpForwarder();
+        await using var proxy = builder.Build();
+        using var transport = new HttpMessageInvoker(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false });
+        var forwarder = proxy.Services.GetRequiredService<IHttpForwarder>();
+        var destination = original.Dependencies.ObjectStoreEndpoint.GetLeftPart(UriPartial.Authority);
+        var stalled = new StalledRangeTransformer();
+        proxy.Run(context => forwarder.SendAsync(context, destination, transport, ForwarderRequestConfig.Empty, stalled).AsTask());
+        await proxy.StartAsync(ct);
+        await using var factory = new PlatformFactory(original.Dependencies with { ObjectStoreEndpoint = new Uri(Assert.Single(proxy.Urls)) });
+        var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
+        using var _ = client;
+
+        using var completed = await client.UploadVideoAsync(matchId, $"stalled.{extension}", clip);
+        Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
+        var videoId = (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid();
+        await stalled.HeadersSent.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
+        factory.Time.Advance(TimeSpan.FromSeconds(5));
+        await stalled.Disconnected.Task.WaitAsync(TimeSpan.FromSeconds(15), ct);
+        using var pending = await client.GetAsync($"/videos/{videoId}");
+        Assert.Equal("pending", (await ManagementSession.JsonAsync(pending)).GetProperty("inspectionState").GetString());
+
+        var accepted = await WaitForInspectionAsync(client, videoId);
+        Assert.Equal("accepted", accepted.GetProperty("inspectionState").GetString());
+        Assert.Equal(container, accepted.GetProperty("container").GetString());
+    }
+
     [Fact]
     public async Task Stranded_rendition_uploads_are_reconciled_after_abort_failure_and_restart()
     {
@@ -624,7 +665,39 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
                 : supervisor.RunAsync(tool, arguments, cancellationToken);
     }
 
-    private sealed class PreserveHostTransformer : HttpTransformer
+    private sealed class StalledRangeTransformer : PreserveHostTransformer
+    {
+        private int _stall = 1;
+
+        public TaskCompletionSource HeadersSent { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Disconnected { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async ValueTask<bool> TransformResponseAsync(
+            HttpContext httpContext, HttpResponseMessage? proxyResponse, CancellationToken cancellationToken)
+        {
+            var copyBody = await base.TransformResponseAsync(httpContext, proxyResponse, cancellationToken);
+            if (proxyResponse?.StatusCode == HttpStatusCode.PartialContent
+                && httpContext.Request.Headers.ContainsKey("Authorization")
+                && Interlocked.Exchange(ref _stall, 0) == 1)
+            {
+                httpContext.Response.StatusCode = StatusCodes.Status206PartialContent;
+                await httpContext.Response.StartAsync(cancellationToken);
+                HeadersSent.SetResult();
+                try
+                {
+                    await Task.Delay(Timeout.InfiniteTimeSpan, httpContext.RequestAborted);
+                }
+                finally
+                {
+                    Disconnected.TrySetResult();
+                }
+            }
+
+            return copyBody;
+        }
+    }
+
+    private class PreserveHostTransformer : HttpTransformer
     {
         public override async ValueTask TransformRequestAsync(HttpContext httpContext, HttpRequestMessage proxyRequest,
             string destinationPrefix, CancellationToken cancellationToken)
