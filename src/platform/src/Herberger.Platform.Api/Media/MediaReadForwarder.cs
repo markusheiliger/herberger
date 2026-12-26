@@ -11,7 +11,7 @@ namespace Herberger.Platform.Api.Media;
 /// <c>If-Range</c> and conditional headers pass through, the response streams back unchanged, and a client that
 /// disconnects cancels the upstream request. The presigned URL and store headers never reach the caller.
 /// </summary>
-public sealed class MediaReadForwarder(IHttpForwarder forwarder, ObjectStore objectStore) : IDisposable
+public sealed partial class MediaReadForwarder(IHttpForwarder forwarder, ObjectStore objectStore, ILogger<MediaReadForwarder> logger) : IDisposable
 {
     private static readonly string[] _forwardedRequestHeaders =
         ["Range", "If-Range", "If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since"];
@@ -37,8 +37,13 @@ public sealed class MediaReadForwarder(IHttpForwarder forwarder, ObjectStore obj
             _client,
             ForwarderRequestConfig.Empty,
             transformer).ConfigureAwait(false);
-        if ((error != ForwarderError.None || transformer.UpstreamFailed) && !context.Response.HasStarted)
+        if ((error != ForwarderError.None || transformer.UpstreamFailureStatus is not null) && !context.Response.HasStarted)
         {
+            if (transformer.UpstreamFailureStatus is { } status)
+            {
+                LogUpstreamFailure(logger, (int)status);
+            }
+
             context.Response.Clear();
             context.Response.Headers.RetryAfter = "5";
             return ProblemMapping.Problem(ProblemTypes.DependencyUnavailable, "The media store is unavailable. Try again in a moment.");
@@ -49,10 +54,13 @@ public sealed class MediaReadForwarder(IHttpForwarder forwarder, ObjectStore obj
 
     public void Dispose() => _client.Dispose();
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The media store returned HTTP {UpstreamStatus} for an authorized read")]
+    private static partial void LogUpstreamFailure(ILogger logger, int upstreamStatus);
+
     private sealed class PresignedTransformer(Uri target) : HttpTransformer
     {
         /// <summary>The store answered with an error other than a failed precondition or an unsatisfiable range.</summary>
-        public bool UpstreamFailed { get; private set; }
+        public HttpStatusCode? UpstreamFailureStatus { get; private set; }
         public override ValueTask TransformRequestAsync(
             HttpContext httpContext, HttpRequestMessage proxyRequest, string destinationPrefix, CancellationToken cancellationToken)
         {
@@ -88,7 +96,11 @@ public sealed class MediaReadForwarder(IHttpForwarder forwarder, ObjectStore obj
                 // Store error and redirect bodies may name the bucket and key.
                 headers.ContentLength = 0;
                 headers.Remove("Content-Type");
-                UpstreamFailed = proxyResponse.StatusCode is not (HttpStatusCode.PreconditionFailed or HttpStatusCode.RequestedRangeNotSatisfiable);
+                if (proxyResponse.StatusCode is not (HttpStatusCode.PreconditionFailed or HttpStatusCode.RequestedRangeNotSatisfiable))
+                {
+                    UpstreamFailureStatus = proxyResponse.StatusCode;
+                }
+
                 return false;
             }
 

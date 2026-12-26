@@ -3,10 +3,12 @@ using System.Net.Http.Headers;
 using Amazon.Runtime;
 using Amazon.S3;
 using Amazon.S3.Model;
+using Herberger.Platform.Api.Media;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Herberger.Platform.IntegrationTests.Media;
 
@@ -75,19 +77,37 @@ public sealed class MediaReadTests(PostgresFixture postgres, RustFsFixture objec
     }
 
     [Fact]
-    public async Task A_missing_object_is_a_retryable_503_without_store_details()
+    public async Task A_missing_object_is_a_retryable_503_with_a_status_only_operator_diagnostic()
     {
-        await using var factory = await CreateAsync();
+        await using var provisioned = await CreateAsync();
+        var logger = new MediaReadLogger();
+        await using var factory = new PlatformFactory(provisioned.Dependencies,
+            configureServices: services => services.AddSingleton<ILogger<MediaReadForwarder>>(logger));
         var (client, videoId, _) = await AcceptedVideoAsync(factory, 10);
         using var __ = client;
         var playbackKey = await Seed.QueryAsync<string>(factory, "SELECT playback_key FROM app.video WHERE id = @videoId", new { videoId });
         await factory.Services.GetRequiredService<ObjectStore>().DeleteAsync(playbackKey, TestContext.Current.CancellationToken);
 
-        var response = await PlaybackAsync(client, videoId);
+        using var response = await PlaybackAsync(client, videoId);
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
         Assert.Equal("https://herberger.app/problems/dependency-unavailable", await ManagementSession.ProblemTypeAsync(response));
+        Assert.Equal(TimeSpan.FromSeconds(5), response.Headers.RetryAfter?.Delta);
         AssertNoStoreDetails(factory, response);
+        var entry = Assert.Single(logger.Entries);
+        Assert.Equal(LogLevel.Warning, entry.Level);
+        Assert.Equal("The media store returned HTTP 404 for an authorized read", entry.Message);
+        Assert.Null(entry.Error);
+    }
+
+    private sealed class MediaReadLogger : ILogger<MediaReadForwarder>
+    {
+        public List<(LogLevel Level, string Message, Exception? Error)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Entries.Add((logLevel, formatter(state, exception), exception));
     }
 
     [Fact]
