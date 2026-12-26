@@ -642,11 +642,19 @@ test('a submitted archive cannot be cancelled or submitted again while the respo
   const response = new Promise<void>((resolve) => {
     respond = resolve;
   });
+  let finishCheck!: () => void;
+  const reconciliation = new Promise<void>((resolve) => (finishCheck = resolve));
   let submissions = 0;
+  let checks = 0;
+  await page.route(`**/api/management/v1/teams/${first.id}`, async (route) => {
+    checks++;
+    await reconciliation;
+    await route.fulfill({ json: { ...first, archived: true, version: 2 } });
+  });
   await page.route('**/api/management/v1/teams/*/archive', async (route) => {
     submissions++;
     await response;
-    await route.fulfill({ json: { ...first, archived: true, version: 2 } });
+    await route.fulfill({ status: 409 });
   });
 
   try {
@@ -659,12 +667,18 @@ test('a submitted archive cannot be cancelled or submitted again while the respo
     ]);
     await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled();
     await page.keyboard.press('Escape');
-    const pending = dialog.getByRole('button', { name: 'Archiving…' });
-    await expect(pending).toBeFocused();
+    const announcement = dialog.locator('[aria-live="polite"][aria-atomic="true"]');
+    await expect(announcement).toHaveText('Archiving…');
+    await expect(dialog.getByRole('button', { name: 'Archiving…' })).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(dialog).toBeVisible();
 
     respond();
+    await expect(announcement).toHaveText('Checking team…');
+    await expect(dialog.getByRole('button', { name: 'Checking team…' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Space');
+    finishCheck();
     await expect(dialog).toBeHidden();
     await expect(page.getByRole('status')).toHaveText('First team is archived.');
     await page.keyboard.press('Tab');
@@ -672,8 +686,10 @@ test('a submitted archive cannot be cancelled or submitted again while the respo
     await keyboardPress(page, page.getByRole('button', { name: 'Archive team Second team' }));
     await expect(dialog).toContainText('Archive Second team?');
     expect(submissions).toBe(1);
+    expect(checks).toBe(1);
   } finally {
     respond();
+    finishCheck();
   }
 });
 
@@ -711,7 +727,15 @@ test('a keyboard user can review a stale rename and retry a coach save without l
   page,
 }) => {
   let team = { id: randomUUID(), name: 'Original team', archived: false, version: 2 };
+  let renameSaves = 0;
+  let checks = 0;
   let coachSaves = 0;
+  let finishRename!: () => void;
+  const renameResponse = new Promise<void>((resolve) => (finishRename = resolve));
+  let finishCheck!: () => void;
+  const checkResponse = new Promise<void>((resolve) => (finishCheck = resolve));
+  let finishCoachSave!: () => void;
+  const coachResponse = new Promise<void>((resolve) => (finishCoachSave = resolve));
   await page.route('**/api/management/v1/me', (route) =>
     route.fulfill({
       json: {
@@ -735,7 +759,9 @@ test('a keyboard user can review a stale rename and retry a coach save without l
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (request.method() === 'PATCH') {
+      renameSaves++;
       if (request.headers()['if-match'] === '"2"') {
+        await renameResponse;
         team = { ...team, name: 'Current team', version: 3 };
         await route.fulfill({
           status: 409,
@@ -750,11 +776,16 @@ test('a keyboard user can review a stale rename and retry a coach save without l
         await route.fulfill({ json: team });
       }
     } else if (request.method() === 'PUT' && ++coachSaves === 1) {
+      await coachResponse;
       await route.fulfill({
         status: 503,
         json: { title: 'Unavailable', status: 503, detail: 'Coaches could not be saved. Try again.' },
       });
     } else {
+      if (request.method() === 'GET' && path.endsWith(`/${team.id}`) && team.version === 3) {
+        checks++;
+        await checkResponse;
+      }
       await route.fulfill({
         json:
           request.method() === 'PUT' || path.endsWith(`/${team.id}`)
@@ -764,44 +795,67 @@ test('a keyboard user can review a stale rename and retry a coach save without l
     }
   });
 
-  await page.goto('/teams');
-  const renameOpener = page.getByRole('button', { name: 'Rename Original team' });
-  await keyboardPress(page, renameOpener);
-  const rename = page.getByRole('dialog', { name: 'Rename Original team' });
-  await expect(rename).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(rename).toHaveCount(0);
-  await expect(renameOpener).toBeFocused();
-  await page.keyboard.press('Enter');
-  const name = rename.getByLabel('New team name');
-  await tabTo(page, name);
-  await page.keyboard.press('ControlOrMeta+a');
-  await page.keyboard.type('Draft team');
-  const saveName = rename.getByRole('button', { name: 'Save name' });
-  await keyboardPress(page, saveName);
-  await expect(rename.getByRole('alert')).toContainText('Someone else changed');
-  await expect(saveName).toBeFocused();
-  await keyboardPress(page, rename.getByRole('button', { name: 'Check current team' }));
-  await expect(rename.getByRole('status')).toContainText('Current team name: Current team');
-  await expect(name).toHaveValue('Draft team');
-  await keyboardPress(page, saveName);
-  await expect(rename).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Rename Draft team' })).toBeFocused();
+  try {
+    await page.goto('/teams');
+    const renameOpener = page.getByRole('button', { name: 'Rename Original team' });
+    await keyboardPress(page, renameOpener);
+    const rename = page.getByRole('dialog', { name: 'Rename Original team' });
+    await expect(rename).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(rename).toHaveCount(0);
+    await expect(renameOpener).toBeFocused();
+    await page.keyboard.press('Enter');
+    const name = rename.getByLabel('New team name');
+    await tabTo(page, name);
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.type('Draft team');
+    const saveName = rename.getByRole('button', { name: 'Save name' });
+    await keyboardPress(page, saveName);
+    const renameAnnouncements = rename.locator('[aria-live="polite"][aria-atomic="true"]');
+    await expect(renameAnnouncements).toHaveText('Saving…');
+    await expect(rename.getByRole('button', { name: 'Saving…' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    finishRename();
+    await expect(rename.getByRole('alert')).toContainText('Someone else changed');
+    await expect(saveName).toBeFocused();
+    await keyboardPress(page, rename.getByRole('button', { name: 'Check current team' }));
+    await expect(renameAnnouncements.filter({ hasText: 'Checking team…' })).toHaveText('Checking team…');
+    await expect(rename.getByRole('button', { name: 'Checking team…' })).toBeFocused();
+    await page.keyboard.press('Space');
+    finishCheck();
+    await expect(rename.getByRole('status')).toContainText('Current team name: Current team');
+    await expect(name).toHaveValue('Draft team');
+    await keyboardPress(page, saveName);
+    await expect(rename).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Rename Draft team' })).toBeFocused();
 
-  const coachesOpener = page.getByRole('button', { name: 'Edit coaches of Draft team' });
-  await keyboardPress(page, coachesOpener);
-  const coaches = page.getByRole('dialog', { name: 'Coaches of Draft team' });
-  const choice = coaches.getByLabel(coach.displayName);
-  await tabTo(page, choice);
-  await page.keyboard.press('Space');
-  const saveCoaches = coaches.getByRole('button', { name: 'Save coaches' });
-  await keyboardPress(page, saveCoaches);
-  await expect(coaches.getByRole('alert')).toContainText('Try again.');
-  await expect(saveCoaches).toBeFocused();
-  await expect(choice).toBeChecked();
-  await page.keyboard.press('Enter');
-  await expect(coaches).toHaveCount(0);
-  await expect(coachesOpener).toBeFocused();
+    const coachesOpener = page.getByRole('button', { name: 'Edit coaches of Draft team' });
+    await keyboardPress(page, coachesOpener);
+    const coaches = page.getByRole('dialog', { name: 'Coaches of Draft team' });
+    const choice = coaches.getByLabel(coach.displayName);
+    await tabTo(page, choice);
+    await page.keyboard.press('Space');
+    const saveCoaches = coaches.getByRole('button', { name: 'Save coaches' });
+    await keyboardPress(page, saveCoaches);
+    const coachAnnouncements = coaches.locator('[aria-live="polite"][aria-atomic="true"]');
+    await expect(coachAnnouncements.filter({ hasText: 'Saving…' })).toHaveText('Saving…');
+    await expect(coaches.getByRole('button', { name: 'Saving…' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    finishCoachSave();
+    await expect(coaches.getByRole('alert')).toContainText('Try again.');
+    await expect(saveCoaches).toBeFocused();
+    await expect(choice).toBeChecked();
+    await page.keyboard.press('Enter');
+    await expect(coaches).toHaveCount(0);
+    await expect(coachesOpener).toBeFocused();
+    expect(renameSaves).toBe(2);
+    expect(checks).toBe(1);
+    expect(coachSaves).toBe(2);
+  } finally {
+    finishRename();
+    finishCheck();
+    finishCoachSave();
+  }
 });
 
 for (const operation of ['assignments', 'archive', 'rename', 'save coaches'] as const) {

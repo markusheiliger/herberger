@@ -23,6 +23,7 @@ import { useCreation } from '../components/useCreation';
 import { usePagedList } from '../components/usePagedList';
 
 const teamKey = (team: Team) => team.id;
+const checkingTeam = 'Checking team…';
 
 export function Teams() {
   const list = usePagedList('/teams', { key: teamKey });
@@ -188,6 +189,7 @@ function ArchiveDialog({
   const [current, setCurrent] = useState(team);
   const [step, setStep] = useState<'confirm' | 'check' | 'review'>(needsCheck ? 'check' : 'confirm');
   const denial = isAccessDenial(action.error) ? action.error : null;
+  const pendingLabel = step === 'check' ? checkingTeam : 'Archiving…';
 
   const finish = (archived: Team) => {
     onCurrent(archived);
@@ -246,11 +248,13 @@ function ArchiveDialog({
     >
       <p>Archive {current.name}? Its coaches no longer see the team or its matches and videos. Nothing is deleted.</p>
       <p role="status">
-        {step === 'check'
-          ? 'Check the current team before trying to archive it again.'
-          : step === 'review'
-            ? 'The team is still active. Review the current team and confirm if you still want to archive it.'
-            : null}
+        {action.pending
+          ? null
+          : step === 'check'
+            ? 'Check the current team before trying to archive it again.'
+            : step === 'review'
+              ? 'The team is still active. Review the current team and confirm if you still want to archive it.'
+              : null}
       </p>
       <div role="alert">{action.error !== null && <p className="field-error">{action.error.message}</p>}</div>
       <div className="dialog-actions">
@@ -261,7 +265,8 @@ function ArchiveDialog({
           type="button"
           className={step === 'check' ? undefined : 'danger'}
           pending={action.pending}
-          pendingLabel={step === 'check' ? 'Checking team…' : 'Archiving…'}
+          pendingLabel={pendingLabel}
+          pendingAnnouncement={pendingLabel}
           onClick={submit}
         >
           {step === 'check' ? 'Check current team' : 'Archive team'}
@@ -358,6 +363,7 @@ function useTeamEdit({ team, onCurrent, onDone }: TeamEditProps, edit: 'name' | 
   const locked = useRef(false);
   const [current, setCurrent] = useState<Team | undefined>(team);
   const [review, setReview] = useState('');
+  const [reconcilingSave, setReconcilingSave] = useState(false);
   const unconfirmed = action.error instanceof UnconfirmedMutation;
   const denial = [check.error, action.error].find(isAccessDenial) ?? null;
   const canCheck = denial === null && (unconfirmed || action.error?.status === 409 || action.error?.status === 412);
@@ -411,6 +417,7 @@ function useTeamEdit({ team, onCurrent, onDone }: TeamEditProps, edit: 'name' | 
           updated = await work();
         } catch (error) {
           if (!(error instanceof UnconfirmedMutation)) throw error;
+          setReconcilingSave(true);
           const { latest, coaches } = await loadCurrent().catch((caught) => {
             if (isAccessDenial(caught)) throw caught;
             throw new UnconfirmedMutation(
@@ -428,6 +435,7 @@ function useTeamEdit({ team, onCurrent, onDone }: TeamEditProps, edit: 'name' | 
       });
       if (ok) onDone(updated);
     } finally {
+      setReconcilingSave(false);
       locked.current = false;
     }
   };
@@ -449,6 +457,7 @@ function useTeamEdit({ team, onCurrent, onDone }: TeamEditProps, edit: 'name' | 
     setCurrent,
     review,
     save,
+    savePendingLabel: reconcilingSave ? checkingTeam : 'Saving…',
     blocked,
     cancel,
     busy: action.pending || check.pending,
@@ -469,7 +478,8 @@ function TeamSaveFeedback({ edit }: { edit: ReturnType<typeof useTeamEdit> }) {
           <PendingButton
             type="button"
             pending={edit.check.pending}
-            pendingLabel="Checking team…"
+            pendingLabel={checkingTeam}
+            pendingAnnouncement={checkingTeam}
             onClick={() => void edit.checkCurrent()}
           >
             Check current team
@@ -520,7 +530,13 @@ function RenameDialog(props: TeamEditProps) {
           <button type="button" disabled={edit.busy} onClick={edit.cancel}>
             Cancel
           </button>
-          <PendingButton type="submit" aria-disabled={edit.blocked} pending={action.pending} pendingLabel="Saving…">
+          <PendingButton
+            type="submit"
+            aria-disabled={edit.blocked}
+            pending={action.pending}
+            pendingLabel={edit.savePendingLabel}
+            pendingAnnouncement={edit.savePendingLabel}
+          >
             Save name
           </PendingButton>
         </div>
@@ -746,7 +762,8 @@ function CoachesForm({
           disabled={membersUnavailable}
           aria-disabled={edit.blocked}
           pending={action.pending}
-          pendingLabel="Saving…"
+          pendingLabel={edit.savePendingLabel}
+          pendingAnnouncement={edit.savePendingLabel}
         >
           Save coaches
         </PendingButton>
