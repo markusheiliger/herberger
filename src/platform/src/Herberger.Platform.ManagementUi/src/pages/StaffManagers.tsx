@@ -525,6 +525,7 @@ function AttemptsDialog({ manager, ...dialog }: StaffDialogProps & { manager: St
         list={list}
         rowKey={attemptKey}
         empty="This Manager hasn't claimed any jobs yet."
+        preserveRowFocus
         columns={[
           { header: 'Job', cell: (a) => `${jobKindLabel(a.jobKind)}, attempt ${a.attemptNumber}` },
           { header: 'Claimed', cell: (a) => formatDateTime(a.claimedAt) },

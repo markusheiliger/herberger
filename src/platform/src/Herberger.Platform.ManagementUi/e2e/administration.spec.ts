@@ -1224,6 +1224,58 @@ test('closing Staff Manager dialogs returns keyboard focus to the action that op
   await expect(showJobs).toBeFocused();
 });
 
+for (const moveAway of [false, true]) {
+  test(`the first live Staff Manager job respects keyboard focus after retry (moved away: ${moveAway})`, async ({
+    page,
+  }) => {
+    const collection = '**/api/management/v1/staff-managers';
+    const manager = {
+      id: randomUUID(),
+      displayName: 'Live runner',
+      contactEmail: 'runner@e2e.example.org',
+      status: 'active',
+      registeredAt: '2026-01-01T10:00:00Z',
+    };
+    const attempt = {
+      id: randomUUID(),
+      jobId: randomUUID(),
+      jobKind: 'detection',
+      attemptNumber: 1,
+      claimedAt: '2026-01-01T11:00:00Z',
+      progressPercent: 40,
+    };
+    let requests = 0;
+    await page.route('**/api/management/v1/me', (route) =>
+      route.fulfill({ json: { id: 'admin', displayName: 'Admin', isAdministrator: true } }),
+    );
+    await page.route(`${collection}?*`, (route) => route.fulfill({ json: { items: [manager], nextCursor: null } }));
+    await page.route(`${collection}/${manager.id}/attempts?*`, (route) => {
+      if (++requests === 1) return route.fulfill({ status: 503 });
+      return route.fulfill({ json: { items: requests === 2 ? [] : [attempt], nextCursor: null } });
+    });
+    const now = new Date('2026-01-01T00:00:00Z');
+    await page.clock.install({ time: now });
+    await page.clock.pauseAt(new Date(now.getTime() + 1000));
+
+    await page.goto('/staff-managers');
+    await keyboardPress(page, page.getByRole('button', { name: `Show jobs of ${manager.displayName}` }));
+    const dialog = page.getByRole('dialog', { name: `Jobs of ${manager.displayName}` });
+    const close = dialog.getByRole('button', { name: 'Close' });
+    const retry = dialog.getByRole('button', { name: 'Try again' });
+    await expect(retry).toBeVisible();
+    await keyboardPress(page, retry);
+    const empty = dialog.getByText("This Manager hasn't claimed any jobs yet.");
+    await expect(empty).toBeFocused();
+    if (moveAway) await tabTo(page, close);
+
+    await page.clock.runFor(1500);
+    const table = dialog.getByRole('table', { name: `Jobs claimed by ${manager.displayName}` });
+    await expect(table.getByRole('cell', { name: '40 %', exact: true })).toBeVisible();
+    await expect(empty).toHaveCount(0);
+    await expect(moveAway ? close : table.locator('caption')).toBeFocused();
+  });
+}
+
 for (const outcome of ['loaded', 'moved away', 'missing', 'timed out', 'signed out', 'forbidden'] as const) {
   test(`analysis details retry preserves keyboard continuation: ${outcome}`, async ({ page }) => {
     const analysis: ManagedAnalysis = {
