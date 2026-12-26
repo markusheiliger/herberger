@@ -26,6 +26,7 @@ async function measure(
   result: Signal,
   options: {
     pending?: Signal;
+    pendingControlText?: string;
     transition?: Signal;
     value?: string;
     requirePending?: boolean;
@@ -34,7 +35,7 @@ async function measure(
 ): Promise<Timing> {
   const value = options.value;
   const measurement = await control.evaluateHandle(
-    (element, { result, pending, transition, event, requirePending, allowRepeatedResult }) => {
+    (element, { result, pending, pendingControlText, transition, event, requirePending, allowRepeatedResult }) => {
       const done = new Promise<Timing>((resolve, reject) => {
         const visible = (target: Element) =>
           target.getClientRects().length > 0 && getComputedStyle(target).visibility === 'visible';
@@ -54,16 +55,26 @@ async function measure(
             }
             let acknowledgement = Number.POSITIVE_INFINITY;
             let transitioned = transition === undefined;
+            const busyControl = () =>
+              element.getAttribute('aria-busy') === 'true' &&
+              visible(element) &&
+              (pendingControlText === undefined || element.textContent?.trim() === pendingControlText);
+            if (pendingControlText !== undefined && busyControl()) {
+              reject(new Error(`Pending feedback was already visible before the action: ${pendingControlText}`));
+              return;
+            }
             const sample = () => {
               const elapsed = performance.now() - started;
-              const busyControl = element.getAttribute('aria-busy') === 'true' && visible(element);
-              if ((pending !== undefined && shown(pending)) || (busyControl && (!requirePending || !pending))) {
+              const resultVisible = shown(result);
+              if (
+                (pendingControlText === undefined || !resultVisible) &&
+                ((pending !== undefined && shown(pending)) || (busyControl() && (!requirePending || !pending)))
+              ) {
                 acknowledgement = Math.min(acknowledgement, elapsed);
               }
               if (transition !== undefined && Number.isFinite(acknowledgement) && shown(transition)) {
                 transitioned = true;
               }
-              const resultVisible = shown(result);
               if (!resultVisible) resultCleared = true;
               if (resultVisible && resultCleared) {
                 if (!transitioned) {
@@ -90,6 +101,7 @@ async function measure(
     {
       result,
       pending: options.pending,
+      pendingControlText: options.pendingControlText,
       transition: options.transition,
       event: value === undefined ? 'click' : 'change',
       requirePending: options.requirePending,
@@ -941,17 +953,45 @@ test('management actions acknowledge within 100 ms and 95% finish within 1 s', a
     ) => {
       timings.push({ action, ...(await measure(control, { selector, text }, options)) });
     };
+    const submit = (
+      action: string,
+      control: Locator,
+      pendingControlText: string,
+      selector: string,
+      text: Signal['text'],
+    ) => record(action, control, selector, text, { requirePending: true, pendingControlText });
     try {
+      // Let Chromium render the pending label before forwarding a mutation to the real stamp.
+      await page.route('**/api/management/v1/**', async (route) => {
+        if (route.request().method() !== 'GET') await allowPendingPaint(page);
+        await route.fallback();
+      });
+      await page.addInitScript(() => {
+        const clipboard = navigator.clipboard;
+        const writeText = clipboard.writeText.bind(clipboard);
+        clipboard.writeText = async (text) => {
+          await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+          await writeText(text);
+        };
+      });
+
       await page.goto('/sign-in');
       await page.getByLabel('Email address').fill(administrator.email);
       await page.getByLabel('Password').fill(administrator.password);
-      await record('sign in', page.getByRole('button', { name: 'Sign in', exact: true }), 'h1', 'Members');
+      await submit(
+        'sign in',
+        page.getByRole('button', { name: 'Sign in', exact: true }),
+        'Signing in…',
+        'h1',
+        'Members',
+      );
 
       await page.getByLabel('Email address').fill(email);
       await page.getByLabel('Name', { exact: true }).fill(memberName);
-      await record(
+      await submit(
         'invite',
         page.getByRole('button', { name: 'Send invitation' }),
+        'Queueing…',
         status,
         `Invitation email queued for ${email}.`,
       );
@@ -959,20 +999,22 @@ test('management actions acknowledge within 100 ms and 95% finish within 1 s', a
       await page.getByRole('link', { name: 'Teams' }).click();
       await page.getByLabel('Team name').fill(teamName);
       const createTeam = page.getByRole('button', { name: 'Create team' });
-      await record('create team', createTeam, status, `${teamName} is created.`);
+      await submit('create team', createTeam, 'Creating…', status, `${teamName} is created.`);
       await page.getByLabel('Team name').fill(teamName);
-      await record(
+      await submit(
         'duplicate team',
         createTeam,
+        'Creating…',
         '[role="alert"]',
         'An active team already has this name. Choose a different name.',
       );
       await page.getByRole('button', { name: `Edit coaches of ${teamName}` }).click();
       const coaches = page.getByRole('dialog', { name: `Coaches of ${teamName}` });
       await coaches.getByLabel(coach.displayName).check();
-      await record(
+      await submit(
         'assign coaches',
         coaches.getByRole('button', { name: 'Save coaches' }),
+        'Saving…',
         status,
         `The coaches of ${teamName} are saved.`,
       );
@@ -980,45 +1022,51 @@ test('management actions acknowledge within 100 ms and 95% finish within 1 s', a
       await page.getByRole('button', { name: `Rename ${teamName}` }).click();
       const rename = page.getByRole('dialog', { name: `Rename ${teamName}` });
       await rename.getByLabel('New team name').fill(renamedTeam);
-      await record(
+      await submit(
         'rename team',
         rename.getByRole('button', { name: 'Save name' }),
+        'Saving…',
         status,
         `The team is now called ${renamedTeam}.`,
       );
 
       await page.getByRole('link', { name: 'Members' }).click();
-      await record(
+      await submit(
         'grant administrator access',
         page.getByRole('button', { name: `Grant administrator access for ${memberName}` }),
+        'Saving…',
         status,
         `${memberName} now has administrator access.`,
       );
-      await record(
+      await submit(
         'remove administrator access',
         page.getByRole('button', { name: `Remove administrator access for ${memberName}` }),
+        'Saving…',
         status,
         `${memberName} no longer has administrator access.`,
       );
       await page.getByRole('button', { name: `Revoke access for ${memberName}` }).click();
-      await record(
+      await submit(
         'revoke',
         page.getByRole('dialog').getByRole('button', { name: 'Revoke access' }),
+        'Revoking…',
         status,
         `${memberName}’s access is revoked.`,
       );
-      await record(
+      await submit(
         'reinvite',
         page.getByRole('button', { name: `Invite again ${memberName}` }),
+        'Queueing…',
         status,
         `A new invitation email for ${memberName} is queued.`,
       );
 
       await page.getByRole('link', { name: 'Teams' }).click();
       await page.getByRole('button', { name: `Archive team ${renamedTeam}` }).click();
-      await record(
+      await submit(
         'archive',
         page.getByRole('dialog').getByRole('button', { name: 'Archive team' }),
+        'Archiving…',
         status,
         `${renamedTeam} is archived.`,
       );
@@ -1063,23 +1111,26 @@ test('management actions acknowledge within 100 ms and 95% finish within 1 s', a
       await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
       await page.getByLabel(/^Name/).fill(managerName);
       await page.getByLabel(/^Contact email/).fill(`compute.${suffix}@e2e.example.org`);
-      await record(
+      await submit(
         'register Staff Manager',
         page.getByRole('button', { name: 'Register Staff Manager' }),
+        'Registering…',
         'dialog[open] h2',
         `Secret for ${managerName}`,
       );
-      await record(
+      await submit(
         'copy Staff Manager secret',
         page.getByRole('button', { name: 'Copy secret' }),
+        'Copying…',
         'dialog[open] [role="status"]',
         'Copied.',
       );
       await page.getByRole('button', { name: 'I have stored the secret' }).click();
       await page.getByRole('button', { name: `Revoke ${managerName}` }).click();
-      await record(
+      await submit(
         'revoke Staff Manager',
         page.getByRole('dialog').getByRole('button', { name: 'Revoke' }),
+        'Revoking…',
         status,
         `${managerName} lost access immediately. Open job attempts will be closed in the background. The revocation email is queued.`,
       );
@@ -1096,27 +1147,30 @@ test('management actions acknowledge within 100 ms and 95% finish within 1 s', a
         pending,
       });
       await page.getByRole('button', { name: `Delete overlay video of timing-${sample}.mkv` }).click();
-      await record(
+      await submit(
         'delete artifact',
         page.getByRole('dialog').getByRole('button', { name: 'Delete results' }),
+        'Deleting…',
         status,
         `Overlay video of timing-${sample}.mkv was removed from coach access. Storage cleanup is queued.`,
       );
 
       await page.getByRole('link', { name: 'Media' }).click();
       await page.getByRole('button', { name: `Delete video timing-${sample}.mkv of Timing Match` }).click();
-      await record(
+      await submit(
         'delete video',
         page.getByRole('dialog').getByRole('button', { name: 'Delete video' }),
+        'Deleting…',
         status,
         `timing-${sample}.mkv was removed from coach access. Storage cleanup is queued.`,
       );
 
       await page.getByRole('link', { name: 'Email deliveries' }).click();
       const retryEmail = `retry-${sample}@e2e.example.org`;
-      await record(
+      await submit(
         'retry email',
         page.getByRole('button', { name: `Retry email to ${retryEmail}` }),
+        'Retrying…',
         status,
         `The email to ${retryEmail} is queued again.`,
       );
@@ -1125,14 +1179,21 @@ test('management actions acknowledge within 100 ms and 95% finish within 1 s', a
       const notifications = page.getByRole('checkbox', { name: 'Send me notification emails' });
       const enabled = !(await notifications.isChecked());
       await notifications.setChecked(enabled);
-      await record(
+      await submit(
         'save settings',
         page.getByRole('button', { name: 'Save settings' }),
+        'Saving…',
         status,
         enabled ? 'You will receive notification emails.' : 'You will no longer receive notification emails.',
       );
 
-      await record('sign out', page.getByRole('button', { name: 'Sign out' }), status, 'You are signed out.');
+      await submit(
+        'sign out',
+        page.getByRole('button', { name: 'Sign out' }),
+        'Signing out…',
+        status,
+        'You are signed out.',
+      );
       await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
 
       const newPassword = 'new club account password';
@@ -1142,27 +1203,30 @@ test('management actions acknowledge within 100 ms and 95% finish within 1 s', a
       };
       await page.goto(links.invitation);
       await fillPassword();
-      await record(
+      await submit(
         'activate invitation',
         page.getByRole('button', { name: 'Activate account' }),
+        'Saving…',
         status,
         'Your account is active.',
       );
 
       await page.goto('/recovery');
       await page.getByLabel('Email address').fill(links.email);
-      await record(
+      await submit(
         'request password reset',
         page.getByRole('button', { name: 'Send reset link' }),
+        'Requesting…',
         status,
         'Reset link request accepted.',
       );
 
       await page.goto(links.recovery);
       await fillPassword();
-      await record(
+      await submit(
         'reset password',
         page.getByRole('button', { name: 'Change password' }),
+        'Saving…',
         status,
         'Your password is changed.',
       );
@@ -1572,8 +1636,22 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
       return unavailable;
     });
     await button('Revoke recovered registration').click();
-    await page.getByRole('dialog').getByRole('button', { name: 'Revoke', exact: true }).click();
-    await expect(page.getByRole('alert')).toContainText('Revocation of Timing Registration could not be confirmed.');
+    delayed.add(`POST ${recoveredPath}/revoke`);
+    try {
+      recoveredRegistrationTimings.push({
+        action: 'Revoke recovered registration',
+        ...(await measure(
+          page.getByRole('dialog').getByRole('button', { name: 'Revoke', exact: true }),
+          {
+            selector: alert,
+            text: 'Revocation of Timing Registration could not be confirmed. Use Check registration to try again. Do not repeat the revocation until its status is known.',
+          },
+          { requirePending: true, pendingControlText: 'Revoking…' },
+        )),
+      });
+    } finally {
+      delayed.delete(`POST ${recoveredPath}/revoke`);
+    }
 
     // The list-row confirmation clears the previous notice so the recovered check must produce fresh feedback.
     const managerPath = `/staff-managers/${manager.id}`;
