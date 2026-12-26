@@ -512,14 +512,18 @@ function useTeamEdit({ team, isDenied, onCurrent, onDone }: TeamEditProps, edit:
 }
 
 function TeamSaveFeedback({ edit }: { edit: ReturnType<typeof useTeamEdit> }) {
+  const checkFailed = edit.canCheck && edit.check.error !== null;
   return (
     <>
-      <div role="alert">
-        {edit.action.error !== null ? <p className="field-error">{edit.action.error.message}</p> : null}
-        {edit.check.error !== null && edit.canCheck ? (
-          <p className="field-error">The current team could not be checked. Try checking again before saving.</p>
-        ) : null}
-      </div>
+      {/* Prime the save alert during an edit request, not during unrelated picker reads. */}
+      {edit.busy || edit.action.error !== null || checkFailed ? (
+        <div role="alert">
+          {edit.action.error !== null ? <p className="field-error">{edit.action.error.message}</p> : null}
+          {checkFailed ? (
+            <p className="field-error">The current team could not be checked. Try checking again before saving.</p>
+          ) : null}
+        </div>
+      ) : null}
       {edit.canCheck ? (
         <>
           <PendingButton
