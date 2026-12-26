@@ -3,6 +3,7 @@ using System.Text.Json;
 using Herberger.Platform.Api.Authentication;
 using Herberger.Platform.Api.Authorization;
 using Herberger.Platform.ContractTests.Infrastructure;
+using Herberger.Platform.Email.Dispatch;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Processing.Jobs;
@@ -24,8 +25,12 @@ public sealed class ManagerRevocationTests(PostgresFixture postgres, RustFsFixtu
     [Fact]
     public async Task Revocation_ends_open_attempts_invalidates_credentials_and_emails_the_contact()
     {
+        const string clubName = "Distinctive Cedar Valley Club";
+        var settings = ManualMaintenance();
+        settings["Herberger:Club:Name"] = clubName;
+        await using var smtp = new SmtpCaptureServer();
         await using var factory = await PlatformFactory.CreateAsync(
-            postgres, objectStore, SmtpCaptureServer.UnreachablePort(), ManualMaintenance());
+            postgres, objectStore, smtp.Port, settings);
         var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
         var otherVideo = await MediaSeed.AcceptedVideoAsync(factory, club.MatchId, club.Coach.Id, [4]);
         var finishedVideo = await MediaSeed.AcceptedVideoAsync(factory, club.MatchId, club.Coach.Id, [5]);
@@ -85,9 +90,19 @@ public sealed class ManagerRevocationTests(PostgresFixture postgres, RustFsFixtu
         Assert.Equal(1L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.email_delivery"));
         var model = JsonDocument.Parse(email.Model).RootElement;
         Assert.Equal(["managerName"], model.EnumerateObject().Select(p => p.Name));
-        foreach (var clubData in new[] { "Under 12", "Derby day", "Carl", "Ada", club.VideoId.ToString(), first.ToString() })
+        Assert.Equal(1, await factory.Services.GetRequiredService<EmailDispatcher>()
+            .DispatchDueAsync(TestContext.Current.CancellationToken));
+        var message = Assert.Single(smtp.Messages);
+        Assert.Equal(registration.ContactEmail, message.To.Mailboxes.Single().Address, ignoreCase: true);
+        Assert.Equal("Your Staff Manager registration was revoked", message.Subject);
+        Assert.Contains("Garage rig", message.HtmlBody, StringComparison.Ordinal);
+        Assert.Contains("Garage rig", message.TextBody, StringComparison.Ordinal);
+        foreach (var clubData in new[] { clubName, "Under 12", "Derby day", "Carl", "Ada", club.VideoId.ToString(), first.ToString() })
         {
             Assert.DoesNotContain(clubData, email.Model, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(clubData, message.Subject, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(clubData, message.HtmlBody, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(clubData, message.TextBody, StringComparison.OrdinalIgnoreCase);
         }
     }
 
