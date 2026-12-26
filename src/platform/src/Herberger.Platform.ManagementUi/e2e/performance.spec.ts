@@ -722,6 +722,72 @@ function expectWithinBudget(timings: Array<Timing & { action: string }>) {
   ).toBeGreaterThanOrEqual(0.95);
 }
 
+test('email delivery status filters acknowledge within 100 ms and 95% finish within 1 s', async ({ page }) => {
+  const timings: Array<Timing & { action: string }> = [];
+  const filter = page.getByLabel('Show', { exact: true });
+  const table = page.locator('main .table-wrap');
+  const pending = { selector: 'main .table-wrap .list-status', text: 'Loading…' };
+  const rowSelector = 'main .table-wrap tbody td:first-child';
+  const failure = 'Email deliveries could not be loaded. Wait a moment and try again.';
+  const failed = 'failed-filter@example.org';
+  const sent = 'sent-filter@example.org';
+  const delivery = {
+    template: 'invitation',
+    attemptCount: 1,
+    createdAt: '2026-01-01T10:00:00Z',
+  };
+  const requested: Array<string | null> = [];
+  await page.route('**/api/management/v1/me', (route) =>
+    route.fulfill({
+      json: { id: randomUUID(), displayName: 'Timing administrator', status: 'active', isAdministrator: true },
+    }),
+  );
+  await page.route('**/api/management/v1/email-deliveries?*', async (route) => {
+    const status = new URL(route.request().url()).searchParams.get('status');
+    requested.push(status);
+    await expect(page.locator(pending.selector)).toHaveText(pending.text);
+    await page.evaluate(
+      () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+    );
+    if (status === null) {
+      return route.fulfill({
+        status: 503,
+        contentType: 'application/problem+json',
+        json: { type: 'https://herberger.app/problems/dependency-unavailable', status: 503, detail: failure },
+      });
+    }
+    const items =
+      status === 'queued'
+        ? []
+        : [{ ...delivery, status, id: randomUUID(), recipient: status === 'sent' ? sent : failed }];
+    return route.fulfill({ json: { items, nextCursor: null } });
+  });
+
+  await page.goto('/email-deliveries');
+  await expect(table.getByRole('cell', { name: failed, exact: true })).toBeVisible();
+  expect(requested).toEqual(['failed']);
+  const cases = [
+    { value: 'sent', result: { selector: rowSelector, text: sent } },
+    {
+      value: 'queued',
+      result: { selector: 'main .table-wrap .empty', text: 'There are no email deliveries to show.' },
+    },
+    { value: '', result: { selector: 'main .table-wrap [role="alert"]', text: failure } },
+    { value: 'failed', result: { selector: rowSelector, text: failed } },
+  ];
+  for (let sample = 0; sample < timingSamples; sample++) {
+    for (const { value, result } of cases) {
+      timings.push({
+        action: `filter email deliveries to ${value || 'all'}`,
+        ...(await measure(filter, result, { value, pending, transition: pending, requirePending: true })),
+      });
+      if (value === '') await expect(table.getByRole('button', { name: 'Try again' })).toBeVisible();
+    }
+    expect(requested.slice(1 + sample * cases.length)).toEqual(['sent', 'queued', null, 'failed']);
+  }
+  expectWithinBudget(timings);
+});
+
 test('reconciliation checks and retries acknowledge within 100 ms and 95% finish within 1 s', async ({ page }) => {
   const timings: Array<Timing & { action: string }> = [];
   const retryTimings: typeof timings = [];
