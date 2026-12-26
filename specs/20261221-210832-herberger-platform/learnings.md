@@ -26,9 +26,10 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 
 ### Object-store failure messages
 
-- **Rule**: Diagnostics for cleanup and rendition write failures must use safe operation and failure context, not raw object-store exceptions that can contain private keys or destinations. Keep durable retry and cancellation behavior.
+- **Rule**: Diagnostics for object-store failures must use safe operation and failure context, not raw exceptions that can contain private keys or destinations. Keep durable retry and cancellation behavior.
 - **Sources**: Constitution II, FR-022/037, plan: private media
-- **Tasks**: T369
+- **Tasks**: T369, T371
+- **Occurrences**: `AbandonedUploadCleanup` (closed sessions and uncommitted upload creations), `MediaCleanupService` (object deletion), `FinishIntakeStep` (rendition write), and `MediaInspector` → `InspectVideoStep` (Matroska prefix, legacy QuickTime atom header and movie payload).
 
 ### Media protocol errors
 
@@ -44,3 +45,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-26 · Phase 89 · gaps 1 · settled 2 · new open decisions 0
 - 2026-12-26 · Phase 90 · gaps 1 · settled 3 · new open decisions 0
 - 2026-12-26 · Phase 91 · gaps 1 · settled 4 · new open decisions 0
+- 2026-12-26 · Phase 92 · gaps 1 · settled 5 · new open decisions 0
