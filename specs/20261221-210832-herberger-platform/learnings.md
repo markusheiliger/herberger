@@ -18,8 +18,15 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Sources**: FR-019, interrupted-upload edge case, `contracts/http-conventions.md`: Multipart uploads
 - **Tasks**: T367
 
+### Private S3 SDK diagnostics
+
+- **Rule**: Ordinary SDK operations must keep private S3 object paths out of exported diagnostics, not just strip presigned query strings. Keep safe operation and failure context.
+- **Sources**: Constitution II, FR-022/037, plan: private media
+- **Tasks**: T368
+
 ## Open spec decisions
 
 ## Round log
 
 - 2026-12-26 · Phase 88 · gaps 2 · settled 0 · new open decisions 0
+- 2026-12-26 · Phase 89 · gaps 1 · settled 2 · new open decisions 0
