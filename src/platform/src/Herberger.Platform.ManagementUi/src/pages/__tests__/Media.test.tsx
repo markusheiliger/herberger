@@ -183,6 +183,56 @@ test('a stale video shows the conflict and reloads the list', async () => {
   );
 });
 
+test('a denied deletion resubmission pauses checks and a later session finds the original receipt', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const id = '00000000-0000-4000-8000-000000000002';
+  vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce(id);
+  const target = `/videos/${video.id}`;
+  const path = `/media-deletions/${id}`;
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/videos', body: page([video]) },
+    { method: 'DELETE', path: target, failure: 'transport' },
+    { path, status: 404 },
+  ];
+  const calls = fakeApi(routes);
+  const deletions = () => calls.filter(({ method }) => method === 'DELETE').map(({ path }) => path);
+  const checks = () => calls.filter((call) => call.path === path);
+  const confirm = () =>
+    act(async () =>
+      fireEvent.click(
+        within(screen.getByRole('dialog', { name: 'Delete video', hidden: true })).getByRole('button', {
+          name: 'Delete video',
+          hidden: true,
+        }),
+      ),
+    );
+  const started = await act(async () => renderApp('/media'));
+  fireEvent.click(screen.getByRole('button', { name: 'Delete video game.mkv of Home game' }));
+  await confirm();
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(background().getByText(/No receipt was found/)).toBeInTheDocument();
+  expect(checks()).toHaveLength(1);
+
+  routes.push({ method: 'DELETE', path: target, status: 401 });
+  fireEvent.click(screen.getByRole('button', { name: 'Retry deletion game.mkv of Home game' }));
+  await confirm();
+  expect(background().getByRole('alert')).toHaveTextContent('Sign in again to view the deletion receipt');
+  expect(screen.queryByRole('button', { name: /Retry deletion/ })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Delete video game.mkv of Home game' })).toBeDisabled();
+  await act(async () => vi.advanceTimersByTimeAsync(15_000));
+  expect(checks()).toHaveLength(1);
+
+  started.unmount();
+  routes.push({ path, body: { id, status: 'completed', totalObjects: 2, remainingObjects: 0 } });
+  await act(async () => renderApp('/media'));
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(background().getByText('game.mkv: Storage cleanup complete.')).toBeInTheDocument();
+  expect(checks()).toHaveLength(2);
+  const original = `${target}?operationId=${id}`;
+  expect(deletions()).toEqual([original, original]);
+});
+
 test.each(['in place', 'after reload'])('a late video deletion receipt is recovered %s', async (recovery) => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   const response = deferred();

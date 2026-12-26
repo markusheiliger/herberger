@@ -196,6 +196,72 @@ test('an email submission that never committed can be retried deliberately with 
   expect(posts()).toEqual([original, original]);
 });
 
+test('a denied email resubmission pauses checks and a later session finds the original receipt', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const target = `/email-deliveries/${failed.id}/retry`;
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/email-deliveries', body: page([failed]) },
+    { method: 'POST', path: target, failure: 'transport' },
+  ];
+  const calls = fakeApi(routes);
+  const posts = () => calls.filter(({ method }) => method === 'POST').map(({ path }) => path);
+  const background = () => within(screen.getByRole('region', { name: 'Background operations' }));
+  const originalAction = { name: 'Retry email to new@example.org' };
+  const retryAction = { name: 'Retry submission email to new@example.org' };
+  const started = await act(async () => renderApp('/email-deliveries'));
+  await act(async () => fireEvent.click(screen.getByRole('button', originalAction)));
+  const [original] = posts();
+  assert.isDefined(original);
+  const retryId = new URLSearchParams(original.split('?')[1]).get('operationId');
+  assert.isNotNull(retryId);
+  const path = `/email-deliveries/${failed.id}/retries/${retryId}`;
+  const checks = () => calls.filter((call) => call.path === path);
+  routes.push({ path, status: 404 });
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(background().getByText(/No receipt was found/)).toBeInTheDocument();
+  expect(checks()).toHaveLength(1);
+
+  routes.push({
+    method: 'POST',
+    path: target,
+    status: 403,
+    body: { title: 'Forbidden', contact: 'Ada Admin' },
+  });
+  await act(async () => fireEvent.click(screen.getByRole('button', retryAction)));
+  expect(background().getByRole('alert')).toHaveTextContent('Ask Ada Admin, one of the club’s administrators');
+  expect(screen.queryByRole('button', originalAction)).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', retryAction)).not.toBeInTheDocument();
+  await act(async () => vi.advanceTimersByTimeAsync(15_000));
+  expect(checks()).toHaveLength(1);
+
+  started.unmount();
+  routes.push({ path, body: { status: 'sent' } }, { path: /status=failed/, body: page([]) });
+  await act(async () => renderApp('/email-deliveries'));
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(background().getByText('Email to new@example.org: Sent.')).toBeInTheDocument();
+  expect(checks()).toHaveLength(2);
+  expect(posts()).toEqual([original, original]);
+});
+
+test('a definitive first email submission denial does not leave a receipt to check', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const calls = fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/email-deliveries', body: page([failed]) },
+    { method: 'POST', path: `/email-deliveries/${failed.id}/retry`, status: 403, body: { title: 'Forbidden' } },
+  ]);
+  const started = await act(async () => renderApp('/email-deliveries'));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Retry email to new@example.org' })));
+  expect(screen.getByRole('alert')).toHaveTextContent('Forbidden');
+  expect(screen.queryByRole('region', { name: 'Background operations' })).not.toBeInTheDocument();
+  started.unmount();
+  await act(async () => renderApp('/email-deliveries'));
+  await act(async () => vi.advanceTimersByTimeAsync(15_000));
+  expect(calls.filter(({ path }) => path.includes('/retries/'))).toHaveLength(0);
+  expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
+});
+
 test('a competing email retry ends tracking only after the current delivery can be checked', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   const target = `/email-deliveries/${failed.id}/retry`;

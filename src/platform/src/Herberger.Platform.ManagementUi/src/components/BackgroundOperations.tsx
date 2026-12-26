@@ -97,6 +97,14 @@ const targetUnavailableMessage = (operation: Operation) =>
 
 const isNotFound = (error: unknown) => error instanceof ApiError && error.status === 404;
 
+function pausedOnDenial(operation: Operation, denial: ApiError): Operation {
+  const next: Operation = { ...operation, denial };
+  delete next.unavailable;
+  delete next.receiptMissing;
+  if (next.confirmBy !== undefined) next.unconfirmed = true;
+  return next;
+}
+
 class TargetUnavailable extends Error {}
 
 async function targetIsRetryable(operation: Operation, target: RetryTarget, read: ManagementRead) {
@@ -265,6 +273,11 @@ function OperationTracker({ children, storageKey }: { children: ReactNode; stora
         } catch (error) {
           const tracked = findCurrentSubmission();
           if (tracked === undefined) return;
+          if (retrying && isAccessDenial(error)) {
+            // Denial of the resubmission says nothing about whether the original committed.
+            track(pausedOnDenial(tracked, error));
+            return;
+          }
           if (retrying && error instanceof ApiError && [404, 409, 412].includes(error.status)) {
             track({ ...tracked, retryTarget });
             return;
@@ -363,11 +376,7 @@ function OperationProgress({
     const { id, label } = operation;
     const pauseOnDenial = (error: unknown) => {
       if (!isAccessDenial(error)) return false;
-      const next: Operation = { ...operation, denial: error };
-      delete next.unavailable;
-      delete next.receiptMissing;
-      if (next.confirmBy !== undefined) next.unconfirmed = true;
-      update(operation, next);
+      update(operation, pausedOnDenial(operation, error));
       return true;
     };
     const lookup = <T,>(receipt: (read: ManagementRead) => Promise<T>) =>
