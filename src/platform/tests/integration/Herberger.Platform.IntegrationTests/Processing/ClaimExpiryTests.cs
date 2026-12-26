@@ -161,9 +161,15 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
 
             withdrawal = database.WriteAsync(
                 s => WithdrawAnalysisCommand.ForAnalysis(analysisId, factory.Time.GetUtcNow()).ExecuteAsync(s, ct), ct);
+            var withdrawalPid = 0;
             await WaitForAsync(async () =>
-                // The old order queues withdrawal behind the child lock; the new order waits for Staff's analysis lock.
-                await IsBlockedByAsync(factory, staffPid) || await BlockedProcessAsync(factory, blocker, staffPid) != 0);
+            {
+                withdrawalPid = await BlockedProcessAsync(factory, staffPid);
+                return withdrawalPid != 0;
+            });
+            var lockStatement = await Seed.QueryAsync<string>(factory,
+                "SELECT query FROM pg_stat_activity WHERE pid = @withdrawalPid", new { withdrawalPid });
+            Assert.StartsWith("SELECT count(*)", lockStatement, StringComparison.OrdinalIgnoreCase);
         }, ct);
 
         await withdrawal!.WaitAsync(TimeSpan.FromSeconds(15), ct);

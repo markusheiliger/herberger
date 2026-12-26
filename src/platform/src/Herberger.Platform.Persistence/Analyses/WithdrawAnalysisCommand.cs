@@ -22,21 +22,22 @@ public sealed record WithdrawAnalysisCommand(Guid? AnalysisId, Guid? VideoId, Gu
             throw new InvalidOperationException("Withdraw exactly one analysis, video, match or team.");
         }
 
-        var targets = await session.Connection.QueryAsync<Guid>(new CommandDefinition(
+        var parameters = new { AnalysisId, VideoId, MatchId, TeamId, Now };
+        var targetCount = await session.Connection.QuerySingleAsync<long>(new CommandDefinition(
             SqlResource.For<WithdrawAnalysisCommand>("LockTargets"),
-            new { AnalysisId, VideoId, MatchId, TeamId },
+            parameters,
             session.Transaction,
             cancellationToken: cancellationToken)).ConfigureAwait(false);
-        var analysisIds = targets.ToArray();
-        if (analysisIds.Length == 0)
+        if (targetCount == 0)
         {
             return;
         }
 
-        // Take a fresh snapshot after waiting for any claims that were granted before withdrawal.
+        // The archive/delete locks prevent new analyses in scope. Use a fresh snapshot to see
+        // attempts committed while waiting for the analysis locks.
         await session.Connection.ExecuteAsync(new CommandDefinition(
             SqlResource.For<WithdrawAnalysisCommand>(),
-            new { AnalysisIds = analysisIds, Now },
+            parameters,
             session.Transaction,
             cancellationToken: cancellationToken)).ConfigureAwait(false);
     }

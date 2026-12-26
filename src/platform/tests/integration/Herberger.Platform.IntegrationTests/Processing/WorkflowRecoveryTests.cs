@@ -43,7 +43,7 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
                 WITH analyses AS (
                     INSERT INTO app.analysis (id, video_id, requested_by, stage, stage_changed_at, created_at)
                     SELECT gen_random_uuid(), @VideoId, @coachId, 'waiting', @now, @now
-                    FROM generate_series(1, 100)
+                    FROM generate_series(1, 150)
                     RETURNING id
                 )
                 INSERT INTO app.job (id, analysis_id, kind, required_cpu_cores, required_memory_mib, requires_gpu, state, created_at)
@@ -52,8 +52,9 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
 
             using var archived = await club.Coach.SendAsync(HttpMethod.Post, $"/matches/{club.MatchId}/archive");
             Assert.Equal(HttpStatusCode.NoContent, archived.StatusCode);
-            Assert.Equal(101L, await Seed.QueryAsync<long>(before, "SELECT count(*) FROM app.job WHERE state = 'withdrawn'"));
-            Assert.Equal(101L, await Seed.QueryAsync<long>(before, "SELECT count(*) FROM app.withdrawal_wakeup"));
+            Assert.Equal(151L, await Seed.QueryAsync<long>(before, "SELECT count(*) FROM app.analysis WHERE stage = 'withdrawn'"));
+            Assert.Equal(151L, await Seed.QueryAsync<long>(before, "SELECT count(*) FROM app.job WHERE state = 'withdrawn'"));
+            Assert.Equal(151L, await Seed.QueryAsync<long>(before, "SELECT count(*) FROM app.withdrawal_wakeup"));
             var batch = await before.Services.GetRequiredService<PlatformDatabase>().WriteAsync(
                 session => WithdrawalWakeups.TakeAsync(session, PlatformFactory.Start, ct), ct);
             Assert.Equal(50, batch.Count);
