@@ -84,7 +84,7 @@ function ResetPassword({ token }: { token: string }) {
         submitLabel="Change password"
         endpoint={`/auth/recovery/${encodeURIComponent(token)}`}
         successMessage="Your password is changed."
-        completionMessage="Your password is changed and you are signed out everywhere."
+        completionDetail="You are signed out everywhere."
         unconfirmedMessage="We couldn’t confirm whether your password was changed."
         requestAnotherLink="request a new password reset link."
       />

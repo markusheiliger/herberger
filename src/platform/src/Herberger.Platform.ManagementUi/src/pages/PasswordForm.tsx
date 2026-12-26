@@ -9,7 +9,7 @@ interface PasswordFormProps {
   submitLabel: string;
   endpoint: string;
   successMessage: string;
-  completionMessage?: string;
+  completionDetail?: string;
   unconfirmedMessage: string;
   requestAnotherLink: string;
   instructions?: string;
@@ -20,7 +20,7 @@ export function PasswordForm({
   submitLabel,
   endpoint,
   successMessage,
-  completionMessage = successMessage,
+  completionDetail,
   unconfirmedMessage,
   requestAnotherLink,
   instructions,
@@ -76,7 +76,7 @@ export function PasswordForm({
   if (outcome !== null) {
     return (
       <p>
-        {outcome === 'done' ? completionMessage : unconfirmedMessage}{' '}
+        {outcome === 'done' ? completionDetail && `${completionDetail} ` : `${unconfirmedMessage} `}
         <Link ref={continuation} to="/sign-in">
           {outcome === 'done' ? 'Sign in' : 'Try signing in'}
         </Link>{' '}

@@ -89,7 +89,8 @@ test.each([false, true])('a submitted password reset provides a sign-in continua
     expect(screen.getByText(/with the password you just submitted.*request a new password reset link/)).toBeVisible();
     expect(screen.queryByText(/Your password is changed/)).not.toBeInTheDocument();
   } else {
-    expect(screen.getByText(/Your password is changed and you are signed out everywhere/)).toBeVisible();
+    expect(screen.getByRole('status')).toHaveTextContent('Your password is changed.');
+    expect(screen.getByText(/You are signed out everywhere/)).toBeVisible();
   }
   expect(screen.queryByRole('button', { name: 'Change password' })).not.toBeInTheDocument();
   expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);

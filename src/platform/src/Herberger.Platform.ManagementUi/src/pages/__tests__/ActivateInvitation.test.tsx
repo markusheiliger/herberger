@@ -16,7 +16,7 @@ test('activating an invitation sets the password with the link token', async () 
   await user.type(await screen.findByLabelText(/^New password/), 'a long enough password');
   await user.type(screen.getByLabelText('Repeat the new password'), 'a long enough password');
   await user.keyboard('{Enter}');
-  expect(await screen.findByText(/Your account is active\. /)).toBeInTheDocument();
+  expect(await screen.findByRole('status')).toHaveTextContent('Your account is active.');
   expect(screen.getByRole('link', { name: 'Sign in' })).toHaveFocus();
   expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ password: 'a long enough password' });
 });
