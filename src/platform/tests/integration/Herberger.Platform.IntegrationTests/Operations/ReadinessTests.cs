@@ -154,9 +154,9 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
         using var initiallyServed = await client.GetAsync("/", ct);
         Assert.Equal(HttpStatusCode.OK, initiallyServed.StatusCode);
 
-        read = file => throw denied
+        read = file => throw (denied
             ? new UnauthorizedAccessException($"{file}: {currentStatus}")
-            : new IOException($"{file}: {currentStatus}");
+            : new IOException($"{file}: {currentStatus}"));
         await AssertNotReadyProblemAsync(client, "/");
         var diagnostic = ($"The bootstrap status file could not be read: {reason}", (Exception?)null);
         Assert.Equal(diagnostic, Assert.Single(logger.Entries));
