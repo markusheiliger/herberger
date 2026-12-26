@@ -540,13 +540,14 @@ function CoachesDialog(props: TeamEditProps) {
     };
   }, [attempt, setCurrent, team.id]);
 
+  const denied = typeof failure !== 'string';
   return (
     <Dialog title={`Coaches of ${team.name}`} open onClose={edit.cancel} focusFallback={props.focusFallback}>
       {assignments !== null ? (
         <CoachesForm team={team} edit={edit} assignments={assignments} cancelRef={cancel} />
       ) : (
         <>
-          {isAccessDenial(failure) ? (
+          {denied ? (
             <TeamAccessDenied error={failure} resource="assigned coaches" />
           ) : failure ? (
             <>
@@ -569,7 +570,7 @@ function CoachesDialog(props: TeamEditProps) {
             <button ref={cancel} type="button" data-initial-focus onClick={edit.cancel}>
               Cancel
             </button>
-            {!isAccessDenial(failure) && (
+            {!denied && (
               <button type="button" disabled>
                 Save coaches
               </button>
