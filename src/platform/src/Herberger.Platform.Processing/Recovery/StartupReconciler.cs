@@ -26,7 +26,6 @@ public sealed partial class StartupReconciler(
     PlatformReadiness readiness,
     PlatformDatabase database,
     AnalysisRequests analyses,
-    TimeProvider time,
     IConfiguration configuration,
     ILogger<StartupReconciler> logger) : BackgroundService
 {
@@ -112,7 +111,8 @@ public sealed partial class StartupReconciler(
                 LogReconcileFailed(logger, ex);
             }
 
-            await Task.Delay(_retryInterval, time, stoppingToken).ConfigureAwait(false);
+            // Like Workflow Core polling, recovery retries do not depend on the domain clock.
+            await Task.Delay(_retryInterval, stoppingToken).ConfigureAwait(false);
         }
     }
 
