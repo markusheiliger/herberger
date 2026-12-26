@@ -1,10 +1,17 @@
 using System.Net;
 using System.Text.Json;
+using Amazon.Runtime;
 using Herberger.Platform.Api.Initialization;
+using Herberger.Platform.Api.Readiness;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Persistence.Migrations;
+using Herberger.Platform.Persistence.Sql;
+using Herberger.Platform.Storage;
 using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Npgsql;
 
 namespace Herberger.Platform.IntegrationTests.Operations;
@@ -130,6 +137,107 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
             new Dictionary<string, string?> { ["Herberger:ObjectStore:Endpoint"] = $"http://127.0.0.1:{SmtpCaptureServer.UnreachablePort()}" });
 
         await AssertNotReadyAsync(factory, "dependency-unavailable", "object-store");
+    }
+
+    [Fact]
+    public async Task Object_store_denial_is_retryable_and_logs_only_safe_context()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
+        await using var source = NpgsqlDataSource.Create(factory.Dependencies.ConnectionString);
+        var transport = new ProbeTransport(() => new HttpResponseMessage(HttpStatusCode.Forbidden)
+        {
+            Content = new StringContent("<Error><Code>AccessDenied</Code><Message>private-endpoint</Message></Error>"),
+        });
+        using var storage = ProbeStorage(factory, transport);
+        var logger = new ProbeLogger();
+        using var gate = new ReadinessGate(new DependencyReadinessProbe(new PlatformDatabase(source), storage, logger));
+
+        Assert.Equal(new ReadinessReport("dependency-unavailable", "object-store"), await gate.CheckAsync(ct));
+        Assert.Equal(("The object-store readiness probe failed: HTTP 403", null), Assert.Single(logger.Entries));
+
+        transport.Respond = () => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("<LocationConstraint>us-east-1</LocationConstraint>"),
+        };
+        Assert.True((await gate.CheckAsync(ct)).IsReady);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Probe_deadline_is_retryable_but_caller_cancellation_propagates(bool cancelCaller)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
+        await using var source = NpgsqlDataSource.Create(factory.Dependencies.ConnectionString);
+        var pause = new StorageRequestPause(_ => true);
+        using var storage = ProbeStorage(factory, pause);
+        var logger = new ProbeLogger();
+        using var gate = new ReadinessGate(new DependencyReadinessProbe(new PlatformDatabase(source), storage, logger));
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(ct);
+
+        pause.Arm();
+        var check = gate.CheckAsync(caller.Token);
+        await pause.Paused.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        if (cancelCaller)
+        {
+            await caller.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => check);
+            Assert.Empty(logger.Entries);
+        }
+        else
+        {
+            factory.Time.Advance(TimeSpan.FromSeconds(3));
+            Assert.Equal(new ReadinessReport("dependency-unavailable", "object-store"), await check.WaitAsync(TimeSpan.FromSeconds(10), ct));
+            Assert.Equal(("The object-store readiness probe failed: probe timed out", null), Assert.Single(logger.Entries));
+        }
+    }
+
+    [Fact]
+    public async Task Unexpected_object_store_failure_surfaces_from_readiness()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
+        await using var source = NpgsqlDataSource.Create(factory.Dependencies.ConnectionString);
+        var fault = new InvalidOperationException("Broken probe handler");
+        using var storage = ProbeStorage(factory, new ProbeTransport(() => throw fault));
+        using var gate = new ReadinessGate(new DependencyReadinessProbe(new PlatformDatabase(source), storage,
+            NullLogger<DependencyReadinessProbe>.Instance));
+
+        Assert.Same(fault, await Assert.ThrowsAsync<InvalidOperationException>(() => gate.CheckAsync(ct)));
+    }
+
+    private static ObjectStore ProbeStorage(PlatformFactory factory, HttpClientFactory transport) =>
+        new(Options.Create(new ObjectStoreOptions
+        {
+            Endpoint = factory.Dependencies.ObjectStoreEndpoint,
+            Bucket = factory.Dependencies.Bucket,
+            AccessKey = RustFsFixture.AccessKey,
+            SecretKey = RustFsFixture.SecretKey,
+        }), factory.Time, transport);
+
+    private sealed class ProbeTransport(Func<HttpResponseMessage> respond) : HttpClientFactory
+    {
+        public Func<HttpResponseMessage> Respond { get; set; } = respond;
+
+        public override HttpClient CreateHttpClient(IClientConfig clientConfig) => new(new Handler(this));
+
+        private sealed class Handler(ProbeTransport transport) : HttpMessageHandler
+        {
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+                Task.FromResult(transport.Respond());
+        }
+    }
+
+    private sealed class ProbeLogger : ILogger<DependencyReadinessProbe>
+    {
+        public List<(string Message, Exception? Error)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Entries.Add((formatter(state, exception), exception));
     }
 
     [Fact]

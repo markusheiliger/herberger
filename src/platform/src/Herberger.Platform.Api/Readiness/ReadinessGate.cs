@@ -1,3 +1,6 @@
+using System.Net;
+using System.Net.Sockets;
+using Amazon.Runtime;
 using Herberger.Platform.Api.Initialization;
 using Herberger.Platform.Persistence.Club;
 using Herberger.Platform.Persistence.Migrations;
@@ -29,7 +32,8 @@ public interface IReadinessProbe
     Task<bool> IsObjectStoreAvailableAsync(CancellationToken cancellationToken);
 }
 
-public sealed class DependencyReadinessProbe(PlatformDatabase database, ObjectStore objectStore) : IReadinessProbe
+public sealed partial class DependencyReadinessProbe(
+    PlatformDatabase database, ObjectStore objectStore, ILogger<DependencyReadinessProbe> logger) : IReadinessProbe
 {
     public Task<long?> GetAppliedVersionAsync(CancellationToken cancellationToken) =>
         MigrationRunner.GetAppliedVersionAsync(database.DataSource, cancellationToken);
@@ -39,17 +43,35 @@ public sealed class DependencyReadinessProbe(PlatformDatabase database, ObjectSt
 
     public async Task<bool> IsObjectStoreAvailableAsync(CancellationToken cancellationToken)
     {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(3));
         try
         {
-            return await objectStore.IsAvailableAsync(timeout.Token).ConfigureAwait(false);
+            await objectStore.ProbeAvailabilityAsync(cancellationToken).ConfigureAwait(false);
+            return true;
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (DescribeStorageOutage(ex) is { } reason)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            LogObjectStoreUnavailable(logger, reason);
             return false;
         }
     }
+
+    private static string? DescribeStorageOutage(Exception exception) => exception switch
+    {
+        TimeoutException => "probe timed out",
+        SocketException socket => $"socket error {socket.SocketErrorCode}",
+        HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError or HttpRequestError.ConnectionError
+            or HttpRequestError.SecureConnectionError or HttpRequestError.ProxyTunnelError or HttpRequestError.ResponseEnded } http =>
+            $"transport error {http.HttpRequestError}",
+        AmazonServiceException { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound
+            or HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests or (>= HttpStatusCode.InternalServerError and < (HttpStatusCode)600) } aws =>
+            $"HTTP {(int)aws.StatusCode}",
+        AmazonServiceException { StatusCode: 0, InnerException: { } inner } => DescribeStorageOutage(inner),
+        _ => null,
+    };
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The object-store readiness probe failed: {Reason}")]
+    private static partial void LogObjectStoreUnavailable(ILogger logger, string reason);
 }
 
 /// <summary>

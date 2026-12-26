@@ -25,6 +25,7 @@ public sealed class ObjectStore : IDisposable
     private static readonly TimeSpan _writeAttemptBudget = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan _rangeReadBudget = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan _metadataReadBudget = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan _readinessBudget = TimeSpan.FromSeconds(3);
 
     private readonly AmazonS3Client _client;
     private readonly ObjectStoreOptions _options;
@@ -99,18 +100,9 @@ public sealed class ObjectStore : IDisposable
     }
 
     /// <summary>Checks that the bucket is reachable, for readiness.</summary>
-    public async Task<bool> IsAvailableAsync(CancellationToken cancellationToken)
-    {
-        try
-        {
-            await _client.GetBucketLocationAsync(new GetBucketLocationRequest { BucketName = Bucket }, cancellationToken).ConfigureAwait(false);
-            return true;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-        {
-            return false;
-        }
-    }
+    public Task ProbeAvailabilityAsync(CancellationToken cancellationToken) =>
+        StorageDeadline.RunAsync(ct => _client.GetBucketLocationAsync(new GetBucketLocationRequest { BucketName = Bucket }, ct),
+            _readinessBudget, _time, cancellationToken);
 
     public async Task<string> CreateMultipartUploadAsync(string key, string contentType, CancellationToken cancellationToken)
     {
