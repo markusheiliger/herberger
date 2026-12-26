@@ -1,8 +1,11 @@
 using System.Net;
 using System.Text.Json;
+using Herberger.Platform.Api.Initialization;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Persistence.Migrations;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.FileProviders;
 using Npgsql;
 
 namespace Herberger.Platform.IntegrationTests.Operations;
@@ -20,6 +23,47 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
         await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(), migrate: false);
 
         await AssertNotReadyAsync(factory, "initializing", "migrations");
+    }
+
+    [Fact]
+    public async Task Only_probes_bypass_initialization_and_health_paths_never_serve_the_spa()
+    {
+        const string index = "<html><body>Management SPA fixture</body></html>";
+        var ct = TestContext.Current.CancellationToken;
+        var webRoot = Directory.CreateTempSubdirectory("herberger-readiness-");
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(webRoot.FullName, "index.html"), index, ct);
+            using var files = new PhysicalFileProvider(webRoot.FullName);
+            await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(), migrate: false);
+            await using var withSpa = factory.WithWebHostBuilder(builder => builder.ConfigureServices(
+                (context, _) => context.HostingEnvironment.WebRootFileProvider = files));
+            using var client = withSpa.CreateClient();
+            var nonProbes = new[] { "/health", "/health/unknown", "/health/ready/extra", "/health/live/extra" };
+
+            Assert.Equal((HttpStatusCode.ServiceUnavailable, ("initializing", "migrations")), await GetReadyAsync(client));
+            using var liveBefore = await client.GetAsync("/health/live", ct);
+            Assert.Equal(HttpStatusCode.OK, liveBefore.StatusCode);
+            foreach (var path in nonProbes)
+            {
+                await AssertNotReadyProblemAsync(client, path);
+            }
+
+            Assert.Equal(0, (await InitializeCommand.RunStepsAsync(withSpa.Services, ct)).ExitCode);
+            Assert.Equal((HttpStatusCode.OK, ("ready", (string?)null)), await GetReadyAsync(client));
+            using var liveAfter = await client.GetAsync("/health/live", ct);
+            Assert.Equal(HttpStatusCode.OK, liveAfter.StatusCode);
+            Assert.Equal(index, await client.GetStringAsync("/members", ct));
+            foreach (var path in nonProbes)
+            {
+                using var response = await client.GetAsync(path, ct);
+                Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            }
+        }
+        finally
+        {
+            webRoot.Delete(recursive: true);
+        }
     }
 
     [Fact]
@@ -115,13 +159,19 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
 
         foreach (var path in new[] { "/", "/members", "/api/client/v1/teams", "/api/management/v1/members", "/api/staff/v1/manager/jobs/available" })
         {
-            using var response = await client.GetAsync(path, TestContext.Current.CancellationToken);
-            Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
-            Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
-            Assert.NotNull(response.Headers.RetryAfter);
-            using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
-            Assert.Equal("https://herberger.app/problems/not-ready", problem.RootElement.GetProperty("type").GetString());
+            await AssertNotReadyProblemAsync(client, path);
         }
+    }
+
+    private static async Task AssertNotReadyProblemAsync(HttpClient client, string path)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var response = await client.GetAsync(path, ct);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        Assert.NotNull(response.Headers.RetryAfter);
+        using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        Assert.Equal("https://herberger.app/problems/not-ready", problem.RootElement.GetProperty("type").GetString());
     }
 
     internal static async Task<(HttpStatusCode Status, (string Status, string? Check) Body)> GetReadyAsync(HttpClient client)

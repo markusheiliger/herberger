@@ -11,7 +11,7 @@ public sealed class ReadinessMiddleware(RequestDelegate next, ReadinessGate gate
     public async Task InvokeAsync(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        if (context.Request.Path.StartsWithSegments("/health"))
+        if (context.Request.Path == "/health/live" || context.Request.Path == "/health/ready")
         {
             await next(context).ConfigureAwait(false);
             return;

@@ -28,6 +28,7 @@ public static class ManagementUiHosting
     public static WebApplication MapManagementUiFallback(this WebApplication app)
     {
         ArgumentNullException.ThrowIfNull(app);
+        app.Map("/health/{**path}", () => Results.NotFound()).ExcludeFromDescription();
         app.MapFallbackToFile("{*path:nonfile}", "index.html", new StaticFileOptions
         {
             OnPrepareResponse = context => context.Context.Response.Headers[HeaderNames.CacheControl] = "no-cache",
