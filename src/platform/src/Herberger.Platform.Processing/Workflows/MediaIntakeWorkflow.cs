@@ -83,6 +83,7 @@ public sealed class InspectVideoStep(PlatformDatabase database, MediaInspector i
         }
         catch (MediaSourceRead.MediaToolTimeoutException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             Data.Properties = null;
             Data.RejectionReason = InspectionTimeoutReason;
             return ExecutionResult.Next();
@@ -143,6 +144,7 @@ public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore obje
             }
             catch (MediaSourceRead.MediaToolTimeoutException)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 reason = PreparationTimeoutReason;
             }
         }

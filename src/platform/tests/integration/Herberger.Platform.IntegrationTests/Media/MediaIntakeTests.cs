@@ -582,6 +582,79 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         Assert.Equal(container, accepted.GetProperty("container").GetString());
     }
 
+    [Fact]
+    public async Task A_later_tool_range_stalling_past_the_process_deadline_keeps_the_upload_pending()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var clip = await GenerateClipAsync("mp4", "-c:v", "libx264", "-pix_fmt", "yuv420p");
+        // Put a large free box before moov, so ffprobe must seek after reading the start of the object.
+        var moov = 0;
+        while (!clip.AsSpan(moov + 4, 4).SequenceEqual("moov"u8))
+        {
+            moov += BinaryPrimitives.ReadInt32BigEndian(clip.AsSpan(moov, 4));
+        }
+
+        var free = new byte[1024 * 1024];
+        BinaryPrimitives.WriteInt32BigEndian(free, free.Length);
+        "free"u8.CopyTo(free.AsSpan(4));
+        byte[] source = [.. clip.AsSpan(0, moov), .. free, .. clip.AsSpan(moov)];
+
+        await using var original = await CreateAsync();
+        var stalled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var restored = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddHttpForwarder();
+        await using var proxy = builder.Build();
+        using var transport = new HttpMessageInvoker(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false });
+        var forwarder = proxy.Services.GetRequiredService<IHttpForwarder>();
+        var preserveHost = new PreserveHostTransformer();
+        var destination = original.Dependencies.ObjectStoreEndpoint.GetLeftPart(UriPartial.Authority);
+        proxy.Run(async context =>
+        {
+            if (!restored.Task.IsCompleted && HttpMethods.IsGet(context.Request.Method)
+                && context.Request.Query.ContainsKey("X-Amz-Signature")
+                && System.Net.Http.Headers.RangeHeaderValue.TryParse(context.Request.Headers.Range, out var ranges)
+                && ranges.Ranges.Single().From is > 0 and var start)
+            {
+                context.Response.StatusCode = StatusCodes.Status206PartialContent;
+                context.Response.Headers.ContentRange = $"bytes {start}-{source.Length - 1}/{source.Length}";
+                context.Response.ContentLength = source.Length - start;
+                await context.Response.StartAsync(context.RequestAborted);
+                stalled.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, context.RequestAborted);
+                return;
+            }
+
+            await forwarder.SendAsync(context, destination, transport, ForwarderRequestConfig.Empty, preserveHost);
+        });
+        await proxy.StartAsync(ct);
+        await using var factory = new PlatformFactory(original.Dependencies with { ObjectStoreEndpoint = new Uri(Assert.Single(proxy.Urls)) },
+            new Dictionary<string, string?> { ["Herberger:Media:ProcessTimeoutSeconds"] = "2" });
+        var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
+        using var _ = client;
+        using var completed = await client.UploadVideoAsync(matchId, "stalled-seek.mp4", source);
+        Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
+        var videoId = (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid();
+
+        await stalled.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
+        await AnalysisDriver.WaitForAsync(async () =>
+        {
+            var instanceId = await Seed.QueryAsync<string>(factory, "SELECT intake_workflow_id FROM app.video WHERE id = @videoId", new { videoId });
+            var instance = await factory.Services.GetRequiredService<IPersistenceProvider>().GetWorkflowInstance(instanceId, ct);
+            return instance.ExecutionPointers.Any(pointer => pointer.RetryCount > 0);
+        });
+        using var pending = await client.GetAsync($"/videos/{videoId}");
+        Assert.Equal("pending", (await ManagementSession.JsonAsync(pending)).GetProperty("inspectionState").GetString());
+        Assert.Null(await Seed.QueryAsync<string?>(factory, "SELECT playback_key FROM app.video WHERE id = @videoId", new { videoId }));
+
+        restored.SetResult();
+        Assert.Equal("accepted", (await WaitForInspectionAsync(client, videoId)).GetProperty("inspectionState").GetString());
+        using var playback = await client.GetAsync($"/videos/{videoId}/playback");
+        Assert.Equal(HttpStatusCode.OK, playback.StatusCode);
+        Assert.Equal(MediaPreparer.PlaybackContentType, playback.Content.Headers.ContentType?.MediaType);
+    }
+
     [Theory]
     [InlineData("put")]
     [InlineData("initiate")]
@@ -820,7 +893,7 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
 
     private sealed class IncompleteProbe(FfmpegSupervisor supervisor) : IMediaProcessRunner
     {
-        public Task<ProcessOutcome> RunAsync(string tool, IReadOnlyList<string> arguments, CancellationToken cancellationToken) =>
+        public Task<ProcessOutcome> RunAsync(string tool, IReadOnlyList<string> arguments, CancellationToken cancellationToken, string? sourceUrl = null) =>
             tool == FfmpegSupervisor.Ffprobe
                 ? Task.FromResult(new ProcessOutcome(0, """
                     {
@@ -828,24 +901,24 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
                       "format": { "format_name": "mp4", "duration": "N/A" }
                     }
                     """, string.Empty, TimedOut: false))
-                : supervisor.RunAsync(tool, arguments, cancellationToken);
+                : supervisor.RunAsync(tool, arguments, cancellationToken, sourceUrl);
     }
 
     private sealed class TimingOutProcess(FfmpegSupervisor supervisor, string target, Func<bool> timedOut) : IMediaProcessRunner
     {
-        public Task<ProcessOutcome> RunAsync(string tool, IReadOnlyList<string> arguments, CancellationToken cancellationToken) =>
+        public Task<ProcessOutcome> RunAsync(string tool, IReadOnlyList<string> arguments, CancellationToken cancellationToken, string? sourceUrl = null) =>
             tool == target && timedOut()
                 ? Task.FromResult(new ProcessOutcome(1, string.Empty, string.Empty, TimedOut: true))
-                : supervisor.RunAsync(tool, arguments, cancellationToken);
+                : supervisor.RunAsync(tool, arguments, cancellationToken, sourceUrl);
     }
 
     private sealed class NoisyProcessFailure(FfmpegSupervisor supervisor, string target, Func<string?> failure) : IMediaProcessRunner
     {
-        public Task<ProcessOutcome> RunAsync(string tool, IReadOnlyList<string> arguments, CancellationToken cancellationToken) =>
+        public Task<ProcessOutcome> RunAsync(string tool, IReadOnlyList<string> arguments, CancellationToken cancellationToken, string? sourceUrl = null) =>
             tool == target && failure() is { } stderr
                 ? supervisor.RunAsync("sh", ["-c", "printf '%s\\n%s' \"$1\" \"$2\" >&2; exit 1", "test",
                     new string('x', FfmpegSupervisor.MaxCapturedErrorLength + 512), stderr], cancellationToken)
-                : supervisor.RunAsync(tool, arguments, cancellationToken);
+                : supervisor.RunAsync(tool, arguments, cancellationToken, sourceUrl);
     }
 
     private sealed class StalledRangeTransformer : PreserveHostTransformer

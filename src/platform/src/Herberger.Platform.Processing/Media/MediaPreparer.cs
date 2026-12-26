@@ -30,7 +30,7 @@ public sealed class MediaPreparer(IMediaProcessRunner supervisor, IHttpClientFac
                 FfmpegSupervisor.Ffmpeg,
                 ["-nostdin", "-v", "error", "-y", "-i", sourceUrl, "-map", "0:V:0", "-map", "0:a:0?", "-c", "copy",
                  "-movflags", "+faststart", "-f", "mp4", output],
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken, sourceUrl).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             if (outcome.ScratchWriteFailed)
             {

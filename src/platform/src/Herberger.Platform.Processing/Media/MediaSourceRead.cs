@@ -1,15 +1,137 @@
 using System.Net;
 using System.Net.Http.Headers;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 
 namespace Herberger.Platform.Processing.Media;
 
-internal static class MediaSourceRead
+internal sealed class MediaSourceRead(string sourceUrl, IHttpClientFactory clients)
 {
     internal const string ClientName = "MediaSourceRead";
+    private static readonly TimeSpan _readTimeout = TimeSpan.FromSeconds(5);
+    private int _pendingReads;
+    private int _failed;
+
+    public bool HasPendingRead => Volatile.Read(ref _pendingReads) != 0;
+    public bool Failed => Volatile.Read(ref _failed) != 0;
+
+    public async Task<ProcessOutcome> RunAsync(Func<string, Task<ProcessOutcome>> run, CancellationToken cancellationToken)
+    {
+        // Keep seeks and streaming, but observe the upstream I/O separately from tool-side backpressure.
+        var path = $"/{Guid.NewGuid():N}";
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        using var client = clients.CreateClient(ClientName);
+        var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseKestrelCore().ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
+        var app = builder.Build();
+        await using var host = app.ConfigureAwait(false);
+        app.Run(async context =>
+        {
+            if (!HttpMethods.IsGet(context.Request.Method) || context.Request.Path != path)
+            {
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                return;
+            }
+
+            using var requestLifetime = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, lifetime.Token);
+            await ForwardAsync(context, client, requestLifetime.Token).ConfigureAwait(false);
+        });
+        await app.StartAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await run(app.Urls.Single() + path).ConfigureAwait(false);
+        }
+        finally
+        {
+            await lifetime.CancelAsync().ConfigureAwait(false);
+            using var shutdown = new CancellationTokenSource(_readTimeout);
+            await app.StopAsync(shutdown.Token).ConfigureAwait(false);
+        }
+    }
+
+    private async Task ForwardAsync(HttpContext context, HttpClient client, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, sourceUrl);
+        if (RangeHeaderValue.TryParse(context.Request.Headers.Range, out var range))
+        {
+            request.Headers.Range = range;
+        }
+
+        try
+        {
+            using var response = await ReadAsync(
+                ct => client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct), cancellationToken).ConfigureAwait(false);
+            if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
+            {
+                context.Response.StatusCode = StatusCodes.Status416RangeNotSatisfiable;
+                return;
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                throw new SourceReadException();
+            }
+
+            context.Response.StatusCode = (int)response.StatusCode;
+            context.Response.ContentLength = response.Content.Headers.ContentLength;
+            context.Response.ContentType = response.Content.Headers.ContentType?.ToString();
+            context.Response.Headers.ContentRange = response.Content.Headers.ContentRange?.ToString();
+            await using var body = await ReadAsync(response.Content.ReadAsStreamAsync, cancellationToken).ConfigureAwait(false);
+            var buffer = new byte[64 * 1024];
+            int read;
+            while ((read = await ReadAsync(ct => body.ReadAsync(buffer.AsMemory(), ct).AsTask(), cancellationToken).ConfigureAwait(false)) != 0)
+            {
+                await context.Response.Body.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (SourceReadException)
+        {
+            Volatile.Write(ref _failed, 1);
+            if (context.Response.HasStarted)
+            {
+                context.Abort();
+            }
+            else
+            {
+                context.Response.Clear();
+                context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            }
+        }
+    }
+
+    private async Task<T> ReadAsync<T>(Func<CancellationToken, Task<T>> read, CancellationToken cancellationToken)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(_readTimeout);
+        Interlocked.Increment(ref _pendingReads);
+        try
+        {
+            return await read(deadline.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException
+            || ex is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Volatile.Write(ref _failed, 1);
+            throw new SourceReadException();
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _pendingReads);
+        }
+    }
+
+    private sealed class SourceReadException : IOException
+    {
+    }
 
     public static async Task RequireAvailableAsync(
         ProcessOutcome outcome, string sourceUrl, IHttpClientFactory clients, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         // Check even after a zero exit: the tool can return partial metadata or a shortened rendition.
         if (outcome.SourceReadFailed)
         {
@@ -30,7 +152,7 @@ internal static class MediaSourceRead
     private static async Task<bool> CanReadSourceAsync(string sourceUrl, IHttpClientFactory clients, CancellationToken cancellationToken)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        deadline.CancelAfter(_readTimeout);
         using var client = clients.CreateClient(ClientName);
         using var request = new HttpRequestMessage(HttpMethod.Get, sourceUrl);
         request.Headers.Range = new RangeHeaderValue(0, 0);

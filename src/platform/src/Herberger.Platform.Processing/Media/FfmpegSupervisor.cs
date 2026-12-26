@@ -36,21 +36,24 @@ public sealed partial class FfmpegSupervisor : IMediaProcessRunner, IDisposable
     private readonly SemaphoreSlim _slots;
     private readonly TimeSpan _timeout;
     private readonly ILogger<FfmpegSupervisor> _logger;
+    private readonly IHttpClientFactory? _clients;
     private int _running;
     private int _maxObserved;
 
-    public FfmpegSupervisor(IOptions<MediaLimits> limits, ILogger<FfmpegSupervisor> logger)
+    public FfmpegSupervisor(IOptions<MediaLimits> limits, ILogger<FfmpegSupervisor> logger, IHttpClientFactory? clients = null)
     {
         ArgumentNullException.ThrowIfNull(limits);
         _slots = new SemaphoreSlim(Math.Clamp(limits.Value.MaxConcurrentProcesses, 1, MaxConcurrentProcesses));
         _timeout = TimeSpan.FromSeconds(limits.Value.ProcessTimeoutSeconds);
         _logger = logger;
+        _clients = clients;
     }
 
     /// <summary>The most processes that ran at the same time since start, for tests and diagnostics.</summary>
     public int MaxObservedConcurrency => Volatile.Read(ref _maxObserved);
 
-    public async Task<ProcessOutcome> RunAsync(string tool, IReadOnlyList<string> arguments, CancellationToken cancellationToken)
+    public async Task<ProcessOutcome> RunAsync(
+        string tool, IReadOnlyList<string> arguments, CancellationToken cancellationToken, string? sourceUrl = null)
     {
         ArgumentNullException.ThrowIfNull(arguments);
         await _slots.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -58,7 +61,16 @@ public sealed partial class FfmpegSupervisor : IMediaProcessRunner, IDisposable
         UpdateMax(running);
         try
         {
-            return await RunProcessAsync(tool, arguments, cancellationToken).ConfigureAwait(false);
+            if (sourceUrl is null)
+            {
+                return await RunProcessAsync(tool, arguments, cancellationToken).ConfigureAwait(false);
+            }
+
+            var source = new MediaSourceRead(sourceUrl,
+                _clients ?? throw new InvalidOperationException("No HTTP client factory is available for the media source."));
+            return await source.RunAsync(
+                url => RunProcessAsync(tool, arguments.Select(arg => arg == sourceUrl ? url : arg), cancellationToken, source),
+                cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -67,7 +79,8 @@ public sealed partial class FfmpegSupervisor : IMediaProcessRunner, IDisposable
         }
     }
 
-    private async Task<ProcessOutcome> RunProcessAsync(string tool, IReadOnlyList<string> arguments, CancellationToken cancellationToken)
+    private async Task<ProcessOutcome> RunProcessAsync(
+        string tool, IEnumerable<string> arguments, CancellationToken cancellationToken, MediaSourceRead? source = null)
     {
         var start = new ProcessStartInfo(tool)
         {
@@ -90,12 +103,14 @@ public sealed partial class FfmpegSupervisor : IMediaProcessRunner, IDisposable
         var diagnostics = new DiagnosticScan();
         var error = DrainAsync(process.StandardError, MaxCapturedErrorLength, timeout.Token, diagnostics);
         var timedOut = false;
+        var sourceReadPendingAtTimeout = false;
         try
         {
             await Task.WhenAll(process.WaitForExitAsync(timeout.Token), output, error).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested)
         {
+            sourceReadPendingAtTimeout = source?.HasPendingRead == true;
             try
             {
                 if (!process.HasExited)
@@ -119,7 +134,7 @@ public sealed partial class FfmpegSupervisor : IMediaProcessRunner, IDisposable
         {
             StandardOutputTruncated = stdout.Truncated,
             StandardErrorTruncated = stderr.Truncated,
-            SourceReadFailed = diagnostics.SourceReadFailed,
+            SourceReadFailed = diagnostics.SourceReadFailed || sourceReadPendingAtTimeout || source?.Failed == true,
             ScratchWriteFailed = diagnostics.ScratchWriteFailed,
         };
         if (!outcome.Succeeded)

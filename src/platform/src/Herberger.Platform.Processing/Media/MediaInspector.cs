@@ -24,7 +24,7 @@ public sealed class MediaInspector(IMediaProcessRunner supervisor, ObjectStore o
         var outcome = await supervisor.RunAsync(
             FfmpegSupervisor.Ffprobe,
             ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", sourceUrl],
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken, sourceUrl).ConfigureAwait(false);
         await MediaSourceRead.RequireAvailableAsync(outcome, sourceUrl, clients, cancellationToken).ConfigureAwait(false);
         var properties = outcome.Succeeded && !outcome.StandardOutputTruncated ? Parse(outcome.StandardOutput) : null;
         if (properties?.Container == EbmlDemuxer)
