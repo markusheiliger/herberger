@@ -336,6 +336,28 @@ test.each([401, 403])('settlement recovers from an outage but stops checking aft
   expect(calls.filter((call) => call.path === path)).toHaveLength(3);
 });
 
+test.each([401, 403])('settlement stops polling when the HTTP %i body stalls', async (status) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const revoked = { ...rig, status: 'revoked', settlementStatus: 'pending' };
+  const path = `/staff-managers/${rig.id}`;
+  const body = deferred();
+  const calls = fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/staff-managers', body: page([revoked]) },
+    { path, status, body: { title: 'Denied' }, bodyDelay: body.promise },
+  ]);
+  await act(async () => renderApp('/staff-managers'));
+  await act(async () => vi.advanceTimersByTimeAsync(6000));
+
+  expect(screen.getByText(/view attempt settlement status/, { selector: '[role="alert"]' })).toHaveTextContent(
+    status === 401 ? 'Sign in again' : 'Ask one of the club’s administrators',
+  );
+  expect(screen.queryByText(/Closing open attempts|checking again automatically/i)).not.toBeInTheDocument();
+  body.resolve();
+  await act(async () => vi.advanceTimersByTimeAsync(15_000));
+  expect(calls.filter((call) => call.path === path)).toHaveLength(1);
+});
+
 test('a lost revocation response on a later page checks that registration without reloading or replaying', async () => {
   const later = { ...rig, id: 'later', displayName: 'Later rig' };
   const revoked = { ...later, status: 'revoked', settlementStatus: 'pending' };

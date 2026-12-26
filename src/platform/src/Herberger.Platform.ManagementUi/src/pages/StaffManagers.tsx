@@ -270,9 +270,8 @@ function AttemptSettlement({ manager }: { manager: StaffManager }) {
     const refresh = async () => {
       const request = new AbortController();
       active = request;
-      const deadline = setTimeout(() => request.abort(), 5000);
       try {
-        const { data } = await api<StaffManager>(`/staff-managers/${id}`, { signal: request.signal });
+        const { data } = await boundedRequest<StaffManager>(`/staff-managers/${id}`, request);
         if (stopped) return;
         setObserved(data.settlementStatus);
         setRefreshError(undefined);
@@ -285,7 +284,6 @@ function AttemptSettlement({ manager }: { manager: StaffManager }) {
         }
         setRefreshError(request.signal.aborted ? 'timeout' : 'unavailable');
       } finally {
-        clearTimeout(deadline);
         active = undefined;
       }
       timer = setTimeout(() => void refresh(), 1000);
