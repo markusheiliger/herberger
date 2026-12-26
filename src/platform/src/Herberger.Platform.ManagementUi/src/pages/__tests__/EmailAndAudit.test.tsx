@@ -200,82 +200,106 @@ test('an email submission that never committed can be retried deliberately with 
   expect(posts()).toEqual([original, original]);
 });
 
-test.each(['access denial', 'ended session denial', 'rejected resubmission'])(
-  'email receipt recovery after %s',
-  async (response) => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const late = deferred();
-    const target = `/email-deliveries/${failed.id}/retry`;
-    const routes: FakeRoute[] = [
-      { path: '/me', body: administrator },
-      { path: '/email-deliveries', body: page([failed]) },
-      { method: 'POST', path: target, failure: 'transport' },
-    ];
-    const calls = fakeApi(routes);
-    const retryPosts = () =>
-      calls
-        .filter(({ method, path }) => method === 'POST' && path.startsWith('/email-deliveries/'))
-        .map(({ path }) => path);
-    const background = () => within(screen.getByRole('region', { name: 'Background operations' }));
-    const originalAction = { name: 'Retry email to new@example.org' };
-    const retryAction = { name: 'Retry submission email to new@example.org' };
-    const started = await act(async () => renderApp('/email-deliveries'));
-    await act(async () => fireEvent.click(screen.getByRole('button', originalAction)));
-    const [original] = retryPosts();
-    assert.isDefined(original);
-    const retryId = new URLSearchParams(original.split('?')[1]).get('operationId');
-    assert.isNotNull(retryId);
-    const path = `/email-deliveries/${failed.id}/retries/${retryId}`;
-    const checks = () => calls.filter((call) => call.path === path);
-    routes.push({ path, status: 404 });
-    await act(async () => vi.advanceTimersByTimeAsync(5000));
-    expect(background().getByText(/No receipt was found/)).toBeInTheDocument();
-    expect(checks()).toHaveLength(1);
+test.each([
+  'access denial',
+  'ended session denial',
+  'rejected resubmission',
+  'receipt denial before acceptance',
+  'receipt denial before rejection',
+])('email receipt recovery after %s', async (response) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const late = deferred();
+  const target = `/email-deliveries/${failed.id}/retry`;
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/email-deliveries', body: page([failed]) },
+    { method: 'POST', path: target, failure: 'transport' },
+  ];
+  const calls = fakeApi(routes);
+  const retryPosts = () =>
+    calls
+      .filter(({ method, path }) => method === 'POST' && path.startsWith('/email-deliveries/'))
+      .map(({ path }) => path);
+  const background = () => within(screen.getByRole('region', { name: 'Background operations' }));
+  const originalAction = { name: 'Retry email to new@example.org' };
+  const retryAction = { name: 'Retry submission email to new@example.org' };
+  const started = await act(async () => renderApp('/email-deliveries'));
+  await act(async () => fireEvent.click(screen.getByRole('button', originalAction)));
+  const [original] = retryPosts();
+  assert.isDefined(original);
+  const retryId = new URLSearchParams(original.split('?')[1]).get('operationId');
+  assert.isNotNull(retryId);
+  const path = `/email-deliveries/${failed.id}/retries/${retryId}`;
+  const checks = () => calls.filter((call) => call.path === path);
+  routes.push({ path, status: 404 });
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(background().getByText(/No receipt was found/)).toBeInTheDocument();
+  expect(checks()).toHaveLength(1);
 
-    routes.push({
-      method: 'POST',
-      path: target,
-      ...(response === 'rejected resubmission'
-        ? { status: 422 }
-        : { status: 403, body: { title: 'Forbidden', contact: 'Ada Admin' } }),
-      ...(response === 'ended session denial' ? { delay: late.promise } : {}),
-    });
-    await act(async () => fireEvent.click(screen.getByRole('button', retryAction)));
-    if (response === 'access denial') {
-      const denial = background().getByRole('alert');
-      expect(denial).toHaveTextContent('Ask Ada Admin, one of the club’s administrators');
-      expect(denial).toHaveTextContent(
-        'It is not known whether the Platform accepted the original email retry request.',
-      );
-      expect(denial).not.toHaveTextContent(failed.recipient);
-      expect(screen.queryByRole('button', originalAction)).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', retryAction)).not.toBeInTheDocument();
-      await act(async () => vi.advanceTimersByTimeAsync(15_000));
-      expect(checks()).toHaveLength(1);
-      started.unmount();
-      await act(async () => renderApp('/email-deliveries'));
-    } else if (response === 'ended session denial') {
-      routes.push({ method: 'POST', path: '/auth/sign-out', status: 204 });
-      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Sign out' })));
-      expect(screen.getByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
-      routes.push({ method: 'POST', path: '/auth/sign-in', status: 204 }, { path: '/teams', body: page([]) });
-      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Sign in' })));
-      expect(background().queryByRole('alert')).not.toBeInTheDocument();
-      await act(async () => late.resolve());
-      expect(background().queryByRole('alert')).not.toBeInTheDocument();
-    } else {
-      expect(screen.getByRole('alert')).toHaveTextContent(
-        'The Platform rejected the resubmission. This tab will keep checking whether it accepted the original request.',
-      );
-      expect(background().getByText(/Checking whether the Platform accepted the request/)).toBeInTheDocument();
-    }
-    routes.push({ path, body: { status: 'sent' } }, { path: /status=failed/, body: page([]) });
-    await act(async () => vi.advanceTimersByTimeAsync(5000));
-    expect(background().getByText('Email to new@example.org: Sent.')).toBeInTheDocument();
+  const receiptDenied = response.startsWith('receipt denial');
+  const accepted = response === 'receipt denial before acceptance';
+  routes.push({
+    method: 'POST',
+    path: target,
+    ...(response === 'rejected resubmission' || receiptDenied
+      ? { status: accepted ? 202 : 422 }
+      : { status: 403, body: { title: 'Forbidden', contact: 'Ada Admin' } }),
+    ...(receiptDenied || response === 'ended session denial' ? { delay: late.promise } : {}),
+  });
+  await act(async () => fireEvent.click(screen.getByRole('button', retryAction)));
+  if (receiptDenied) {
+    routes.push({ path, status: 403, body: { title: 'Forbidden', contact: 'Ada Admin' } });
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(background().getByRole('alert')).toHaveTextContent('Ask Ada Admin, one of the club’s administrators');
+
+    await act(async () => late.resolve());
+    const denial = background().getByRole('alert');
+    expect(denial).toHaveTextContent('Ask Ada Admin, one of the club’s administrators');
+    expect(denial).toHaveTextContent(
+      accepted
+        ? 'The Platform accepted the email retry, but delivery status could not be checked.'
+        : 'It is not known whether the Platform accepted the original email retry request.',
+    );
+    expect(screen.getByRole('region', { name: 'Background operations' })).not.toHaveTextContent(failed.recipient);
+    expect(screen.queryByText(/is queued again|rejected the resubmission|keep checking/i)).not.toBeInTheDocument();
+    await act(async () => vi.advanceTimersByTimeAsync(15_000));
     expect(checks()).toHaveLength(2);
-    expect(retryPosts()).toEqual([original, original]);
-  },
-);
+
+    started.unmount();
+    await act(async () => renderApp('/email-deliveries'));
+    if (accepted) expect(background().getByText('Email to new@example.org: Queued for delivery.')).toBeInTheDocument();
+  } else if (response === 'access denial') {
+    const denial = background().getByRole('alert');
+    expect(denial).toHaveTextContent('Ask Ada Admin, one of the club’s administrators');
+    expect(denial).toHaveTextContent('It is not known whether the Platform accepted the original email retry request.');
+    expect(denial).not.toHaveTextContent(failed.recipient);
+    expect(screen.queryByRole('button', originalAction)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', retryAction)).not.toBeInTheDocument();
+    await act(async () => vi.advanceTimersByTimeAsync(15_000));
+    expect(checks()).toHaveLength(1);
+    started.unmount();
+    await act(async () => renderApp('/email-deliveries'));
+  } else if (response === 'ended session denial') {
+    routes.push({ method: 'POST', path: '/auth/sign-out', status: 204 });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Sign out' })));
+    expect(screen.getByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
+    routes.push({ method: 'POST', path: '/auth/sign-in', status: 204 }, { path: '/teams', body: page([]) });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Sign in' })));
+    expect(background().queryByRole('alert')).not.toBeInTheDocument();
+    await act(async () => late.resolve());
+    expect(background().queryByRole('alert')).not.toBeInTheDocument();
+  } else {
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The Platform rejected the resubmission. This tab will keep checking whether it accepted the original request.',
+    );
+    expect(background().getByText(/Checking whether the Platform accepted the request/)).toBeInTheDocument();
+  }
+  routes.push({ path, body: { status: 'sent' } }, { path: /status=failed/, body: page([]) });
+  await act(async () => vi.advanceTimersByTimeAsync(accepted ? 1000 : 5000));
+  expect(background().getByText('Email to new@example.org: Sent.')).toBeInTheDocument();
+  expect(checks()).toHaveLength(receiptDenied ? 3 : 2);
+  expect(retryPosts()).toEqual([original, original]);
+});
 
 test('a definitive first email submission denial does not leave a receipt to check', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });

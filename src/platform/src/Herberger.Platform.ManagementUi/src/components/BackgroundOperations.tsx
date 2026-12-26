@@ -286,10 +286,10 @@ function OperationTracker({
           if (tracked === undefined) return;
           const confirmed = confirm(result);
           track(tracked.denial === undefined ? confirmed : { ...confirmed, denial: tracked.denial });
-          notifyAccepted(notify, operation);
+          if (tracked.denial === undefined) notifyAccepted(notify, operation);
         } catch (error) {
           const tracked = findCurrentSubmission();
-          if (tracked === undefined) return;
+          if (tracked === undefined || tracked.denial !== undefined) return;
           if (retrying && isAccessDenial(error)) {
             // Denial of the resubmission says nothing about whether the original committed.
             track(pausedOnDenial(tracked, error));
@@ -350,7 +350,7 @@ function OperationTracker({
             {state.operations.map((operation) => (
               <li key={operationKey(operation)}>
                 <OperationProgress operation={operation} update={updateStatus} />
-                {isFinished(operation) ? (
+                {operation.denial === undefined && isFinished(operation) ? (
                   <button
                     type="button"
                     onClick={(event) => dismissResult(operation, event.currentTarget)}

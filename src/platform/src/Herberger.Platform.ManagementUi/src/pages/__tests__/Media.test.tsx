@@ -191,82 +191,120 @@ test('a stale video shows the conflict and reloads the list', async () => {
   );
 });
 
-test.each(['access denial', 'rejected resubmission', 'ended session success'])(
-  'deletion receipt recovery after %s',
-  async (response) => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const id = '00000000-0000-4000-8000-000000000002';
-    const receipt = { id, status: 'completed', totalObjects: 2, remainingObjects: 0 };
-    const late = deferred();
-    vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce(id);
-    const target = `/videos/${video.id}`;
-    const path = `/media-deletions/${id}`;
-    const routes: FakeRoute[] = [
-      { path: '/me', body: administrator },
-      { path: '/videos', body: page([video]) },
-      { method: 'DELETE', path: target, failure: 'transport' },
-      { path, status: 404 },
-    ];
-    const calls = fakeApi(routes);
-    const deletions = () => calls.filter(({ method }) => method === 'DELETE').map(({ path }) => path);
-    const checks = () => calls.filter((call) => call.path === path);
-    const confirm = () =>
-      act(async () =>
-        fireEvent.click(
-          within(screen.getByRole('dialog', { name: 'Delete video', hidden: true })).getByRole('button', {
-            name: 'Delete video',
-            hidden: true,
-          }),
-        ),
-      );
-    const started = await act(async () => renderApp('/media'));
-    fireEvent.click(screen.getByRole('button', { name: 'Delete video game.mkv of Home game' }));
-    await confirm();
-    await act(async () => vi.advanceTimersByTimeAsync(5000));
-    expect(background().getByText(/No receipt was found/)).toBeInTheDocument();
-    expect(checks()).toHaveLength(1);
-
-    routes.push(
-      response === 'ended session success'
-        ? { method: 'DELETE', path: target, status: 202, body: receipt, delay: late.promise }
-        : { method: 'DELETE', path: target, status: response === 'access denial' ? 401 : 422 },
+test.each([
+  'access denial',
+  'rejected resubmission',
+  'ended session success',
+  'receipt denial before acceptance',
+  'receipt denial before completed acceptance',
+  'receipt denial before rejection',
+])('deletion receipt recovery after %s', async (response) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const id = '00000000-0000-4000-8000-000000000002';
+  const receipt = { id, status: 'completed', totalObjects: 2, remainingObjects: 0 };
+  const late = deferred();
+  vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce(id);
+  const target = `/videos/${video.id}`;
+  const path = `/media-deletions/${id}`;
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/videos', body: page([video]) },
+    { method: 'DELETE', path: target, failure: 'transport' },
+    { path, status: 404 },
+  ];
+  const calls = fakeApi(routes);
+  const deletions = () => calls.filter(({ method }) => method === 'DELETE').map(({ path }) => path);
+  const checks = () => calls.filter((call) => call.path === path);
+  const confirm = () =>
+    act(async () =>
+      fireEvent.click(
+        within(screen.getByRole('dialog', { name: 'Delete video', hidden: true })).getByRole('button', {
+          name: 'Delete video',
+          hidden: true,
+        }),
+      ),
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Retry deletion game.mkv of Home game' }));
-    await confirm();
-    if (response === 'access denial') {
-      const denial = background().getByRole('alert');
-      expect(denial).toHaveTextContent('Sign in again to view the deletion receipt');
-      expect(denial).toHaveTextContent('It is not known whether the Platform accepted the original deletion request.');
-      expect(denial).not.toHaveTextContent('game.mkv');
-      expect(screen.queryByRole('button', { name: /Retry deletion/ })).not.toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Delete video game.mkv of Home game' })).toBeDisabled();
-      await act(async () => vi.advanceTimersByTimeAsync(15_000));
-      expect(checks()).toHaveLength(1);
-      started.unmount();
-      await act(async () => renderApp('/media'));
-    } else if (response === 'ended session success') {
-      routes.push({ method: 'POST', path: '/auth/sign-out', status: 204 });
-      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Sign out' })));
-      expect(screen.getByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
-      routes.push({ method: 'POST', path: '/auth/sign-in', status: 204 }, { path: '/teams', body: page([]) });
-      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Sign in' })));
-      expect(background().queryByText(/Storage cleanup complete/)).not.toBeInTheDocument();
-      await act(async () => late.resolve());
-      expect(background().queryByText(/Storage cleanup complete/)).not.toBeInTheDocument();
-    } else {
-      expect(screen.getByRole('alert')).toHaveTextContent(
-        'The Platform rejected the resubmission. This tab will keep checking whether it accepted the original request.',
-      );
-      expect(background().getByText(/Checking whether the Platform accepted the request/)).toBeInTheDocument();
-    }
-    routes.push({ path, body: receipt });
-    await act(async () => vi.advanceTimersByTimeAsync(5000));
-    expect(background().getByText('game.mkv: Storage cleanup complete.')).toBeInTheDocument();
+  const started = await act(async () => renderApp('/media'));
+  fireEvent.click(screen.getByRole('button', { name: 'Delete video game.mkv of Home game' }));
+  await confirm();
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(background().getByText(/No receipt was found/)).toBeInTheDocument();
+  expect(checks()).toHaveLength(1);
+
+  const receiptDenied = response.startsWith('receipt denial');
+  const completed = response === 'receipt denial before completed acceptance';
+  const accepted = completed || response === 'receipt denial before acceptance';
+  routes.push(
+    response === 'ended session success'
+      ? { method: 'DELETE', path: target, status: 202, body: receipt, delay: late.promise }
+      : {
+          method: 'DELETE',
+          path: target,
+          status: accepted ? 202 : response === 'access denial' ? 401 : 422,
+          ...(accepted && { body: completed ? receipt : { ...receipt, status: 'pending', remainingObjects: 2 } }),
+          ...(receiptDenied && { delay: late.promise }),
+        },
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Retry deletion game.mkv of Home game' }));
+  await confirm();
+  if (receiptDenied) {
+    routes.push({ path, status: 401 });
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(background().getByRole('alert')).toHaveTextContent('Sign in again to view the deletion receipt');
+
+    await act(async () => late.resolve());
+    expect(background().getByRole('alert')).toHaveTextContent(
+      accepted
+        ? 'The Platform accepted the deletion, but storage cleanup status could not be checked.'
+        : 'It is not known whether the Platform accepted the original deletion request.',
+    );
+    expect(screen.getByRole('region', { name: 'Background operations' })).not.toHaveTextContent('game.mkv');
+    expect(background().queryByRole('button', { name: /Dismiss/ })).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/was removed from coach access|rejected the resubmission|keep checking/i),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId('background-progress')).toBeEmptyDOMElement();
+    await act(async () => vi.advanceTimersByTimeAsync(15_000));
     expect(checks()).toHaveLength(2);
-    const original = `${target}?operationId=${id}`;
-    expect(deletions()).toEqual([original, original]);
-  },
-);
+
+    started.unmount();
+    await act(async () => renderApp('/media'));
+    if (accepted && !completed) {
+      expect(background().getByText('game.mkv: 0 of 2 stored files removed.')).toBeInTheDocument();
+    }
+  } else if (response === 'access denial') {
+    const denial = background().getByRole('alert');
+    expect(denial).toHaveTextContent('Sign in again to view the deletion receipt');
+    expect(denial).toHaveTextContent('It is not known whether the Platform accepted the original deletion request.');
+    expect(denial).not.toHaveTextContent('game.mkv');
+    expect(screen.queryByRole('button', { name: /Retry deletion/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Delete video game.mkv of Home game' })).toBeDisabled();
+    await act(async () => vi.advanceTimersByTimeAsync(15_000));
+    expect(checks()).toHaveLength(1);
+    started.unmount();
+    await act(async () => renderApp('/media'));
+  } else if (response === 'ended session success') {
+    routes.push({ method: 'POST', path: '/auth/sign-out', status: 204 });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Sign out' })));
+    expect(screen.getByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
+    routes.push({ method: 'POST', path: '/auth/sign-in', status: 204 }, { path: '/teams', body: page([]) });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Sign in' })));
+    expect(background().queryByText(/Storage cleanup complete/)).not.toBeInTheDocument();
+    await act(async () => late.resolve());
+    expect(background().queryByText(/Storage cleanup complete/)).not.toBeInTheDocument();
+  } else {
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The Platform rejected the resubmission. This tab will keep checking whether it accepted the original request.',
+    );
+    expect(background().getByText(/Checking whether the Platform accepted the request/)).toBeInTheDocument();
+  }
+  routes.push({ path, body: receipt });
+  await act(async () => vi.advanceTimersByTimeAsync(accepted ? 1000 : 5000));
+  expect(background().getByText('game.mkv: Storage cleanup complete.')).toBeInTheDocument();
+  expect(checks()).toHaveLength(receiptDenied && !completed ? 3 : 2);
+  const original = `${target}?operationId=${id}`;
+  expect(deletions()).toEqual([original, original]);
+});
 
 test.each(['in place', 'after reload'])('a late video deletion receipt is recovered %s', async (recovery) => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
