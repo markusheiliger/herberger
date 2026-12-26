@@ -41,43 +41,40 @@ public sealed partial class JobCoordinator(
     public const string AttemptEndedEvent = "job-attempt-ended";
 
     /// <summary>Claims a job for a Manager with a guarded update; of concurrent claimants exactly one wins (SC-010).</summary>
-    public async Task<ClaimResult> ClaimAsync(Guid jobId, Guid managerId, byte[] credentialHash, CancellationToken cancellationToken)
-    {
-        var now = time.GetUtcNow();
-        var attemptId = Ids.New(time);
-        var status = await database.WriteAsync(
+    public Task<ClaimResult> ClaimAsync(Guid jobId, Guid managerId, byte[] credentialHash, CancellationToken cancellationToken) =>
+        database.WriteAsync(
             async session =>
             {
                 if (await new GetActiveManagerForUpdateQuery(managerId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false) is null)
                 {
-                    return ClaimStatus.ManagerInactive;
+                    return new ClaimResult(ClaimStatus.ManagerInactive, default, default);
                 }
 
                 var row = await new GetJobForUpdateQuery(jobId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
                 if (row is null)
                 {
-                    return ClaimStatus.NotFound;
+                    return new ClaimResult(ClaimStatus.NotFound, default, default);
                 }
 
                 var claimed = row.ToJob().Claim();
                 if (!claimed.IsSuccess)
                 {
-                    return ClaimStatus.Conflict;
+                    return new ClaimResult(ClaimStatus.Conflict, default, default);
                 }
 
-                if (!await new ClaimJobCommand(jobId, row.Version, claimed.Value, attemptId, managerId, credentialHash, now)
+                var grantedAt = time.GetUtcNow();
+                var attemptId = Ids.New(time);
+                if (!await new ClaimJobCommand(jobId, row.Version, claimed.Value, attemptId, managerId, credentialHash, grantedAt)
                     .ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
                 {
-                    return ClaimStatus.Conflict;
+                    return new ClaimResult(ClaimStatus.Conflict, default, default);
                 }
 
                 var stage = row.ToJob().Kind == JobKind.Detection ? AnalysisStage.Detecting : AnalysisStage.Rendering;
-                await AdvanceAsync(session, row.AnalysisId, stage, now, cancellationToken).ConfigureAwait(false);
-                return ClaimStatus.Claimed;
+                await AdvanceAsync(session, row.AnalysisId, stage, grantedAt, cancellationToken).ConfigureAwait(false);
+                return new ClaimResult(ClaimStatus.Claimed, attemptId, JobAttempt.ExpiresAt(grantedAt, null));
             },
-            cancellationToken).ConfigureAwait(false);
-        return new ClaimResult(status, attemptId, JobAttempt.ExpiresAt(now, null));
-    }
+            cancellationToken);
 
     /// <summary>Releases a Manager's own unexpired claim as a failed attempt. Returns false when there is no such claim.</summary>
     public async Task<bool> ReleaseAsync(Guid attemptId, Guid managerId, CancellationToken cancellationToken)

@@ -47,6 +47,49 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
     }
 
     [Fact]
+    public async Task Claim_waiting_for_the_job_lock_gets_five_minutes_from_grant()
+    {
+        await using var factory = await CreateAsync(sweep: false);
+        var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
+        var (analysisId, jobId) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id);
+        var registration = await StaffSeed.ManagerAsync(factory, club.Administrator.Id);
+        using var manager = StaffSession.For(factory, registration.Secret);
+        var ct = TestContext.Current.CancellationToken;
+        var database = factory.Services.GetRequiredService<PlatformDatabase>();
+        Task<HttpResponseMessage>? pendingClaim = null;
+        await database.WriteAsync(async session =>
+        {
+            Assert.NotNull(await new GetJobForUpdateQuery(jobId).ExecuteAsync(session, ct));
+            var blocker = session.Connection.ProcessID;
+            var claim = manager.SendAsync(HttpMethod.Post, $"/manager/jobs/{jobId}/claims");
+            pendingClaim = claim;
+            await WaitForAsync(async () =>
+            {
+                Assert.False(claim.IsCompleted, "The claim must wait for the job lock.");
+                return await IsBlockedByAsync(factory, blocker);
+            });
+            factory.Time.Advance(TimeSpan.FromMinutes(6));
+        }, ct);
+
+        var grantedAt = factory.Time.GetUtcNow();
+        using var response = await pendingClaim!;
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var grant = await ManagementSession.JsonAsync(response);
+        var attemptId = grant.GetProperty("attemptId").GetGuid();
+        Assert.Equal(grantedAt + JobAttempt.ClaimLifetime, grant.GetProperty("claimExpiresAt").GetDateTimeOffset());
+        Assert.Equal(grantedAt.UtcDateTime, await Seed.QueryAsync<DateTime>(
+            factory, "SELECT claimed_at FROM app.job_attempt WHERE id = @attemptId", new { attemptId }));
+        Assert.Equal(("detecting", grantedAt.UtcDateTime), await Seed.QueryAsync<(string Stage, DateTime ChangedAt)>(
+            factory, "SELECT stage, stage_changed_at FROM app.analysis WHERE id = @analysisId", new { analysisId }));
+
+        factory.Time.Advance(JobAttempt.ClaimLifetime - TimeSpan.FromSeconds(1));
+        Assert.Equal(0, await ExpireAsync(factory));
+        factory.Time.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(1, await ExpireAsync(factory));
+        Assert.Equal("available", await StateAsync(factory, jobId));
+    }
+
+    [Fact]
     public async Task Progress_renews_the_claim()
     {
         await using var factory = await CreateAsync(sweep: false);
@@ -149,16 +192,19 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
             await WaitForAsync(async () =>
             {
                 Assert.False(pendingRelease.IsCompleted, "The release must wait for the attempt lock.");
-                return await Seed.QueryAsync<bool>(factory, """
-                    SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-                        WHERE datname = current_database() AND wait_event_type = 'Lock'
-                          AND @blocker = ANY(pg_blocking_pids(pid)))
-                    """, new { blocker });
+                return await IsBlockedByAsync(factory, blocker);
             });
             factory.Time.Advance(TimeSpan.FromSeconds(2));
         }, ct);
         return await release!;
     }
+
+    private static Task<bool> IsBlockedByAsync(PlatformFactory factory, int blocker) =>
+        Seed.QueryAsync<bool>(factory, """
+            SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                WHERE datname = current_database() AND wait_event_type = 'Lock'
+                  AND @blocker = ANY(pg_blocking_pids(pid)))
+            """, new { blocker });
 
     [Fact]
     public async Task Staff_diagnostics_are_not_exposed_in_management_history_or_job_failure_email()
