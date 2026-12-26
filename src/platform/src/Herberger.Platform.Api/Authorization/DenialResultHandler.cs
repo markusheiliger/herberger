@@ -1,5 +1,6 @@
 using Herberger.Platform.Api.Authentication;
 using Herberger.Platform.Api.Problems;
+using Herberger.Platform.Api.Routing;
 using Herberger.Platform.Domain.Authorization;
 using Herberger.Platform.Persistence.Members;
 using Herberger.Platform.Persistence.Sql;
@@ -40,9 +41,21 @@ public sealed class DenialResultHandler(AccessDenialRecorder recorder) : IAuthor
     internal static async Task<IResult> AuthorizationFailureAsync(HttpContext context, DenialReason reason, AccessDenialRecorder recorder)
     {
         await recorder.RecordAsync(context, reason).ConfigureAwait(false);
-        return reason == DenialReason.Forbidden
-            ? await ForbiddenAsync(context).ConfigureAwait(false)
-            : ProblemMapping.Problem(ProblemTypes.Unauthenticated, "Sign in again to continue.");
+        if (reason == DenialReason.Forbidden)
+        {
+            return await ForbiddenAsync(context).ConfigureAwait(false);
+        }
+
+        var path = context.Request.Path;
+        if (path.StartsWithSegments(ApiRoutes.StaffJob, StringComparison.OrdinalIgnoreCase))
+        {
+            return Denials.JobAuthenticationProblem();
+        }
+
+        var detail = path.StartsWithSegments(ApiRoutes.StaffManager, StringComparison.OrdinalIgnoreCase)
+            ? "The Platform could not authenticate the Staff Manager. Check the configured Staff Manager credential or ask a club administrator for help."
+            : "Sign in again to continue.";
+        return ProblemMapping.Problem(ProblemTypes.Unauthenticated, detail);
     }
 
     /// <summary>
@@ -51,7 +64,7 @@ public sealed class DenialResultHandler(AccessDenialRecorder recorder) : IAuthor
     /// </summary>
     private static async Task<IResult> ForbiddenAsync(HttpContext context)
     {
-        if (!context.Request.Path.StartsWithSegments(Routing.ApiRoutes.Management, StringComparison.Ordinal))
+        if (!context.Request.Path.StartsWithSegments(ApiRoutes.Management, StringComparison.Ordinal))
         {
             return ProblemMapping.Problem(ProblemTypes.Forbidden, "Your account doesn't have access to this. Ask one of the club's administrators.");
         }
@@ -72,6 +85,9 @@ public sealed class DenialResultHandler(AccessDenialRecorder recorder) : IAuthor
 public static class Denials
 {
     public static IResult InactiveJobClaim() => new InactiveJobClaimResult();
+
+    internal static IResult JobAuthenticationProblem() => ProblemMapping.Problem(ProblemTypes.Unauthenticated,
+        "The Platform could not authorize this job request. Stop this attempt and let the Staff Manager obtain a new claim.");
 
     public static IResult OutOfScope() => new OutOfScopeResult();
 
@@ -113,8 +129,7 @@ public static class Denials
         {
             await httpContext.RequestServices.GetRequiredService<AccessDenialRecorder>()
                 .RecordAsync(httpContext, DenialReason.Unauthenticated).ConfigureAwait(false);
-            await ProblemMapping.Problem(ProblemTypes.Unauthenticated, "This job attempt has ended. The job credential is no longer valid.")
-                .ExecuteAsync(httpContext).ConfigureAwait(false);
+            await JobAuthenticationProblem().ExecuteAsync(httpContext).ConfigureAwait(false);
         }
     }
 }

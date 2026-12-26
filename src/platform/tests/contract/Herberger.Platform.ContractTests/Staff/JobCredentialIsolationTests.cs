@@ -207,7 +207,11 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
         }
 
         using var managerOnJob = StaffSession.For(factory, registration.Secret);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await managerOnJob.GetAsync("/job")).StatusCode);
+        using var deniedDescriptor = await managerOnJob.GetAsync("/job");
+        Assert.Equal(HttpStatusCode.Unauthorized, deniedDescriptor.StatusCode);
+        await _contract.AssertMatchesAsync(deniedDescriptor);
+        Assert.Equal("The Platform could not authorize this job request. Stop this attempt and let the Staff Manager obtain a new claim.",
+            (await ManagementSession.JsonAsync(deniedDescriptor)).GetProperty("detail").GetString());
 
         var progress = await a.SendAsync(HttpMethod.Post, "/job/progress", new { percent = 40, message = "halfway" });
         await _contract.AssertMatchesAsync(progress);
@@ -220,6 +224,11 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
             HttpMethod.Post, "/job/artifacts/uploads", new { fileName = "overlay.mp4", sizeBytes = 10, contentType = "video/mp4", kind = "overlay-video" });
         await _contract.AssertMatchesAsync(wrongKind);
         Assert.Equal(HttpStatusCode.BadRequest, wrongKind.StatusCode);
+        var validation = await ManagementSession.JsonAsync(wrongKind);
+        var kindError = Assert.Single(validation.GetProperty("errors").EnumerateObject());
+        Assert.Equal("kind", kindError.Name);
+        Assert.Equal("This job produces detection-results. Set kind to detection-results and try again.",
+            Assert.Single(kindError.Value.EnumerateArray()).GetString());
         var uploadA = await a.UploadArtifactAsync("detection-results", [1, 2, 3, 4]);
         var uploadB = await b.UploadArtifactAsync("detection-results", [5, 6]);
         var progressA = await a.GetAsync($"/job/artifacts/uploads/{uploadA}");
@@ -309,6 +318,8 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
         using var denied = await response;
         Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
         await _contract.AssertMatchesAsync(denied);
+        Assert.Equal("The Platform could not authorize this job request. Stop this attempt and let the Staff Manager obtain a new claim.",
+            (await ManagementSession.JsonAsync(denied)).GetProperty("detail").GetString());
         Assert.Equal(1, await Seed.QueryAsync<int>(factory, """
             SELECT count(*)::int FROM app.access_denial
             WHERE caller_kind = 'job' AND caller_id = @attemptId AND operation = @route AND reason = 'unauthenticated'

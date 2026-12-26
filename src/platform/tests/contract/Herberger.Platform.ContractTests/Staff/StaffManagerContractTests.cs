@@ -100,7 +100,8 @@ public sealed class StaffManagerContractTests(PostgresFixture postgres, RustFsFi
             await _contract.AssertMatchesAsync(denied);
             var problem = await ManagementSession.JsonAsync(denied);
             Assert.Equal("https://herberger.app/problems/not-found", problem.GetProperty("type").GetString());
-            Assert.Equal("This Manager has no open claim with this ID.", problem.GetProperty("detail").GetString());
+            Assert.Equal("No open claim could be released. Check the claim reference saved by this Staff Manager before retrying.",
+                problem.GetProperty("detail").GetString());
         }
 
         using var job = StaffSession.For(factory, credential);
@@ -148,6 +149,22 @@ public sealed class StaffManagerContractTests(PostgresFixture postgres, RustFsFi
     }
 
     [Fact]
+    public async Task Claiming_a_missing_job_tells_the_manager_to_refresh_available_jobs()
+    {
+        await using var factory = await CreateAsync();
+        var club = await StaffSeed.ClubAsync(factory, [1]);
+        var registration = await StaffSeed.ManagerAsync(factory, club.Administrator.Id);
+        using var manager = StaffSession.For(factory, registration.Secret);
+        using var missing = await manager.SendAsync(HttpMethod.Post, $"/manager/jobs/{Guid.NewGuid()}/claims");
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        await _contract.AssertMatchesAsync(missing);
+        var problem = await ManagementSession.JsonAsync(missing);
+        Assert.Equal("https://herberger.app/problems/not-found", problem.GetProperty("type").GetString());
+        Assert.Equal("This job could not be found. Refresh the list of available jobs and choose a job from that list.",
+            problem.GetProperty("detail").GetString());
+    }
+
+    [Fact]
     public async Task Unknown_and_revoked_Managers_get_401()
     {
         await using var factory = await CreateAsync();
@@ -160,6 +177,8 @@ public sealed class StaffManagerContractTests(PostgresFixture postgres, RustFsFi
         var unknownMe = await unknown.GetAsync("/manager/me");
         await _contract.AssertMatchesAsync(unknownMe);
         Assert.Equal(HttpStatusCode.Unauthorized, unknownMe.StatusCode);
+        const string detail = "The Platform could not authenticate the Staff Manager. Check the configured Staff Manager credential or ask a club administrator for help.";
+        Assert.Equal(detail, (await ManagementSession.JsonAsync(unknownMe)).GetProperty("detail").GetString());
         using var anonymous = StaffSession.For(factory, "not-a-secret");
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/manager/jobs/available")).StatusCode);
         using var coach = await ClientSession.SignInAsync(factory, club.Coach);
@@ -177,6 +196,7 @@ public sealed class StaffManagerContractTests(PostgresFixture postgres, RustFsFi
         var claim = await manager.SendAsync(HttpMethod.Post, $"/manager/jobs/{jobId}/claims");
         await _contract.AssertMatchesAsync(claim);
         Assert.Equal(HttpStatusCode.Unauthorized, claim.StatusCode);
+        Assert.Equal(detail, (await ManagementSession.JsonAsync(claim)).GetProperty("detail").GetString());
         Assert.Equal(HttpStatusCode.Unauthorized, (await manager.GetAsync("/manager/me")).StatusCode);
     }
 

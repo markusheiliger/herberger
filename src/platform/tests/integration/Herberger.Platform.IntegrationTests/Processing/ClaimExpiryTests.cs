@@ -228,7 +228,8 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
         Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
         await ResponseSchemaValidator.Staff.AssertMatchesAsync(denied);
         var problem = await ManagementSession.JsonAsync(denied);
-        Assert.Equal("This Manager has no open claim with this ID.", problem.GetProperty("detail").GetString());
+        Assert.Equal("No open claim could be released. Check the claim reference saved by this Staff Manager before retrying.",
+            problem.GetProperty("detail").GetString());
         Assert.Equal(1L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.access_denial"));
         Assert.Equal(
             ("manager", registration.Id, "DELETE /api/staff/v1/manager/claims/{attemptId:guid}", "out-of-scope"),

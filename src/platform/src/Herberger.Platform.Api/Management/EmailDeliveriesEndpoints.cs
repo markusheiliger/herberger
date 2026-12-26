@@ -46,7 +46,8 @@ public static class EmailDeliveriesEndpoints
                 ? ProblemMapping.Problem(ProblemTypes.NotFound, "This email delivery doesn't exist. Reload the list to see the current state.")
                 : result.Retried
                     ? TypedResults.Accepted(operationId is { } operation ? $"/api/management/v1/email-deliveries/{id}/retries/{operation}" : null)
-                    : ProblemMapping.Problem(ProblemTypes.Conflict, "Only failed deliveries can be retried. This one is queued or already sent."),
+                    : ProblemMapping.Problem(ProblemTypes.Conflict,
+                        "This delivery is not marked as failed. Refresh the email delivery list and retry only if it shows a failure."),
             cancellationToken);
 
     private static async Task<IResult> GetRetryAsync(Guid id, Guid operationId, PlatformDatabase database, CancellationToken cancellationToken)

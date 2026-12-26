@@ -111,6 +111,20 @@ public sealed class AdministrationContractTests(PostgresFixture postgres, RustFs
     }
 
     [Fact]
+    public async Task Reinviting_an_active_member_explains_how_they_can_access_the_club()
+    {
+        await using var factory = await CreateAsync();
+        using var admin = await AdministratorAsync(factory);
+        var active = await Seed.MemberAsync(factory, "Active Coach", false);
+        var path = $"/members/{active.Id}";
+        var member = await SendAsync(admin, HttpMethod.Get, path, HttpStatusCode.OK, etag: true);
+        var problem = await SendAsync(admin, HttpMethod.Post, path + "/reinvite", HttpStatusCode.Conflict, version: Version(member));
+        Assert.Equal("https://herberger.app/problems/conflict", problem.GetProperty("type").GetString());
+        Assert.Equal("This member's access has not been revoked. Ask them to sign in or use their existing invitation instead.",
+            problem.GetProperty("detail").GetString());
+    }
+
+    [Fact]
     public async Task Email_retry_and_notification_settings_match_the_contract()
     {
         await using var factory = await CreateAsync();
@@ -132,7 +146,10 @@ public sealed class AdministrationContractTests(PostgresFixture postgres, RustFs
         Assert.Equal("queued", Assert.Single(tracked.GetProperty("items").EnumerateArray()).GetProperty("status").GetString());
         var unknown = await SendAsync(admin, HttpMethod.Get, $"/email-deliveries?deliveryId={Guid.NewGuid()}&limit=1", HttpStatusCode.OK);
         Assert.Empty(unknown.GetProperty("items").EnumerateArray());
-        await SendAsync(admin, HttpMethod.Post, retry, HttpStatusCode.Conflict);
+        var conflict = await SendAsync(admin, HttpMethod.Post, retry, HttpStatusCode.Conflict);
+        Assert.Equal("https://herberger.app/problems/conflict", conflict.GetProperty("type").GetString());
+        Assert.Equal("This delivery is not marked as failed. Refresh the email delivery list and retry only if it shows a failure.",
+            conflict.GetProperty("detail").GetString());
         await Seed.ExecuteAsync(factory, "UPDATE app.email_delivery SET status = 'failed' WHERE id = @failedId", new { failedId });
         await SendAsync(admin, HttpMethod.Post, $"{retry}?operationId={operationId}", HttpStatusCode.Accepted);
         Assert.Equal("failed", (await SendAsync(admin, HttpMethod.Get, receipt, HttpStatusCode.OK)).GetProperty("status").GetString());

@@ -74,7 +74,8 @@ public static class ManagerEndpoints
         var claim = await coordinator.ClaimAsync(jobId, http.GetCurrentManager().Id, hash, cancellationToken).ConfigureAwait(false);
         return claim.Status switch
         {
-            ClaimStatus.NotFound => ProblemMapping.Problem(ProblemTypes.NotFound, "This job doesn't exist."),
+            ClaimStatus.NotFound => ProblemMapping.Problem(ProblemTypes.NotFound,
+                "This job could not be found. Refresh the list of available jobs and choose a job from that list."),
             ClaimStatus.Conflict => ProblemMapping.Problem(ProblemTypes.Conflict, "This job was already claimed or is no longer available. Look for another job."),
             ClaimStatus.ManagerInactive => await Denials.UnauthenticatedAsync(
                 http, "This Staff Manager registration is no longer active. Ask a club administrator to register it again before claiming jobs.").ConfigureAwait(false),
@@ -88,7 +89,7 @@ public static class ManagerEndpoints
     private static async Task<IResult> ReleaseAsync(Guid attemptId, HttpContext http, JobCoordinator coordinator, CancellationToken cancellationToken) =>
         await coordinator.ReleaseAsync(attemptId, http.GetCurrentManager().Id, cancellationToken).ConfigureAwait(false)
             ? TypedResults.NoContent()
-            : await Denials.NotFoundAsync(http, "This Manager has no open claim with this ID.").ConfigureAwait(false);
+            : await Denials.NotFoundAsync(http, "No open claim could be released. Check the claim reference saved by this Staff Manager before retrying.").ConfigureAwait(false);
 
     private static string PlatformBaseUrl(HttpContext http, HerbergerOptions options) =>
         options.PublicBaseUrl?.ToString().TrimEnd('/') ?? $"{http.Request.Scheme}://{http.Request.Host}";

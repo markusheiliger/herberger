@@ -159,7 +159,7 @@ public static partial class JobEndpoints
         var expectedKind = Job.ArtifactKindOf(EnumText.Parse<JobKind>(attempt.JobKind));
         if (!string.Equals(request.Kind, expectedKind, StringComparison.Ordinal))
         {
-            return Management.FieldErrors.ForField("kind", $"This job produces {expectedKind}.");
+            return Management.FieldErrors.ForField("kind", $"This job produces {expectedKind}. Set kind to {expectedKind} and try again.");
         }
 
         var expectedContentType = Job.ArtifactContentTypeOf(expectedKind);
