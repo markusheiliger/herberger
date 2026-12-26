@@ -1,6 +1,6 @@
 using System.Net;
-using Amazon.Runtime;
 using Microsoft.AspNetCore.Diagnostics;
+using AmazonServiceException = Amazon.Runtime.AmazonServiceException;
 
 namespace Herberger.Platform.Api.Problems;
 
