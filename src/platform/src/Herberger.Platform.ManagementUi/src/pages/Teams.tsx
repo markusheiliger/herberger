@@ -249,7 +249,10 @@ function ArchiveDialog({
       onClose={cancel}
       focusFallback={focusFallback}
     >
-      <p>Archive {current.name}? Its coaches no longer see the team or its matches and videos. Nothing is deleted.</p>
+      <p>
+        Archive {current.name}? Its coaches no longer see the team or its matches and videos. Any active analyses are
+        withdrawn, and their jobs lose Platform access immediately. Nothing is deleted.
+      </p>
       <p role="status">
         {action.pending
           ? null

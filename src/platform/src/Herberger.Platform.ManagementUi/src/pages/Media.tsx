@@ -92,7 +92,7 @@ export function Media() {
         open={deleting !== null}
         focusFallback={heading}
         title="Delete video"
-        message={`Delete ${deleting?.video.originalFileName ?? ''} of ${deleting?.video.matchTitle ?? ''} (${deleting?.video.teamName ?? ''})? Coaches lose access immediately. The video, its prepared copy and its processing results are removed from storage in the background. This can't be undone.`}
+        message={`Delete ${deleting?.video.originalFileName ?? ''} of ${deleting?.video.matchTitle ?? ''} (${deleting?.video.teamName ?? ''})? Coaches lose access immediately. Any active analyses are withdrawn, and their jobs lose Platform access immediately. The video, its prepared copy and its processing results are removed from storage in the background. This can't be undone.`}
         confirmLabel="Delete video"
         pendingLabel="Deleting…"
         onConfirm={confirmDelete}

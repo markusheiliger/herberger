@@ -326,6 +326,9 @@ test('archiving needs confirmation', async () => {
   renderApp('/teams');
   await user.click(await screen.findByRole('button', { name: 'Archive team U17' }));
   const dialog = await screen.findByRole('dialog', { name: 'Archive team', hidden: true });
+  expect(dialog).toHaveTextContent(
+    'Any active analyses are withdrawn, and their jobs lose Platform access immediately. Nothing is deleted.',
+  );
   await user.click(within(dialog).getByRole('button', { name: 'Archive team', hidden: true }));
   expect(await screen.findByRole('status')).toHaveTextContent('U17 is archived.');
   expect(screen.getByRole('cell', { name: 'Archived' })).toBeInTheDocument();
