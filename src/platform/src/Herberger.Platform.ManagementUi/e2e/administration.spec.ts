@@ -933,6 +933,75 @@ for (const outcome of ['loaded', 'moved away', 'missing', 'timed out'] as const)
   });
 }
 
+test('open analysis details recover from a refresh failure and show final results without reloading', async ({
+  page,
+}) => {
+  const analysis: ManagedAnalysis = {
+    id: 'live-analysis',
+    videoId: 'video',
+    videoFileName: 'Live analysis.mkv',
+    matchId: 'match',
+    matchTitle: 'Friendly',
+    teamName: 'U15',
+    requestedByName: 'Coach',
+    stage: 'waiting',
+    stageChangedAt: '2026-01-01T00:00:00Z',
+    createdAt: '2026-01-01T00:00:00Z',
+    artifacts: [],
+  };
+  let reads = 0;
+  await page.route('**/api/management/v1/me', (route) =>
+    route.fulfill({ json: { id: 'admin', displayName: 'Admin', isAdministrator: true } }),
+  );
+  await page.route(`**/api/management/v1/analyses/${analysis.id}`, (route) => {
+    switch (++reads) {
+      case 1:
+        return route.fulfill({ json: analysis });
+      case 2:
+        return route.fulfill({ json: { ...analysis, stage: 'detecting', stageChangedAt: '2026-01-01T00:01:00Z' } });
+      case 3:
+        return route.fulfill({ status: 503 });
+      default:
+        return route.fulfill({
+          json: {
+            ...analysis,
+            stage: 'completed',
+            stageChangedAt: '2026-01-01T00:02:00Z',
+            artifacts: [
+              { id: 'overlay', kind: 'overlay-video', sizeBytes: 100, createdAt: analysis.createdAt, version: 1 },
+            ],
+          },
+        });
+    }
+  });
+  const now = new Date('2026-01-01T00:00:00Z');
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(new Date(now.getTime() + 1000));
+  await page.goto(`/analyses/${analysis.id}`);
+
+  const main = page.getByRole('main');
+  const back = main.getByRole('link', { name: 'Back to Processing' });
+  await expect(main.getByText('Waiting for a Staff Manager', { exact: true })).toBeVisible();
+  await tabTo(page, back);
+  await page.clock.runFor(1500);
+  await expect(main.getByText('Detecting', { exact: true })).toBeVisible();
+  await page.clock.runFor(1500);
+  await expect(main.getByRole('alert')).toHaveText(
+    'The analysis could not be refreshed. Check your connection and try again.',
+  );
+  await expect(main.getByText('Detecting', { exact: true })).toBeVisible();
+  await expect(back).toBeFocused();
+
+  await keyboardPress(page, main.getByRole('button', { name: 'Try again' }));
+  await expect(main.getByRole('status')).toHaveText('Analysis updated.');
+  await expect(main.getByText('Completed', { exact: true })).toBeVisible();
+  await expect(main.getByRole('listitem')).toHaveText('Overlay video (100 bytes)');
+  await expect(main.getByRole('heading', { name: analysis.videoFileName })).toBeFocused();
+  await expect(main.getByRole('alert')).toHaveCount(0);
+  await page.clock.runFor(6000);
+  expect(reads).toBe(4);
+});
+
 test('the job failure email opens the named analysis after administrator sign-in only', async ({ browser, page }) => {
   const link = process.env[failedAnalysisLinkVariable];
   if (!link) throw new Error(`Provide the rendered job failure email link via ${failedAnalysisLinkVariable}.`);

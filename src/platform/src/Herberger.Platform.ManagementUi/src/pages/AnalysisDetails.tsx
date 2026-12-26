@@ -8,7 +8,10 @@ import { PendingButton } from '../components/PendingButton';
 import { artifactKindLabel, formatBytes, formatDateTime, stageLabel } from '../format';
 
 type AnalysisState =
-  { kind: 'loading' | 'retrying' | 'missing' | 'failed' } | { kind: 'loaded'; analysis: ManagedAnalysis };
+  | { kind: 'loading' | 'retrying' | 'missing' | 'forbidden' | 'failed' }
+  | { kind: 'loaded'; analysis: ManagedAnalysis; refresh?: 'failed' | 'retrying'; announcement?: string };
+
+const refreshInterval = 1500;
 
 export function AnalysisDetails() {
   const { id } = useParams();
@@ -17,7 +20,7 @@ export function AnalysisDetails() {
 
 function AnalysisDetailsPage({ id }: { id: string }) {
   const [state, setState] = useState<AnalysisState>({ kind: 'loading' });
-  const [attempt, setAttempt] = useState(0);
+  const retryLoad = useRef<(() => void) | null>(null);
   const retry = useRef<HTMLButtonElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const summary = useRef<HTMLHeadingElement>(null);
@@ -32,26 +35,71 @@ function AnalysisDetailsPage({ id }: { id: string }) {
   }, [state]);
 
   useEffect(() => {
-    const controller = new AbortController();
+    let analysis: ManagedAnalysis | undefined;
+    let request: AbortController | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     let active = true;
+    let manuallyRetrying = false;
+    const path = `/analyses/${encodeURIComponent(id)}`;
     const finish = (result: AnalysisState) => {
-      if (!active) return;
-      if (result.kind !== 'failed' && document.activeElement === retry.current) {
+      const stillRetryable = result.kind === 'failed' || (result.kind === 'loaded' && result.refresh === 'failed');
+      if (!stillRetryable && document.activeElement === retry.current) {
         removedRetry.current = retry.current;
       }
       setState(result);
     };
-    void boundedRequest<ManagedAnalysis>(`/analyses/${encodeURIComponent(id)}`, controller).then(
-      ({ data }) => finish({ kind: 'loaded', analysis: data }),
-      (error: unknown) => finish({ kind: error instanceof ApiError && error.status === 404 ? 'missing' : 'failed' }),
-    );
+    const schedule = () => {
+      timer = setTimeout(() => void read(), refreshInterval);
+    };
+    async function read() {
+      request = new AbortController();
+      try {
+        const { data } = await boundedRequest<ManagedAnalysis>(path, request);
+        if (!active) return;
+        const announcement = manuallyRetrying
+          ? analysis === undefined
+            ? 'Analysis loaded.'
+            : 'Analysis updated.'
+          : undefined;
+        analysis = data;
+        finish({ kind: 'loaded', analysis, announcement });
+        if (data.stage === 'waiting' || data.stage === 'detecting' || data.stage === 'rendering') schedule();
+      } catch (error) {
+        if (!active) return;
+        const status = error instanceof ApiError ? error.status : undefined;
+        if (status === 404 || status === 401 || status === 403) {
+          analysis = undefined;
+          finish({ kind: status === 404 ? 'missing' : 'forbidden' });
+        } else if (analysis === undefined) {
+          finish({ kind: 'failed' });
+        } else {
+          finish({ kind: 'loaded', analysis, refresh: 'failed' });
+          schedule();
+        }
+      } finally {
+        request = undefined;
+        manuallyRetrying = false;
+      }
+    }
+    retryLoad.current = () => {
+      if (manuallyRetrying) return;
+      manuallyRetrying = true;
+      setState(analysis === undefined ? { kind: 'retrying' } : { kind: 'loaded', analysis, refresh: 'retrying' });
+      // A manual retry either replaces the next scheduled read or joins a refresh already in progress.
+      clearTimeout(timer);
+      if (request === undefined) void read();
+    };
+    void read();
     return () => {
       active = false;
-      controller.abort();
+      retryLoad.current = null;
+      clearTimeout(timer);
+      request?.abort();
     };
-  }, [id, attempt]);
+  }, [id]);
 
-  const retrying = state.kind === 'retrying';
+  const refresh = state.kind === 'loaded' ? state.refresh : undefined;
+  const retrying = state.kind === 'retrying' || refresh === 'retrying';
   return (
     <>
       <PageTitle title="Analysis details" ref={title} />
@@ -59,25 +107,29 @@ function AnalysisDetailsPage({ id }: { id: string }) {
         <Link to="/analyses">Back to Processing</Link>
       </p>
       <div role="status">
-        {(state.kind === 'loading' || retrying) && <p>Loading the analysis…</p>}
-        {state.kind === 'loaded' && attempt > 0 && <p>Analysis loaded.</p>}
+        {(state.kind === 'loading' || state.kind === 'retrying') && <p>Loading the analysis…</p>}
+        {refresh === 'retrying' && <p>Refreshing the analysis…</p>}
+        {state.kind === 'loaded' && state.announcement && <p>{state.announcement}</p>}
       </div>
       {state.kind === 'missing' && (
         <p role="alert">This analysis is no longer available. Check the link or look for it in Processing.</p>
       )}
+      {state.kind === 'forbidden' && (
+        <p role="alert">You do not have access to this analysis. Sign in with an administrator account.</p>
+      )}
       {state.kind === 'failed' && (
         <p role="alert">The analysis could not be loaded. Check your connection and try again.</p>
       )}
-      {(state.kind === 'failed' || retrying) && (
+      {refresh === 'failed' && (
+        <p role="alert">The analysis could not be refreshed. Check your connection and try again.</p>
+      )}
+      {(state.kind === 'failed' || refresh === 'failed' || retrying) && (
         <PendingButton
           ref={retry}
           type="button"
           pending={retrying}
           pendingLabel="Retrying…"
-          onClick={() => {
-            setState({ kind: 'retrying' });
-            setAttempt((current) => current + 1);
-          }}
+          onClick={() => retryLoad.current?.()}
         >
           Try again
         </PendingButton>
@@ -101,7 +153,7 @@ function AnalysisSummary({ analysis, headingRef }: { analysis: ManagedAnalysis; 
         <dt>Requested by</dt>
         <dd>{analysis.requestedByName}</dd>
         <dt>Stage</dt>
-        <dd>{stageLabel(analysis.stage)}</dd>
+        <dd aria-live="polite">{stageLabel(analysis.stage)}</dd>
         <dt>Last change</dt>
         <dd>{formatDateTime(analysis.stageChangedAt)}</dd>
         {analysis.failureReason && (
