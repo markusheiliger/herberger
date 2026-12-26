@@ -244,20 +244,6 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
             .ToArray();
         var (changed, lost) = await WithStorageDeadlineAsync(
             ct => ReconcileAndCompleteAsync(session, parts, missing.Length > 0, ct), cancellationToken).ConfigureAwait(false);
-        if (!lost && missing.Length > 0)
-        {
-            return new UploadCompletion(null, ProblemMapping.Problem(
-                ProblemTypes.Conflict,
-                $"Parts {ListPartNumbers(missing)} haven't arrived. Send them, then complete the upload again."));
-        }
-
-        if (changed.Length > 0)
-        {
-            return new UploadCompletion(null, ProblemMapping.Problem(
-                ProblemTypes.Conflict,
-                $"Parts {ListPartNumbers(changed)} no longer match the recorded upload. Resend them, then complete the upload again."));
-        }
-
         if (!await CanWriteAsync(transaction, session, cancellationToken).ConfigureAwait(false))
         {
             return new UploadCompletion(null, Denials.InactiveJobClaim());
@@ -277,6 +263,20 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         if (lost)
         {
             return new UploadCompletion(null, MultipartLost());
+        }
+
+        if (missing.Length > 0)
+        {
+            return new UploadCompletion(null, ProblemMapping.Problem(
+                ProblemTypes.Conflict,
+                $"Parts {ListPartNumbers(missing)} haven't arrived. Send them, then complete the upload again."));
+        }
+
+        if (changed.Length > 0)
+        {
+            return new UploadCompletion(null, ProblemMapping.Problem(
+                ProblemTypes.Conflict,
+                $"Parts {ListPartNumbers(changed)} no longer match the recorded upload. Resend them, then complete the upload again."));
         }
 
         var resultId = Ids.New(time);

@@ -11,6 +11,7 @@ using Herberger.Platform.Persistence.Members;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Teams;
 using Herberger.Platform.Persistence.Uploads;
+using Herberger.Platform.Processing.Jobs;
 using Herberger.Platform.Processing.Workflows;
 using Herberger.Platform.Storage;
 using Microsoft.Extensions.Configuration;
@@ -708,6 +709,100 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         Assert.False(await Seed.QueryAsync<bool>(factory, "SELECT EXISTS (SELECT 1 FROM app.video WHERE source_key = @key)", new { key }));
         await factory.Services.GetRequiredService<AbandonedUploadCleanup>().RunOnceAsync(ct);
         Assert.Null(await store.GetInfoAsync(key, ct));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Completion_conflicts_require_current_authorization(bool staff, bool changedPart)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var pause = new StorageRequestPause(request =>
+            request.Method == HttpMethod.Get && request.RequestUri?.Query.Contains("uploadId=", StringComparison.Ordinal) == true,
+            afterResponse: true);
+        await using var provisioned = await CreateAsync();
+        await using var factory = new PlatformFactory(provisioned.Dependencies,
+            new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false", ["Herberger:Uploads:CleanupEnabled"] = "false" },
+            services => services.AddSingleton<HttpClientFactory>(pause));
+        var (coach, matchId) = await CoachAndMatchAsync(factory);
+        using var upload = new UploadDriver((await ClientSession.SignInAsync(factory, coach), matchId));
+        var callerId = coach.Id;
+        var managerId = Guid.Empty;
+        if (staff)
+        {
+            var administrator = await Seed.MemberAsync(factory, "Ada Admin", true);
+            var video = await MediaSeed.AcceptedVideoAsync(factory, matchId, coach.Id, [1, 2, 3]);
+            var (_, jobId) = await StaffSeed.JobAsync(factory, video.Id, coach.Id);
+            var registration = await StaffSeed.ManagerAsync(factory, administrator.Id);
+            managerId = registration.Id;
+            using var manager = StaffSession.For(factory, registration.Secret);
+            var (attemptId, credential) = await manager.ClaimAsync(jobId);
+            callerId = attemptId;
+            upload.UseStaff(StaffSession.For(factory, credential));
+        }
+
+        using var created = await upload.CreateAsync("incomplete");
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var uploadId = (await ManagementSession.JsonAsync(created)).GetProperty("uploadId").GetGuid();
+        var key = await Seed.QueryAsync<string>(factory, "SELECT target_key FROM app.upload_session WHERE id = @uploadId", new { uploadId });
+        if (changedPart)
+        {
+            using var part = await upload.PutPartAsync(uploadId, "{}"u8.ToArray());
+            Assert.Equal(HttpStatusCode.NoContent, part.StatusCode);
+            await Seed.ExecuteAsync(factory, "UPDATE app.upload_part SET etag = 'stale-fixture-etag' WHERE upload_session_id = @uploadId",
+                new { uploadId });
+        }
+
+        using var conflict = await upload.SendAsync(HttpMethod.Post, $"/{uploadId}/complete");
+        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+        Assert.Equal(changedPart
+                ? "Parts 1 no longer match the recorded upload. Resend them, then complete the upload again."
+                : "Parts 1 haven't arrived. Send them, then complete the upload again.",
+            (await ManagementSession.JsonAsync(conflict)).GetProperty("detail").GetString());
+
+        using var guard = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        guard.CancelAfter(TimeSpan.FromSeconds(15));
+        pause.Arm();
+        var request = upload.SendAsync(HttpMethod.Post, $"/{uploadId}/complete");
+        try
+        {
+            await pause.Paused.WaitAsync(guard.Token);
+            if (staff)
+            {
+                var coordinator = factory.Services.GetRequiredService<JobCoordinator>();
+                Assert.True(await coordinator.ReleaseAsync(callerId, managerId, guard.Token));
+            }
+            else
+            {
+                var teamId = await Seed.QueryAsync<Guid>(factory, "SELECT team_id FROM app.match WHERE id = @matchId", new { matchId });
+                var version = await Seed.QueryAsync<int>(factory, "SELECT version FROM app.team WHERE id = @teamId", new { teamId });
+                await factory.Services.GetRequiredService<PlatformDatabase>().WriteAsync(async session =>
+                    Assert.Equal(version + 1, (await new SetTeamCoachesCommand(teamId, [], PlatformFactory.Start, version)
+                        .ExecuteAsync(session, guard.Token)).Value), guard.Token);
+            }
+        }
+        finally
+        {
+            pause.Resume();
+        }
+
+        using var denied = await request.WaitAsync(guard.Token);
+        Assert.Equal(staff ? HttpStatusCode.Unauthorized : HttpStatusCode.NotFound, denied.StatusCode);
+        await (staff ? ResponseSchemaValidator.Staff : ResponseSchemaValidator.Client).AssertMatchesAsync(denied);
+        Assert.Equal(staff ? "https://herberger.app/problems/unauthenticated" : "https://herberger.app/problems/not-found",
+            await ManagementSession.ProblemTypeAsync(denied));
+        Assert.Equal(1, await Seed.QueryAsync<int>(factory, """
+            SELECT count(*)::int FROM app.access_denial WHERE caller_id = @callerId AND reason = @reason
+            """, new { callerId, reason = staff ? "unauthenticated" : "out-of-scope" }));
+        Assert.True(await Seed.QueryAsync<bool>(factory, """
+            SELECT status <> 'completed' AND result_id IS NULL FROM app.upload_session WHERE id = @uploadId
+            """, new { uploadId }));
+        Assert.False(await Seed.QueryAsync<bool>(factory, """
+            SELECT EXISTS (SELECT 1 FROM app.video WHERE source_key = @key UNION ALL SELECT 1 FROM app.artifact WHERE object_key = @key)
+            """, new { key }));
+        Assert.Null(await factory.Services.GetRequiredService<ObjectStore>().GetInfoAsync(key, ct));
     }
 
     [Theory]
