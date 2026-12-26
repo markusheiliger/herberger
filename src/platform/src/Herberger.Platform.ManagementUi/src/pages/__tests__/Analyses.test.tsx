@@ -233,7 +233,8 @@ test.each(['in place', 'after reload'])(
         'true',
       );
     }
-    expect(await screen.findByText(/Checking whether the Platform accepted/)).toBeInTheDocument();
+    const background = within(await screen.findByRole('region', { name: 'Background operations' }));
+    expect(background.getByText(/Checking whether the Platform accepted/)).toBeInTheDocument();
     await vi.waitFor(() => expect(calls.some((call) => call.path === path)).toBe(true), { timeout: 3000 });
     routes.push({ path, body: { id, status: 'retrying', discovering: false, totalObjects: 1, remainingObjects: 1 } });
     expect(await screen.findByText(/Retrying after a storage error/, {}, { timeout: 3000 })).toBeInTheDocument();

@@ -1,4 +1,4 @@
-import { act, fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, assert, expect, test, vi } from 'vitest';
 import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
@@ -98,7 +98,8 @@ test.each(['before the deadline', 'after reload'])('the exact email retry is con
   const id = calls.find((call) => call.method === 'POST')?.path.split('operationId=')[1];
   expect(id).toBeTruthy();
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  expect(screen.getByText(/Checking whether the Platform accepted the request/)).toBeInTheDocument();
+  const background = within(screen.getByRole('region', { name: 'Background operations' }));
+  expect(background.getByText(/Checking whether the Platform accepted the request/)).toBeInTheDocument();
   if (recovery === 'after reload') {
     routes.push({ path: `/email-deliveries/${failed.id}/retries/${id}`, status: 503 });
     vi.setSystemTime(Date.now() + 29_000);

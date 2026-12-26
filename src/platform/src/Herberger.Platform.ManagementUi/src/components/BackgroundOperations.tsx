@@ -277,6 +277,13 @@ function OperationTracker({ children, storageKey }: { children: ReactNode; stora
   return (
     <TrackingContext.Provider value={storageKey === null ? null : { operations: state.operations, submit }}>
       {children}
+      <div className="visually-hidden" data-testid="background-progress" aria-live="polite">
+        {storageKey !== null &&
+          state.operations.map((operation) => {
+            const message = progressAnnouncement(operation);
+            return message === undefined ? null : <span key={operationKey(operation)}>{message}</span>;
+          })}
+      </div>
       {storageKey !== null && (state.operations.length > 0 || state.storageError) ? (
         <section className="notices" aria-label="Background operations">
           {state.storageError ? <p>Operation progress could not be saved or restored for this tab.</p> : null}
@@ -300,6 +307,28 @@ function OperationTracker({ children, storageKey }: { children: ReactNode; stora
       ) : null}
     </TrackingContext.Provider>
   );
+}
+
+function receiptProgress(operation: Operation) {
+  return operation.retryTarget
+    ? 'Checking the original receipt and the current item.'
+    : 'Checking whether the Platform accepted the request.';
+}
+
+function cleanupProgress(progress: MediaDeletion | undefined) {
+  if (progress === undefined) return 'Checking storage cleanup.';
+  if (progress.status === 'completed') return 'Storage cleanup complete.';
+  const removed = progress.totalObjects - progress.remainingObjects;
+  return progress.discovering
+    ? `Finding related files. ${removed} stored files removed so far.`
+    : `${removed} of ${progress.totalObjects} stored files removed.`;
+}
+
+function progressAnnouncement(operation: Operation) {
+  // Errors and final results already have their own live notices.
+  if (isFinished(operation) || operation.unavailable !== undefined) return;
+  if (operation.confirmBy !== undefined) return `${operation.label}: ${receiptProgress(operation)}`;
+  if (operation.kind === 'media') return `${operation.label}: ${cleanupProgress(operation.progress)}`;
 }
 
 function OperationProgress({
@@ -460,11 +489,7 @@ function OperationProgress({
   if (operation.confirmBy !== undefined) {
     return (
       <p>
-        {operation.label}:{' '}
-        {operation.unavailable ??
-          (operation.retryTarget
-            ? 'Checking the original receipt and the current item.'
-            : 'Checking whether the Platform accepted the request.')}
+        {operation.label}: {operation.unavailable ?? receiptProgress(operation)}
       </p>
     );
   }
@@ -483,19 +508,10 @@ function OperationProgress({
   }
 
   const { progress } = operation;
-  const removed = progress === undefined ? 0 : progress.totalObjects - progress.remainingObjects;
   const retry = progress?.status === 'retrying' ? ' Retrying after a storage error.' : '';
   return (
     <p>
-      {operation.label}:{' '}
-      {operation.unavailable ??
-        (progress === undefined
-          ? 'Checking storage cleanup.'
-          : progress.status === 'completed'
-            ? 'Storage cleanup complete.'
-            : progress.discovering
-              ? `Finding related files. ${removed} stored files removed so far.${retry}`
-              : `${removed} of ${progress.totalObjects} stored files removed.${retry}`)}
+      {operation.label}: {operation.unavailable ?? `${cleanupProgress(progress)}${retry}`}
     </p>
   );
 }

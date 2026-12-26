@@ -4,6 +4,8 @@ import { afterEach, assert, expect, test, vi } from 'vitest';
 import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
+const background = () => within(screen.getByRole('region', { name: 'Background operations' }));
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -64,24 +66,24 @@ test('deleting a video hides it immediately and resumes retry and cleanup tracki
   expect(await screen.findByRole('status')).toHaveTextContent(
     'game.mkv was removed from coach access. Storage cleanup is queued.',
   );
-  expect(screen.getByText(/0 of 2 stored files removed/)).toBeInTheDocument();
+  expect(background().getByText(/0 of 2 stored files removed/)).toBeInTheDocument();
   expect(screen.queryByRole('cell', { name: 'game.mkv' })).not.toBeInTheDocument();
   expect(calls.find((c) => c.method === 'DELETE')?.headers['If-Match']).toBe('"4"');
   await user.click(screen.getByRole('link', { name: 'Teams' }));
-  expect(screen.getByText(/0 of 2 stored files removed/)).toBeInTheDocument();
+  expect(background().getByText(/0 of 2 stored files removed/)).toBeInTheDocument();
   started.unmount();
   const failed = renderApp('/teams');
   routes.push({
     path: `/media-deletions/${deletion.id}`,
     body: { ...deletion, status: 'retrying', remainingObjects: 1 },
   });
-  expect(await screen.findByText(/1 of 2 stored files removed/, {}, { timeout: 3000 })).toBeInTheDocument();
+  expect(await background().findByText(/1 of 2 stored files removed/, {}, { timeout: 3000 })).toBeInTheDocument();
   expect(screen.getByRole('alert')).toHaveTextContent('If this persists, tell the Platform operator.');
   await user.click(screen.getByRole('link', { name: 'Media' }));
-  expect(screen.getByText(/1 of 2 stored files removed/)).toBeInTheDocument();
+  expect(background().getByText(/1 of 2 stored files removed/)).toBeInTheDocument();
   failed.unmount();
   const resumed = renderApp('/teams');
-  expect(await screen.findByText(/1 of 2 stored files removed/)).toBeInTheDocument();
+  expect(await background().findByText(/1 of 2 stored files removed/)).toBeInTheDocument();
   const polls = () => calls.filter((call) => call.path === `/media-deletions/${deletion.id}`).length;
   const beforeRetryPoll = polls();
   await vi.waitFor(() => expect(polls()).toBeGreaterThan(beforeRetryPoll), { timeout: 3000 });
@@ -130,6 +132,9 @@ test.each(['in place', 'after reload'])('a late video deletion receipt is recove
   ];
   const calls = fakeApi(routes);
   const started = await act(async () => renderApp('/media'));
+  const announcement = () => screen.getByTestId('background-progress');
+  expect(announcement()).toHaveAttribute('aria-live', 'polite');
+  expect(announcement()).toBeEmptyDOMElement();
   fireEvent.click(screen.getByRole('button', { name: 'Delete video game.mkv of Home game' }));
   const dialog = screen.getByRole('dialog', { name: 'Delete video', hidden: true });
   fireEvent.click(within(dialog).getByRole('button', { name: 'Delete video', hidden: true }));
@@ -138,7 +143,7 @@ test.each(['in place', 'after reload'])('a late video deletion receipt is recove
   expect(id).toBeTruthy();
   const path = `/media-deletions/${id}`;
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  expect(screen.getByText(/Checking whether the Platform accepted the request/)).toBeInTheDocument();
+  expect(announcement()).toHaveTextContent('game.mkv: Checking whether the Platform accepted the request.');
   routes.push({ path, status: 503 });
   vi.setSystemTime(Date.now() + 29_000);
   await act(async () => vi.advanceTimersByTimeAsync(1000));
@@ -160,15 +165,24 @@ test.each(['in place', 'after reload'])('a late video deletion receipt is recove
   await act(async () => vi.advanceTimersByTimeAsync(5000));
   expect(screen.queryByRole('button', { name: 'Delete video game.mkv of Home game' })).not.toBeInTheDocument();
   expect(listReads()).toBe(beforeReceipt + 1);
-  expect(screen.getByText(/Finding related files\. 2 stored files removed so far\./)).toBeInTheDocument();
+  expect(announcement()).toHaveTextContent('game.mkv: Finding related files. 2 stored files removed so far.');
   expect(screen.queryByText(/2 of 2 stored files removed|storage cleanup complete/i)).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Dismiss result/ })).not.toBeInTheDocument();
   routes.push({ path, body: { id, status: 'pending', discovering: false, totalObjects: 3, remainingObjects: 1 } });
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  expect(screen.getByText(/2 of 3 stored files removed/)).toBeInTheDocument();
+  expect(announcement()).toHaveTextContent('game.mkv: 2 of 3 stored files removed.');
+  const pollCount = calls.filter((call) => call.path === path).length;
+  const changed = vi.fn();
+  const observer = new MutationObserver(changed);
+  observer.observe(announcement(), { childList: true, characterData: true, subtree: true });
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  observer.disconnect();
+  expect(calls.filter((call) => call.path === path)).toHaveLength(pollCount + 1);
+  expect(changed).not.toHaveBeenCalled();
   routes.push({ path, body: { id, status: 'completed', discovering: false, totalObjects: 3, remainingObjects: 0 } });
   await act(async () => vi.advanceTimersByTimeAsync(1000));
   expect(screen.getByText('game.mkv: storage cleanup complete.')).toBeInTheDocument();
+  expect(announcement()).toBeEmptyDOMElement();
   expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(1);
 });
 
