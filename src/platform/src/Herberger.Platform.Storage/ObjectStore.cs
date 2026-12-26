@@ -12,6 +12,9 @@ public sealed record UploadedPart(int PartNumber, string ETag);
 /// <summary>Metadata of a stored object.</summary>
 public sealed record ObjectInfo(long SizeBytes, string? ContentType, string? ETag);
 
+/// <summary>The configured media bucket could not be found.</summary>
+public sealed class ObjectStoreBucketUnavailableException() : IOException("The configured object-store bucket is unavailable.");
+
 /// <summary>
 /// The private media store over AWSSDK.S3 with path-style addressing, so RustFS or any S3-compatible store
 /// works (research R5, R6, R8). Object keys never leave the Platform.
@@ -55,6 +58,9 @@ public sealed class ObjectStore : IDisposable
     }
 
     public string Bucket => _options.Bucket;
+
+    public static bool IsBucketUnavailable(Exception exception) =>
+        exception is ObjectStoreBucketUnavailableException or AmazonS3Exception { ErrorCode: "NoSuchBucket" };
 
     /// <summary>Creates the media bucket and verifies its privacy within a single storage deadline.</summary>
     public Task EnsurePrivateBucketAsync(CancellationToken cancellationToken) =>
@@ -247,8 +253,23 @@ public sealed class ObjectStore : IDisposable
                 _metadataReadBudget, _time, cancellationToken).ConfigureAwait(false);
             return new ObjectInfo(response.ContentLength, response.Headers.ContentType, response.ETag);
         }
-        catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.NotFound && !IsBucketUnavailable(ex))
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (ex.ErrorCode != "NoSuchKey")
+            {
+                // HEAD can return a bare 404 for either a missing key or a missing bucket.
+                try
+                {
+                    await ProbeAvailabilityAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (AmazonS3Exception bucketError) when (bucketError.StatusCode == HttpStatusCode.NotFound)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    throw new ObjectStoreBucketUnavailableException();
+                }
+            }
+
             return null;
         }
     }

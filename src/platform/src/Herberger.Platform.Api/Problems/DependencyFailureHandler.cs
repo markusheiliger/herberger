@@ -1,4 +1,5 @@
 using System.Net;
+using Herberger.Platform.Storage;
 using Microsoft.AspNetCore.Diagnostics;
 using AmazonServiceException = Amazon.Runtime.AmazonServiceException;
 
@@ -28,8 +29,9 @@ public sealed partial class DependencyFailureHandler(ILogger<DependencyFailureHa
         return true;
     }
 
-    private static string? DescribeDependencyFailure(Exception exception) => exception switch
+    internal static string? DescribeDependencyFailure(Exception exception) => exception switch
     {
+        _ when ObjectStore.IsBucketUnavailable(exception) => "configured object-store bucket not found",
         Npgsql.NpgsqlException or TimeoutException or System.Net.Sockets.SocketException => PostgresOutage.Describe(exception),
         AmazonServiceException { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden } storage =>
             $"object-store access rejected (HTTP {(int)storage.StatusCode})",

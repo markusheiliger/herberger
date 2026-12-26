@@ -3,7 +3,8 @@ using Amazon.Runtime;
 
 namespace Herberger.Platform.IntegrationTests.Infrastructure;
 
-internal sealed class StorageRequestFailure(Func<HttpRequestMessage, bool> matches, HttpStatusCode statusCode) : HttpClientFactory
+internal sealed class StorageRequestFailure(Func<HttpRequestMessage, bool> matches, HttpStatusCode statusCode, string? errorCode = null)
+    : HttpClientFactory
 {
     private int _enabled;
 
@@ -21,10 +22,15 @@ internal sealed class StorageRequestFailure(Func<HttpRequestMessage, bool> match
         {
             cancellationToken.ThrowIfCancellationRequested();
             return failure.ShouldFail(request)
-                ? Task.FromResult(new HttpResponseMessage(failure.StatusCode))
+                ? Task.FromResult(failure.CreateResponse())
                 : base.SendAsync(request, cancellationToken);
         }
     }
 
-    private HttpStatusCode StatusCode => statusCode;
+    private HttpResponseMessage CreateResponse() => new(statusCode)
+    {
+        Content = errorCode is null ? null : new StringContent(
+            $"<Error><Code>{errorCode}</Code><Message>private storage diagnostic</Message></Error>",
+            System.Text.Encoding.UTF8, "application/xml"),
+    };
 }

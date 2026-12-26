@@ -167,44 +167,43 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
             }
 
             UploadedPart? stored;
+            var assembled = false;
             try
             {
-                stored = await objectStore.UploadPartAsync(session.TargetKey, session.S3UploadId, partNumber, request.Body, expected, cancellationToken)
-                    .ConfigureAwait(false);
+                try
+                {
+                    stored = await objectStore.UploadPartAsync(session.TargetKey, session.S3UploadId, partNumber, request.Body, expected, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (AmazonS3Exception ex) when (ex.ErrorCode == "NoSuchUpload")
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    stored = null;
+                    assembled = await HasAssembledObjectAsync(session, cancellationToken).ConfigureAwait(false);
+                }
             }
-            catch (AmazonS3Exception ex) when (ex.ErrorCode == "NoSuchUpload")
+            catch (Exception ex) when (DependencyFailureHandler.DescribeDependencyFailure(ex) is not null)
             {
-                stored = null;
+                cancellationToken.ThrowIfCancellationRequested();
+                if (await WriteDenialAsync(s, session, authorizeWrite, cancellationToken).ConfigureAwait(false) is { } denied)
+                {
+                    return denied;
+                }
+
+                throw;
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            if (stored is null)
-            {
-                bool assembled;
-                try
-                {
-                    assembled = await HasAssembledObjectAsync(session, cancellationToken).ConfigureAwait(false);
-                }
-                catch (TimeoutException) when (!cancellationToken.IsCancellationRequested)
-                {
-                    // Access can be lost while the metadata lookup waits for storage.
-                    if (await WriteDenialAsync(s, session, authorizeWrite, cancellationToken).ConfigureAwait(false) is { } denied)
-                    {
-                        return denied;
-                    }
-
-                    throw;
-                }
-
-                return await WriteDenialAsync(s, session, authorizeWrite, cancellationToken).ConfigureAwait(false)
-                    ?? (assembled
-                        ? ProblemMapping.Problem(ProblemTypes.Conflict, "The file is already assembled. Complete this upload without sending more parts.")
-                        : MultipartLost());
-            }
-
             if (await WriteDenialAsync(s, session, authorizeWrite, cancellationToken).ConfigureAwait(false) is { } denial)
             {
                 return denial;
+            }
+
+            if (stored is null)
+            {
+                return assembled
+                    ? ProblemMapping.Problem(ProblemTypes.Conflict, "The file is already assembled. Complete this upload without sending more parts.")
+                    : MultipartLost();
             }
 
             return await new RecordUploadPartCommand(session.Id, partNumber, stored.ETag, expected, time.GetUtcNow())
@@ -254,22 +253,26 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         var missing = Enumerable.Range(1, session.PartCount)
             .Where(n => !received.Contains(n))
             .ToArray();
-        var (changed, lost) = await WithStorageDeadlineAsync(
-            ct => ReconcileAndCompleteAsync(session, parts, missing.Length > 0, ct), cancellationToken).ConfigureAwait(false);
-        if (!await CanWriteAsync(transaction, session, cancellationToken).ConfigureAwait(false))
+        int[] changed;
+        bool lost;
+        try
         {
-            return new UploadCompletion(null, Denials.InactiveJobClaim());
+            (changed, lost) = await WithStorageDeadlineAsync(
+                ct => ReconcileAndCompleteAsync(session, parts, missing.Length > 0, ct), cancellationToken).ConfigureAwait(false);
         }
-
-        if (authorizeResult is not null && !await authorizeResult(transaction, session).ConfigureAwait(false))
+        catch (Exception ex) when (ObjectStore.IsBucketUnavailable(ex))
         {
-            // S3 may already hold the object. Leave it to the durable upload cleanup queue.
-            if (!await new AbortUploadSessionCommand(session.Id, time.GetUtcNow()).ExecuteAsync(transaction, cancellationToken).ConfigureAwait(false))
+            if (await CheckPublicationAccessAsync().ConfigureAwait(false) is { } denied)
             {
-                throw new InvalidOperationException("A locked open upload changed unexpectedly.");
+                return denied;
             }
 
-            return new UploadCompletion(null, null, AccessLost: true);
+            throw;
+        }
+
+        if (await CheckPublicationAccessAsync().ConfigureAwait(false) is { } denial)
+        {
+            return denial;
         }
 
         if (lost)
@@ -299,6 +302,28 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
 
         await createResult(transaction, session, resultId).ConfigureAwait(false);
         return Completed(session with { Status = "completed", ResultId = resultId }, parts);
+
+        async Task<UploadCompletion?> CheckPublicationAccessAsync()
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!await CanWriteAsync(transaction, session, cancellationToken).ConfigureAwait(false))
+            {
+                return new UploadCompletion(null, Denials.InactiveJobClaim());
+            }
+
+            if (authorizeResult is null || await authorizeResult(transaction, session).ConfigureAwait(false))
+            {
+                return null;
+            }
+
+            // S3 may already hold the object. Leave it to the durable upload cleanup queue.
+            if (!await new AbortUploadSessionCommand(session.Id, time.GetUtcNow()).ExecuteAsync(transaction, cancellationToken).ConfigureAwait(false))
+            {
+                throw new InvalidOperationException("A locked open upload changed unexpectedly.");
+            }
+
+            return new UploadCompletion(null, null, AccessLost: true);
+        }
     }
 
     private static UploadCompletion Completed(UploadSessionRow session, IReadOnlyList<UploadPartRow> parts) =>

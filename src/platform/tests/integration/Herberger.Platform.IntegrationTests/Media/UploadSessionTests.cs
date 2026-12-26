@@ -284,11 +284,14 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
     [InlineData(HttpStatusCode.Forbidden, "object-store access rejected (HTTP 403)")]
     [InlineData(HttpStatusCode.RequestTimeout, "object-store HTTP 408")]
     [InlineData(HttpStatusCode.TooManyRequests, "object-store HTTP 429")]
-    public async Task Terminal_storage_response_leaves_part_unrecorded_and_upload_retryable(HttpStatusCode status, string diagnostic)
+    [InlineData(HttpStatusCode.NotFound, "configured object-store bucket not found", "NoSuchBucket")]
+    public async Task Terminal_storage_response_leaves_part_unrecorded_and_upload_retryable(
+        HttpStatusCode status, string diagnostic, string? errorCode = null)
     {
         await using var provisioned = await CreateAsync();
         var failure = new StorageRequestFailure(request =>
-            request.Method == HttpMethod.Put && request.RequestUri?.Query.Contains("partNumber=", StringComparison.Ordinal) == true, status);
+            request.Method == HttpMethod.Put && request.RequestUri?.Query.Contains("partNumber=", StringComparison.Ordinal) == true,
+            status, errorCode);
         var logger = new DependencyFailureLogger();
         await using var factory = new PlatformFactory(provisioned.Dependencies,
             new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false" },
@@ -323,6 +326,49 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
         var key = await Seed.QueryAsync<string>(factory, "SELECT source_key FROM app.video");
         Assert.Equal(content, await ReadObjectAsync(factory, key));
+    }
+
+    [Fact]
+    public async Task Missing_bucket_during_metadata_reconciliation_does_not_lose_an_assembled_upload()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var provisioned = await CreateAsync();
+        var failure = new StorageRequestFailure(request => request.Method == HttpMethod.Head
+            || (request.Method == HttpMethod.Get && request.RequestUri?.Query.TrimEnd('=') == "?location"), HttpStatusCode.NotFound);
+        var logger = new DependencyFailureLogger();
+        await using var factory = new PlatformFactory(provisioned.Dependencies,
+            new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false" },
+            services =>
+            {
+                services.AddSingleton<HttpClientFactory>(failure);
+                services.AddSingleton<ILogger<DependencyFailureHandler>>(logger);
+            });
+        using var client = factory.CreateClient();
+        using var ready = await client.GetAsync("/health/ready", ct);
+        Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
+        using var upload = new UploadDriver(await CoachWithMatchAsync(factory));
+        var uploadId = await upload.UploadAsync();
+        var key = await Seed.QueryAsync<string>(factory, "SELECT target_key FROM app.upload_session WHERE id = @uploadId", new { uploadId });
+        var multipartId = await Seed.QueryAsync<string>(factory, "SELECT s3_upload_id FROM app.upload_session WHERE id = @uploadId", new { uploadId });
+        var etag = await Seed.QueryAsync<string>(factory, "SELECT etag FROM app.upload_part WHERE upload_session_id = @uploadId", new { uploadId });
+        await factory.Services.GetRequiredService<ObjectStore>().CompleteMultipartUploadAsync(key, multipartId, [new UploadedPart(1, etag)], ct);
+
+        failure.FailRequests();
+        using var unavailable = await upload.SendAsync(HttpMethod.Post, $"/{uploadId}/complete");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
+        Assert.Equal(TimeSpan.FromSeconds(5), unavailable.Headers.RetryAfter?.Delta);
+        Assert.Equal("https://herberger.app/problems/dependency-unavailable", await ManagementSession.ProblemTypeAsync(unavailable));
+        Assert.Equal(("A Platform request hit a dependency outage: configured object-store bucket not found", (Exception?)null),
+            Assert.Single(logger.Entries));
+        Assert.True(await Seed.QueryAsync<bool>(factory,
+            "SELECT status = 'open' AND result_id IS NULL FROM app.upload_session WHERE id = @uploadId", new { uploadId }));
+        Assert.False(await Seed.QueryAsync<bool>(factory, "SELECT EXISTS (SELECT 1 FROM app.video)"));
+
+        failure.RestoreRequests();
+        using var completed = await upload.SendAsync(HttpMethod.Post, $"/{uploadId}/complete");
+        Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
+        Assert.Equal("{}"u8.ToArray(), await ReadObjectAsync(factory, key));
+        Assert.Equal(1, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.video WHERE source_key = @key", new { key }));
     }
 
     private sealed class DependencyFailureLogger : ILogger<DependencyFailureHandler>
