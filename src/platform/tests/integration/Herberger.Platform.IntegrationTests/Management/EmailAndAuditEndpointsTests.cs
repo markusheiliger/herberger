@@ -56,7 +56,7 @@ public sealed class EmailAndAuditEndpointsTests(PostgresFixture postgres, RustFs
 
         var result = await AdministratorWrite.ExecuteAsync(http, database,
             s => new RetryEmailDeliveryCommand(id, DateTimeOffset.UnixEpoch, operationId).ExecuteAsync(s, ct),
-            _ => TypedResults.Accepted(), ct);
+            _ => TypedResults.Accepted((string?)null), ct);
 
         Assert.Equal(expectedStatus, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
         Assert.Equal(("failed", 4), await Seed.QueryAsync<(string, int)>(factory,
