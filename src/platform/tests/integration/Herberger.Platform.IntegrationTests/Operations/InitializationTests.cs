@@ -128,6 +128,38 @@ public sealed class InitializationTests(PostgresFixture postgres, RustFsFixture 
     }
 
     [Fact]
+    public async Task Unexpected_bucket_failure_omits_private_path_and_keeps_requests_gated_until_retry()
+    {
+        const string privatePath = "/private/media-bucket/bootstrap.xml";
+        var fault = new BucketFailureClientFactory(privatePath);
+        using var logs = DiagnosticLogs.Create();
+        var dependencies = new PlatformDependencies(
+            await postgres.CreateDatabaseAsync(), objectStore.Endpoint, RustFsFixture.NewBucketName(), SmtpCaptureServer.UnreachablePort());
+        await using var factory = new PlatformFactory(dependencies, configureServices: services =>
+        {
+            services.AddSingleton<HttpClientFactory>(fault);
+            DiagnosticLogs.Capture(services, logs);
+        });
+
+        var result = await factory.InitializeAsync();
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(InitializeCommand.ObjectStoreStep, result.FailedStep);
+        Assert.Contains("IOException", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(privatePath, result.Message, StringComparison.Ordinal);
+        Assert.Contains(logs.Entries, entry => entry.Contains("Initialization step object-store failed:", StringComparison.Ordinal) &&
+            entry.Contains("IOException", StringComparison.Ordinal));
+        Assert.DoesNotContain(logs.Entries, entry => entry.Contains(privatePath, StringComparison.Ordinal));
+        await ReadinessTests.AssertNotReadyAsync(factory, "initialization-failed", "object-store");
+
+        fault.RestoreRequests();
+        Assert.Equal(InitializeResult.Success, await factory.InitializeAsync());
+        using var client = factory.CreateClient();
+        Assert.Equal((HttpStatusCode.OK, ("ready", (string?)null)), await ReadinessTests.GetReadyAsync(client));
+        await AssertBucketIsPrivateAsync(factory);
+    }
+
+    [Fact]
     public async Task Missing_club_name_on_first_initialization_fails_naming_the_step()
     {
         await using var factory = await PlatformFactory.CreateAsync(
@@ -205,4 +237,21 @@ public sealed class InitializationTests(PostgresFixture postgres, RustFsFixture 
     }
 
     private sealed record StampState(long? Version, string? ClubName, long Administrators, long Tokens, long QueuedInvitations, string? InvitationRecipient);
+
+    private sealed class BucketFailureClientFactory(string privatePath) : HttpClientFactory
+    {
+        private int _fail = 1;
+
+        public void RestoreRequests() => Volatile.Write(ref _fail, 0);
+
+        public override HttpClient CreateHttpClient(IClientConfig clientConfig) => new(new Handler(this, privatePath));
+
+        private sealed class Handler(BucketFailureClientFactory factory, string privatePath) : DelegatingHandler(new HttpClientHandler())
+        {
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+                Volatile.Read(ref factory._fail) == 1
+                    ? Task.FromException<HttpResponseMessage>(new IOException($"Could not read {privatePath}"))
+                    : base.SendAsync(request, cancellationToken);
+        }
+    }
 }

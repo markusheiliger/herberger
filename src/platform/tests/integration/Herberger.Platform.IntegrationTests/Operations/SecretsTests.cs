@@ -1,6 +1,9 @@
 using System.Diagnostics;
 using Herberger.Platform.Api.Configuration;
 using Herberger.Platform.ContractTests.Infrastructure;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
@@ -123,6 +126,42 @@ public sealed class SecretsTests : IDisposable
         AssertNoSecretValues(run.Output);
     }
 
+    [Fact]
+    public async Task Bucket_failure_output_omits_untrusted_s3_error_fields()
+    {
+        const string errorCode = "PrivateBackendError";
+        const string privatePath = "/private/media-bucket/bootstrap.xml";
+        var ct = TestContext.Current.CancellationToken;
+        WriteSecrets(("postgres_password", PostgresPassword), ("s3_access_key", AccessKey), ("s3_secret_key", SecretKey));
+        await using var postgres = new PostgresFixture();
+        await postgres.InitializeAsync();
+        var connectionString = await postgres.CreateDatabaseAsync();
+
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        await using var storage = builder.Build();
+        storage.Run(async context =>
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            context.Response.ContentType = "application/xml";
+            await context.Response.WriteAsync(
+                $"<Error><Code>{errorCode}</Code><Message>Could not read {privatePath}</Message></Error>",
+                context.RequestAborted);
+        });
+        await storage.StartAsync(ct);
+
+        var run = await RunPlatformAsync(["initialize"],
+            ("ConnectionStrings__herberger", connectionString),
+            ("Herberger__ObjectStore__Endpoint", Assert.Single(storage.Urls)));
+
+        Assert.Equal(1, run.ExitCode);
+        Assert.Contains("Initialization failed at step 'object-store':", run.StandardError, StringComparison.Ordinal);
+        Assert.Contains("object-store HTTP 403", run.StandardError, StringComparison.Ordinal);
+        Assert.DoesNotContain(errorCode, run.Output, StringComparison.Ordinal);
+        Assert.DoesNotContain(privatePath, run.Output, StringComparison.Ordinal);
+        AssertNoSecretValues(run.Output);
+    }
+
     public void Dispose() => Directory.Delete(_secrets, recursive: true);
 
     private void WriteSecrets(params (string Name, string Value)[] secrets)
@@ -141,7 +180,8 @@ public sealed class SecretsTests : IDisposable
         }
     }
 
-    private async Task<(int ExitCode, string Output)> RunPlatformAsync(string[] args, params (string Name, string Value)[] environment)
+    private async Task<(int ExitCode, string Output, string StandardError)> RunPlatformAsync(
+        string[] args, params (string Name, string Value)[] environment)
     {
         var start = new ProcessStartInfo("dotnet")
         {
@@ -189,7 +229,8 @@ public sealed class SecretsTests : IDisposable
             throw;
         }
 
-        return (process.ExitCode, await stdout + await stderr);
+        var standardError = await stderr;
+        return (process.ExitCode, await stdout + standardError, standardError);
     }
 
     /// <summary>The Platform built next to this test run, in the same configuration.</summary>

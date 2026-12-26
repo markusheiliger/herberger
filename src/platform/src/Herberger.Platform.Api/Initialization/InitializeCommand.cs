@@ -106,7 +106,7 @@ public static partial class InitializeCommand
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return await BootstrapFailedAsync(services, logger, ObjectStoreStep,
-                $"The media bucket could not be created or made private: {Describe(ex)}", cancellationToken).ConfigureAwait(false);
+                $"The media bucket could not be created or made private: {StorageFailure.Describe(ex)}.", cancellationToken).ConfigureAwait(false);
         }
 
         LogStep(logger, ObjectStoreStep);
@@ -205,8 +205,6 @@ public static partial class InitializeCommand
     {
         Npgsql.PostgresException pg => $"PostgreSQL error {pg.SqlState}: {pg.MessageText}",
         Npgsql.NpgsqlException => "PostgreSQL could not be reached.",
-        Amazon.S3.AmazonS3Exception s3 => $"The object store answered {(int)s3.StatusCode} {s3.ErrorCode}.",
-        HttpRequestException or Amazon.Runtime.AmazonServiceException => "The object store could not be reached.",
         _ when ex.InnerException is not null => Describe(ex.InnerException),
         _ => ex.Message,
     };
