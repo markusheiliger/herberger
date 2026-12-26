@@ -6,6 +6,7 @@ import { SessionCheckUnavailable } from './components/SessionCheckUnavailable';
 import { useAction } from './components/useAction';
 import { AccessDenials } from './pages/AccessDenials';
 import { Analyses } from './pages/Analyses';
+import { AnalysisDetails } from './pages/AnalysisDetails';
 import { ActivateInvitation } from './pages/ActivateInvitation';
 import { EmailDeliveries } from './pages/EmailDeliveries';
 import { Media } from './pages/Media';
@@ -79,6 +80,14 @@ export function AppRoutes() {
         element={
           <RequireAdministrator>
             <Analyses />
+          </RequireAdministrator>
+        }
+      />
+      <Route
+        path="/analyses/:id"
+        element={
+          <RequireAdministrator>
+            <AnalysisDetails />
           </RequireAdministrator>
         }
       />

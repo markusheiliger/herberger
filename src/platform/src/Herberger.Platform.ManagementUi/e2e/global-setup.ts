@@ -10,6 +10,7 @@ import {
   baseURL,
   coach,
   e2ePort,
+  failedAnalysisLinkVariable,
   timingSamples,
   type AccountTimingLinks,
 } from './environment';
@@ -121,6 +122,7 @@ export default async function globalSetup(): Promise<void> {
   await seed(smtp);
   await seedTimingFixtures(postgres);
   process.env[accountTimingLinksVariable] = JSON.stringify(await seedAccountTimingLinks(smtp));
+  process.env[failedAnalysisLinkVariable] = await smtp.waitForUrl(administrator.email, '/analyses');
 }
 
 function findApiDll(): string {
@@ -290,6 +292,26 @@ async function seedTimingFixtures(postgres: StartedTestContainer): Promise<void>
       SELECT gen_random_uuid(), jobs.analysis_id, attempts.id, 'overlay-video', 'timing/artifact/' || attempts.id,
              'video/mp4', 1, now()
       FROM attempts JOIN jobs ON jobs.id = attempts.job_id;
+
+      WITH match AS (
+        SELECT id, created_by FROM app.match WHERE title = 'Timing Match'
+      ), video AS (
+        INSERT INTO app.video (id, match_id, uploaded_by, original_file_name, source_key, playback_key, inspection_state,
+                               size_bytes, created_at)
+        SELECT gen_random_uuid(), id, created_by, 'failed-analysis.mkv', 'fixture/failed-source',
+               'fixture/failed-playback', 'accepted', 1, now()
+        FROM match
+        RETURNING id, uploaded_by
+      ), analysis AS (
+        INSERT INTO app.analysis (id, video_id, requested_by, stage, stage_changed_at, failure_reason, created_at)
+        SELECT gen_random_uuid(), id, uploaded_by, 'failed', now(), 'The detection job failed.', now() FROM video
+        RETURNING id, failure_reason
+      )
+      INSERT INTO app.email_delivery (id, template, recipient, model, status, next_attempt_at, created_at)
+      SELECT gen_random_uuid(), 'job-failed', '${administrator.email}',
+             jsonb_build_object('analysisId', id, 'jobKind', 'detection', 'attemptCount', '3', 'failureReason', failure_reason),
+             'queued', now(), now()
+      FROM analysis;
 
       INSERT INTO app.email_delivery (id, template, recipient, model, status, attempt_count, last_error, created_at)
       SELECT gen_random_uuid(), 'manager-revoked', 'retry-' || sample || '@e2e.example.org',

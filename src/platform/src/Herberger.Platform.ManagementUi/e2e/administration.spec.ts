@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { ManagedAnalysis } from '../src/api/types';
-import { administrator, coach } from './environment';
+import { administrator, coach, failedAnalysisLinkVariable } from './environment';
 
 /** Presses Tab until the target has focus, proving it is reachable with the keyboard alone. */
 async function tabTo(page: Page, target: Locator): Promise<void> {
@@ -27,10 +27,14 @@ async function keyboardPress(page: Page, button: Locator): Promise<void> {
 
 async function signIn(page: Page, email: string, password: string): Promise<void> {
   await page.goto('/sign-in');
+  await submitSignIn(page, email, password);
+  await page.waitForURL((url) => url.pathname !== '/sign-in');
+}
+
+async function submitSignIn(page: Page, email: string, password: string): Promise<void> {
   await page.getByLabel('Email address').fill(email);
   await page.getByLabel('Password').fill(password);
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await page.waitForURL((url) => url.pathname !== '/sign-in');
 }
 
 async function expectAccessible(page: Page): Promise<void> {
@@ -856,6 +860,41 @@ test('closing Staff Manager dialogs returns keyboard focus to the action that op
   await page.keyboard.press('Escape');
   await expect(jobs).toHaveCount(0);
   await expect(showJobs).toBeFocused();
+});
+
+test('the job failure email opens the named analysis after administrator sign-in only', async ({ browser, page }) => {
+  const link = process.env[failedAnalysisLinkVariable];
+  if (!link) throw new Error(`Provide the rendered job failure email link via ${failedAnalysisLinkVariable}.`);
+  const { pathname } = new URL(link);
+  const filename = 'failed-analysis.mkv';
+  await page.goto(link);
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+  await submitSignIn(page, administrator.email, administrator.password);
+  await expect(page).toHaveURL(link);
+  await expect(page.getByRole('heading', { name: filename })).toBeVisible();
+  await expect(page.getByText('The detection job failed.', { exact: true })).toBeVisible();
+  await expectAccessible(page);
+
+  await page.goto(`/analyses/${randomUUID()}`);
+  await expect(page.getByText(/This analysis is no longer available/)).toBeVisible();
+  await page.getByRole('link', { name: 'Back to Processing' }).click();
+  await expect(page.getByRole('heading', { name: 'Processing status' })).toBeVisible();
+
+  const other = await browser.newContext({ ignoreHTTPSErrors: true });
+  try {
+    const coachPage = await other.newPage();
+    await coachPage.goto(link);
+    await expect(coachPage.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    await submitSignIn(coachPage, coach.email, coach.password);
+    await expect(coachPage).toHaveURL(link);
+    await expect(coachPage.getByRole('heading', { name: 'No permission' })).toBeVisible();
+    await expect(coachPage.getByText(filename)).toHaveCount(0);
+    const denied = await coachPage.request.get(new URL(`/api/management/v1${pathname}`, link).href);
+    expect(denied.status()).toBe(403);
+    expect(await denied.text()).not.toContain(filename);
+  } finally {
+    await other.close();
+  }
 });
 
 test('every page has no WCAG 2.2 AA violations', async ({ page }) => {
