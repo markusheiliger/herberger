@@ -171,6 +171,7 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
 
             var stored = await objectStore.UploadPartAsync(session.TargetKey, session.S3UploadId, partNumber, request.Body, expected, cancellationToken)
                 .ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
             if (await WriteDenialAsync(s, session, authorizeWrite, cancellationToken).ConfigureAwait(false) is { } denial)
             {
                 return denial;

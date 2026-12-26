@@ -21,6 +21,7 @@ public sealed class ObjectStore : IDisposable
     private const long RenditionPartSize = 64L * 1024 * 1024;
     /// <summary>Lifetime of internal presigned reads used by the media proxy and inspection (research R6).</summary>
     public static readonly TimeSpan PresignedReadLifetime = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _partWriteBudget = TimeSpan.FromMinutes(2);
 
     private readonly AmazonS3Client _client;
     private readonly ObjectStoreOptions _options;
@@ -116,6 +117,7 @@ public sealed class ObjectStore : IDisposable
     /// <summary>
     /// Stores one part without buffering it in memory (research R5). The SDK needs a seekable stream to size and
     /// sign the part, so a non-seekable request body is first spooled to a temporary file of at most one part.
+    /// The storage deadline starts only after the part is ready to send.
     /// </summary>
     public async Task<UploadedPart> UploadPartAsync(
         string key, string uploadId, int partNumber, Stream content, long length, CancellationToken cancellationToken)
@@ -144,7 +146,7 @@ public sealed class ObjectStore : IDisposable
     private async Task<UploadedPart> UploadSeekablePartAsync(
         string key, string uploadId, int partNumber, Stream content, long length, CancellationToken cancellationToken)
     {
-        var response = await _client.UploadPartAsync(
+        var response = await StorageDeadline.RunAsync(ct => _client.UploadPartAsync(
             new UploadPartRequest
             {
                 BucketName = Bucket,
@@ -156,7 +158,7 @@ public sealed class ObjectStore : IDisposable
                 DisablePayloadSigning = _unsignedPayloads,
                 UseChunkEncoding = false,
             },
-            cancellationToken).ConfigureAwait(false);
+            ct), _partWriteBudget, _time, cancellationToken).ConfigureAwait(false);
         return new UploadedPart(partNumber, response.ETag);
     }
 
