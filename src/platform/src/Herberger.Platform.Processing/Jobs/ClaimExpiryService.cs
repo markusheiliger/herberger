@@ -8,7 +8,8 @@ using Microsoft.Extensions.Logging;
 namespace Herberger.Platform.Processing.Jobs;
 
 /// <summary>
-/// Once the Platform is ready, and then every 30 seconds, ends claims without progress for 5 minutes (FR-030).
+/// Once the Platform is ready, and then every 30 seconds, ends claims without progress for 5 minutes (FR-030)
+/// and settles claims from revoked Staff Managers.
 /// The first sweep runs at once, and full batches are followed by another sweep without waiting for the timer.
 /// Uses <see cref="TimeProvider"/> so tests
 /// control time; <c>Herberger:Jobs:ExpirySweepEnabled=false</c> turns the sweep off for tests that expire claims
@@ -42,13 +43,14 @@ public sealed partial class ClaimExpiryService(
                     LogExpired(logger, expired);
                 }
 
+                var revoked = 0;
                 if (maintainJobs)
                 {
-                    await coordinator.SettleRevokedClaimsAsync(stoppingToken).ConfigureAwait(false);
+                    revoked = await coordinator.SettleRevokedClaimsAsync(stoppingToken).ConfigureAwait(false);
                     await coordinator.AnnounceJobFailuresAsync(stoppingToken).ConfigureAwait(false);
                 }
 
-                if (expired == ExpireStaleClaimsCommand.BatchSize)
+                if (expired == ExpireStaleClaimsCommand.BatchSize || revoked == ExpireStaleClaimsCommand.BatchSize)
                 {
                     await Task.Yield();
                     continue;
