@@ -165,20 +165,20 @@ public sealed partial class StartupReconciler(
     // Workflow Core stops every registered worker, even those a failed start never reached.
     private sealed class StartTrackedWorker(IBackgroundTask worker) : IBackgroundTask
     {
-        private bool _started;
+        private bool _startAttempted;
 
         public void Start()
         {
+            _startAttempted = true;
             worker.Start();
-            _started = true;
         }
 
         public void Stop()
         {
-            if (_started)
+            if (_startAttempted)
             {
                 worker.Stop();
-                _started = false;
+                _startAttempted = false;
             }
         }
     }

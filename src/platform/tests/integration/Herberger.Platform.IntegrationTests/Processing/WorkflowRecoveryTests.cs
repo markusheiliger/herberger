@@ -116,25 +116,31 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
         var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var restarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var active = 0;
+        var partiallyStartedActive = 0;
+        var laterWorkerActive = 0;
         var starts = 0;
         await using var after = new PlatformFactory(dependencies, configureServices: services =>
         {
             services.AddSingleton<IBackgroundTask>(new StartupProbe(
                 () => Assert.Equal(0, Interlocked.Exchange(ref active, 1)),
-                () =>
-                {
-                    Assert.Equal(1, Interlocked.Exchange(ref active, 0));
-                    stopped.TrySetResult();
-                }));
+                () => Assert.Equal(1, Interlocked.Exchange(ref active, 0))));
             services.AddSingleton<IBackgroundTask>(new StartupProbe(() =>
             {
+                Assert.Equal(0, Interlocked.Exchange(ref partiallyStartedActive, 1));
                 if (Interlocked.Increment(ref starts) == 1)
                 {
                     throw new TimeoutException("The test dependency is temporarily unavailable.");
                 }
-
+            }, () =>
+            {
+                Assert.Equal(1, Interlocked.Exchange(ref partiallyStartedActive, 0));
+                stopped.TrySetResult();
+            }));
+            services.AddSingleton<IBackgroundTask>(new StartupProbe(() =>
+            {
+                Assert.Equal(0, Interlocked.Exchange(ref laterWorkerActive, 1));
                 restarted.TrySetResult();
-            }, () => { }));
+            }, () => Assert.Equal(1, Interlocked.Exchange(ref laterWorkerActive, 0))));
         });
         using var client = after.CreateClient();
         using var ready = await client.GetAsync("/health/ready", ct);
