@@ -110,7 +110,12 @@ export function PasswordForm({
         error={mismatch ? 'The passwords are different. Type the same password in both fields.' : undefined}
         required
       />
-      <PendingButton type="submit" pending={action.pending} pendingLabel="Saving…">
+      <PendingButton
+        type="submit"
+        pending={action.pending}
+        pendingLabel="Saving…"
+        pendingAnnouncement="Saving your new password…"
+      >
         {submitLabel}
       </PendingButton>
     </form>

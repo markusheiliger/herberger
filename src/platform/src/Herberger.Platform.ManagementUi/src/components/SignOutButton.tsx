@@ -10,6 +10,7 @@ export function SignOutButton() {
       type="button"
       pending={action.pending}
       pendingLabel="Signing out…"
+      pendingAnnouncement="Signing out…"
       onClick={() =>
         void action.run(async () => {
           await signOut();

@@ -64,7 +64,12 @@ export function SignIn() {
           onChange={(e) => setPassword(e.target.value)}
           required
         />
-        <PendingButton type="submit" pending={action.pending} pendingLabel="Signing in…">
+        <PendingButton
+          type="submit"
+          pending={action.pending}
+          pendingLabel="Signing in…"
+          pendingAnnouncement="Signing in…"
+        >
           Sign in
         </PendingButton>
       </form>

@@ -150,8 +150,10 @@ test.each([401, 403])('session retries keep an unconfirmed sign-out tied to its 
   routes.push({ path: '/me', status: 503, delay: retry.promise });
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Try again' })));
   expect(screen.getByRole('button', { name: 'Checking session…' })).toHaveAttribute('aria-busy', 'true');
+  expect(screen.getByText('Checking session…', { selector: '[aria-live="polite"]' })).toBeInTheDocument();
   expect(screen.queryByText(unavailable)).not.toBeInTheDocument();
   await act(async () => retry.resolve());
+  expect(screen.queryByText('Checking session…', { selector: '[aria-live="polite"]' })).not.toBeInTheDocument();
   expect(screen.getByText(unavailable)).toBeInTheDocument();
 
   routes.push({

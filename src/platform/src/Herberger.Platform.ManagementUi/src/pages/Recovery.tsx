@@ -61,7 +61,12 @@ function RequestRecovery() {
             onChange={(e) => setEmail(e.target.value)}
             required
           />
-          <PendingButton type="submit" pending={action.pending} pendingLabel="Requesting…">
+          <PendingButton
+            type="submit"
+            pending={action.pending}
+            pendingLabel="Requesting…"
+            pendingAnnouncement="Requesting a password reset link…"
+          >
             {unconfirmed ? 'Request another reset link' : 'Send reset link'}
           </PendingButton>
         </form>

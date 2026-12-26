@@ -59,6 +59,7 @@ export function CreationButtons({
         type="submit"
         pending={action.pending && !action.unconfirmed}
         pendingLabel={pendingLabel}
+        pendingAnnouncement={pendingLabel}
         aria-disabled={action.unconfirmed}
         onFocus={(event) => (focusedButton.current = event.currentTarget)}
       >
@@ -71,6 +72,7 @@ export function CreationButtons({
           pending={action.pending && action.operation === 'check'}
           aria-disabled={action.pending}
           pendingLabel={checkingLabel}
+          pendingAnnouncement={checkingLabel}
           onFocus={(event) => (focusedButton.current = event.currentTarget)}
           onClick={action.check}
         >
@@ -83,6 +85,7 @@ export function CreationButtons({
           pending={action.pending && action.operation === 'retry'}
           aria-disabled={action.pending}
           pendingLabel={pendingLabel}
+          pendingAnnouncement={pendingLabel}
           onFocus={(event) => (focusedButton.current = event.currentTarget)}
           onClick={action.retry}
         >

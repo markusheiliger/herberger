@@ -20,7 +20,13 @@ export function SessionCheckUnavailable({
             : 'We couldn’t check your session. Check your connection and try again.'}
         </p>
       )}
-      <PendingButton type="button" pending={pending} pendingLabel="Checking session…" onClick={onRetry}>
+      <PendingButton
+        type="button"
+        pending={pending}
+        pendingLabel="Checking session…"
+        pendingAnnouncement="Checking session…"
+        onClick={onRetry}
+      >
         Try again
       </PendingButton>
     </>
