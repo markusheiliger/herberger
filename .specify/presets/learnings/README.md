@@ -15,7 +15,10 @@ finding:
 | Settled | A Settled theme covers it and the code still follows its rule | No task; a regression is a Gap |
 | Open decision | It refines a quality word or edge case no source document states | No task; recorded when new |
 
-Tasks from earlier Convergence phases are evidence, not new intent, and `learnings.md` is never a
+Gaps that break the same rule are grouped: converge searches the whole scope for every
+occurrence and appends one task per rule that lists them all, instead of one occurrence per round,
+and keeps one Settled theme per rule. Tasks from earlier Convergence phases are evidence, not new
+intent, and `learnings.md` is never a
 source of requirements. Converge creates or updates `learnings.md` only when a round has a gap or
 a new open decision, before the `after_converge` hooks run, and reports converged only when a
 round has neither.

@@ -6,7 +6,7 @@ compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: github-spec-kit
   source: preset:learnings
-  version: 1.0.0
+  version: 1.1.0
 ---
 
 # Speckit Converge Skill
@@ -44,6 +44,23 @@ with none.
 Add a `Class` column (Gap, Settled, Open decision (known) or Open decision (new)) to the
 findings table in step 6, and count each class in the summary metrics.
 
+### Sweep a rule, not an occurrence
+
+Gaps often share one rule (for example "no private object keys in exported diagnostics") and
+differ only in where the code breaks it. Before step 7, group the Gaps by the rule they break:
+
+- When a Gap breaks the rule of an existing Settled theme, it belongs to that theme; do not start
+  a new theme for another occurrence of the same rule.
+- For each rule, search the whole code scope from step 3 for **every** occurrence that breaks it,
+  not only the one you noticed: other files, other call paths, other channels of the same kind
+  (for example logs, traces, metrics and exception messages for a diagnostics rule).
+- Emit **one task per rule** that covers all occurrences: name the rule, list each occurrence
+  with its file, and ask for one regression test per occurrence. Split a rule into several tasks
+  only when one task would not fit one implement phase, and then split by area, listing each
+  task's occurrences.
+- If you cannot list the occurrences with confidence, say how to find them in the task (the
+  search to run and the scope to cover) rather than naming only the first one.
+
 ### Update learnings.md (after step 7, before steps 8 and 9)
 
 Only when this round has at least one Gap or one new Open decision:
@@ -52,8 +69,12 @@ Only when this round has at least one Gap or one new Open decision:
    with `specify preset resolve learnings-template` (installed at
    `.specify/presets/learnings/templates/learnings-template.md`), replacing `[FEATURE NAME]` with
    the feature name and dropping the example comments.
-2. For each task appended in step 7, add it to the Settled theme it belongs to, or add a theme
-   with the rule the task adopts, its sources and its task ID.
+2. For each task appended in step 7, add its ID to the Settled theme whose rule it applies, or
+   add a theme with that rule, its sources and its task ID. Keep one theme per rule: when two
+   themes turn out to state the same rule, keep the first and add the other's tasks and
+   occurrences to it, without deleting the other entry's history (mark it "merged into <theme>").
+   List each theme's known **Occurrences** (file or call path) so later rounds can tell a new
+   occurrence from a regression.
 3. Add each new Open decision as `### OD<n>: <title>` with its quality word, the requirement it
    relates to, the open question and the evidence. Never remove or rewrite existing entries.
 4. Add one line to the Round log: date, the phase appended (or "no tasks"), and the counts of
