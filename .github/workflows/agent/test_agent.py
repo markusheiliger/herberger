@@ -4,6 +4,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -160,6 +161,20 @@ class AgentTests(unittest.TestCase):
         self.assertEqual([], agent.mode_problems("analyze", SPEC, [tasks_md]))
         self.assertEqual(1, len(agent.mode_problems("analyze", SPEC, [tasks_md, "src/x.cs"])))
         self.assertEqual([], agent.mode_problems("task", SPEC, [tasks_md, "src/x.cs"]))
+
+    def test_converge_may_only_append_tasks_and_keep_learnings(self):
+        tasks_md, learnings = f"specs/{SPEC}/tasks.md", f"specs/{SPEC}/learnings.md"
+        self.assertEqual([], agent.mode_problems("converge", SPEC, [tasks_md, learnings]))
+        self.assertEqual([], agent.mode_problems("converge", SPEC, [learnings]))
+        problems = agent.mode_problems("converge", SPEC, [learnings, f"specs/{SPEC}/spec.md", "src/x.cs"])
+        self.assertEqual(2, len(problems))
+        self.assertIn("spec.md", problems[0])
+        self.assertEqual(1, len(agent.mode_problems("analyze", SPEC, [tasks_md, learnings])))
+        before = "## Phase 1\r\n\r\n- [ ] T001 A\r\n"
+        rewritten = before.replace("T001 A", "T001 B") + "- [ ] T002 C\r\n"
+        with patch.object(agent, "show", side_effect=lambda commit, path: before if commit == "base" else rewritten):
+            self.assertIn("changed existing content",
+                          agent.mode_problems("converge", SPEC, [tasks_md], "base", "tip")[0])
 
     def test_analysis_may_only_append_to_tasks(self):
         before = "## Phase 1\r\n\r\n- [ ] T001 A\r\n"

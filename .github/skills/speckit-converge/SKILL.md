@@ -1,12 +1,73 @@
 ---
-name: "speckit-converge"
-description: "Assess the current codebase against the feature's spec, plan, and tasks, then append any remaining unbuilt work as new tasks to tasks.md so implement can complete it."
-compatibility: "Requires spec-kit project structure with .specify/ directory"
+name: speckit-converge
+description: Assess the codebase against the feature's spec, plan and tasks, append
+  tasks only for substantiated gaps, and keep spec-scoped learnings in learnings.md.
+compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
-  author: "github-spec-kit"
-  source: "templates/commands/converge.md"
-  version: "1.4.8"
+  author: github-spec-kit
+  source: preset:learnings
+  version: 1.0.0
 ---
+
+# Speckit Converge Skill
+
+## Spec learnings
+
+> **This section adds to the steps below and supersedes them where it says so.** The core
+> Operating Constraints say the only write is appending to `tasks.md`; this preset also allows
+> creating and updating `FEATURE_DIR/learnings.md`. Every other constraint still applies: never
+> modify `spec.md`, `plan.md`, existing tasks or application code.
+
+`FEATURE_DIR/learnings.md` remembers what earlier convergence rounds decided and which questions
+the spec leaves open, so converge does not rediscover them round after round. Before step 4, read
+it if it exists (its **Settled themes** and **Open spec decisions**); if it does not exist, start
+with none.
+
+### Sources of intent
+
+- A finding must trace to `spec.md`, `plan.md`, a contract, a constitution principle or a task
+  outside the `Convergence` phases. Tasks in earlier `## Phase N: Convergence` sections are
+  evidence of settled themes, not new intent: never derive a new obligation from their wording.
+- Never cite `learnings.md` as a `source-ref`; it records decisions, it does not define work.
+
+### Classify every finding (in step 4, before step 7)
+
+- **Gap**: a source of intent states the behavior and the code lacks or contradicts it, at any
+  severity. Gaps are the only **actionable findings** in step 7; each becomes a task.
+- **Settled**: an entry under Settled themes covers it and the code still follows that entry's
+  rule. Not actionable. If the code no longer follows the rule, it is a Gap.
+- **Open decision**: it refines a quality word (for example immediately, bounded, recoverable,
+  accessible, safe across restarts) or an edge case beyond what any source of intent states. Not
+  actionable. It is **known** when an existing Open spec decision, once answered, would settle it
+  too; otherwise it is **new**.
+
+Add a `Class` column (Gap, Settled, Open decision (known) or Open decision (new)) to the
+findings table in step 6, and count each class in the summary metrics.
+
+### Update learnings.md (after step 7, before steps 8 and 9)
+
+Only when this round has at least one Gap or one new Open decision:
+
+1. If `learnings.md` does not exist, create it from the `learnings-template` template, resolved
+   with `specify preset resolve learnings-template` (installed at
+   `.specify/presets/learnings/templates/learnings-template.md`), replacing `[FEATURE NAME]` with
+   the feature name and dropping the example comments.
+2. For each task appended in step 7, add it to the Settled theme it belongs to, or add a theme
+   with the rule the task adopts, its sources and its task ID.
+3. Add each new Open decision as `### OD<n>: <title>` with its quality word, the requirement it
+   relates to, the open question and the evidence. Never remove or rewrite existing entries.
+4. Add one line to the Round log: date, the phase appended (or "no tasks"), and the counts of
+   gaps, settled findings and new open decisions.
+
+When the round has no Gap and no new Open decision, leave `learnings.md` unchanged (and
+uncreated).
+
+### Converged
+
+The `converged` outcome in step 7 applies only when the round has **no Gap and no new Open
+decision**. A round whose only findings are new Open decisions appends no tasks but is not
+converged: report "Learnings updated: N new open spec decisions; no tasks appended." instead of
+"✅ Converged". This keeps the `after_converge` hooks in step 9 from treating it as converged.
 
 
 ## User Input
@@ -282,3 +343,9 @@ After producing the result, check if `.specify/extensions.yml` exists in the pro
     After emitting the block above you MUST actually invoke the hook and wait for it to finish before continuing. Run it the same way you would run the command yourself in this agent/session (the invocation may differ from the literal `{command}` id shown above, e.g. a skills-mode agent runs it as `/skill:speckit-...` or `$speckit-...`). Emitting the block alone does not run the hook.
 
 - If no hooks are registered or `.specify/extensions.yml` does not exist, skip silently
+
+
+## Learnings summary
+
+End the report with one line: `Learnings: <gaps> gaps · <settled> settled · <new> new open
+decisions · <known> known open decisions` and the path of `learnings.md` when it changed.

@@ -235,14 +235,18 @@ def outcome_problems(outcome, commits):
 
 
 def mode_problems(mode, spec, files, base="", tip=""):
-    """Analysis may only append tasks: it changes nothing but the spec's tasks.md, and only at its end."""
-    if mode != "analyze":
+    """Analysis and converge may only append tasks: they change nothing but the spec's tasks.md, and
+    only at its end. Converge may also keep the spec's learnings.md (preset `learnings`)."""
+    if mode not in ("analyze", "converge"):
         return []
+    step = "the analysis" if mode == "analyze" else "converge"
     tasks_md = f"specs/{spec}/tasks.md"
-    problems = [f"`{path}` must not be changed by the analysis; it only appends tasks to "
-                f"`{tasks_md}`." for path in files if path != tasks_md]
+    allowed = {tasks_md} | ({f"specs/{spec}/learnings.md"} if mode == "converge" else set())
+    also = " and keeps `learnings.md`" if mode == "converge" else ""
+    problems = [f"`{path}` must not be changed by {step}; it only appends tasks to `{tasks_md}`{also}."
+                for path in sorted(files) if path not in allowed]
     if base and tip and tasks_md in files and not appends_only(show(base, tasks_md), show(tip, tasks_md)):
-        problems.append(f"The analysis changed existing content of `{tasks_md}`; it may only append.")
+        problems.append(f"{step.capitalize()} changed existing content of `{tasks_md}`; it may only append.")
     return problems
 
 

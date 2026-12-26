@@ -1,0 +1,30 @@
+schema_version: "1.0"
+
+preset:
+  id: "learnings"
+  name: "Spec Learnings"
+  version: "1.0.0"
+  description: "Converge keeps spec-scoped learnings in specs/<id>/learnings.md and appends tasks only for substantiated gaps"
+  author: "markusheiliger"
+  repository: "https://github.com/markusheiliger/herberger"
+  license: "MIT"
+
+requires:
+  speckit_version: ">=1.4.8"
+
+provides:
+  templates:
+    - type: "command"
+      name: "speckit.converge"
+      file: "commands/speckit.converge.md"
+      description: "Wrap /converge with spec-scoped learnings: settled themes, open spec decisions and a round log"
+      strategy: "wrap"
+
+    - type: "template"
+      name: "learnings-template"
+      file: "templates/learnings-template.md"
+      description: "Structure of specs/<id>/learnings.md"
+
+tags:
+  - "converge"
+  - "learnings"

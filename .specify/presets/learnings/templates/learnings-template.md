@@ -1,0 +1,34 @@
+# Learnings: [FEATURE NAME]
+
+Kept by `/speckit-converge` (preset `learnings`). It records what converge rounds decided and the
+questions the spec leaves open. It is never a source of requirements: tasks trace to `spec.md`,
+`plan.md`, the contracts, the constitution or an original task, never to this file.
+
+## Settled themes
+
+<!-- One entry per theme an appended task settled. Later findings the rule covers are not new
+work unless the code no longer follows it.
+
+### Focus during live updates
+- **Rule**: When the focused row disappears, focus moves to the next row, else to the list heading.
+- **Sources**: FR-015, SC-007
+- **Tasks**: T157, T243
+-->
+
+## Open spec decisions
+
+<!-- One entry per question no source document answers. Converge appends no task for these;
+answering one (for example with /speckit-clarify) turns it into a requirement.
+
+### OD1: Recovery after a lost save response
+- **Quality word**: recoverable
+- **Relates to**: FR-016
+- **Question**: After a save whose response was lost, does the UI confirm it by re-reading, or ask the user?
+- **Evidence**: src/client/…/BackgroundOperations.tsx (first seen in Phase 14)
+-->
+
+## Round log
+
+<!-- One line per round that changed this file:
+- 2026-12-26 · Phase 84 · gaps 2 · settled 5 · new open decisions 1
+-->
