@@ -160,6 +160,33 @@ async function refreshTick() {
   await act(async () => vi.advanceTimersByTimeAsync(1500));
 }
 
+test.each([401, 403])('a live list clears its rows and stops polling when an HTTP %i body stalls', async (status) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const pending = deferred();
+  const routes: FakeRoute[] = [{ path: '/items', body: page(['Stale row']) }];
+  const calls = fakeApi(routes);
+  await act(async () =>
+    render(
+      <MemoryRouter>
+        <Table live />
+      </MemoryRouter>,
+    ),
+  );
+  routes.push({ path: '/items', status, body: { title: 'Denied' }, bodyDelay: pending.promise });
+  await refreshTick();
+  expect(calls).toHaveLength(2);
+  expect(screen.getByText('Stale row')).toBeInTheDocument();
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    status === 401 ? 'Sign in again' : 'Ask one of the club’s administrators',
+  );
+  expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /try again|retry/i })).not.toBeInTheDocument();
+  await act(async () => pending.resolve());
+  await act(async () => vi.advanceTimersByTimeAsync(15_000));
+  expect(calls).toHaveLength(2);
+});
+
 test('live paging reconciles entering and leaving rows using fresh boundaries and keeps surviving focus', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const routes: FakeRoute[] = [

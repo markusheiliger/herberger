@@ -104,11 +104,13 @@ test('deleting a video hides it immediately and resumes retry and cleanup tracki
 });
 
 test.each([
-  ['receipt', 401, 5000, /The receipt check is unavailable/],
-  ['cleanup', 403, 1000, /Cleanup status is unavailable/],
+  ['receipt', 401, 5000, /The receipt check is unavailable/, false],
+  ['cleanup', 403, 1000, /Cleanup status is unavailable/, false],
+  ['receipt with stalled body', 401, 5000, /The receipt check is unavailable/, true],
+  ['cleanup with stalled body', 403, 1000, /Cleanup status is unavailable/, true],
 ] as const)(
   'media %s checks pause after HTTP %i and recover the same operation after sign-in',
-  async (stage, status, tick, temporaryError) => {
+  async (stage, status, tick, temporaryError, stalls) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const deletion = {
       id: '00000000-0000-4000-8000-000000000002',
@@ -122,7 +124,7 @@ test.each([
     const routes: FakeRoute[] = [
       { path: '/me', body: administrator },
       { path: '/videos', body: page([video]) },
-      stage === 'receipt'
+      stage.startsWith('receipt')
         ? { method: 'DELETE', path: `/videos/${video.id}`, failure: 'transport' }
         : { method: 'DELETE', path: `/videos/${video.id}`, status: 202, body: deletion },
       { path, status: 503 },
@@ -135,13 +137,16 @@ test.each([
 
     await act(async () => vi.advanceTimersByTimeAsync(tick));
     expect(background().getByText(temporaryError)).toHaveTextContent(/automatically/);
-    routes.push({ path, status });
+    const pending = deferred();
+    routes.push({ path, status, body: { title: 'Denied' }, ...(stalls && { bodyDelay: pending.promise }) });
     await act(async () => vi.advanceTimersByTimeAsync(tick));
+    if (stalls) await act(async () => vi.advanceTimersByTimeAsync(5000));
     expect(background().getByRole('alert')).toHaveTextContent(
       status === 401 ? 'Sign in again to view the deletion receipt' : 'Ask one of the club’s administrators',
     );
     expect(background().queryByText(/automatically/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Retry deletion/ })).not.toBeInTheDocument();
+    await act(async () => pending.resolve());
     await act(async () => vi.advanceTimersByTimeAsync(15_000));
     expect(calls.filter((call) => call.path === path)).toHaveLength(2);
 

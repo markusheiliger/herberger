@@ -7,6 +7,8 @@ export interface FakeRoute {
   body?: unknown;
   /** Waits for this promise before answering, to observe the pending state. */
   delay?: Promise<void>;
+  /** Answers with headers immediately, but waits for this promise before sending the body. */
+  bodyDelay?: Promise<void>;
   failure?: 'transport' | 'body';
 }
 
@@ -63,6 +65,18 @@ export function fakeApi(routes: FakeRoute[]): Call[] {
           new ReadableStream({
             start(controller) {
               controller.error(new TypeError('Response body lost'));
+            },
+          }),
+          { status },
+        );
+      }
+      if (route.bodyDelay !== undefined) {
+        return new Response(
+          new ReadableStream({
+            async pull(controller) {
+              await route.bodyDelay;
+              controller.enqueue(new TextEncoder().encode(JSON.stringify(route.body)));
+              controller.close();
             },
           }),
           { status },

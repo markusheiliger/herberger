@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { api, isAccessDenial, UnconfirmedMutation, type ApiError } from '../api/client';
-import { withRequestDeadline } from '../api/requestDeadline';
+import { boundedRequest } from '../api/boundedRequest';
 import type { ManagerAttempt, StaffManager, StaffManagerRegistered } from '../api/types';
 import { AccessDeniedNotice } from '../components/AccessDeniedNotice';
 import { CreationButtons } from '../components/CreationButtons';
@@ -53,8 +53,8 @@ export function StaffManagers() {
     checks.current.set(manager.id, controller);
     setChecking((current) => new Set(current).add(manager.id));
     try {
-      const { data } = await withRequestDeadline(
-        (signal) => api<StaffManager>(`/staff-managers/${manager.id}`, { signal }),
+      const { data } = await boundedRequest<StaffManager>(
+        `/staff-managers/${manager.id}`,
         controller,
         new Error('Checking the registration timed out.'),
       );
@@ -341,7 +341,7 @@ function RegisterForm({
   const action = useCreation<{ displayName: string; contactEmail: string }, StaffManager, StaffManagerRegistered>({
     path: '/staff-managers',
     idField: 'registrationId',
-    lookup: async (id, signal) => (await api<StaffManager>(`/staff-managers/${id}`, { signal })).data,
+    lookup: async (id, read) => (await read<StaffManager>(`/staff-managers/${id}`)).data,
     unavailable: 'Registration could not be confirmed. Use Check new registration to try again.',
     onCreated: (data) => {
       onRegistered(data);

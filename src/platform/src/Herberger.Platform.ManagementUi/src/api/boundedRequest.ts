@@ -1,5 +1,4 @@
-import { api, type ApiResponse } from './client';
-import { withRequestDeadline } from './requestDeadline';
+import { withReadDeadline, type ApiResponse } from './client';
 
 /** Cancels a read after five seconds, including when the response body stalls. */
 export async function boundedRequest<T>(
@@ -7,5 +6,5 @@ export async function boundedRequest<T>(
   controller: AbortController,
   timeoutError: Error = new Error('The request timed out.'),
 ): Promise<ApiResponse<T>> {
-  return withRequestDeadline((signal) => api<T>(path, { signal }), controller, timeoutError);
+  return withReadDeadline((read) => read<T>(path), controller, timeoutError);
 }

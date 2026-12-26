@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { api, ApiError, isAccessDenial, type Page } from '../api/client';
+import { ApiError, isAccessDenial, withReadDeadline, type ManagementRead, type Page } from '../api/client';
 import type { EmailDelivery, ManagedAnalysis, ManagedVideo, MediaDeletion } from '../api/types';
 import { useSession } from '../session';
 import { AccessDeniedNotice } from './AccessDeniedNotice';
@@ -97,21 +97,23 @@ const targetUnavailableMessage = (operation: Operation) =>
 
 const isNotFound = (error: unknown) => error instanceof ApiError && error.status === 404;
 
-async function targetIsRetryable(operation: Operation, target: RetryTarget, options: { signal: AbortSignal }) {
+class TargetUnavailable extends Error {}
+
+async function targetIsRetryable(operation: Operation, target: RetryTarget, read: ManagementRead) {
   const resourceId = operation.kind === 'media' ? operation.resourceId : undefined;
   const id = encodeURIComponent(operation.kind === 'media' ? (resourceId ?? '') : operation.id);
   try {
     switch (target.kind) {
       case 'video': {
-        const { data } = await api<Page<ManagedVideo>>(`/videos?videoId=${id}&limit=1`, options);
+        const { data } = await read<Page<ManagedVideo>>(`/videos?videoId=${id}&limit=1`);
         return data.items.some((video) => video.id === resourceId);
       }
       case 'artifact': {
-        const { data } = await api<ManagedAnalysis>(`/analyses/${encodeURIComponent(target.analysisId)}`, options);
+        const { data } = await read<ManagedAnalysis>(`/analyses/${encodeURIComponent(target.analysisId)}`);
         return data.artifacts.some((artifact) => artifact.id === resourceId);
       }
       case 'delivery': {
-        const { data } = await api<Page<EmailDelivery>>(`/email-deliveries?deliveryId=${id}&limit=1`, options);
+        const { data } = await read<Page<EmailDelivery>>(`/email-deliveries?deliveryId=${id}&limit=1`);
         return data.items.some((delivery) => delivery.id === operation.id && delivery.status === 'failed');
       }
     }
@@ -357,6 +359,7 @@ function OperationProgress({
   useEffect(() => {
     if (isFinished(operation) || operation.denial !== undefined) return;
     let stopped = false;
+    const controller = new AbortController();
     const { id, label } = operation;
     const pauseOnDenial = (error: unknown) => {
       if (!isAccessDenial(error)) return false;
@@ -367,10 +370,30 @@ function OperationProgress({
       update(operation, next);
       return true;
     };
-    const check = async (options: { signal: AbortSignal }, targetUnavailable = false): Promise<void> => {
+    const lookup = <T,>(receipt: (read: ManagementRead) => Promise<T>) =>
+      withReadDeadline(
+        async (read) => {
+          try {
+            return await receipt(read);
+          } catch (error) {
+            if (!isNotFound(error) || operation.confirmBy === undefined || !operation.retryTarget) throw error;
+            if (await targetIsRetryable(operation, operation.retryTarget, read)) throw error;
+            // The original submission could have committed between the receipt and target reads.
+            try {
+              return await receipt(read);
+            } catch (error) {
+              if (isNotFound(error)) throw new TargetUnavailable(targetUnavailableMessage(operation));
+              throw error;
+            }
+          }
+        },
+        controller,
+        new Error('Checking the operation timed out.'),
+      );
+    const check = async () => {
       try {
         if (operation.kind === 'media') {
-          const { data } = await api<MediaDeletion>(`/media-deletions/${encodeURIComponent(id)}`, options);
+          const { data } = await lookup((read) => read<MediaDeletion>(`/media-deletions/${encodeURIComponent(id)}`));
           if (stopped) return;
           const next = { ...operation, progress: data };
           delete next.unavailable;
@@ -391,12 +414,13 @@ function OperationProgress({
           }
         } else {
           const delivery = encodeURIComponent(id);
-          const status =
+          const status = await lookup(async (read) =>
             operation.retryId === undefined
-              ? ((await api<Page<EmailDelivery>>(`/email-deliveries?deliveryId=${delivery}&limit=1`, options)).data
-                  .items[0]?.status ?? 'missing')
-              : (await api<{ status: string }>(`/email-deliveries/${delivery}/retries/${operation.retryId}`, options))
-                  .data.status;
+              ? ((await read<Page<EmailDelivery>>(`/email-deliveries?deliveryId=${delivery}&limit=1`)).data.items[0]
+                  ?.status ?? 'missing')
+              : (await read<{ status: string }>(`/email-deliveries/${delivery}/retries/${operation.retryId}`)).data
+                  .status,
+          );
           if (stopped) return;
           if (status !== 'queued' && status !== 'sent' && status !== 'failed' && status !== 'missing') {
             throw new Error('Unexpected email delivery status.');
@@ -420,28 +444,17 @@ function OperationProgress({
         }
       } catch (error) {
         if (stopped || pauseOnDenial(error)) return;
-        let missing = isNotFound(error);
+        const missing = isNotFound(error);
         if (operation.confirmBy !== undefined) {
-          if (missing && operation.retryTarget) {
-            if (targetUnavailable) {
-              const next: Operation = { ...operation, targetUnavailable: true };
-              delete next.confirmBy;
-              delete next.unconfirmed;
-              delete next.receiptMissing;
-              delete next.retryTarget;
-              delete next.unavailable;
-              if (update(operation, next)) notify('error', `${label}: ${targetUnavailableMessage(next)}`);
-              return;
-            }
-            try {
-              const retryable = await targetIsRetryable(operation, operation.retryTarget, options);
-              if (stopped) return;
-              // The original submission could have committed between the receipt and target reads.
-              if (!retryable) return check(options, true);
-            } catch (error) {
-              if (stopped || pauseOnDenial(error)) return;
-              missing = false;
-            }
+          if (error instanceof TargetUnavailable) {
+            const next: Operation = { ...operation, targetUnavailable: true };
+            delete next.confirmBy;
+            delete next.unconfirmed;
+            delete next.receiptMissing;
+            delete next.retryTarget;
+            delete next.unavailable;
+            if (update(operation, next)) notify('error', `${label}: ${error.message}`);
+            return;
           }
           if (operation.retryTarget || operation.unconfirmed || Date.now() >= operation.confirmBy) {
             const unavailable = missing
@@ -493,13 +506,11 @@ function OperationProgress({
         }
       }
     };
-    const timer = setTimeout(
-      () => void check({ signal: AbortSignal.timeout(5000) }),
-      operation.unconfirmed ? 5000 : operation.retryTarget ? 0 : 1000,
-    );
+    const timer = setTimeout(() => void check(), operation.unconfirmed ? 5000 : operation.retryTarget ? 0 : 1000);
     return () => {
       stopped = true;
       clearTimeout(timer);
+      controller.abort();
     };
   }, [operation, update, notify]);
 

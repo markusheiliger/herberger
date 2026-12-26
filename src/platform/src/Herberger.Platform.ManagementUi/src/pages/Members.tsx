@@ -1,6 +1,12 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { ApiError, api, isAccessDenial, UnconfirmedMutation } from '../api/client';
-import { withRequestDeadline } from '../api/requestDeadline';
+import {
+  ApiError,
+  api,
+  isAccessDenial,
+  UnconfirmedMutation,
+  withReadDeadline,
+  type ManagementRead,
+} from '../api/client';
 import type { Member } from '../api/types';
 import { AccessDeniedNotice } from '../components/AccessDeniedNotice';
 import { DataTable } from '../components/DataTable';
@@ -24,14 +30,14 @@ interface UncheckedChange {
   denial?: ApiError;
 }
 
-async function readMember(id: string, signal: AbortSignal) {
-  return (await api<Member>(`/members/${id}`, { signal })).data;
+async function readMember(id: string, read: ManagementRead) {
+  return (await read<Member>(`/members/${id}`)).data;
 }
 
 function checkMember(member: Member) {
-  return withRequestDeadline(
-    async (signal) => {
-      const latest = await readMember(member.id, signal);
+  return withReadDeadline(
+    async (read) => {
+      const latest = await readMember(member.id, read);
       if (latest.version < member.version) throw new Error('The member check returned an older version.');
       return latest;
     },

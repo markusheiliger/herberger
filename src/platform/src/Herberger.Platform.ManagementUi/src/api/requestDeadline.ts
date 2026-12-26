@@ -2,11 +2,14 @@
 export async function withRequestDeadline<T>(
   work: (signal: AbortSignal) => Promise<T>,
   controller: AbortController,
-  timeoutError: Error,
+  timeoutError: Error | (() => Error),
 ): Promise<T> {
   const { signal } = controller;
   signal.throwIfAborted();
-  const timer = setTimeout(() => controller.abort(timeoutError), 5000);
+  const timer = setTimeout(
+    () => controller.abort(typeof timeoutError === 'function' ? timeoutError() : timeoutError),
+    5000,
+  );
   let cancel: (() => void) | undefined;
   try {
     const cancelled = new Promise<never>((_, reject) => {

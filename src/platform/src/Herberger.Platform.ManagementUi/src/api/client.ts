@@ -52,6 +52,8 @@ export interface ApiResponse<T> {
   etag: string | null;
 }
 
+export type ManagementRead = <T>(path: string) => Promise<ApiResponse<T>>;
+
 export interface Page<T> {
   items: T[];
   nextCursor: string | null;
@@ -120,6 +122,29 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
     }
     throw error;
   }
+}
+
+export function withReadDeadline<T>(
+  work: (read: ManagementRead) => Promise<T>,
+  controller: AbortController,
+  timeoutError: Error,
+  lifetime?: AbortSignal,
+): Promise<T> {
+  let denialStatus: number | undefined;
+  return withRequestDeadline(
+    (deadline) => {
+      const signal = lifetime === undefined ? deadline : AbortSignal.any([deadline, lifetime]);
+      return work(<T>(path: string) => {
+        signal.throwIfAborted();
+        return send<T>(path, { signal }, (status) => {
+          if (status === 401 || status === 403) denialStatus = status;
+        });
+      });
+    },
+    controller,
+    // The headers already established denial even if the problem document stalled.
+    () => (denialStatus === undefined ? timeoutError : new ApiError(rejectionProblem(denialStatus))),
+  );
 }
 
 async function send<T>(

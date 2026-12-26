@@ -223,25 +223,37 @@ test('a denied invitation lookup retains the draft and prevents checking or retr
   random.mockRestore();
 });
 
-test('a denied member status check leaves the change unconfirmed and removes its row actions', async () => {
+test.each(['complete', 'stalled'])('a denied member status check with a %s body removes row actions', async (body) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const path = `/members/${coach.id}`;
+  const pending = deferred();
   const calls = fakeApi([
     { path: '/me', body: administrator },
     { path: '/members', body: page([coach]) },
     { method: 'PATCH', path, failure: 'body' },
-    { path, status: 403, body: { title: 'Forbidden', contact: 'Ada Admin' } },
+    {
+      path,
+      status: 403,
+      body: { title: 'Forbidden', contact: 'Ada Admin' },
+      ...(body === 'stalled' && { bodyDelay: pending.promise }),
+    },
   ]);
-  const user = userEvent.setup();
-  renderApp('/members');
-  await user.click(await screen.findByRole('button', { name: 'Grant administrator access for Cole Coach' }));
+  await act(async () => renderApp('/members'));
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Grant administrator access for Cole Coach' })),
+  );
 
+  if (body === 'stalled') await act(async () => vi.advanceTimersByTimeAsync(5000));
   const row = within(screen.getByRole('row', { name: /^Cole Coach / }));
-  const notice = await row.findByRole('alert');
+  const notice = row.getByRole('alert');
   expect(notice).toHaveTextContent('could not be confirmed');
-  expect(notice).toHaveTextContent('Ask Ada Admin, one of the club’s administrators');
+  expect(notice).toHaveTextContent(
+    body === 'stalled' ? 'Ask one of the club’s administrators' : 'Ask Ada Admin, one of the club’s administrators',
+  );
   expect(row.queryByRole('button')).toBeNull();
   expect(row.getByRole('cell', { name: 'No' })).toBeVisible();
   expect(screen.getByRole('status')).toBeEmptyDOMElement();
+  await act(async () => pending.resolve());
   expect(calls.filter((call) => call.path === path).map((call) => call.method)).toEqual(['PATCH', 'GET']);
 });
 

@@ -5,10 +5,10 @@ import {
   isAccessDenial,
   pagePath,
   UnconfirmedMutation,
-  type ApiResponse,
+  withReadDeadline,
+  type ManagementRead,
   type Page,
 } from '../api/client';
-import { withRequestDeadline } from '../api/requestDeadline';
 import type { Member, Team, TeamCoach } from '../api/types';
 import { AccessDeniedNotice } from '../components/AccessDeniedNotice';
 import { DataTable } from '../components/DataTable';
@@ -276,9 +276,9 @@ function TeamAccessDenied({ error, resource }: { error: ApiError; resource: stri
   return <AccessDeniedNotice ref={notice} error={error} resource={resource} />;
 }
 
-async function readTeam(id: string, signal: AbortSignal): Promise<Team | undefined> {
+async function readTeam(id: string, read: ManagementRead): Promise<Team | undefined> {
   try {
-    return (await api<Team>(`/teams/${id}`, { signal })).data;
+    return (await read<Team>(`/teams/${id}`)).data;
   } catch (error) {
     if (!(error instanceof ApiError) || error.status !== 404) throw error;
   }
@@ -286,15 +286,12 @@ async function readTeam(id: string, signal: AbortSignal): Promise<Team | undefin
 
 class RosterChanged extends Error {}
 
-async function readCoaches(team: Team, signal: AbortSignal) {
+async function readCoaches(team: Team, read: ManagementRead) {
   const assignments: TeamCoach[] = [];
   const seen = new Set<string>();
   let cursor: string | null = null;
   do {
-    signal.throwIfAborted();
-    const { data: page }: ApiResponse<Page<TeamCoach>> = await api(pagePath(`/teams/${team.id}/coaches`, cursor), {
-      signal,
-    });
+    const page: Page<TeamCoach> = (await read<Page<TeamCoach>>(pagePath(`/teams/${team.id}/coaches`, cursor))).data;
     assignments.push(...page.items);
     cursor = page.nextCursor;
     if (cursor !== null) {
@@ -303,17 +300,15 @@ async function readCoaches(team: Team, signal: AbortSignal) {
     }
   } while (cursor !== null);
   // Roster pages have no version of their own; bracket the traversal with exact team reads.
-  signal.throwIfAborted();
-  if ((await readTeam(team.id, signal))?.version !== team.version) throw new RosterChanged();
+  if ((await readTeam(team.id, read))?.version !== team.version) throw new RosterChanged();
   return assignments;
 }
 
 function readTeamState(id: string, includeCoaches = false, controller = new AbortController()) {
-  return withRequestDeadline(
-    async (signal) => {
-      const latest = await readTeam(id, signal);
-      const coaches =
-        includeCoaches && latest !== undefined && !latest.archived ? await readCoaches(latest, signal) : [];
+  return withReadDeadline(
+    async (read) => {
+      const latest = await readTeam(id, read);
+      const coaches = includeCoaches && latest !== undefined && !latest.archived ? await readCoaches(latest, read) : [];
       return { latest, coaches };
     },
     controller,

@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { ApiError, api, isAccessDenial, UnconfirmedMutation } from '../api/client';
-import { withRequestDeadline } from '../api/requestDeadline';
+import {
+  ApiError,
+  api,
+  isAccessDenial,
+  UnconfirmedMutation,
+  withReadDeadline,
+  type ManagementRead,
+} from '../api/client';
 import { useAction } from './useAction';
 
 export function useCreation<TDraft extends object, TRecord, TCreated = TRecord>({
@@ -13,7 +19,7 @@ export function useCreation<TDraft extends object, TRecord, TCreated = TRecord>(
 }: {
   path: string;
   idField?: string;
-  lookup: (id: string, signal: AbortSignal) => Promise<TRecord | undefined>;
+  lookup: (id: string, read: ManagementRead) => Promise<TRecord | undefined>;
   onCreated: (record: TCreated, draft: TDraft) => string;
   onRecovered: (record: TRecord, draft: TDraft) => string | undefined;
   unavailable?: string;
@@ -37,10 +43,11 @@ export function useCreation<TDraft extends object, TRecord, TCreated = TRecord>(
   const check = async (submission: Submission, conflict?: ApiError) => {
     const view = lifetime.current?.signal;
     if (!view || view.aborted) return;
-    const record = await withRequestDeadline(
-      (signal) => lookup(submission.id, AbortSignal.any([signal, view])),
+    const record = await withReadDeadline(
+      (read) => lookup(submission.id, read),
       new AbortController(),
       new Error('Checking the submission timed out.'),
+      view,
     ).catch((error) => {
       if (view.aborted || (error instanceof ApiError && error.status === 404)) return undefined;
       setRecovery({ submission, notFound: false, conflict });
