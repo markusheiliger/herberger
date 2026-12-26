@@ -21,6 +21,7 @@ public sealed class ObjectStore : IDisposable
     private const long RenditionPartSize = 64L * 1024 * 1024;
     /// <summary>Lifetime of internal presigned reads used by the media proxy and inspection (research R6).</summary>
     public static readonly TimeSpan PresignedReadLifetime = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _bucketBootstrapBudget = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan _writeAttemptBudget = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan _rangeReadBudget = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan _metadataReadBudget = TimeSpan.FromSeconds(5);
@@ -54,8 +55,11 @@ public sealed class ObjectStore : IDisposable
 
     public string Bucket => _options.Bucket;
 
-    /// <summary>Creates the media bucket when missing and verifies that public ACLs and policies are blocked.</summary>
-    public async Task EnsurePrivateBucketAsync(CancellationToken cancellationToken)
+    /// <summary>Creates the media bucket and verifies its privacy within a single storage deadline.</summary>
+    public Task EnsurePrivateBucketAsync(CancellationToken cancellationToken) =>
+        StorageDeadline.RunAsync(EnsurePrivateBucketCoreAsync, _bucketBootstrapBudget, _time, cancellationToken);
+
+    private async Task EnsurePrivateBucketCoreAsync(CancellationToken cancellationToken)
     {
         try
         {

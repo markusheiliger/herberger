@@ -85,6 +85,48 @@ public sealed class InitializationTests(PostgresFixture postgres, RustFsFixture 
         Assert.Equal(before, await ReadBootstrapRowsAsync(factory));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Stalled_bucket_privacy_check_keeps_requests_gated_until_retry(bool cancelByCaller)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var pause = new StorageRequestPause(request =>
+            request.Method == HttpMethod.Get &&
+            request.RequestUri?.Query is "?publicAccessBlock" or "?publicAccessBlock=", afterResponse: true);
+        var dependencies = new PlatformDependencies(
+            await postgres.CreateDatabaseAsync(), objectStore.Endpoint, RustFsFixture.NewBucketName(), SmtpCaptureServer.UnreachablePort());
+        await using var factory = new PlatformFactory(dependencies, configureServices: services => services.AddSingleton<HttpClientFactory>(pause));
+        using var guard = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        guard.CancelAfter(TimeSpan.FromMinutes(1));
+
+        pause.Arm();
+        var initialize = InitializeCommand.RunStepsAsync(factory.Services, guard.Token);
+        await pause.Paused.WaitAsync(guard.Token);
+        if (cancelByCaller)
+        {
+            await guard.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => initialize);
+            await ReadinessTests.AssertNotReadyAsync(factory, "initializing", "bootstrap");
+        }
+        else
+        {
+            factory.Time.Advance(TimeSpan.FromSeconds(30));
+            var result = await initialize;
+            Assert.Equal(1, result.ExitCode);
+            Assert.Equal(InitializeCommand.ObjectStoreStep, result.FailedStep);
+            Assert.Contains("storage deadline", result.Message, StringComparison.Ordinal);
+            await ReadinessTests.AssertNotReadyAsync(factory, "initialization-failed", "object-store");
+        }
+
+        Assert.Equal(InitializeResult.Success, await factory.InitializeAsync());
+        using var client = factory.CreateClient();
+        Assert.Equal((HttpStatusCode.OK, ("ready", (string?)null)), await ReadinessTests.GetReadyAsync(client));
+        using var served = await client.GetAsync("/api/client/v1/no-such-endpoint", ct);
+        Assert.Equal(HttpStatusCode.NotFound, served.StatusCode);
+        await AssertBucketIsPrivateAsync(factory);
+    }
+
     [Fact]
     public async Task Missing_club_name_on_first_initialization_fails_naming_the_step()
     {

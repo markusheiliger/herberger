@@ -102,7 +102,7 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
         Assert.Equal(HttpStatusCode.NotFound, api.StatusCode);
     }
 
-    private static async Task AssertNotReadyAsync(PlatformFactory factory, string expectedStatus, string expectedCheck)
+    internal static async Task AssertNotReadyAsync(PlatformFactory factory, string expectedStatus, string expectedCheck)
     {
         using var client = factory.CreateClient();
 
@@ -124,7 +124,7 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
         }
     }
 
-    private static async Task<(HttpStatusCode Status, (string Status, string? Check) Body)> GetReadyAsync(HttpClient client)
+    internal static async Task<(HttpStatusCode Status, (string Status, string? Check) Body)> GetReadyAsync(HttpClient client)
     {
         var response = await client.GetAsync("/health/ready", TestContext.Current.CancellationToken);
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));

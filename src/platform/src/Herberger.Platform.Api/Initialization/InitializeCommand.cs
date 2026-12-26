@@ -98,6 +98,11 @@ public static partial class InitializeCommand
         {
             await services.GetRequiredService<ObjectStore>().EnsurePrivateBucketAsync(cancellationToken).ConfigureAwait(false);
         }
+        catch (TimeoutException)
+        {
+            return await BootstrapFailedAsync(services, logger, ObjectStoreStep,
+                "The media bucket could not be created or made private before the storage deadline.", cancellationToken).ConfigureAwait(false);
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return await BootstrapFailedAsync(services, logger, ObjectStoreStep,
