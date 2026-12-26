@@ -96,7 +96,10 @@ public sealed class InspectVideoStep(PlatformDatabase database, MediaInspector i
     }
 }
 
-/// <summary>Prepares the playback rendition and records the outcome only after the source can be read.</summary>
+/// <summary>
+/// Prepares the playback rendition. Source and scratch I/O failures escape to the workflow retry policy
+/// without recording a rejection, so the same upload stays pending.
+/// </summary>
 public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore objectStore, MediaPreparer preparer, TimeProvider time) : StepBodyAsync
 {
     public const string PreparationFailedReason =

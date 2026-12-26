@@ -388,6 +388,68 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
     }
 
     [Theory]
+    [InlineData("Error writing trailer: No space left on device")]
+    [InlineData("[out#0/mp4 @ 0x123] Error closing file: Disk quota exceeded")]
+    public async Task A_local_remux_write_failure_leaves_intake_pending_until_recovery(string stderr)
+    {
+        await using var dependencies = await CreateAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var restored = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var factory = new PlatformFactory(dependencies.Dependencies, configureServices: services =>
+            services.AddSingleton<IMediaProcessRunner>(s => new RemuxFailureProcess(
+                s.GetRequiredService<FfmpegSupervisor>(), () => restored.Task.IsCompleted ? null : stderr)));
+        var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
+        using var _ = client;
+        var clip = await GenerateClipAsync("mkv", "-c:v", "libx264", "-pix_fmt", "yuv420p");
+
+        using var completed = await client.UploadVideoAsync(matchId, "remux-failure.mkv", clip);
+        Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
+        var videoId = (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid();
+        await AnalysisDriver.WaitForAsync(async () =>
+        {
+            var instanceId = await Seed.QueryAsync<string?>(factory,
+                "SELECT intake_workflow_id FROM app.video WHERE id = @videoId", new { videoId });
+            if (instanceId is null)
+            {
+                return false;
+            }
+
+            var instance = await factory.Services.GetRequiredService<IPersistenceProvider>().GetWorkflowInstance(instanceId, ct);
+            return instance.ExecutionPointers.Any(pointer => pointer.RetryCount > 0);
+        });
+        using var pending = await client.GetAsync($"/videos/{videoId}");
+        Assert.Equal("pending", (await ManagementSession.JsonAsync(pending)).GetProperty("inspectionState").GetString());
+        Assert.Null(await Seed.QueryAsync<string?>(factory, "SELECT playback_key FROM app.video WHERE id = @videoId", new { videoId }));
+
+        restored.SetResult();
+        Assert.Equal("accepted", (await WaitForInspectionAsync(client, videoId)).GetProperty("inspectionState").GetString());
+        using var playback = await client.GetAsync($"/videos/{videoId}/playback");
+        Assert.Equal(HttpStatusCode.OK, playback.StatusCode);
+        Assert.Equal(MediaPreparer.PlaybackContentType, playback.Content.Headers.ContentType?.MediaType);
+    }
+
+    [Fact]
+    public async Task An_inspectable_video_with_audio_that_cannot_be_remuxed_is_rejected()
+    {
+        await using var dependencies = await CreateAsync();
+        // Let inspection accept WMAv2 so the actual MP4 muxer, which cannot stream-copy it, rejects the input.
+        await using var factory = new PlatformFactory(dependencies.Dependencies, configureServices: services =>
+            services.PostConfigure<MediaLimits>(limits => limits.AcceptedAudioCodecs.Add("wmav2")));
+        var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
+        using var _ = client;
+        var clip = await GenerateMediaAsync("mkv",
+            ["-f", "lavfi", "-i", "testsrc=size=320x240:rate=25", "-f", "lavfi", "-i", "sine=frequency=440"],
+            ["-t", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "wmav2"]);
+
+        using var completed = await client.UploadVideoAsync(matchId, "unpreparable.mkv", clip);
+        Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
+        var videoId = (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid();
+        var rejected = await WaitForInspectionAsync(client, videoId);
+        Assert.Equal("rejected", rejected.GetProperty("inspectionState").GetString());
+        Assert.Equal(FinishIntakeStep.PreparationFailedReason, rejected.GetProperty("rejectionReason").GetString());
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task An_interrupted_object_store_read_leaves_intake_pending_until_it_recovers(bool toolTimesOut)
@@ -758,6 +820,14 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         public Task<ProcessOutcome> RunAsync(string tool, IReadOnlyList<string> arguments, CancellationToken cancellationToken) =>
             tool == target && timedOut()
                 ? Task.FromResult(new ProcessOutcome(1, string.Empty, string.Empty, TimedOut: true))
+                : supervisor.RunAsync(tool, arguments, cancellationToken);
+    }
+
+    private sealed class RemuxFailureProcess(FfmpegSupervisor supervisor, Func<string?> failure) : IMediaProcessRunner
+    {
+        public Task<ProcessOutcome> RunAsync(string tool, IReadOnlyList<string> arguments, CancellationToken cancellationToken) =>
+            tool == FfmpegSupervisor.Ffmpeg && failure() is { } stderr
+                ? Task.FromResult(new ProcessOutcome(1, string.Empty, stderr, TimedOut: false))
                 : supervisor.RunAsync(tool, arguments, cancellationToken);
     }
 
