@@ -862,6 +862,77 @@ test('closing Staff Manager dialogs returns keyboard focus to the action that op
   await expect(showJobs).toBeFocused();
 });
 
+for (const outcome of ['loaded', 'moved away', 'missing', 'timed out'] as const) {
+  test(`analysis details retry preserves keyboard continuation: ${outcome}`, async ({ page }) => {
+    const analysis: ManagedAnalysis = {
+      id: 'retry-analysis',
+      videoId: 'video',
+      videoFileName: 'Retry analysis.mkv',
+      matchId: 'match',
+      matchTitle: 'Retry match',
+      teamName: 'Retry team',
+      requestedByName: 'Coach',
+      stage: 'completed',
+      stageChangedAt: '2026-01-01T00:00:00Z',
+      createdAt: '2026-01-01T00:00:00Z',
+      artifacts: [],
+    };
+    let attempts = 0;
+    let finish!: () => void;
+    const stalled = new Promise<void>((resolve) => (finish = resolve));
+    await page.route('**/api/management/v1/me', (route) =>
+      route.fulfill({ json: { id: 'admin', displayName: 'Admin', isAdministrator: true } }),
+    );
+    await page.route(`**/api/management/v1/analyses/${analysis.id}`, async (route) => {
+      if (++attempts === 1) return route.fulfill({ status: 503 });
+      await stalled;
+      if (outcome === 'timed out') return route.abort();
+      return outcome === 'missing' ? route.fulfill({ status: 404 }) : route.fulfill({ json: analysis });
+    });
+
+    try {
+      await page.goto(`/analyses/${analysis.id}`);
+      const main = page.getByRole('main');
+      const status = main.getByRole('status');
+      const alert = main.getByRole('alert');
+      const retry = main.getByRole('button', { name: 'Try again' });
+      const back = main.getByRole('link', { name: 'Back to Processing' });
+      const error = 'The analysis could not be loaded. Check your connection and try again.';
+      await expect(alert).toHaveText(error);
+      await keyboardPress(page, retry);
+
+      const busy = main.getByRole('button', { name: 'Retrying…' });
+      await expect(busy).toBeFocused();
+      await expect(busy).toHaveAttribute('aria-disabled', 'true');
+      await expect(status).toHaveText('Loading the analysis…');
+      await expect(alert).toHaveCount(0);
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('Space');
+      if (outcome === 'moved away') await tabTo(page, back);
+      if (outcome !== 'timed out') finish();
+
+      if (outcome === 'timed out') {
+        await expect(alert).toHaveText(error, { timeout: 8000 });
+        await expect(retry).toBeEnabled();
+        await expect(retry).toBeFocused();
+      } else if (outcome === 'missing') {
+        await expect(alert).toHaveText(/This analysis is no longer available/);
+        await expect(main.getByRole('heading', { name: 'Analysis details' })).toBeFocused();
+        await page.keyboard.press('Tab');
+        await expect(back).toBeFocused();
+      } else {
+        await expect(status).toHaveText('Analysis loaded.');
+        await expect(
+          outcome === 'moved away' ? back : main.getByRole('heading', { name: analysis.videoFileName }),
+        ).toBeFocused();
+      }
+      expect(attempts).toBe(2);
+    } finally {
+      finish();
+    }
+  });
+}
+
 test('the job failure email opens the named analysis after administrator sign-in only', async ({ browser, page }) => {
   const link = process.env[failedAnalysisLinkVariable];
   if (!link) throw new Error(`Provide the rendered job failure email link via ${failedAnalysisLinkVariable}.`);

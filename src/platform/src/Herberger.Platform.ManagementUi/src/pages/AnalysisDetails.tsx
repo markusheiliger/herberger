@@ -1,13 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { Link, useParams } from 'react-router';
 import { boundedRequest } from '../api/boundedRequest';
 import { ApiError } from '../api/client';
 import type { ManagedAnalysis } from '../api/types';
 import { PageTitle } from '../components/PageTitle';
+import { PendingButton } from '../components/PendingButton';
 import { artifactKindLabel, formatBytes, formatDateTime, stageLabel } from '../format';
 
 type AnalysisState =
-  { kind: 'loading' } | { kind: 'loaded'; analysis: ManagedAnalysis } | { kind: 'missing' } | { kind: 'failed' };
+  { kind: 'loading' | 'retrying' | 'missing' | 'failed' } | { kind: 'loaded'; analysis: ManagedAnalysis };
 
 export function AnalysisDetails() {
   const { id } = useParams();
@@ -17,16 +18,32 @@ export function AnalysisDetails() {
 function AnalysisDetailsPage({ id }: { id: string }) {
   const [state, setState] = useState<AnalysisState>({ kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
+  const retry = useRef<HTMLButtonElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  const summary = useRef<HTMLHeadingElement>(null);
+  const removedRetry = useRef<HTMLButtonElement | null>(null);
+
+  useLayoutEffect(() => {
+    const control = removedRetry.current;
+    removedRetry.current = null;
+    if (control !== null && !control.isConnected && document.activeElement === document.body) {
+      (summary.current ?? title.current)?.focus();
+    }
+  }, [state]);
+
   useEffect(() => {
     const controller = new AbortController();
     let active = true;
+    const finish = (result: AnalysisState) => {
+      if (!active) return;
+      if (result.kind !== 'failed' && document.activeElement === retry.current) {
+        removedRetry.current = retry.current;
+      }
+      setState(result);
+    };
     void boundedRequest<ManagedAnalysis>(`/analyses/${encodeURIComponent(id)}`, controller).then(
-      ({ data }) => {
-        if (active) setState({ kind: 'loaded', analysis: data });
-      },
-      (error: unknown) => {
-        if (active) setState({ kind: error instanceof ApiError && error.status === 404 ? 'missing' : 'failed' });
-      },
+      ({ data }) => finish({ kind: 'loaded', analysis: data }),
+      (error: unknown) => finish({ kind: error instanceof ApiError && error.status === 404 ? 'missing' : 'failed' }),
     );
     return () => {
       active = false;
@@ -34,39 +51,48 @@ function AnalysisDetailsPage({ id }: { id: string }) {
     };
   }, [id, attempt]);
 
+  const retrying = state.kind === 'retrying';
   return (
     <>
-      <PageTitle title="Analysis details" />
+      <PageTitle title="Analysis details" ref={title} />
       <p>
         <Link to="/analyses">Back to Processing</Link>
       </p>
-      {state.kind === 'loading' && <p role="status">Loading the analysis…</p>}
+      <div role="status">
+        {(state.kind === 'loading' || retrying) && <p>Loading the analysis…</p>}
+        {state.kind === 'loaded' && attempt > 0 && <p>Analysis loaded.</p>}
+      </div>
       {state.kind === 'missing' && (
         <p role="alert">This analysis is no longer available. Check the link or look for it in Processing.</p>
       )}
       {state.kind === 'failed' && (
-        <>
-          <p role="alert">The analysis could not be loaded. Check your connection and try again.</p>
-          <button
-            type="button"
-            onClick={() => {
-              setState({ kind: 'loading' });
-              setAttempt((current) => current + 1);
-            }}
-          >
-            Try again
-          </button>
-        </>
+        <p role="alert">The analysis could not be loaded. Check your connection and try again.</p>
       )}
-      {state.kind === 'loaded' && <AnalysisSummary analysis={state.analysis} />}
+      {(state.kind === 'failed' || retrying) && (
+        <PendingButton
+          ref={retry}
+          type="button"
+          pending={retrying}
+          pendingLabel="Retrying…"
+          onClick={() => {
+            setState({ kind: 'retrying' });
+            setAttempt((current) => current + 1);
+          }}
+        >
+          Try again
+        </PendingButton>
+      )}
+      {state.kind === 'loaded' && <AnalysisSummary analysis={state.analysis} headingRef={summary} />}
     </>
   );
 }
 
-function AnalysisSummary({ analysis }: { analysis: ManagedAnalysis }) {
+function AnalysisSummary({ analysis, headingRef }: { analysis: ManagedAnalysis; headingRef: Ref<HTMLHeadingElement> }) {
   return (
     <>
-      <h2>{analysis.videoFileName}</h2>
+      <h2 ref={headingRef} tabIndex={-1}>
+        {analysis.videoFileName}
+      </h2>
       <dl>
         <dt>Match</dt>
         <dd>{analysis.matchTitle}</dd>

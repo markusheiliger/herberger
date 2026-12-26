@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Locator } from '@playwright/test';
+import type { ManagedAnalysis } from '../src/api/types';
 import {
   accountTimingLinksVariable,
   administrator,
@@ -322,6 +323,63 @@ test('first-page retries and unconfirmed session actions meet the acknowledgemen
       }
       expect(sessionChecks).toBe(session.results.length + 1);
       expect(signOutPosts).toBe(1);
+    }
+  }
+  expectWithinBudget(timings);
+});
+
+test('analysis details retries meet the acknowledgement and completion budgets', async ({ page }) => {
+  const timings: Array<Timing & { action: string }> = [];
+  const analysis: ManagedAnalysis = {
+    id: 'timed-analysis',
+    videoId: 'video',
+    videoFileName: 'Timed analysis.mkv',
+    matchId: 'match',
+    matchTitle: 'Timed match',
+    teamName: 'Timed team',
+    requestedByName: 'Coach',
+    stage: 'completed',
+    stageChangedAt: '2026-01-01T00:00:00Z',
+    createdAt: '2026-01-01T00:00:00Z',
+    artifacts: [],
+  };
+  const error = 'The analysis could not be loaded. Check your connection and try again.';
+  let attempts = 0;
+  let result = 200;
+  await page.route('**/api/management/v1/me', (route) =>
+    route.fulfill({ json: { id: 'admin', displayName: 'Admin', isAdministrator: true } }),
+  );
+  await page.route(`**/api/management/v1/analyses/${analysis.id}`, async (route) => {
+    if (++attempts === 1) return route.fulfill({ status: 503 });
+    await page.evaluate(
+      () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+    );
+    return result === 200 ? route.fulfill({ json: analysis }) : route.fulfill({ status: result });
+  });
+
+  for (let sample = 0; sample < timingSamples; sample++) {
+    for (result of [200, 404, 503]) {
+      attempts = 0;
+      await page.goto(`/analyses/${analysis.id}`);
+      await expect(page.getByRole('main').getByRole('alert')).toHaveText(error);
+      timings.push({
+        action: `analysis details retry: ${result}`,
+        ...(await measure(
+          page.getByRole('button', { name: 'Try again' }),
+          result === 200
+            ? { selector: 'main [role="status"]', text: 'Analysis loaded.' }
+            : {
+                selector: 'main [role="alert"]',
+                text: result === 404 ? /^This analysis is no longer available/ : error,
+              },
+          {
+            pending: { selector: 'main [role="status"]', text: 'Loading the analysis…' },
+            requirePending: true,
+            allowRepeatedResult: result === 503,
+          },
+        )),
+      });
+      expect(attempts).toBe(2);
     }
   }
   expectWithinBudget(timings);
