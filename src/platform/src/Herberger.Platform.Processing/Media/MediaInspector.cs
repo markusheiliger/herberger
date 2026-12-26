@@ -17,7 +17,7 @@ public sealed class MediaInspector(IMediaProcessRunner supervisor, ObjectStore o
     private const string BrandlessIso = "brandless-iso";
     private const int MaxEbmlHeaderLength = 4096;
 
-    /// <summary>Inspects the source, letting storage read failures propagate so intake can retry instead of rejecting it.</summary>
+    /// <summary>Inspects the source, reporting safe storage read failures so intake can retry instead of rejecting it.</summary>
     public async Task<(MediaProperties? Properties, bool OutputLimitExceeded)> InspectAsync(string sourceKey, CancellationToken cancellationToken)
     {
         var sourceUrl = await objectStore.GetPresignedReadUrlAsync(sourceKey, ObjectStore.ProcessingReadLifetime).ConfigureAwait(false);
@@ -31,7 +31,7 @@ public sealed class MediaInspector(IMediaProcessRunner supervisor, ObjectStore o
         {
             // FFprobe does not expose the EBML DocType, which distinguishes Matroska from WebM.
             var prefix = new byte[MaxEbmlHeaderLength];
-            var length = await objectStore.ReadPrefixAsync(sourceKey, prefix, cancellationToken).ConfigureAwait(false);
+            var length = await ReadSourceRangeAsync("Matroska prefix", sourceKey, 0, prefix, cancellationToken).ConfigureAwait(false);
             properties = properties with { Container = EbmlContainer(prefix.AsSpan(0, length)) };
         }
         else if (properties?.Container == BrandlessIso)
@@ -117,7 +117,7 @@ public sealed class MediaInspector(IMediaProcessRunner supervisor, ObjectStore o
         // Jump over payloads, including a potentially large mdat before moov, without downloading them.
         for (var i = 0; i < 16 && size - offset >= 8; i++)
         {
-            var read = await objectStore.ReadRangeAsync(key, offset, header, cancellationToken).ConfigureAwait(false);
+            var read = await ReadSourceRangeAsync("QuickTime atom header", key, offset, header, cancellationToken).ConfigureAwait(false);
             if (!ReadAtom(header.AsSpan(0, read), size - offset, out var length, out var headerSize)
                 || header.AsSpan(4, 4).SequenceEqual("ftyp"u8))
             {
@@ -127,7 +127,8 @@ public sealed class MediaInspector(IMediaProcessRunner supervisor, ObjectStore o
             if (header.AsSpan(4, 4).SequenceEqual("moov"u8) && length > headerSize)
             {
                 var movie = new byte[Math.Min(length - headerSize, 64 * 1024)];
-                read = await objectStore.ReadRangeAsync(key, offset + headerSize, movie, cancellationToken).ConfigureAwait(false);
+                read = await ReadSourceRangeAsync("QuickTime movie payload", key, offset + headerSize, movie, cancellationToken)
+                    .ConfigureAwait(false);
                 return HasQuickTimeHandler(movie.AsSpan(0, read), 0);
             }
 
@@ -135,6 +136,28 @@ public sealed class MediaInspector(IMediaProcessRunner supervisor, ObjectStore o
         }
 
         return false;
+    }
+
+    private async Task<int> ReadSourceRangeAsync(
+        string operation, string key, long offset, Memory<byte> buffer, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await objectStore.ReadRangeAsync(key, offset, buffer, cancellationToken).ConfigureAwait(false);
+        }
+#pragma warning disable CA1031 // Workflow Core logs the full step exception, so raw SDK and response-stream failures cannot escape.
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var message = $"Media source {operation} read failed and will be retried: {StorageFailure.Describe(ex)}";
+            if (ex is TimeoutException)
+            {
+                throw new TimeoutException(message);
+            }
+
+            throw new IOException(message);
+        }
     }
 
     private static bool HasQuickTimeHandler(ReadOnlySpan<byte> atoms, int depth)

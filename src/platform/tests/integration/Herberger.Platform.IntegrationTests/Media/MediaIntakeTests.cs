@@ -714,6 +714,74 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         Assert.Equal(MediaPreparer.PlaybackContentType, playback.Content.Headers.ContentType?.MediaType);
     }
 
+    [Theory]
+    [InlineData("mkv", "matroska", "Matroska prefix")]
+    [InlineData("mov", "mov", "QuickTime atom header")]
+    [InlineData("mov", "mov", "QuickTime movie payload")]
+    public async Task Container_read_failure_keeps_private_diagnostics_out_of_workflow_retry(
+        string extension, string container, string operation)
+    {
+        var clip = await GenerateClipAsync(extension, "-c:v", "libx264", "-pix_fmt", "yuv420p");
+        if (extension == "mov")
+        {
+            RemoveFileType(clip);
+        }
+
+        await using var provisioned = await CreateAsync();
+        var failure = new StorageRequestFailure(request => request.Method == HttpMethod.Get
+            && request.Headers.Range?.Ranges.SingleOrDefault() is { From: long from, To: long to }
+            && (operation switch
+            {
+                "Matroska prefix" => from == 0 && to == 4095,
+                "QuickTime atom header" => from == 0 && to == 15,
+                "QuickTime movie payload" => from > 0 && to - from > 15,
+                _ => throw new ArgumentOutOfRangeException(nameof(operation)),
+            }), HttpStatusCode.Forbidden, "AccessDenied", includeObjectPath: true);
+        using var logs = DiagnosticLogs.Create();
+        await using var factory = new PlatformFactory(provisioned.Dependencies, configureServices: services =>
+        {
+            services.AddSingleton<HttpClientFactory>(failure);
+            DiagnosticLogs.Capture(services, logs);
+        });
+        var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
+        using var session = client;
+        failure.FailRequests();
+        using var completed = await client.UploadVideoAsync(matchId, $"read-retry.{extension}", clip);
+        Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
+        var videoId = (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid();
+        var key = await Seed.QueryAsync<string>(factory, "SELECT source_key FROM app.video WHERE id = @videoId", new { videoId });
+
+        string? persistedError = null;
+        await AnalysisDriver.WaitForAsync(async () =>
+        {
+            persistedError = await Seed.QueryAsync<string?>(factory, """
+                SELECT e."Message"
+                FROM wfc."ExecutionError" e JOIN app.video v ON e."WorkflowId" = v.intake_workflow_id
+                WHERE v.id = @videoId
+                ORDER BY e."PersistenceId"
+                LIMIT 1
+                """, new { videoId });
+            return persistedError is not null;
+        });
+        using var pending = await client.GetAsync($"/videos/{videoId}");
+        Assert.Equal("pending", (await ManagementSession.JsonAsync(pending)).GetProperty("inspectionState").GetString());
+        Assert.Null(await Seed.QueryAsync<string?>(factory, "SELECT playback_key FROM app.video WHERE id = @videoId", new { videoId }));
+
+        var expected = $"Media source {operation} read failed and will be retried: object-store HTTP 403";
+        Assert.Equal(expected, persistedError);
+        Assert.Contains(logs.Entries, entry => entry.Contains("WorkflowCore.Services.WorkflowExecutor", StringComparison.Ordinal)
+            && entry.Contains(expected, StringComparison.Ordinal));
+        Assert.DoesNotContain(logs.Entries, entry => entry.Contains(key, StringComparison.Ordinal)
+            || entry.Contains("private storage diagnostic", StringComparison.Ordinal));
+
+        failure.RestoreRequests();
+        var accepted = await WaitForInspectionAsync(client, videoId);
+        Assert.Equal("accepted", accepted.GetProperty("inspectionState").GetString());
+        Assert.Equal(container, accepted.GetProperty("container").GetString());
+        using var playback = await client.GetAsync($"/videos/{videoId}/playback");
+        Assert.Equal(HttpStatusCode.OK, playback.StatusCode);
+    }
+
     [Fact]
     public async Task Rendition_storage_failure_keeps_private_diagnostics_out_of_workflow_retry()
     {

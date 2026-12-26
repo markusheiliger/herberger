@@ -52,7 +52,10 @@ public sealed class MediaIntakeWorkflow : IWorkflow<MediaIntakeData>
     public static string PlaybackKey(Guid videoId) => $"media/{videoId:N}/playback.mp4";
 }
 
-/// <summary>Reads the video's properties with ffprobe and decides whether it is acceptable. Source read failures retry the step.</summary>
+/// <summary>
+/// Reads the video's properties with ffprobe and decides whether it is acceptable. Sanitized source read failures
+/// escape to the retry policy without changing the pending inspection.
+/// </summary>
 public sealed class InspectVideoStep(PlatformDatabase database, MediaInspector inspector, IOptions<MediaLimits> limits)
     : StepBodyAsync
 {
