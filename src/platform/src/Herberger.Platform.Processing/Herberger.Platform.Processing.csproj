@@ -3,6 +3,7 @@
     <InternalsVisibleTo Include="Herberger.Platform.IntegrationTests" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="OpenTelemetry" />
     <PackageReference Include="WorkflowCore" />
     <PackageReference Include="WorkflowCore.Persistence.PostgreSQL" />
   </ItemGroup>

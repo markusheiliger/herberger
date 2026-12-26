@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using Amazon.Runtime;
@@ -18,8 +19,12 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using OpenTelemetry;
+using OpenTelemetry.Logs;
+using OpenTelemetry.Trace;
 using WorkflowCore.Interface;
 using Yarp.ReverseProxy.Forwarder;
 
@@ -33,6 +38,60 @@ namespace Herberger.Platform.IntegrationTests.Media;
 public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture objectStore)
 {
     private static readonly TimeSpan _intakeTimeout = TimeSpan.FromSeconds(90);
+
+    [Fact]
+    public async Task Source_relay_and_fallback_probe_do_not_export_private_destinations()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var provisioned = await CreateAsync();
+        using var logs = new DiagnosticExporter<LogRecord>(record =>
+            $"{record.CategoryName} {record.Body} {record.FormattedMessage} {record.Exception} " +
+            string.Join(" ", record.Attributes ?? []));
+        using var traces = new DiagnosticExporter<Activity>(activity =>
+            $"{activity.DisplayName} {activity.StatusDescription} " + string.Join(" ", activity.TagObjects) + " " +
+            string.Join(" ", activity.Events.SelectMany(item => item.Tags)));
+        await using var factory = new PlatformFactory(provisioned.Dependencies,
+            configureServices: services =>
+            {
+                services.AddLogging(logging => logging.AddOpenTelemetry(options =>
+                    options.AddProcessor(new SimpleLogRecordExportProcessor(logs))));
+                services.AddOpenTelemetry().WithTracing(tracing =>
+                    tracing.AddProcessor(new SimpleActivityExportProcessor(traces)));
+            });
+        var store = factory.Services.GetRequiredService<ObjectStore>();
+        var clients = factory.Services.GetRequiredService<IHttpClientFactory>();
+        var key = $"private/{Guid.NewGuid():N}.mp4";
+        var bytes = new byte[] { 1, 2, 3 };
+        using var content = new MemoryStream(bytes);
+        await store.PutAsync(key, content, "video/mp4", ct);
+        var target = await store.GetPresignedReadUrlAsync(key);
+        logs.Entries.Clear();
+        traces.Entries.Clear();
+
+        var relay = new MediaSourceRead(target, clients);
+        var timedOut = await relay.RunAsync(async relayUrl =>
+        {
+            using var client = clients.CreateClient();
+            using var request = new HttpRequestMessage(HttpMethod.Get, relayUrl);
+            request.Headers.Range = new RangeHeaderValue(1, 2);
+            using var response = await client.SendAsync(request, ct);
+            Assert.Equal(HttpStatusCode.PartialContent, response.StatusCode);
+            Assert.Equal(bytes[1..], await response.Content.ReadAsByteArrayAsync(ct));
+            Assert.Contains(traces.Entries, entry => entry.Contains(relayUrl, StringComparison.Ordinal));
+            return new ProcessOutcome(0, "", "", TimedOut: true);
+        }, ct);
+
+        // A tool timeout is distinguished from an unavailable source by a successful one-byte probe.
+        await Assert.ThrowsAsync<MediaSourceRead.MediaToolTimeoutException>(
+            () => MediaSourceRead.RequireAvailableAsync(timedOut, target, clients, ct));
+
+        foreach (var entry in logs.Entries.Concat(traces.Entries))
+        {
+            Assert.DoesNotContain(target, entry, StringComparison.Ordinal);
+            Assert.DoesNotContain(key, entry, StringComparison.Ordinal);
+            Assert.DoesNotContain("X-Amz-Signature", entry, StringComparison.OrdinalIgnoreCase);
+        }
+    }
 
     [Theory]
     [InlineData(false)]

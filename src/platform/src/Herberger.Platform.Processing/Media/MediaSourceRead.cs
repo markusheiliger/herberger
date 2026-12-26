@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using OpenTelemetry;
 
 namespace Herberger.Platform.Processing.Media;
 
@@ -63,7 +64,7 @@ internal sealed class MediaSourceRead(string sourceUrl, IHttpClientFactory clien
         try
         {
             using var response = await ReadAsync(
-                ct => client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct), cancellationToken).ConfigureAwait(false);
+                ct => SendSourceRequestAsync(client, request, ct), cancellationToken).ConfigureAwait(false);
             if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
             {
                 context.Response.StatusCode = StatusCodes.Status416RangeNotSatisfiable;
@@ -158,7 +159,7 @@ internal sealed class MediaSourceRead(string sourceUrl, IHttpClientFactory clien
         request.Headers.Range = new RangeHeaderValue(0, 0);
         try
         {
-            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
+            using var response = await SendSourceRequestAsync(client, request, deadline.Token).ConfigureAwait(false);
             if (response.StatusCode != HttpStatusCode.PartialContent || response.Content.Headers.ContentRange is not { From: 0, To: 0 })
             {
                 return false;
@@ -174,6 +175,14 @@ internal sealed class MediaSourceRead(string sourceUrl, IHttpClientFactory clien
             cancellationToken.ThrowIfCancellationRequested();
             return false;
         }
+    }
+
+    private static async Task<HttpResponseMessage> SendSourceRequestAsync(
+        HttpClient client, HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        // Factory logging is disabled separately; HTTP spans can still capture the private object path.
+        using var suppression = SuppressInstrumentationScope.Begin();
+        return await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
     }
 
     internal sealed class MediaToolTimeoutException() : TimeoutException("The media tool timed out while the source was available.");

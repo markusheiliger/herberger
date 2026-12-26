@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
@@ -143,22 +142,6 @@ public sealed class MediaReadTests(PostgresFixture postgres, RustFsFixture objec
                 Assert.DoesNotContain(playbackKey, entry, StringComparison.Ordinal);
                 Assert.DoesNotContain("X-Amz-Signature", entry, StringComparison.OrdinalIgnoreCase);
             }
-        }
-    }
-
-    private sealed class DiagnosticExporter<T>(Func<T, string> format) : BaseExporter<T>
-        where T : class
-    {
-        public ConcurrentQueue<string> Entries { get; } = new();
-
-        public override ExportResult Export(in Batch<T> batch)
-        {
-            foreach (var item in batch)
-            {
-                Entries.Enqueue(format(item));
-            }
-
-            return ExportResult.Success;
         }
     }
 
