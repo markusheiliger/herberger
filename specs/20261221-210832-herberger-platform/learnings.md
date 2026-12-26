@@ -44,6 +44,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T374
 - **Occurrences**: `DenialResultHandler` (Staff Manager and job challenges, write-time inactive job claim), `ManagerEndpoints` (missing job claim, unknown or foreign claim release), `JobEndpoints` (wrong artifact kind), `EmailDeliveriesEndpoints` (non-failed delivery retry), and `Member.Reinvite` → `MembersEndpoints` (member still has access).
 
+### Validation problem error maps
+
+- **Rule**: Every `400 validation-failed` problem includes a user-safe, nonempty `errors` map; unrelated problem types do not require that map.
+- **Sources**: `contracts/http-conventions.md`: Errors, FR-017/041, SC-009, T028
+- **Tasks**: T375
+- **Occurrences**: `ProblemMapping.Customize` (framework request binding through status-code pages; Client notification settings, Management team creation, Staff progress), `ProblemMapping.FromError` (domain-validation mapping), and the Client, Staff, and Management OpenAPI problem schemas.
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -63,3 +70,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-26 · Phase 93 · gaps 1 · settled 5 · new open decisions 0
 - 2026-12-26 · Phase 94 · gaps 1 · settled 5 · new open decisions 0
 - 2026-12-26 · Phase 95 · gaps 1 · settled 5 · new open decisions 1
+- 2026-12-26 · Phase 96 · gaps 1 · settled 6 · new open decisions 0
