@@ -218,9 +218,9 @@ public static class VideosEndpoints
 
     private static UploadWriteAuthorization AuthorizeUploadWrite(Guid matchId, HttpContext http, CancellationToken cancellationToken)
     {
-        var memberId = http.GetCurrentMember().Id;
-        return (session, upload) => IsOwnedVideoUpload(upload, matchId, memberId)
-            ? CreateVideoCommand.AuthorizeAsync(session, matchId, memberId, cancellationToken)
+        var member = http.GetCurrentMember();
+        return (session, upload) => IsOwnedVideoUpload(upload, matchId, member.Id)
+            ? CreateVideoCommand.AuthorizeAsync(session, matchId, member.Id, member.SecurityStamp, cancellationToken)
             : Task.FromResult(false);
     }
 }

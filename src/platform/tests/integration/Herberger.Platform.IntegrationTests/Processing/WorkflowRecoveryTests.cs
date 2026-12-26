@@ -580,9 +580,10 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
             (videoId, coachId) = (club.VideoId, club.Coach.Id);
             (managerId, _, _) = await StaffSeed.ManagerAsync(before, club.Administrator.Id);
             var requests = before.Services.GetRequiredService<AnalysisRequests>();
+            var stamp = await Seed.QueryAsync<string>(before, "SELECT security_stamp FROM app.member WHERE id = @coachId", new { coachId });
             for (var i = 0; i < backlog; i++)
             {
-                var (analysisId, _) = await requests.RequestAsync(videoId, coachId, ct);
+                var (analysisId, _) = await requests.RequestAsync(videoId, coachId, stamp, ct);
                 Assert.NotNull(analysisId);
             }
 

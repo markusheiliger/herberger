@@ -55,13 +55,13 @@ public static class AnalysesEndpoints
     private static async Task<IResult> RequestAsync(
         Guid videoId, HttpContext http, PlatformDatabase database, AnalysisRequests analyses, CancellationToken cancellationToken)
     {
-        var memberId = http.GetCurrentMember().Id;
-        if (await database.ReadAsync(s => new GetVideoQuery(videoId, memberId).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false) is null)
+        var member = http.GetCurrentMember();
+        if (await database.ReadAsync(s => new GetVideoQuery(videoId, member.Id).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false) is null)
         {
             return await Denials.NotFoundAsync(http).ConfigureAwait(false);
         }
 
-        var (analysisId, inspectionState) = await analyses.RequestAsync(videoId, memberId, cancellationToken).ConfigureAwait(false);
+        var (analysisId, inspectionState) = await analyses.RequestAsync(videoId, member.Id, member.SecurityStamp, cancellationToken).ConfigureAwait(false);
         if (analysisId is { } id)
         {
             return TypedResults.Accepted($"{Routing.ApiRoutes.Client}/analyses/{id}", new AnalysisRequestedResponse(id, "waiting"));

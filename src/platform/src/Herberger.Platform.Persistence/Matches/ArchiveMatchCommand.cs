@@ -6,12 +6,12 @@ using Herberger.Platform.Persistence.Teams;
 namespace Herberger.Platform.Persistence.Matches;
 
 /// <summary>Archives a match and withdraws its analysis jobs (FR-026).</summary>
-public sealed record ArchiveMatchCommand(Guid Id, Guid MemberId, DateTimeOffset Now)
+public sealed record ArchiveMatchCommand(Guid Id, Guid MemberId, string SecurityStamp, DateTimeOffset Now)
 {
     public async Task<bool> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
-        if (!await CoachWriteAccess.LockAsync(session, MemberId, null, Id, cancellationToken).ConfigureAwait(false))
+        if (!await CoachWriteAccess.LockAsync(session, MemberId, SecurityStamp, null, Id, cancellationToken).ConfigureAwait(false))
         {
             return false;
         }

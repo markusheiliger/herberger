@@ -5,7 +5,7 @@ using Herberger.Platform.Persistence.Teams;
 namespace Herberger.Platform.Persistence.Analyses;
 
 /// <summary>Stores a waiting analysis of an accepted video. A null inspection state means the video isn't visible to the coach.</summary>
-public sealed record CreateAnalysisCommand(Guid Id, Guid VideoId, Guid RequestedBy, DateTimeOffset Now)
+public sealed record CreateAnalysisCommand(Guid Id, Guid VideoId, Guid RequestedBy, string SecurityStamp, DateTimeOffset Now)
 {
     public async Task<(bool Created, string? InspectionState)> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
     {
@@ -13,7 +13,7 @@ public sealed record CreateAnalysisCommand(Guid Id, Guid VideoId, Guid Requested
         var matchId = await session.Connection.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition(
             SqlResource.For<CreateAnalysisCommand>("Match"), new { VideoId }, session.Transaction,
             cancellationToken: cancellationToken)).ConfigureAwait(false);
-        if (matchId is null || !await CoachWriteAccess.LockAsync(session, RequestedBy, null, matchId, cancellationToken).ConfigureAwait(false))
+        if (matchId is null || !await CoachWriteAccess.LockAsync(session, RequestedBy, SecurityStamp, null, matchId, cancellationToken).ConfigureAwait(false))
         {
             return (false, null);
         }

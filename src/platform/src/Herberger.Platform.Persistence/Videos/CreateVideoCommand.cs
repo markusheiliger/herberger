@@ -8,10 +8,10 @@ namespace Herberger.Platform.Persistence.Videos;
 /// <summary>Stores a newly uploaded video in the <c>pending</c> state.</summary>
 public sealed record CreateVideoCommand(Video Video)
 {
-    public static async Task<bool> AuthorizeAsync(DbSession session, Guid matchId, Guid memberId, CancellationToken cancellationToken)
+    public static async Task<bool> AuthorizeAsync(DbSession session, Guid matchId, Guid memberId, string securityStamp, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
-        return await CoachWriteAccess.LockAsync(session, memberId, null, matchId, cancellationToken).ConfigureAwait(false)
+        return await CoachWriteAccess.LockAsync(session, memberId, securityStamp, null, matchId, cancellationToken).ConfigureAwait(false)
             && await session.Connection.QuerySingleOrDefaultAsync<bool>(new CommandDefinition(
                 SqlResource.For<CreateVideoCommand>("Authorize"), new { MatchId = matchId, MemberId = memberId }, session.Transaction,
                 cancellationToken: cancellationToken)).ConfigureAwait(false);

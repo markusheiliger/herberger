@@ -11,11 +11,11 @@ namespace Herberger.Platform.Processing.Workflows;
 public sealed partial class AnalysisRequests(PlatformDatabase database, IWorkflowHost host, TimeProvider time, ILogger<AnalysisRequests> logger)
 {
     /// <summary>Stores a waiting analysis of an accepted video, or returns the inspection state when it cannot be analysed.</summary>
-    public async Task<(Guid? AnalysisId, string? InspectionState)> RequestAsync(Guid videoId, Guid requestedBy, CancellationToken cancellationToken)
+    public async Task<(Guid? AnalysisId, string? InspectionState)> RequestAsync(Guid videoId, Guid requestedBy, string securityStamp, CancellationToken cancellationToken)
     {
         var id = Ids.New(time);
         var (created, inspectionState) = await database.WriteAsync(
-            s => new CreateAnalysisCommand(id, videoId, requestedBy, time.GetUtcNow()).ExecuteAsync(s, cancellationToken),
+            s => new CreateAnalysisCommand(id, videoId, requestedBy, securityStamp, time.GetUtcNow()).ExecuteAsync(s, cancellationToken),
             cancellationToken).ConfigureAwait(false);
         if (!created)
         {

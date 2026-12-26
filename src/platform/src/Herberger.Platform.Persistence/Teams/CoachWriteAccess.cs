@@ -6,7 +6,7 @@ namespace Herberger.Platform.Persistence.Teams;
 internal static class CoachWriteAccess
 {
     internal static async Task<bool> LockAsync(
-        DbSession session, Guid memberId, Guid? teamId, Guid? matchId, CancellationToken cancellationToken)
+        DbSession session, Guid memberId, string securityStamp, Guid? teamId, Guid? matchId, CancellationToken cancellationToken)
     {
         if (session.Transaction is null)
         {
@@ -14,7 +14,7 @@ internal static class CoachWriteAccess
         }
 
         if (!await session.Connection.QuerySingleOrDefaultAsync<bool>(new CommandDefinition(
-            SqlResource.For(typeof(CoachWriteAccess), "LockMember"), new { MemberId = memberId }, session.Transaction,
+            SqlResource.For(typeof(CoachWriteAccess), "LockMember"), new { MemberId = memberId, SecurityStamp = securityStamp }, session.Transaction,
             cancellationToken: cancellationToken)).ConfigureAwait(false))
         {
             return false;

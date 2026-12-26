@@ -1031,7 +1031,8 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
                     request = client.SendAsync(HttpMethod.Post, path, payload);
                     break;
                 case "part":
-                    Assert.True(await new ArchiveMatchCommand(matchId, coach.Id, PlatformFactory.Start).ExecuteAsync(session, ct));
+                    var stamp = await Seed.QueryAsync<string>(factory, "SELECT security_stamp FROM app.member WHERE id = @Id", new { coach.Id });
+                    Assert.True(await new ArchiveMatchCommand(matchId, coach.Id, stamp, PlatformFactory.Start).ExecuteAsync(session, ct));
                     request = client.PutPartAsync(matchId, uploadId, 1, "{}"u8.ToArray());
                     break;
                 case "cancel":

@@ -67,7 +67,8 @@ public static class TeamsMatchesEndpoints
             return await Denials.NotFoundAsync(http).ConfigureAwait(false);
         }
 
-        var created = Match.Create(teamId, request.Title, request.KickoffAt, request.Notes, http.GetCurrentMember().Id, time);
+        var member = http.GetCurrentMember();
+        var created = Match.Create(teamId, request.Title, request.KickoffAt, request.Notes, member.Id, time);
         if (FieldErrors.From(("title", Match.ValidateTitle(request.Title)), ("notes", Match.ValidateNotes(request.Notes))) is { } invalid)
         {
             return invalid;
@@ -77,7 +78,7 @@ public static class TeamsMatchesEndpoints
         var row = await database.WriteAsync(
             async s =>
             {
-                return await new CreateMatchCommand(match).ExecuteAsync(s, cancellationToken).ConfigureAwait(false)
+                return await new CreateMatchCommand(match, member.SecurityStamp).ExecuteAsync(s, cancellationToken).ConfigureAwait(false)
                     ? await new GetMatchQuery(match.Id, null).ExecuteAsync(s, cancellationToken).ConfigureAwait(false)
                     : null;
             },
@@ -121,12 +122,12 @@ public static class TeamsMatchesEndpoints
             return invalid;
         }
 
-        var memberId = http.GetCurrentMember().Id;
+        var member = http.GetCurrentMember();
         var (authorized, row) = await database.WriteAsync(
             async s =>
             {
                 var (allowed, version) = await new UpdateMatchCommand(
-                    matchId, memberId, request.Title!.Trim(), request.KickoffAt, Match.NormalizeNotes(request.Notes), expected)
+                    matchId, member.Id, member.SecurityStamp, request.Title!.Trim(), request.KickoffAt, Match.NormalizeNotes(request.Notes), expected)
                     .ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
                 return (allowed, version is null ? null : await new GetMatchQuery(matchId, null).ExecuteAsync(s, cancellationToken).ConfigureAwait(false));
             },
@@ -149,9 +150,9 @@ public static class TeamsMatchesEndpoints
     private static async Task<IResult> ArchiveMatchAsync(
         Guid matchId, HttpContext http, PlatformDatabase database, TimeProvider time, CancellationToken cancellationToken)
     {
-        var memberId = http.GetCurrentMember().Id;
+        var member = http.GetCurrentMember();
         var archived = await database.WriteAsync(
-            s => new ArchiveMatchCommand(matchId, memberId, time.GetUtcNow()).ExecuteAsync(s, cancellationToken),
+            s => new ArchiveMatchCommand(matchId, member.Id, member.SecurityStamp, time.GetUtcNow()).ExecuteAsync(s, cancellationToken),
             cancellationToken).ConfigureAwait(false);
         if (!archived)
         {
