@@ -30,6 +30,12 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Sources**: Constitution II, FR-022/037, plan: private media
 - **Tasks**: T369
 
+### Media protocol errors
+
+- **Rule**: Failed media GET preconditions and unsatisfiable ranges use Platform-authored problem documents without changing the HTTP statuses or required headers. HEAD remains bodyless; upstream error bodies never leave the Platform.
+- **Sources**: `contracts/http-conventions.md` (Errors and Media reads), FR-017/023/041, SC-009
+- **Tasks**: T370
+
 ## Open spec decisions
 
 ## Round log
@@ -37,3 +43,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-26 · Phase 88 · gaps 2 · settled 0 · new open decisions 0
 - 2026-12-26 · Phase 89 · gaps 1 · settled 2 · new open decisions 0
 - 2026-12-26 · Phase 90 · gaps 1 · settled 3 · new open decisions 0
+- 2026-12-26 · Phase 91 · gaps 1 · settled 4 · new open decisions 0
