@@ -488,7 +488,7 @@ interface StaffDialogProps {
 function AttemptsDialog({ manager, ...dialog }: StaffDialogProps & { manager: StaffManager }) {
   const list = usePagedList(`/staff-managers/${manager.id}/attempts`, { key: attemptKey, live: true });
   return (
-    <Dialog title={`Jobs of ${manager.displayName}`} open {...dialog}>
+    <Dialog title={list.accessDenied ? 'Job history' : `Jobs of ${manager.displayName}`} open {...dialog}>
       <DataTable
         caption={`Jobs claimed by ${manager.displayName}`}
         list={list}
