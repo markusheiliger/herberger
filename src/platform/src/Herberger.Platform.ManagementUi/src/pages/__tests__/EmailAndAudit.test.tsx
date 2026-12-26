@@ -44,6 +44,8 @@ test.each(['sent', 'failed'])('a requeued delivery leaves the failed filter and 
   const resumed = renderApp('/email-deliveries');
   expect(await screen.findByText('Email to new@example.org: Queued for delivery.')).toBeInTheDocument();
   expect(screen.getByRole('status')).toBeEmptyDOMElement();
+  // Settle the delivery only after the resumed list loaded, so the row can only come from the receipt's reload.
+  expect(await screen.findByText(/No email has failed/)).toBeInTheDocument();
   const settled = { ...failed, status: result, lastError: result === 'failed' ? 'Relay still unavailable.' : null };
   routes.push({ path: /\/retries\//, body: { status: result } });
   if (result === 'failed') routes.push({ path: /status=failed/, body: page([settled]) });
