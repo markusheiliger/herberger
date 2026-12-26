@@ -960,3 +960,7 @@ Each increment keeps the earlier stories' tests passing through `src/platform/ac
 ## Phase 78: Convergence
 
 - [X] T349 CRITICAL: In `src/platform/src/Herberger.Platform.Api/Uploads/UploadSessionService.cs`, apply the write-time authorization check before returning multipart completion conflicts that describe missing or changed parts. Return and audit the existing standard denial if coaching access or the Staff claim is no longer valid, while preserving the actionable conflict for still-authorized callers, idempotent completion, and durable cleanup. Extend `src/platform/tests/integration/Herberger.Platform.IntegrationTests/Media/UploadSessionTests.cs` with coordinated PostgreSQL and RustFS regressions for access changing during completion reconciliation, asserting no result is published per Constitution II, FR-003/005/019/029 and T142/T244/T259/T328/T348 (contradicts)
+
+## Phase 79: Convergence
+
+- [ ] T350 In `src/platform/src/Herberger.Platform.Api/Problems/DependencyFailureHandler.cs`, map terminal S3 request timeouts and throttling responses (HTTP 408 and 429) to the documented `503 dependency-unavailable` with `Retry-After`, consistent with `Readiness/ReadinessGate.cs`. Preserve caller cancellation and the `409` for a genuinely lost multipart upload. Add deterministic integration regressions for a multipart write and a Staff job-input metadata read, verifying that no upload result is published on failure and retry can recover, per FR-019, FR-039, the dependency-outage edge case, and T274/T277/T338/T348 (partial)
