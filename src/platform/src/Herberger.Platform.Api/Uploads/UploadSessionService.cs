@@ -180,7 +180,22 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
             cancellationToken.ThrowIfCancellationRequested();
             if (stored is null)
             {
-                var assembled = await HasAssembledObjectAsync(session, cancellationToken).ConfigureAwait(false);
+                bool assembled;
+                try
+                {
+                    assembled = await HasAssembledObjectAsync(session, cancellationToken).ConfigureAwait(false);
+                }
+                catch (TimeoutException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    // Access can be lost while the metadata lookup waits for storage.
+                    if (await WriteDenialAsync(s, session, authorizeWrite, cancellationToken).ConfigureAwait(false) is { } denied)
+                    {
+                        return denied;
+                    }
+
+                    throw;
+                }
+
                 return await WriteDenialAsync(s, session, authorizeWrite, cancellationToken).ConfigureAwait(false)
                     ?? (assembled
                         ? ProblemMapping.Problem(ProblemTypes.Conflict, "The file is already assembled. Complete this upload without sending more parts.")
