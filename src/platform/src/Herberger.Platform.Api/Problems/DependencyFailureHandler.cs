@@ -31,6 +31,8 @@ public sealed partial class DependencyFailureHandler(ILogger<DependencyFailureHa
     private static string? DescribeDependencyFailure(Exception exception) => exception switch
     {
         Npgsql.NpgsqlException or TimeoutException or System.Net.Sockets.SocketException => PostgresOutage.Describe(exception),
+        AmazonServiceException { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden } storage =>
+            $"object-store access rejected (HTTP {(int)storage.StatusCode})",
         AmazonServiceException { StatusCode: HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests } storage =>
             $"object-store HTTP {(int)storage.StatusCode}",
         AmazonServiceException { StatusCode: >= HttpStatusCode.InternalServerError } => "object-store server error",

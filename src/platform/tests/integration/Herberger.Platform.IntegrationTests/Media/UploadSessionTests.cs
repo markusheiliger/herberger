@@ -2,6 +2,7 @@ using System.Net;
 using Amazon.Runtime;
 using Amazon.S3;
 using Amazon.S3.Model;
+using Herberger.Platform.Api.Problems;
 using Herberger.Platform.Api.Uploads;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.Domain.Processing;
@@ -17,6 +18,7 @@ using Herberger.Platform.Processing.Workflows;
 using Herberger.Platform.Storage;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using WorkflowCore.Models;
@@ -278,16 +280,26 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
     }
 
     [Theory]
-    [InlineData(HttpStatusCode.RequestTimeout)]
-    [InlineData(HttpStatusCode.TooManyRequests)]
-    public async Task Terminal_storage_response_leaves_part_unrecorded_and_upload_retryable(HttpStatusCode status)
+    [InlineData(HttpStatusCode.Unauthorized, "object-store access rejected (HTTP 401)")]
+    [InlineData(HttpStatusCode.Forbidden, "object-store access rejected (HTTP 403)")]
+    [InlineData(HttpStatusCode.RequestTimeout, "object-store HTTP 408")]
+    [InlineData(HttpStatusCode.TooManyRequests, "object-store HTTP 429")]
+    public async Task Terminal_storage_response_leaves_part_unrecorded_and_upload_retryable(HttpStatusCode status, string diagnostic)
     {
         await using var provisioned = await CreateAsync();
         var failure = new StorageRequestFailure(request =>
             request.Method == HttpMethod.Put && request.RequestUri?.Query.Contains("partNumber=", StringComparison.Ordinal) == true, status);
+        var logger = new DependencyFailureLogger();
         await using var factory = new PlatformFactory(provisioned.Dependencies,
             new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false" },
-            services => services.AddSingleton<HttpClientFactory>(failure));
+            services =>
+            {
+                services.AddSingleton<HttpClientFactory>(failure);
+                services.AddSingleton<ILogger<DependencyFailureHandler>>(logger);
+            });
+        using var client = factory.CreateClient();
+        using var ready = await client.GetAsync("/health/ready", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
         using var upload = new UploadDriver(await CoachWithMatchAsync(factory));
         using var created = await upload.CreateAsync("retry");
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
@@ -299,6 +311,7 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
         Assert.Equal(TimeSpan.FromSeconds(5), unavailable.Headers.RetryAfter?.Delta);
         Assert.Equal("https://herberger.app/problems/dependency-unavailable", await ManagementSession.ProblemTypeAsync(unavailable));
+        Assert.Equal(($"A Platform request hit a dependency outage: {diagnostic}", (Exception?)null), Assert.Single(logger.Entries));
         Assert.False(await Seed.QueryAsync<bool>(factory,
             "SELECT EXISTS (SELECT 1 FROM app.upload_part WHERE upload_session_id = @uploadId)", new { uploadId }));
         Assert.False(await Seed.QueryAsync<bool>(factory, "SELECT EXISTS (SELECT 1 FROM app.video)"));
@@ -310,6 +323,16 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
         var key = await Seed.QueryAsync<string>(factory, "SELECT source_key FROM app.video");
         Assert.Equal(content, await ReadObjectAsync(factory, key));
+    }
+
+    private sealed class DependencyFailureLogger : ILogger<DependencyFailureHandler>
+    {
+        public List<(string Message, Exception? Error)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Entries.Add((formatter(state, exception), exception));
     }
 
     [Theory]
