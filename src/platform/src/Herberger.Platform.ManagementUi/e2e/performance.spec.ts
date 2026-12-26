@@ -4,6 +4,7 @@ import type { ManagedAnalysis } from '../src/api/types';
 import {
   accountTimingLinksVariable,
   administrator,
+  baseURL,
   coach,
   timingSamples,
   type AccountTimingLinks,
@@ -444,11 +445,21 @@ test('unconfirmed reset-link requests and explicit resubmissions meet the feedba
 test('management actions acknowledge within 100 ms and 95% finish within 1 s', async ({ browser }) => {
   const timings: Array<Timing & { action: string }> = [];
   const status = '[role="status"]';
+  const stampOrigin = new URL(baseURL).origin;
   const accountLinks = JSON.parse(process.env[accountTimingLinksVariable] ?? '[]') as AccountTimingLinks[];
   for (let sample = 1; sample <= timingSamples; sample++) {
     const links = accountLinks[sample - 1];
     if (links === undefined) {
       throw new Error(`Provide invitation and recovery fixtures for every sample via ${accountTimingLinksVariable}.`);
+    }
+    for (const [path, rendered] of [
+      ['invitations', links.invitation],
+      ['recovery', links.recovery],
+    ]) {
+      const link = new URL(rendered);
+      expect(link.origin).toBe(stampOrigin);
+      expect(link.pathname).toMatch(new RegExp(`^/${path}/[^/]+$`));
+      expect(link.search + link.hash).toBe('');
     }
     const page = await browser.newPage({ baseURL: test.info().project.use.baseURL, ignoreHTTPSErrors: true });
     await page.context().grantPermissions(['clipboard-write']);
@@ -666,7 +677,7 @@ test('management actions acknowledge within 100 ms and 95% finish within 1 s', a
         await page.getByLabel('New password', { exact: true }).fill(newPassword);
         await page.getByLabel('Repeat the new password').fill(newPassword);
       };
-      await page.goto(`/invitations/${encodeURIComponent(links.invitation)}`);
+      await page.goto(links.invitation);
       await fillPassword();
       await record(
         'activate invitation',
@@ -684,7 +695,7 @@ test('management actions acknowledge within 100 ms and 95% finish within 1 s', a
         'Reset link request accepted.',
       );
 
-      await page.goto(`/recovery/${encodeURIComponent(links.recovery)}`);
+      await page.goto(links.recovery);
       await fillPassword();
       await record(
         'reset password',

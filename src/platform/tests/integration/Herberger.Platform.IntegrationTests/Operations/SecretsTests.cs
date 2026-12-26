@@ -16,7 +16,7 @@ public sealed class SecretsTests : IDisposable
     private const string PostgresPassword = "pg-Secret-Value-4711";
     private const string AccessKey = "s3-Access-Value-4711";
     private const string SecretKey = "s3-Secret-Value-4711";
-    private const string ValidPublicBaseUrl = "https://club.example.org/stamp";
+    private const string ValidPublicBaseUrl = "https://club.example.org";
 
     private readonly string _secrets = Directory.CreateTempSubdirectory("herberger-secrets-").FullName;
 
@@ -69,10 +69,18 @@ public sealed class SecretsTests : IDisposable
     [InlineData("relative-stamp-url", false)]
     [InlineData("https://[invalid-host]/stamp", true)]
     [InlineData("https://[invalid-host]/stamp", false)]
-    [InlineData("https://club.example.org/stamp?tracking=value", true)]
-    [InlineData("https://club.example.org/stamp?tracking=value", false)]
-    [InlineData("https://club.example.org/stamp#section", true)]
-    [InlineData("https://club.example.org/stamp#section", false)]
+    [InlineData("https://club.example.org/?tracking=value", true)]
+    [InlineData("https://club.example.org/?tracking=value", false)]
+    [InlineData("https://club.example.org/#section", true)]
+    [InlineData("https://club.example.org/#section", false)]
+    [InlineData("https://club.example.org/stamp", true)]
+    [InlineData("https://club.example.org/stamp", false)]
+    [InlineData("https://club.example.org/stamp/", true)]
+    [InlineData("https://club.example.org/stamp/", false)]
+    [InlineData("https://club.example.org/stamp/../", true)]
+    [InlineData("https://club.example.org/stamp/../", false)]
+    [InlineData("https://operator:password@club.example.org/", true)]
+    [InlineData("https://operator:password@club.example.org/", false)]
     public async Task Invalid_public_base_url_stops_initialization_and_startup_without_echoing_it(string url, bool initialize)
     {
         WriteSecrets(("postgres_password", PostgresPassword), ("s3_access_key", AccessKey), ("s3_secret_key", SecretKey));
@@ -81,23 +89,26 @@ public sealed class SecretsTests : IDisposable
 
         Assert.NotEqual(0, run.ExitCode);
         Assert.Contains(initialize ? "Initialization failed at step 'configuration'" : "Startup failed", run.Output, StringComparison.Ordinal);
-        Assert.Contains("Herberger:PublicBaseUrl must be an absolute HTTPS URL without a query or fragment", run.Output, StringComparison.Ordinal);
+        Assert.Contains("Herberger:PublicBaseUrl must be an absolute HTTPS URL at the host root", run.Output, StringComparison.Ordinal);
+        Assert.Contains("for example https://club.example.org", run.Output, StringComparison.Ordinal);
         Assert.DoesNotContain(url, run.Output, StringComparison.Ordinal);
         Assert.DoesNotContain("Now listening", run.Output, StringComparison.Ordinal);
         AssertNoSecretValues(run.Output);
     }
 
-    [Fact]
-    public async Task Startup_accepts_an_https_base_url_with_a_path()
+    [Theory]
+    [InlineData(ValidPublicBaseUrl)]
+    [InlineData("https://club.example.org:8443/")]
+    public async Task Startup_accepts_an_https_base_url_at_the_host_root(string url)
     {
         await using var app = PlatformHost.Build([
-            "--environment=Testing", $"--Herberger:PublicBaseUrl={ValidPublicBaseUrl}",
+            "--environment=Testing", $"--Herberger:PublicBaseUrl={url}",
             $"--postgres_password={PostgresPassword}", $"--s3_access_key={AccessKey}", $"--s3_secret_key={SecretKey}",
             "--Herberger:ObjectStore:Endpoint=http://127.0.0.1:1",
         ]);
 
         var configured = app.Services.GetRequiredService<IOptions<HerbergerOptions>>().Value.PublicBaseUrl;
-        Assert.Equal(new Uri(ValidPublicBaseUrl), configured);
+        Assert.Equal(new Uri(url), configured);
     }
 
     [Fact]

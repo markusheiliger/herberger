@@ -42,7 +42,7 @@ export class SmtpCapture {
   /** Returns the actual URL as sent in a message to the recipient. */
   async waitForUrl(recipient: string, pathPrefix: string, timeoutMs = 60_000): Promise<string> {
     const deadline = Date.now() + timeoutMs;
-    const pattern = new RegExp(`https://[^\\s<>"']+${pathPrefix}/[A-Za-z0-9_\\-~.%]+`);
+    const pattern = new RegExp(`https://[^\\s<>"']+${pathPrefix}/[^\\s<>"']+`);
     while (Date.now() < deadline) {
       for (const message of this.messages) {
         if (message.to.some((to) => to.toLowerCase() === recipient.toLowerCase())) {

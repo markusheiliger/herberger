@@ -24,7 +24,9 @@ The Playwright test setup starts and seeds a disposable Platform. If you supply 
 `HERBERGER_E2E_BASE_URL`, it must point to a disposable stamp with the same test accounts
 and timing fixtures as [`e2e/global-setup.ts`](../../src/Herberger.Platform.ManagementUi/e2e/global-setup.ts):
 four matching video and artifact pairs and four failed deliveries. The timing tests delete
-the media and retry those deliveries.
+the media and retry those deliveries. Supply the full rendered invitation and recovery URLs as
+`invitation` and `recovery` in each `HERBERGER_E2E_ACCOUNT_TIMING_LINKS` entry (alongside `email`),
+and the rendered job-failure URL in `HERBERGER_E2E_FAILED_ANALYSIS_LINK`.
 
 The performance step starts a disposable Compose stamp using `herberger-platform:ci`, generated
 secrets and an isolated Mailpit relay for the bootstrap invitation. It waits for `/health/ready`,

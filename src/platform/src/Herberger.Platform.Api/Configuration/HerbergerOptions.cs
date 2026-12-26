@@ -10,7 +10,7 @@ public sealed class HerbergerOptions
 
     public ClubOptions Club { get; set; } = new();
 
-    /// <summary>The required absolute HTTPS base URL, without a query or fragment, used by external callers.</summary>
+    /// <summary>The required HTTPS origin used by external callers. The Platform is hosted at the root.</summary>
     public Uri? PublicBaseUrl { get; set; }
 
     public DatabaseOptions Database { get; set; } = new();
@@ -22,9 +22,19 @@ public sealed class HerbergerOptions
 
     public ReverseProxyOptions ReverseProxy { get; set; } = new();
 
-    internal static bool ValidPublicBaseUrl(string? value) =>
-        Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps && uri.IsWellFormedOriginalString()
-        && uri.Query.Length == 0 && uri.Fragment.Length == 0;
+    internal static bool ValidPublicBaseUrl(string? value)
+    {
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps
+            || !uri.IsWellFormedOriginalString() || uri.Query.Length != 0 || uri.Fragment.Length != 0)
+        {
+            return false;
+        }
+
+        // Check the supplied path before URI normalization can collapse dot segments.
+        var authorityAndPath = uri.OriginalString.AsSpan("https://".Length);
+        var pathStart = authorityAndPath.IndexOf('/');
+        return !authorityAndPath.Contains('@') && (pathStart < 0 || pathStart == authorityAndPath.Length - 1);
+    }
 
     internal static bool ValidJobResources(JobKindResources resources) => resources.CpuCores > 0 && resources.MemoryMib > 0;
 }

@@ -52,7 +52,7 @@ public sealed class EmailOutboxTests(PostgresFixture postgres, RustFsFixture obj
         await using var smtp = new SmtpCaptureServer();
         await using var factory = await PlatformFactory.CreateAsync(
             postgres, objectStore, smtp.Port,
-            new Dictionary<string, string?> { ["Herberger:PublicBaseUrl"] = "https://club.example.org/stamp/" });
+            new Dictionary<string, string?> { ["Herberger:PublicBaseUrl"] = "https://club.example.org/" });
         var services = factory.Services;
         var ct = TestContext.Current.CancellationToken;
         var database = services.GetRequiredService<PlatformDatabase>();
@@ -65,7 +65,7 @@ public sealed class EmailOutboxTests(PostgresFixture postgres, RustFsFixture obj
         var message = Assert.Single(smtp.Messages);
         Assert.Equal("alex@example.org", message.To.Mailboxes.Single().Address);
         Assert.Contains("Test Club", message.Subject, StringComparison.Ordinal);
-        const string invitationUrl = "https://club.example.org/stamp/invitations/single-use-token-123";
+        const string invitationUrl = "https://club.example.org/invitations/single-use-token-123";
         Assert.Contains(invitationUrl, message.TextBody, StringComparison.Ordinal);
         Assert.Contains($"href=\"{invitationUrl}\"", message.HtmlBody, StringComparison.Ordinal);
         Assert.Contains("Alex Coach", message.HtmlBody, StringComparison.Ordinal);

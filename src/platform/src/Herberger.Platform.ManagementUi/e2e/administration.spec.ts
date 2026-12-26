@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { ManagedAnalysis } from '../src/api/types';
-import { administrator, coach, failedAnalysisLinkVariable } from './environment';
+import { administrator, baseURL, coach, failedAnalysisLinkVariable } from './environment';
 
 /** Presses Tab until the target has focus, proving it is reachable with the keyboard alone. */
 async function tabTo(page: Page, target: Locator): Promise<void> {
@@ -936,7 +936,10 @@ for (const outcome of ['loaded', 'moved away', 'missing', 'timed out'] as const)
 test('the job failure email opens the named analysis after administrator sign-in only', async ({ browser, page }) => {
   const link = process.env[failedAnalysisLinkVariable];
   if (!link) throw new Error(`Provide the rendered job failure email link via ${failedAnalysisLinkVariable}.`);
-  const { pathname } = new URL(link);
+  const { origin, pathname, search, hash } = new URL(link);
+  expect(origin).toBe(new URL(baseURL).origin);
+  expect(pathname).toMatch(/^\/analyses\/[^/]+$/);
+  expect(search + hash).toBe('');
   const filename = 'failed-analysis.mkv';
   await page.goto(link);
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();

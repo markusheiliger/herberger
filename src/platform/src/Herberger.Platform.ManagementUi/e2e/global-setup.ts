@@ -91,7 +91,7 @@ export default async function globalSetup(): Promise<void> {
     ASPNETCORE_ENVIRONMENT: 'Production',
     HERBERGER_SECRETS_DIR: secrets,
     Herberger__Https__Port: String(e2ePort),
-    Herberger__PublicBaseUrl: baseURL,
+    Herberger__PublicBaseUrl: new URL('/', baseURL).href,
     Herberger__Club__Name: 'E2E Club',
     Herberger__Club__FirstAdministratorEmail: administrator.email,
     Herberger__Database__Host: postgres.getHost(),
@@ -234,8 +234,8 @@ async function seedAccountTimingLinks(smtp: SmtpCapture): Promise<AccountTimingL
     await anonymous.request('POST', '/auth/recovery', { email: recoveryEmail });
     fixtures.push({
       email,
-      invitation: await smtp.waitForLink(email, '/invitations'),
-      recovery: await smtp.waitForLink(recoveryEmail, '/recovery'),
+      invitation: await smtp.waitForUrl(email, '/invitations'),
+      recovery: await smtp.waitForUrl(recoveryEmail, '/recovery'),
     });
   }
   return fixtures;

@@ -43,7 +43,7 @@ names the secret but never shows its value (User Story 1, scenario 3).
 |---|---|---|
 | `Herberger__Club__Name` | Yes, on first initialization | The club's display name |
 | `Herberger__Club__FirstAdministratorEmail` | Yes, on first initialization | Receives the first invitation |
-| `Herberger__PublicBaseUrl` | Yes | Absolute HTTPS URL without a query or fragment, used in invitation and recovery links and as `platformBaseUrl` in Staff job claims |
+| `Herberger__PublicBaseUrl` | Yes | HTTPS origin, used in invitation, recovery, and job-failure links and as `platformBaseUrl` in Staff job claims |
 | `Herberger__Database__Host`, `__Port`, `__Name`, `__UserName` | No (defaults `postgres`, `5432`, `herberger`, `herberger`) | Where PostgreSQL is; the password comes from the `postgres_password` secret |
 | `Herberger__ObjectStore__Endpoint`, `__Bucket`, `__Region` | Endpoint: yes (for example `http://rustfs:9000`) | Where the private object store is; the keys come from the `s3_access_key` and `s3_secret_key` secrets |
 | `Herberger__Smtp__Host`, `__Port`, `__UserName`, `__From`, `__UseStartTls` | Yes | The external relay, configured by the operator |
@@ -52,8 +52,10 @@ names the secret but never shows its value (User Story 1, scenario 3).
 | `Herberger__ReverseProxy__Trusted` | No | Accept forwarded headers from the operator's proxy |
 | `Herberger__ReverseProxy__TrustedPeer` | In trusted reverse-proxy mode | The single immediate proxy IP address as seen by the Platform; only this peer's forwarded headers are accepted |
 
-Initialization and startup reject a missing or invalid public base URL. The diagnostic names the
-setting but does not print its value.
+The Management UI and Platform APIs must be served from the root of the public origin, even behind
+a proxy. A port and a single trailing slash are allowed; path prefixes, credentials, queries, and
+fragments are not. Initialization and startup reject a missing or invalid public base URL, naming
+the setting without printing its value.
 
 ## `initialize` command
 

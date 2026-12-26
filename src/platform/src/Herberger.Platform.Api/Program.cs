@@ -93,7 +93,8 @@ internal static class PlatformHost
         // Validate before binding so URI conversion errors can't expose the configured value.
         if (!HerbergerOptions.ValidPublicBaseUrl(section[nameof(HerbergerOptions.PublicBaseUrl)]))
         {
-            throw new PlatformStartupException("Herberger:PublicBaseUrl must be an absolute HTTPS URL without a query or fragment.");
+            throw new PlatformStartupException(
+                "Herberger:PublicBaseUrl must be an absolute HTTPS URL at the host root without credentials, a query, or a fragment; for example https://club.example.org.");
         }
 
         var herberger = section.Get<HerbergerOptions>() ?? new HerbergerOptions();
