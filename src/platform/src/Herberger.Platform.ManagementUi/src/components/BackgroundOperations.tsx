@@ -68,10 +68,14 @@ export function useMediaDeletions(reload: () => void) {
 }
 
 export function BackgroundOperations({ children }: { children: ReactNode }) {
-  const { state } = useSession();
+  const { state, noticeScope } = useSession();
   // The tracker stays mounted across sign-in so the routed pages it wraps are not remounted.
   const storageKey = state.kind === 'signed-in' ? `herberger.management.operations.${state.me.id}` : null;
-  return <OperationTracker storageKey={storageKey}>{children}</OperationTracker>;
+  return (
+    <OperationTracker storageKey={storageKey} sessionScope={noticeScope}>
+      {children}
+    </OperationTracker>
+  );
 }
 
 const operationKey = ({ kind, id }: Operation) => `${kind}:${id}`;
@@ -157,27 +161,39 @@ function readOperations(storageKey: string | null): { operations: Operation[]; s
   }
 }
 
-function OperationTracker({ children, storageKey }: { children: ReactNode; storageKey: string | null }) {
+function OperationTracker({
+  children,
+  storageKey,
+  sessionScope,
+}: {
+  children: ReactNode;
+  storageKey: string | null;
+  sessionScope: AbortSignal | null;
+}) {
   const [state, setState] = useState(() => ({ storageKey, ...readOperations(storageKey) }));
   const current = useRef(state.operations);
-  const activeKey = useRef<string | null>(null);
+  const activeScope = useRef<AbortSignal | null>(null);
   const pending = useRef(new Map<string, () => void>());
   const notify = useNotify();
   if (state.storageKey !== storageKey) setState({ storageKey, ...readOperations(storageKey) });
   useEffect(() => {
     const submissions = pending.current;
-    activeKey.current = storageKey;
+    activeScope.current = sessionScope;
     return () => {
-      activeKey.current = null;
+      activeScope.current = null;
       submissions.forEach((settle) => settle());
     };
-  }, [storageKey]);
+  }, [sessionScope]);
   useEffect(() => {
     current.current = state.operations;
   }, [state.operations]);
+  const isCurrentSession = useCallback(
+    () => sessionScope !== null && !sessionScope.aborted && sessionScope === activeScope.current,
+    [sessionScope],
+  );
   const save = useCallback(
     (operations: Operation[]) => {
-      if (storageKey === null || storageKey !== activeKey.current) return;
+      if (storageKey === null || !isCurrentSession()) return;
       current.current = operations;
       try {
         sessionStorage.setItem(
@@ -196,11 +212,11 @@ function OperationTracker({ children, storageKey }: { children: ReactNode; stora
         setState({ storageKey, operations, storageError: true });
       }
     },
-    [storageKey],
+    [isCurrentSession, storageKey],
   );
   const track = useCallback(
     (operation: Operation) => {
-      if (storageKey === null || storageKey !== activeKey.current) return;
+      if (!isCurrentSession()) return;
       const key = operationKey(operation);
       save(
         current.current.some((op) => operationKey(op) === key)
@@ -211,7 +227,7 @@ function OperationTracker({ children, storageKey }: { children: ReactNode; stora
         pending.current.get(submissionKey(operation))?.();
       }
     },
-    [save, storageKey],
+    [isCurrentSession, save],
   );
   const dismiss = (operation: Operation) => {
     save(current.current.filter((op) => operationKey(op) !== operationKey(operation)));
@@ -226,13 +242,14 @@ function OperationTracker({ children, storageKey }: { children: ReactNode; stora
   };
   const updateStatus = useCallback(
     (previous: Operation, next: Operation) => {
-      if (storageKey !== activeKey.current || !current.current.includes(previous)) return false;
+      if (!isCurrentSession() || !current.current.includes(previous)) return false;
       track(next);
       return true;
     },
-    [storageKey, track],
+    [isCurrentSession, track],
   );
   const submit: Tracking['submit'] = (operation, send, confirm, retryTarget) => {
+    if (!isCurrentSession()) return Promise.resolve();
     const previous = current.current.find((op) =>
       operation.kind === 'media'
         ? op.kind === 'media' && op.resourceId === operation.resourceId
@@ -252,7 +269,7 @@ function OperationTracker({ children, storageKey }: { children: ReactNode; stora
     const key = submissionKey(draft);
     track(draft);
     const findCurrentSubmission = () =>
-      storageKey === activeKey.current
+      isCurrentSession()
         ? current.current.find((op) => submissionKey(op) === key && op.confirmBy === draft.confirmBy)
         : undefined;
 
