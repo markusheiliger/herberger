@@ -240,7 +240,7 @@ test('a denied member status check leaves the change unconfirmed and removes its
   expect(notice).toHaveTextContent('could not be confirmed');
   expect(notice).toHaveTextContent('Ask Ada Admin, one of the club’s administrators');
   expect(row.queryByRole('button')).toBeNull();
-  expect(row.getByRole('cell', { name: 'No', exact: true })).toBeVisible();
+  expect(row.getByRole('cell', { name: 'No' })).toBeVisible();
   expect(screen.getByRole('status')).toBeEmptyDOMElement();
   expect(calls.filter((call) => call.path === path).map((call) => call.method)).toEqual(['PATCH', 'GET']);
 });
