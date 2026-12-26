@@ -37,22 +37,24 @@ public sealed partial class AbandonedUploadCleanup(
         {
             foreach (var upload in await UploadCleanupQueue.TakeAsync(session, now, cancellationToken).ConfigureAwait(false))
             {
-                DateTimeOffset? retryAt = null;
                 try
                 {
                     await StorageDeadline.RunAsync(async ct =>
                     {
+                        // Deleting the object does not remove any parts left by an unconfirmed abort.
                         await objectStore.AbortMultipartUploadAsync(upload.TargetKey, upload.S3UploadId, ct).ConfigureAwait(false);
                         await objectStore.DeleteAsync(upload.TargetKey, ct).ConfigureAwait(false);
                     }, _storageBudget, time, cancellationToken).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is Amazon.Runtime.AmazonServiceException or HttpRequestException or TimeoutException)
                 {
-                    retryAt = time.GetUtcNow().AddSeconds(30);
                     LogUploadDeferred(logger, ex, upload.Id);
+                    await UploadCleanupQueue.RescheduleAsync(session, upload.Id, time.GetUtcNow().AddSeconds(30), cancellationToken)
+                        .ConfigureAwait(false);
+                    continue;
                 }
 
-                await UploadCleanupQueue.RescheduleAsync(session, upload.Id, retryAt, cancellationToken).ConfigureAwait(false);
+                await UploadCleanupQueue.RescheduleAsync(session, upload.Id, dueAt: null, cancellationToken).ConfigureAwait(false);
             }
         }, cancellationToken).ConfigureAwait(false);
         await database.WriteAsync(async session =>

@@ -196,6 +196,7 @@ public sealed class ObjectStore : IDisposable
             },
             cancellationToken);
 
+    /// <summary>Aborts the upload or confirms it no longer exists; other storage failures propagate.</summary>
     public async Task AbortMultipartUploadAsync(string key, string uploadId, CancellationToken cancellationToken)
     {
         try
@@ -204,8 +205,9 @@ public sealed class ObjectStore : IDisposable
                 new AbortMultipartUploadRequest { BucketName = Bucket, Key = key, UploadId = uploadId },
                 cancellationToken).ConfigureAwait(false);
         }
-        catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        catch (AmazonS3Exception ex) when (ex.ErrorCode == "NoSuchUpload")
         {
+            cancellationToken.ThrowIfCancellationRequested();
         }
     }
 

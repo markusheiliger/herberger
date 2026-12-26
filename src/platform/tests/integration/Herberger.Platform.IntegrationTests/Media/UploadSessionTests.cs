@@ -625,6 +625,58 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
             "SELECT cleanup_due_at IS NULL AND result_id IS NULL FROM app.upload_session WHERE id = @orphanId", new { orphanId }));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cleanup_retries_a_missing_bucket_until_multipart_abort_is_confirmed(bool alreadyRemoved)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var provisioned = await CreateAsync();
+        var failure = new StorageRequestFailure(request =>
+            request.Method == HttpMethod.Delete && request.RequestUri?.Query.Contains("uploadId=", StringComparison.Ordinal) == true,
+            HttpStatusCode.NotFound, "NoSuchBucket");
+        await using var factory = new PlatformFactory(provisioned.Dependencies,
+            new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false", ["Herberger:Uploads:CleanupEnabled"] = "false" },
+            services => services.AddSingleton<HttpClientFactory>(failure));
+        using var upload = new UploadDriver(await CoachWithMatchAsync(factory));
+        var uploadId = await upload.UploadAsync();
+        var key = await Seed.QueryAsync<string>(factory, "SELECT target_key FROM app.upload_session WHERE id = @uploadId", new { uploadId });
+        var services = factory.Services;
+        var store = services.GetRequiredService<ObjectStore>();
+        if (alreadyRemoved)
+        {
+            var multipartId = await Seed.QueryAsync<string>(factory,
+                "SELECT s3_upload_id FROM app.upload_session WHERE id = @uploadId", new { uploadId });
+            await store.AbortMultipartUploadAsync(key, multipartId, ct);
+        }
+
+        Assert.Equal(!alreadyRemoved, await MultipartExistsAsync(factory.Dependencies, key, ct));
+        using var content = new MemoryStream("{}"u8.ToArray());
+        await store.PutAsync(key, content, "application/octet-stream", ct);
+        using var close = await upload.SendAsync(HttpMethod.Delete, $"/{uploadId}");
+        Assert.Equal(HttpStatusCode.NoContent, close.StatusCode);
+
+        var cleanup = services.GetRequiredService<AbandonedUploadCleanup>();
+        failure.FailRequests();
+        await cleanup.RunOnceAsync(ct);
+        Assert.True(await Seed.QueryAsync<bool>(factory,
+            "SELECT status = 'aborted' AND result_id IS NULL AND cleanup_due_at > @now FROM app.upload_session WHERE id = @uploadId",
+            new { uploadId, now = factory.Time.GetUtcNow() }));
+        Assert.Equal(!alreadyRemoved, await MultipartExistsAsync(factory.Dependencies, key, ct));
+        Assert.NotNull(await store.GetInfoAsync(key, ct));
+        Assert.False(await Seed.QueryAsync<bool>(factory, "SELECT EXISTS (SELECT 1 FROM app.video)"));
+
+        failure.RestoreRequests();
+        factory.Time.Advance(TimeSpan.FromSeconds(31));
+        await cleanup.RunOnceAsync(ct);
+        Assert.False(await MultipartExistsAsync(factory.Dependencies, key, ct));
+        Assert.Null(await store.GetInfoAsync(key, ct));
+        Assert.True(await Seed.QueryAsync<bool>(factory,
+            "SELECT status = 'aborted' AND result_id IS NULL AND cleanup_due_at IS NULL FROM app.upload_session WHERE id = @uploadId",
+            new { uploadId }));
+        Assert.False(await Seed.QueryAsync<bool>(factory, "SELECT EXISTS (SELECT 1 FROM app.video)"));
+    }
+
     [Fact]
     public async Task Stalled_multipart_abort_is_retried_after_restart_without_blocking_the_next_upload()
     {
