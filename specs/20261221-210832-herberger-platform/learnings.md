@@ -24,9 +24,16 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Sources**: Constitution II, FR-022/037, plan: private media
 - **Tasks**: T368
 
+### Object-store failure messages
+
+- **Rule**: Diagnostics for cleanup and rendition write failures must use safe operation and failure context, not raw object-store exceptions that can contain private keys or destinations. Keep durable retry and cancellation behavior.
+- **Sources**: Constitution II, FR-022/037, plan: private media
+- **Tasks**: T369
+
 ## Open spec decisions
 
 ## Round log
 
 - 2026-12-26 · Phase 88 · gaps 2 · settled 0 · new open decisions 0
 - 2026-12-26 · Phase 89 · gaps 1 · settled 2 · new open decisions 0
+- 2026-12-26 · Phase 90 · gaps 1 · settled 3 · new open decisions 0
