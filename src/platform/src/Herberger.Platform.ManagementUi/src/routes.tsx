@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useLayoutEffect, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router';
 import { useNotify } from './components/Notices';
 import { PageTitle } from './components/PageTitle';
@@ -30,7 +30,8 @@ export function AppRoutes() {
   const signedOut = state.kind === 'signed-out' && state.confirmed === true;
   const stillSignedIn = (state.kind === 'signed-in' || state.kind === 'no-permission') && state.signOutFailed === true;
 
-  useEffect(() => {
+  // Publish the result before the destination page is painted.
+  useLayoutEffect(() => {
     if (signedOut && pathname === '/sign-in') {
       notify('success', 'You are signed out.');
       acknowledgeSignOut();
