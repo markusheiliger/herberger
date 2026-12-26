@@ -175,9 +175,7 @@ test('a denied live list refresh withdraws an open first-time deletion', async (
   await act(async () => vi.advanceTimersByTimeAsync(1500));
   expect(dialog()).not.toBeInTheDocument();
   expect(screen.queryByText(/final\.mp4/)).not.toBeInTheDocument();
-  expect(within(screen.getByRole('main')).getByRole('alert')).toHaveTextContent(
-    'Ask one of the club’s administrators',
-  );
+  expect(within(screen.getByRole('main')).getByRole('alert')).toHaveTextContent('Ask one of the club’s administrators');
   expect(screen.getByRole('heading', { name: 'Processing status' })).toHaveFocus();
   expect(calls.filter(({ method }) => method === 'DELETE')).toHaveLength(0);
 });
@@ -279,48 +277,63 @@ test('a missing artifact deletion receipt enables a contextual retry', async () 
   expect(calls.filter(({ method }) => method === 'DELETE')).toHaveLength(1);
 });
 
-test.each([200, 403])('an artifact retry confirmation is retired when its receipt returns HTTP %i', async (status) => {
-  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
-  const id = '00000000-0000-4000-8000-000000000002';
-  vi.spyOn(crypto, 'randomUUID').mockReturnValue(id);
-  const path = `/media-deletions/${id}`;
-  const target = `/artifacts/${artifact.id}`;
-  const routes: FakeRoute[] = [
-    { path: '/me', body: administrator },
-    { path: '/analyses', body: page([completed]) },
-    { method: 'DELETE', path: target, failure: 'transport' },
-    { path, status: 404 },
-  ];
-  const calls = fakeApi(routes);
-  await act(async () => renderApp('/analyses'));
-  const dialogName = { name: 'Delete results', hidden: true };
-  const dialog = () => within(screen.getByRole('dialog', dialogName));
-  fireEvent.click(screen.getByRole('button', { name: 'Delete overlay video of final.mp4' }));
-  await act(async () => fireEvent.click(dialog().getByRole('button', dialogName)));
-  await act(async () => vi.advanceTimersByTimeAsync(5000));
+test.each([200, 403, 503])(
+  'an artifact retry confirmation is retired when its receipt returns HTTP %i',
+  async (status) => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    const id = '00000000-0000-4000-8000-000000000002';
+    vi.spyOn(crypto, 'randomUUID').mockReturnValue(id);
+    const path = `/media-deletions/${id}`;
+    const target = `/artifacts/${artifact.id}`;
+    const routes: FakeRoute[] = [
+      { path: '/me', body: administrator },
+      { path: '/analyses', body: page([completed]) },
+      { method: 'DELETE', path: target, failure: 'transport' },
+      { path, status: 404 },
+    ];
+    const calls = fakeApi(routes);
+    await act(async () => renderApp('/analyses'));
+    const dialogName = { name: 'Delete results', hidden: true };
+    const dialog = () => within(screen.getByRole('dialog', dialogName));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete overlay video of final.mp4' }));
+    await act(async () => fireEvent.click(dialog().getByRole('button', dialogName)));
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
 
-  const retry = screen.getByRole('button', { name: 'Retry deletion overlay video of final.mp4' });
-  retry.focus();
-  fireEvent.click(retry);
-  expect(dialog().getByRole('button', { name: 'Cancel', hidden: true })).toHaveFocus();
+    const retry = screen.getByRole('button', { name: 'Retry deletion overlay video of final.mp4' });
+    retry.focus();
+    fireEvent.click(retry);
+    expect(dialog().getByRole('button', { name: 'Cancel', hidden: true })).toHaveFocus();
 
-  routes.push({ path, status, body: { id, status: 'completed', totalObjects: 1, remainingObjects: 0 } });
-  await act(async () => vi.advanceTimersByTimeAsync(5000));
+    routes.push({ path, status, body: { id, status: 'completed', totalObjects: 1, remainingObjects: 0 } });
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
 
-  expect(screen.queryByRole('dialog', dialogName)).not.toBeInTheDocument();
-  expect(screen.getByRole('heading', { name: 'Processing status' })).toHaveFocus();
-  expect(calls.filter(({ method }) => method === 'DELETE').map(({ path }) => path)).toEqual([
-    `${target}?operationId=${id}`,
-  ]);
-  const background = within(screen.getByRole('region', { name: 'Background operations' }));
-  if (status === 200) {
-    expect(background.getByText('Overlay video of final.mp4: Storage cleanup complete.')).toBeVisible();
-  } else {
-    const guidance = background.getByRole('alert');
-    expect(guidance).toHaveTextContent('Ask one of the club’s administrators');
-    expect(guidance).not.toHaveTextContent('final.mp4');
-  }
-});
+    expect(screen.queryByRole('dialog', dialogName)).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Processing status' })).toHaveFocus();
+    expect(calls.filter(({ method }) => method === 'DELETE').map(({ path }) => path)).toEqual([
+      `${target}?operationId=${id}`,
+    ]);
+    const background = within(screen.getByRole('region', { name: 'Background operations' }));
+    if (status === 200) {
+      expect(background.getByText('Overlay video of final.mp4: Storage cleanup complete.')).toBeVisible();
+    } else if (status === 503) {
+      const feedback = /The original deletion is still unconfirmed\. This tab will keep checking automatically\./;
+      expect(background.getByText(feedback)).toBeVisible();
+      expect(screen.getByRole('alert')).toHaveTextContent(feedback);
+      expect(screen.queryByRole('button', { name: /Retry deletion/ })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Delete overlay video of final.mp4' })).toBeDisabled();
+
+      routes.push({ path, body: { id, status: 'completed', totalObjects: 1, remainingObjects: 0 } });
+      await act(async () => vi.advanceTimersByTimeAsync(5000));
+      expect(background.getByText('Overlay video of final.mp4: Storage cleanup complete.')).toBeVisible();
+      expect(calls.filter(({ path: request }) => request.startsWith('/media-deletions/')).at(-1)?.path).toBe(path);
+      expect(calls.filter(({ method }) => method === 'DELETE')).toHaveLength(1);
+    } else {
+      const guidance = background.getByRole('alert');
+      expect(guidance).toHaveTextContent('Ask one of the club’s administrators');
+      expect(guidance).not.toHaveTextContent('final.mp4');
+    }
+  },
+);
 
 test.each(['in place', 'after reload'])(
   'an artifact deletion receipt reconciles a stalled response %s',

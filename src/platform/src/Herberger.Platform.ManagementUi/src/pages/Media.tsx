@@ -18,16 +18,13 @@ export function Media() {
   const { submit, hidden, blocked, retryId } = useMediaDeletions(list.reload);
   const remove = useAction();
 
-  if (
-    deleting !== null &&
-    (list.accessDenied ||
-      (deleting.receiptId !== undefined && !remove.pending && retryId(deleting.video.id) !== deleting.receiptId))
-  ) {
+  const retryWithdrawn = deleting?.receiptId !== undefined && retryId(deleting.video.id) !== deleting.receiptId;
+  if (deleting !== null && (list.accessDenied || (retryWithdrawn && !remove.pending))) {
     setDeleting(null);
   }
 
   const confirmDelete = async () => {
-    if (deleting === null) {
+    if (deleting === null || list.accessDenied || retryWithdrawn) {
       return;
     }
     const { video, receiptId } = deleting;

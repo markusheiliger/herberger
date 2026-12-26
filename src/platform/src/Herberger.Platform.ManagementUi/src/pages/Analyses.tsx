@@ -30,17 +30,14 @@ export function Analyses() {
   const { submit, hidden, blocked, retryId } = useMediaDeletions(list.reload);
   const remove = useAction();
 
-  if (
-    deleting !== null &&
-    (list.accessDenied ||
-      (deleting.receiptId !== undefined && !remove.pending && retryId(deleting.artifact.id) !== deleting.receiptId))
-  ) {
+  const retryWithdrawn = deleting?.receiptId !== undefined && retryId(deleting.artifact.id) !== deleting.receiptId;
+  if (deleting !== null && (list.accessDenied || (retryWithdrawn && !remove.pending))) {
     setDeleting(null);
   }
 
   const confirmDelete = async () => {
     const target = deleting;
-    if (target === null) {
+    if (target === null || list.accessDenied || retryWithdrawn) {
       return;
     }
     const { analysis, artifact, receiptId } = target;
