@@ -18,7 +18,7 @@ export function AccessDeniedNotice({
 }: {
   error: ApiError;
   resource: string;
-  context?: string;
+  context?: string | undefined;
   ref?: Ref<HTMLParagraphElement>;
 }) {
   return (

@@ -288,7 +288,7 @@ function TeamDialog({
   title: string;
   deniedTitle: string;
   denial: ApiError | null;
-  denialContext?: string;
+  denialContext?: string | undefined;
   onClose: () => void;
   focusFallback: TeamEditProps['focusFallback'];
   children: ReactNode;
