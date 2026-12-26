@@ -120,6 +120,33 @@ test('accepting a persistently different saved preference keeps a newer draft fo
   ]);
 });
 
+test('an antiforgery rejection keeps the preference draft and Save available without checking or replaying', async () => {
+  const rejection = deferred();
+  const detail = 'The request could not be verified. Reload the page and try again.';
+  const calls = fakeApi([
+    { path: '/me', body: administrator },
+    { method: 'PATCH', path: '/me/notification-settings', status: 403, body: { detail }, delay: rejection.promise },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/settings');
+  const draft = await screen.findByRole('checkbox', { name: 'Send me notification emails' });
+  const save = screen.getByRole('button', { name: 'Save settings' });
+  await user.click(draft);
+  await user.click(save);
+  await act(async () => rejection.resolve());
+
+  expect(screen.getByRole('alert')).toHaveTextContent(detail);
+  expect(save).toHaveFocus();
+  expect(save).toHaveAttribute('aria-disabled', 'false');
+  expect(draft).not.toBeChecked();
+  expect(screen.getByText('Last confirmed preference: On.')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Check saved preference' })).not.toBeInTheDocument();
+  expect(calls.map(({ method, path }) => [method, path])).toEqual([
+    ['GET', '/me'],
+    ['PATCH', '/me/notification-settings'],
+  ]);
+});
+
 test.each([401, 403])('a denied preference check (%i) preserves the unconfirmed save and its draft', async (status) => {
   const routes: FakeRoute[] = [
     { path: '/me', body: administrator },

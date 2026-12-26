@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { boundedRequest } from '../api/boundedRequest';
-import { api, isAccessDenial, UnconfirmedMutation } from '../api/client';
+import { api, isAccessDenial, isMutationAccessDenial, UnconfirmedMutation } from '../api/client';
 import type { Me } from '../api/types';
 import { AccessDeniedNotice } from '../components/AccessDeniedNotice';
 import { PageTitle } from '../components/PageTitle';
@@ -18,11 +18,16 @@ function savedMessage(me: Me) {
 export function Settings() {
   const { state, beginPreferenceUpdate } = useSession();
   const me = state.kind === 'signed-in' ? state.me : null;
-  const action = useAction({ inlineErrors: isAccessDenial });
-  const denial = isAccessDenial(action.error) ? action.error : null;
+  const checkDenied = useRef(false);
+  const action = useAction({
+    inlineErrors: (error) => (checkDenied.current ? isAccessDenial(error) : isMutationAccessDenial(error)),
+  });
   const [enabled, setEnabled] = useState(me?.notificationEmailsEnabled ?? true);
   const [unconfirmed, setUnconfirmed] = useState<boolean | null>(null);
   const [checkedPreference, setCheckedPreference] = useState<boolean | null>(null);
+  const denial = (unconfirmed !== null ? isAccessDenial(action.error) : isMutationAccessDenial(action.error))
+    ? action.error
+    : null;
   const saveButton = useRef<HTMLButtonElement>(null);
   const checkButton = useRef<HTMLButtonElement>(null);
   const denialNotice = useRef<HTMLParagraphElement>(null);
@@ -43,6 +48,7 @@ export function Settings() {
 
   const check = async (submitted: boolean, preferenceUpdate: ReturnType<typeof beginPreferenceUpdate>) => {
     if (!preferenceUpdate.isCurrent()) return;
+    checkDenied.current = false;
     setCheckedPreference(null);
     let data: Me;
     try {
@@ -50,6 +56,7 @@ export function Settings() {
     } catch (error) {
       if (!preferenceUpdate.isCurrent()) return;
       if (isAccessDenial(error)) {
+        checkDenied.current = true;
         const focused = document.activeElement;
         if (focused === checkButton.current) removedCheck.current = checkButton.current;
         if (focused === saveButton.current) removedCheck.current = saveButton.current;
@@ -88,6 +95,7 @@ export function Settings() {
     const submitted = enabled;
     const preferenceUpdate = beginPreferenceUpdate();
     if (!preferenceUpdate.isCurrent()) return;
+    checkDenied.current = false;
     void action.run(async () => {
       let data: Me;
       try {
@@ -95,7 +103,7 @@ export function Settings() {
       } catch (error) {
         if (!preferenceUpdate.isCurrent()) return;
         if (!(error instanceof UnconfirmedMutation)) {
-          if (isAccessDenial(error) && document.activeElement === saveButton.current) {
+          if (isMutationAccessDenial(error) && document.activeElement === saveButton.current) {
             removedCheck.current = saveButton.current;
           }
           throw error;
