@@ -10,6 +10,7 @@ public sealed class HerbergerOptions
 
     public ClubOptions Club { get; set; } = new();
 
+    /// <summary>The required absolute HTTPS base URL used by callers outside the Platform.</summary>
     public Uri? PublicBaseUrl { get; set; }
 
     public DatabaseOptions Database { get; set; } = new();
@@ -20,6 +21,9 @@ public sealed class HerbergerOptions
     public JobResourceDefaults Jobs { get; set; } = new();
 
     public ReverseProxyOptions ReverseProxy { get; set; } = new();
+
+    internal static bool ValidPublicBaseUrl(string? value) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps && uri.IsWellFormedOriginalString();
 
     internal static bool ValidJobResources(JobKindResources resources) => resources.CpuCores > 0 && resources.MemoryMib > 0;
 }

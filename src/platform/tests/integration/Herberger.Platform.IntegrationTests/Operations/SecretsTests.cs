@@ -58,6 +58,27 @@ public sealed class SecretsTests : IDisposable
         AssertNoSecretValues(run.Output);
     }
 
+    [Theory]
+    [InlineData("http://plain-http.example.org/stamp", true)]
+    [InlineData("http://plain-http.example.org/stamp", false)]
+    [InlineData("relative-stamp-url", true)]
+    [InlineData("relative-stamp-url", false)]
+    [InlineData("https://[invalid-host]/stamp", true)]
+    [InlineData("https://[invalid-host]/stamp", false)]
+    public async Task Invalid_public_base_url_stops_initialization_and_startup_without_echoing_it(string url, bool initialize)
+    {
+        WriteSecrets(("postgres_password", PostgresPassword), ("s3_access_key", AccessKey), ("s3_secret_key", SecretKey));
+
+        var run = await RunPlatformAsync(initialize ? ["initialize"] : [], ("Herberger__PublicBaseUrl", url));
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Contains(initialize ? "Initialization failed at step 'configuration'" : "Startup failed", run.Output, StringComparison.Ordinal);
+        Assert.Contains("Herberger:PublicBaseUrl must be an absolute HTTPS URL", run.Output, StringComparison.Ordinal);
+        Assert.DoesNotContain(url, run.Output, StringComparison.Ordinal);
+        Assert.DoesNotContain("Now listening", run.Output, StringComparison.Ordinal);
+        AssertNoSecretValues(run.Output);
+    }
+
     [Fact]
     public async Task Failed_initialization_output_never_contains_secret_values()
     {

@@ -165,13 +165,15 @@ shows a value.
 |---|---|---|---|
 | `HERBERGER_CLUB_NAME` | `Herberger__Club__Name` | Yes, on first initialization | The club's display name |
 | `HERBERGER_FIRST_ADMINISTRATOR_EMAIL` | `Herberger__Club__FirstAdministratorEmail` | Yes, on first initialization | Receives the first invitation |
-| `HERBERGER_PUBLIC_BASE_URL` | `Herberger__PublicBaseUrl` | Yes | Used in email links |
+| `HERBERGER_PUBLIC_BASE_URL` | `Herberger__PublicBaseUrl` | Yes | Absolute HTTPS URL callers use to reach the Platform (for example `https://club.example.org`); used in invitation and recovery links and Staff job claims |
 | `HERBERGER_SMTP_HOST`, `_PORT`, `_USERNAME`, `_FROM`, `_USE_STARTTLS` | `Herberger__Smtp__*` | Host and From: yes | The external relay |
 | `HERBERGER_OBJECT_STORE_BUCKET` | `Herberger__ObjectStore__Bucket` | No (default `herberger-media`) | The private media bucket |
 | `HERBERGER_HTTPS_PORT` | | No (default `443`) | The host port for HTTPS |
 | `HERBERGER_PUBLIC_HOST` | | With Caddy | The host name Caddy serves and gets the certificate for |
 | `HERBERGER_PROXY_BIND`, `HERBERGER_HTTP_PORT` | `Herberger__ReverseProxy__Trusted` is enabled by the proxy overrides | No (defaults `127.0.0.1`, `8080`) | Backend bind address and port for your own proxy |
 | `HERBERGER_PLATFORM_IMAGE`, `HERBERGER_RUSTFS_IMAGE`, `HERBERGER_CADDY_IMAGE` | | No | Image references |
+
+Both initialization and startup reject a missing or invalid public base URL without printing its value.
 
 The base Compose file fixes the internal database and storage endpoints. Other optional
 Platform settings can be set in a Compose override under `platform.environment`:

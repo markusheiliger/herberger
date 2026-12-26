@@ -89,9 +89,15 @@ internal static class PlatformHost
             throw new PlatformStartupException($"The secret '{SecretsConfiguration.SmtpPassword}' is required when the mail relay needs authentication.");
         }
 
-        var herberger = configuration.GetSection(HerbergerOptions.Section).Get<HerbergerOptions>() ?? new HerbergerOptions();
-        services.AddOptions<HerbergerOptions>().Bind(configuration.GetSection(HerbergerOptions.Section))
-            .Validate(o => o.PublicBaseUrl is not null, "Herberger:PublicBaseUrl is required.")
+        var section = configuration.GetSection(HerbergerOptions.Section);
+        // Validate before binding so URI conversion errors can't expose the configured value.
+        if (!HerbergerOptions.ValidPublicBaseUrl(section[nameof(HerbergerOptions.PublicBaseUrl)]))
+        {
+            throw new PlatformStartupException("Herberger:PublicBaseUrl must be an absolute HTTPS URL.");
+        }
+
+        var herberger = section.Get<HerbergerOptions>() ?? new HerbergerOptions();
+        services.AddOptions<HerbergerOptions>().Bind(section)
             .Validate(o => HerbergerOptions.ValidJobResources(o.Jobs.Detection), "Herberger:Jobs:Detection CPU cores and memory must be positive.")
             .Validate(o => HerbergerOptions.ValidJobResources(o.Jobs.Render), "Herberger:Jobs:Render CPU cores and memory must be positive.")
             .ValidateOnStart();
