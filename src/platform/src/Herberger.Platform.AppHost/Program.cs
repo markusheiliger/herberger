@@ -1,3 +1,5 @@
+#pragma warning disable ASPIRECERTIFICATES001 // Aspire's local development certificate provisioning.
+
 using Herberger.Platform.AppHost;
 
 var builder = DistributedApplication.CreateBuilder(args);
@@ -20,6 +22,10 @@ var rustfs = builder.AddContainer("rustfs", "rustfs/rustfs", "latest")
 
 var managementUi = builder.AddViteApp("management-ui", "../Herberger.Platform.ManagementUi")
     .WithNpm(install: false)
+    .WithHttpsDeveloperCertificate()
+    .WithDeveloperCertificateTrust(true)
+    .WithEndpoint("http", endpoint => endpoint.UriScheme = "https")
+    .WithEnvironment("HERBERGER_REQUIRE_VITE_HTTPS", "true")
     .WithHttpHealthCheck("/", endpointName: "http");
 var publicUrl = managementUi.GetEndpoint("http");
 
@@ -40,7 +46,7 @@ var platform = builder.AddDotnetProject("platform", PlatformProject)
     .WaitForCompletion(initialize);
 
 managementUi
-    .WithReference(platform)
+    .WithReference(platform.GetEndpoint("https"))
     .WaitFor(platform);
 
 builder.Build().Run();

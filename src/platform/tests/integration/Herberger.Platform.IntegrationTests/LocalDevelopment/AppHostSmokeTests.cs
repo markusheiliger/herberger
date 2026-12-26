@@ -47,13 +47,14 @@ public sealed class AppHostSmokeTests
         Assert.True(startedAt >= finishedAt, "The Platform started before initialization finished.");
         await notifications.WaitForResourceHealthyAsync("management-ui", ct);
 
-        using var client = app.CreateHttpClient("platform", "http");
+        using var client = app.CreateHttpClient("platform", "https");
         using var response = await client.GetAsync(new Uri("/health/ready", UriKind.Relative), ct);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
         Assert.Equal("ready", body.RootElement.GetProperty("status").GetString());
 
         using var ui = app.CreateHttpClient("management-ui", "http");
+        Assert.Equal(Uri.UriSchemeHttps, ui.BaseAddress?.Scheme);
         using var page = await ui.GetAsync(new Uri("/", UriKind.Relative), ct);
         Assert.Equal(HttpStatusCode.OK, page.StatusCode);
         Assert.Equal("text/html", page.Content.Headers.ContentType?.MediaType);
@@ -64,6 +65,26 @@ public sealed class AppHostSmokeTests
         Assert.Equal(HttpStatusCode.Unauthorized, direct.StatusCode);
         Assert.Equal(direct.StatusCode, proxied.StatusCode);
         Assert.Equal(direct.Content.Headers.ContentType?.MediaType, proxied.Content.Headers.ContentType?.MediaType);
+
+        using var probe = app.CreateHttpClient("platform", "http");
+        using var health = await probe.GetAsync(new Uri("/health/ready", UriKind.Relative), ct);
+        Assert.Equal(HttpStatusCode.OK, health.StatusCode);
+        using var cleartextApi = await probe.GetAsync(apiPath, ct);
+        Assert.Equal(HttpStatusCode.BadRequest, cleartextApi.StatusCode);
+        using var cleartextPage = await probe.GetAsync(new Uri("/", UriKind.Relative), ct);
+        Assert.Equal(HttpStatusCode.BadRequest, cleartextPage.StatusCode);
+
+        var cleartextUiAddress = new UriBuilder(Assert.NotNull(ui.BaseAddress)) { Scheme = Uri.UriSchemeHttp };
+        using var cleartextUi = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
+        var rejection = await Record.ExceptionAsync(async () =>
+        {
+            using var rejectedPage = await cleartextUi.GetAsync(cleartextUiAddress.Uri, ct);
+            Assert.Equal(HttpStatusCode.BadRequest, rejectedPage.StatusCode);
+        });
+        if (rejection is not null)
+        {
+            Assert.IsType<HttpRequestException>(rejection);
+        }
     }
 
     /// <summary>Generated test secrets must never meet a developer's persisted data volumes.</summary>

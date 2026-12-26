@@ -41,9 +41,11 @@ Open the Aspire dashboard URL printed in the terminal. It lists five workloads:
 | `platform` | The Platform; starts only after `initialize` finished successfully |
 | `management-ui` | The Vite development server for the Management Web UI, proxying `/api` to `platform` |
 
-Open the `management-ui` endpoint using its `localhost` URL so the browser can use the
-secure Management cookies. The Platform's HTTPS endpoint returns `{"status":"ready"}`
-at `/health/ready` once startup is complete.
+Open the `management-ui` endpoint using its `https://localhost` URL. Aspire supplies the local
+development certificate to Vite, which proxies `/api` and `/health` to the Platform over HTTPS.
+Use the HTTPS endpoint for direct API calls as well; the Platform's HTTP endpoint answers health
+probes only and rejects application requests. `/health/ready` returns `{"status":"ready"}` once
+startup is complete.
 
 Staff components are not started by Aspire. Run them separately against the Platform's HTTPS
 endpoint using the [published Staff contracts](../../../shared/platform-api/README.md).
