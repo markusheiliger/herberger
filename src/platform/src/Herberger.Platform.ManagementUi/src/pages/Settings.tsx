@@ -14,7 +14,7 @@ function savedMessage(me: Me) {
     : 'You will no longer receive notification emails.';
 }
 
-const savingLabel = 'Saving settings…';
+const savingAnnouncement = 'Saving settings…';
 const checkingLabel = 'Checking saved preference…';
 
 /** The administrator's own notification setting (FR-038b). */
@@ -156,7 +156,7 @@ export function Settings() {
             ref={saveButton}
             type="submit"
             pending={action.pending && unconfirmed === null}
-            pendingLabel={savingLabel}
+            pendingLabel="Saving…"
             aria-disabled={unconfirmed !== null}
           >
             Save settings
@@ -186,7 +186,9 @@ export function Settings() {
             )}
           </>
         )}
-        <PendingAnnouncement message={action.pending ? (unconfirmed === null ? savingLabel : checkingLabel) : ''} />
+        <PendingAnnouncement
+          message={action.pending ? (unconfirmed === null ? savingAnnouncement : checkingLabel) : ''}
+        />
       </form>
     </>
   );
