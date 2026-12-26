@@ -204,6 +204,13 @@ test.each([
     { path: '/teams', body: page([]) },
     { method: 'POST', path: '/auth/sign-out', status: 204 },
     {
+      method: 'PATCH',
+      path: '/me/notification-settings',
+      status: 400,
+      body: { title: 'Club notification settings could not be saved. Try again.' },
+      delay: response.promise,
+    },
+    {
       method: 'POST',
       path: invitation ? '/members/invitations' : '/teams',
       status: 201,
@@ -228,10 +235,12 @@ test.each([
     'true',
   );
 
-  if (when === 'after navigation') {
-    await user.click(screen.getByRole('link', { name: 'Settings' }));
-    await screen.findByRole('heading', { name: 'Settings' });
-  } else {
+  await user.click(screen.getByRole('link', { name: 'Settings' }));
+  const save = await screen.findByRole('button', { name: 'Save settings' });
+  await user.click(save);
+  expect(save).toHaveAttribute('aria-busy', 'true');
+
+  if (when !== 'after navigation') {
     await user.click(screen.getByRole('button', { name: 'Sign out' }));
     await screen.findByRole('heading', { name: 'Sign in' });
     expect(screen.getByRole('status')).toHaveTextContent('You are signed out.');
@@ -247,6 +256,7 @@ test.each([
   await act(async () => response.resolve());
   if (when === 'after navigation') {
     expect(screen.getByRole('status')).toHaveTextContent(`Invitation email queued for ${email}.`);
+    expect(screen.getByRole('alert')).toHaveTextContent('Club notification settings could not be saved. Try again.');
   } else {
     const status = screen.getByRole('status');
     if (when === 'after sign-out') expect(status).toHaveTextContent('You are signed out.');

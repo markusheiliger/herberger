@@ -367,6 +367,44 @@ test('another row can finish without clearing a pending grant or unlocking its s
   ]);
 });
 
+test.each(['success', 'error'] as const)('batched member completions announce both results (%s)', async (outcome) => {
+  const response = deferred();
+  const revoked = { ...coach, id: 'revoked-member', displayName: 'Rory Member', status: 'revoked' };
+  const failure = 'The invitation could not be queued. Try again.';
+  fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/members', body: page([coach, revoked]) },
+    {
+      method: 'PATCH',
+      path: `/members/${coach.id}`,
+      body: { ...coach, isAdministrator: true, version: 4 },
+      delay: response.promise,
+    },
+    {
+      method: 'POST',
+      path: `/members/${revoked.id}/reinvite`,
+      ...(outcome === 'success'
+        ? { body: { ...revoked, status: 'invited', version: 4 } }
+        : { status: 400, body: { title: failure } }),
+      delay: response.promise,
+    },
+  ]);
+  renderApp('/members');
+  fireEvent.click(await screen.findByRole('button', { name: 'Grant administrator access for Cole Coach' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Invite again Rory Member' }));
+  const status = screen.getByRole('status');
+  const alert = screen.getByRole('alert');
+
+  await act(async () => response.resolve());
+
+  expect(within(status).getByText('Cole Coach now has administrator access.')).toBeVisible();
+  if (outcome === 'success') {
+    expect(within(status).getByText('A new invitation email for Rory Member is queued.')).toBeVisible();
+  } else {
+    expect(within(alert).getByText(failure)).toBeVisible();
+  }
+});
+
 test.each([
   {
     before: coach,

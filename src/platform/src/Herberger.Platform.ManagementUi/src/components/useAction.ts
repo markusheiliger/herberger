@@ -14,13 +14,13 @@ export function useAction({
   inlineErrors = false,
   audience,
 }: { inlineErrors?: boolean; audience?: Parameters<typeof useNoticeActions>[0] } = {}): ActionState {
-  const { notify, clear } = useNoticeActions(audience);
+  const { notify, begin } = useNoticeActions(audience);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
 
   const run = useCallback(
     async (work: () => Promise<string | undefined>) => {
-      clear();
+      begin();
       setPending(true);
       setError(null);
       try {
@@ -46,7 +46,7 @@ export function useAction({
         setPending(false);
       }
     },
-    [clear, inlineErrors, notify],
+    [begin, inlineErrors, notify],
   );
 
   return { pending, error, run };

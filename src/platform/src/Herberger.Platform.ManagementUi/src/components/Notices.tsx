@@ -1,9 +1,19 @@
-import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  Fragment,
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { useSession } from '../session';
 
 type NoticeKind = 'success' | 'error';
 type Notify = (kind: NoticeKind, message: string) => void;
 type Notice = { kind: NoticeKind; message: string; scope: AbortSignal | undefined };
+type PublishedNotice = Notice & { id: number };
 
 const NoticeContext = createContext<(notice: Notice | null) => void>(() => undefined);
 
@@ -13,28 +23,53 @@ const NoticeContext = createContext<(notice: Notice | null) => void>(() => undef
  */
 export function NoticeProvider({ children }: { children: ReactNode }) {
   const { noticeScope } = useSession();
-  const [notice, setNotice] = useState<(Notice & { id: number }) | null>(null);
+  const [notices, setNotices] = useState<PublishedNotice[]>([]);
   const nextId = useRef(0);
+  const presented = useRef(0);
   const publish = useCallback((message: Notice | null) => {
-    setNotice(message === null ? null : { ...message, id: ++nextId.current });
+    // Retire only results already committed to the live regions, not updates queued in this render batch.
+    const cutoff = presented.current;
+    const notice = message === null ? null : { ...message, id: ++nextId.current };
+    setNotices((current) => {
+      const unpresented = current.filter(({ id }) => id > cutoff);
+      return notice === null ? unpresented : [...unpresented, notice];
+    });
   }, []);
-  const visible = notice?.scope === undefined || notice.scope === noticeScope ? notice : null;
-  if (visible !== notice) setNotice(null);
-  const success = visible?.kind === 'success' ? visible : null;
-  const error = visible?.kind === 'error' ? visible : null;
+  const visible = notices.filter(({ scope }) => scope === undefined || scope === noticeScope);
+  if (visible.length !== notices.length) setNotices(visible);
+  useLayoutEffect(() => {
+    const last = visible.at(-1);
+    if (last !== undefined) presented.current = last.id;
+  }, [visible]);
+  const successes = visible.filter(({ kind }) => kind === 'success');
+  const errors = visible.filter(({ kind }) => kind === 'error');
 
   return (
     <NoticeContext.Provider value={publish}>
       <div className="notices">
-        <p role="status" aria-live="polite" className={success ? 'notice notice-success' : 'notice'}>
-          {success && <span key={success.id}>{success.message}</span>}
-        </p>
-        <p role="alert" aria-live="assertive" className={error ? 'notice notice-error' : 'notice'}>
-          {error && <span key={error.id}>{error.message}</span>}
-        </p>
+        <NoticeRegion kind="success" notices={successes} />
+        <NoticeRegion kind="error" notices={errors} />
       </div>
       {children}
     </NoticeContext.Provider>
+  );
+}
+
+function NoticeRegion({ kind, notices }: { kind: NoticeKind; notices: PublishedNotice[] }) {
+  const success = kind === 'success';
+  return (
+    <p
+      role={success ? 'status' : 'alert'}
+      aria-live={success ? 'polite' : 'assertive'}
+      className={notices.length ? `notice notice-${kind}` : 'notice'}
+    >
+      {notices.map(({ id, message }, index) => (
+        <Fragment key={id}>
+          {index > 0 && <br />}
+          <span>{message}</span>
+        </Fragment>
+      ))}
+    </p>
   );
 }
 
@@ -51,11 +86,11 @@ export function useNoticeActions(audience: NoticeAudience = 'administrator') {
     },
     [publish, scope],
   );
-  const clear = useCallback(() => {
+  const begin = useCallback(() => {
     if (scope === null || scope?.aborted) return;
     publish(null);
   }, [publish, scope]);
-  return { notify, clear };
+  return { notify, begin };
 }
 
 export function useNotify(audience?: NoticeAudience): Notify {
