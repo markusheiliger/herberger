@@ -10,8 +10,11 @@ export interface ActionState {
 }
 
 /** One user action with pending feedback and a final success or error notice (FR-016). */
-export function useAction({ inlineErrors = false } = {}): ActionState {
-  const notify = useNotify();
+export function useAction({
+  inlineErrors = false,
+  audience,
+}: { inlineErrors?: boolean; audience?: Parameters<typeof useNotify>[0] } = {}): ActionState {
+  const notify = useNotify(audience);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
 

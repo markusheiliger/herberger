@@ -4,7 +4,7 @@ import { useAction } from './useAction';
 
 export function SignOutButton() {
   const { signOut } = useSession();
-  const action = useAction();
+  const action = useAction({ audience: 'public' });
   return (
     <PendingButton
       type="button"

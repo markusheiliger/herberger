@@ -14,7 +14,7 @@ export function Recovery() {
 }
 
 function RequestRecovery() {
-  const action = useAction();
+  const action = useAction({ audience: 'public' });
   const [email, setEmail] = useState('');
   const [accepted, setAccepted] = useState(false);
   const form = useRef<HTMLFormElement>(null);

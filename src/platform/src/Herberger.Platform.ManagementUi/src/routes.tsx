@@ -26,7 +26,7 @@ import { useSession } from './session';
 export function AppRoutes() {
   const { state, acknowledgeSignOut } = useSession();
   const { pathname } = useLocation();
-  const notify = useNotify();
+  const notify = useNotify('public');
   const signedOut = state.kind === 'signed-out' && state.confirmed === true;
   const stillSignedIn = (state.kind === 'signed-in' || state.kind === 'no-permission') && state.signOutFailed === true;
 
@@ -147,7 +147,7 @@ function RequireAdministrator({ children }: { children: ReactNode }) {
 
 function SessionUnavailable({ duringSignOut }: { duringSignOut: boolean }) {
   const { refresh } = useSession();
-  const retry = useAction();
+  const retry = useAction({ audience: 'public' });
   return (
     <SessionCheckUnavailable
       pending={retry.pending}

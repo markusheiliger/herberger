@@ -11,7 +11,7 @@ import { useSession } from '../session';
 export function SignIn() {
   const { state, refresh } = useSession();
   const location = useLocation();
-  const action = useAction();
+  const action = useAction({ audience: 'public' });
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const returnTo = (location.state as { returnTo?: string } | null)?.returnTo ?? '/members';

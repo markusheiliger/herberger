@@ -13,6 +13,7 @@ export type SessionState =
 
 interface Session {
   state: SessionState;
+  noticeScope: AbortSignal | null;
   refresh: () => Promise<SessionState | undefined>;
   signOut: () => Promise<void>;
   acknowledgeSignOut: () => void;
@@ -44,6 +45,8 @@ async function loadSession(request: AbortController): Promise<Exclude<SessionSta
 /** Who is signed in: an administrator, a member without administrator access, or nobody. */
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<SessionState>({ kind: 'loading' });
+  const [noticeScope, setNoticeScope] = useState<AbortSignal | null>(null);
+  const noticeSession = useRef<{ memberId: string; scope: AbortController } | null>(null);
   const active = useRef<AbortController | null>(null);
   const revision = useRef(0);
   const signingOut = useRef(false);
@@ -54,6 +57,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     active.current = null;
   }, []);
 
+  const updateNoticeSession = useCallback((memberId: string | undefined) => {
+    if (noticeSession.current?.memberId === memberId) return;
+    noticeSession.current?.scope.abort();
+    noticeSession.current = memberId === undefined ? null : { memberId, scope: new AbortController() };
+    setNoticeScope(noticeSession.current?.scope.signal ?? null);
+  }, []);
+
   const checkSession = useCallback(
     async (confirmSignOut = false) => {
       invalidate();
@@ -62,6 +72,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const loaded = await loadSession(request);
       if (active.current === request) {
         active.current = null;
+        updateNoticeSession(loaded.kind === 'signed-in' ? loaded.me.id : undefined);
         setState((current) => {
           if (!confirmSignOut && !(current.kind === 'unavailable' && current.duringSignOut)) return loaded;
           switch (loaded.kind) {
@@ -77,7 +88,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return loaded;
       }
     },
-    [invalidate],
+    [invalidate, updateNoticeSession],
   );
 
   const refresh = useCallback(() => checkSession(), [checkSession]);
@@ -88,6 +99,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     try {
       await api('/auth/sign-out', { method: 'POST' });
       invalidate();
+      updateNoticeSession(undefined);
       setState({ kind: 'signed-out', confirmed: true });
     } catch (error) {
       if (error instanceof UnconfirmedMutation) {
@@ -98,7 +110,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     } finally {
       signingOut.current = false;
     }
-  }, [checkSession, invalidate]);
+  }, [checkSession, invalidate, updateNoticeSession]);
 
   const acknowledgeSignOut = useCallback(() => {
     setState((current) => {
@@ -134,8 +146,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [refresh, invalidate]);
 
   const value = useMemo(
-    () => ({ state, refresh, signOut, acknowledgeSignOut, beginPreferenceUpdate }),
-    [state, refresh, signOut, acknowledgeSignOut, beginPreferenceUpdate],
+    () => ({ state, noticeScope, refresh, signOut, acknowledgeSignOut, beginPreferenceUpdate }),
+    [state, noticeScope, refresh, signOut, acknowledgeSignOut, beginPreferenceUpdate],
   );
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

@@ -190,6 +190,72 @@ test.each([401, 403])('session retries keep an unconfirmed sign-out tied to its 
 });
 
 test.each([
+  ['invitation', 'after navigation'],
+  ['invitation', 'after sign-out'],
+  ['team creation', 'after signing in again'],
+] as const)('an in-flight %s only publishes to its own session %s', async (operation, when) => {
+  const response = deferred();
+  const invitation = operation === 'invitation';
+  const email = 'private-invite@example.org';
+  const teamName = 'Private club team';
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/members', body: page([]) },
+    { path: '/teams', body: page([]) },
+    { method: 'POST', path: '/auth/sign-out', status: 204 },
+    {
+      method: 'POST',
+      path: invitation ? '/members/invitations' : '/teams',
+      status: 201,
+      body: invitation
+        ? { id: 'invited', email, displayName: 'Invited member', status: 'invited' }
+        : { id: 'created', name: teamName, archived: false },
+      delay: response.promise,
+    },
+  ];
+  fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp(invitation ? '/members' : '/teams');
+  if (invitation) {
+    await user.type(await screen.findByLabelText('Email address'), email);
+    await user.type(screen.getByLabelText('Name'), 'Invited member');
+  } else {
+    await user.type(await screen.findByLabelText('Team name'), teamName);
+  }
+  await user.click(screen.getByRole('button', { name: invitation ? 'Send invitation' : 'Create team' }));
+  expect(screen.getByRole('button', { name: invitation ? 'Queueing…' : 'Creating…' })).toHaveAttribute(
+    'aria-busy',
+    'true',
+  );
+
+  if (when === 'after navigation') {
+    await user.click(screen.getByRole('link', { name: 'Settings' }));
+    await screen.findByRole('heading', { name: 'Settings' });
+  } else {
+    await user.click(screen.getByRole('button', { name: 'Sign out' }));
+    await screen.findByRole('heading', { name: 'Sign in' });
+    expect(screen.getByRole('status')).toHaveTextContent('You are signed out.');
+    if (when === 'after signing in again') {
+      routes.push({ method: 'POST', path: '/auth/sign-in', status: 204 });
+      await user.type(screen.getByLabelText('Email address'), administrator.email);
+      await user.type(screen.getByLabelText('Password'), 'test password');
+      await user.click(screen.getByRole('button', { name: 'Sign in' }));
+      await screen.findByRole('heading', { name: 'Members' });
+    }
+  }
+
+  await act(async () => response.resolve());
+  if (when === 'after navigation') {
+    expect(screen.getByRole('status')).toHaveTextContent(`Invitation email queued for ${email}.`);
+  } else {
+    const status = screen.getByRole('status');
+    expect(status).toHaveTextContent('You are signed out.');
+    expect(status).not.toHaveTextContent(invitation ? email : teamName);
+    expect(screen.getByRole('alert')).toBeEmptyDOMElement();
+  }
+});
+
+test.each([
   ['save', 'during confirmation'],
   ['status check', 'during confirmation'],
   ['save', 'after sign-out'],

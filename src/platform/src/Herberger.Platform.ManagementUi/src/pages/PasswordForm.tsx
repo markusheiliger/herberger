@@ -25,7 +25,7 @@ export function PasswordForm({
   requestAnotherLink,
   instructions,
 }: PasswordFormProps) {
-  const action = useAction();
+  const action = useAction({ audience: 'public' });
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [mismatch, setMismatch] = useState(false);
