@@ -974,7 +974,7 @@ test('opening the job failure email link signed out and signing in meet separate
       action: 'open signed-out email link: session unavailable',
       ...(await measureAnalysisLinkNavigation(page, link)),
     });
-    await expect(page.getByRole('alert')).toHaveText(sessionUnavailable.text);
+    await expect(page.getByRole('main').getByRole('alert')).toHaveText(sessionUnavailable.text);
     await expect(page.getByRole('button', { name: 'Try again' })).toBeEnabled();
     expect([sessionReads, signIns, detailReads]).toEqual([1, 0, 0]);
   }
