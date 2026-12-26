@@ -60,7 +60,9 @@ test('deleting a video hides it immediately and resumes retry and cleanup tracki
   const started = renderApp('/media');
   await user.click(await screen.findByRole('button', { name: 'Delete video game.mkv of Home game' }));
   const dialog = await screen.findByRole('dialog', { name: 'Delete video', hidden: true });
-  expect(dialog).toHaveTextContent('Any active analyses are withdrawn, and their jobs lose Platform access immediately.');
+  expect(dialog).toHaveTextContent(
+    'Any active analyses are withdrawn, and their jobs lose Platform access immediately.',
+  );
   expect(dialog).toHaveTextContent(
     'The video, its prepared copy and its processing results are removed from storage in the background.',
   );
