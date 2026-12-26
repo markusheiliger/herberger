@@ -33,6 +33,10 @@ name another job (User Story 5, scenario 5).
 | `POST /job/artifacts/uploads` (and its part, status and complete endpoints) | Upload a result | Conventions § Upload sessions. `kind` must match the job: `detection-results` for detection jobs, `overlay-video` for render jobs. `contentType` must be `application/json` for detection results and `video/mp4` for the overlay, the types the Client is served. |
 | `POST /job/outcome` | Report the final outcome | `{ result: "succeeded" \| "failed", artifactUploadIds?: [...], failureReason?, resourceNeedsUnmet?: bool }` → `200` with the stored outcome. Success requires exactly one completed upload of the expected kind owned by this attempt; otherwise the Platform returns `409`. Idempotent: a repeated report returns the first stored outcome and changes nothing (FR-031). A report with `resourceNeedsUnmet: true` is recorded as a failure (FR-028a). |
 
+If `GET /job` cannot load input metadata, known dependency outages return
+`503 dependency-unavailable` with `Retry-After`; unexpected failures return `500 unexpected`.
+Neither response ends the claim, and the caller can retry while the claim is active.
+
 ## Credential lifetime
 
 | Event | Effect on the job credential |

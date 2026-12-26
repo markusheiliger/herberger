@@ -54,7 +54,10 @@ public static partial class JobEndpoints
     {
         ArgumentNullException.ThrowIfNull(group);
         group.RequireAuthorization(Policies.JobCredential);
-        group.MapGet(string.Empty, DescribeAsync).Produces<JobDescriptorResponse>().ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+        group.MapGet(string.Empty, DescribeAsync)
+            .Produces<JobDescriptorResponse>()
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
         group.MapMethods("/inputs/{inputId:guid}", [HttpMethods.Get, HttpMethods.Head], ReadInputAsync)
             .Produces(StatusCodes.Status200OK, contentType: "application/octet-stream")
             .Produces(StatusCodes.Status206PartialContent, contentType: "application/octet-stream");

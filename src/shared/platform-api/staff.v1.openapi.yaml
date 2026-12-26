@@ -133,6 +133,12 @@ paths:
                 $ref: "#/components/schemas/JobDescriptor"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "500":
+          description: "unexpected: a Platform error prevented reading the job descriptor; retry with the same active claim"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
         "503":
           $ref: "#/components/responses/JobDescriptorUnavailable"
   /job/inputs/{inputId}:
