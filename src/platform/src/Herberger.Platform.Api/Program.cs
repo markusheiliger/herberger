@@ -58,6 +58,8 @@ internal static class PlatformHost
         builder.Configuration.AddPlatformSecrets(builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing"));
         var redactor = new SecretRedactor(SecretsConfiguration.SecretValues(builder.Configuration));
         builder.Services.AddSingleton(redactor);
+        // YARP logs the complete request destination and raw transport exceptions. MediaReadForwarder logs safe outcomes instead.
+        builder.Logging.AddFilter("Yarp.ReverseProxy.Forwarder.HttpForwarder", LogLevel.None);
         builder.Logging.AddOpenTelemetry(options =>
         {
             options.IncludeFormattedMessage = true;

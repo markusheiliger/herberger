@@ -1,6 +1,7 @@
 using System.Net;
 using Herberger.Platform.Api.Problems;
 using Herberger.Platform.Storage;
+using OpenTelemetry;
 using Yarp.ReverseProxy.Forwarder;
 
 namespace Herberger.Platform.Api.Media;
@@ -31,19 +32,35 @@ public sealed partial class MediaReadForwarder(IHttpForwarder forwarder, ObjectS
         ArgumentNullException.ThrowIfNull(context);
         var target = new Uri(await objectStore.GetPresignedReadUrlAsync(key, head: HttpMethods.IsHead(context.Request.Method)).ConfigureAwait(false));
         var transformer = new PresignedTransformer(target);
-        var error = await forwarder.SendAsync(
-            context,
-            target.GetLeftPart(UriPartial.Authority),
-            _client,
-            ForwarderRequestConfig.Empty,
-            transformer).ConfigureAwait(false);
+        ForwarderError error;
+        // Outbound HTTP spans can retain the object path even when query strings are redacted.
+        using (SuppressInstrumentationScope.Begin())
+        {
+            error = await forwarder.SendAsync(
+                context,
+                target.GetLeftPart(UriPartial.Authority),
+                _client,
+                ForwarderRequestConfig.Empty,
+                transformer).ConfigureAwait(false);
+        }
+
+        if (context.RequestAborted.IsCancellationRequested)
+        {
+            return Results.Empty;
+        }
+
+        if (transformer.UpstreamFailureStatus is { } status)
+        {
+            LogUpstreamFailure(logger, (int)status);
+        }
+
+        if (error != ForwarderError.None)
+        {
+            LogTransportFailure(logger, error);
+        }
+
         if ((error != ForwarderError.None || transformer.UpstreamFailureStatus is not null) && !context.Response.HasStarted)
         {
-            if (transformer.UpstreamFailureStatus is { } status)
-            {
-                LogUpstreamFailure(logger, (int)status);
-            }
-
             context.Response.Clear();
             context.Response.Headers.RetryAfter = "5";
             return ProblemMapping.Problem(ProblemTypes.DependencyUnavailable, "The media store is unavailable. Try again in a moment.");
@@ -56,6 +73,9 @@ public sealed partial class MediaReadForwarder(IHttpForwarder forwarder, ObjectS
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "The media store returned HTTP {UpstreamStatus} for an authorized read")]
     private static partial void LogUpstreamFailure(ILogger logger, int upstreamStatus);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Media forwarding failed during an authorized read: {ForwarderError}")]
+    private static partial void LogTransportFailure(ILogger logger, ForwarderError forwarderError);
 
     private sealed class PresignedTransformer(Uri target) : HttpTransformer
     {

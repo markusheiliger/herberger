@@ -1,14 +1,18 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using Amazon.Runtime;
 using Amazon.S3;
 using Amazon.S3.Model;
-using Herberger.Platform.Api.Media;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using OpenTelemetry;
+using OpenTelemetry.Logs;
+using OpenTelemetry.Trace;
 
 namespace Herberger.Platform.IntegrationTests.Media;
 
@@ -77,37 +81,85 @@ public sealed class MediaReadTests(PostgresFixture postgres, RustFsFixture objec
     }
 
     [Fact]
-    public async Task A_missing_object_is_a_retryable_503_with_a_status_only_operator_diagnostic()
+    public async Task Authorized_reads_export_only_safe_diagnostics_even_when_the_store_fails()
     {
         await using var provisioned = await CreateAsync();
-        var logger = new MediaReadLogger();
-        await using var factory = new PlatformFactory(provisioned.Dependencies,
-            configureServices: services => services.AddSingleton<ILogger<MediaReadForwarder>>(logger));
-        var (client, videoId, _) = await AcceptedVideoAsync(factory, 10);
-        using var __ = client;
+        await using var relay = new TcpRelay(objectStore.Endpoint);
+        using var logs = new DiagnosticExporter<LogRecord>(record =>
+            $"{record.CategoryName} {record.Body} {record.FormattedMessage} {record.Exception} " +
+            string.Join(" ", record.Attributes ?? []));
+        using var traces = new DiagnosticExporter<Activity>(activity =>
+            $"{activity.DisplayName} {activity.StatusDescription} " + string.Join(" ", activity.TagObjects) + " " +
+            string.Join(" ", activity.Events.SelectMany(item => item.Tags)));
+        await using var factory = new PlatformFactory(provisioned.Dependencies with { ObjectStoreEndpoint = relay.Endpoint },
+            configureServices: services =>
+            {
+                services.AddLogging(logging => logging.AddOpenTelemetry(options =>
+                    options.AddProcessor(new SimpleLogRecordExportProcessor(logs))));
+                services.AddOpenTelemetry().WithTracing(tracing =>
+                    tracing.AddProcessor(new SimpleActivityExportProcessor(traces)));
+            });
+        var (client, videoId, content) = await AcceptedVideoAsync(factory, 10);
+        using var _ = client;
         var playbackKey = await Seed.QueryAsync<string>(factory, "SELECT playback_key FROM app.video WHERE id = @videoId", new { videoId });
-        await factory.Services.GetRequiredService<ObjectStore>().DeleteAsync(playbackKey, TestContext.Current.CancellationToken);
+        var store = factory.Services.GetRequiredService<ObjectStore>();
+        var target = await store.GetPresignedReadUrlAsync(playbackKey);
 
-        using var response = await PlaybackAsync(client, videoId);
+        logs.Entries.Clear();
+        traces.Entries.Clear();
+        using var range = await PlaybackAsync(client, videoId, r => r.Headers.Range = new RangeHeaderValue(0, 2));
+        Assert.Equal(HttpStatusCode.PartialContent, range.StatusCode);
+        Assert.Equal(content[..3], await range.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+        AssertNoDestination();
 
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
-        Assert.Equal("https://herberger.app/problems/dependency-unavailable", await ManagementSession.ProblemTypeAsync(response));
-        Assert.Equal(TimeSpan.FromSeconds(5), response.Headers.RetryAfter?.Delta);
-        AssertNoStoreDetails(factory, response);
-        var entry = Assert.Single(logger.Entries);
-        Assert.Equal(LogLevel.Warning, entry.Level);
-        Assert.Equal("The media store returned HTTP 404 for an authorized read", entry.Message);
-        Assert.Null(entry.Error);
+        await store.DeleteAsync(playbackKey, TestContext.Current.CancellationToken);
+        logs.Entries.Clear();
+        traces.Entries.Clear();
+        await AssertRetryableFailureAsync();
+        Assert.Contains(logs.Entries, entry => entry.Contains(
+            "The media store returned HTTP 404 for an authorized read", StringComparison.Ordinal));
+        AssertNoDestination();
+
+        await relay.StopAsync();
+        await AssertRetryableFailureAsync();
+        Assert.Contains(logs.Entries, entry => entry.Contains(
+            "Media forwarding failed during an authorized read: Request", StringComparison.Ordinal));
+        AssertNoDestination();
+
+        async Task AssertRetryableFailureAsync()
+        {
+            using var response = await PlaybackAsync(client, videoId);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+            Assert.Equal("https://herberger.app/problems/dependency-unavailable", await ManagementSession.ProblemTypeAsync(response));
+            Assert.Equal(TimeSpan.FromSeconds(5), response.Headers.RetryAfter?.Delta);
+            AssertNoStoreDetails(factory, response);
+        }
+
+        void AssertNoDestination()
+        {
+            foreach (var entry in logs.Entries.Concat(traces.Entries))
+            {
+                Assert.DoesNotContain(target, entry, StringComparison.Ordinal);
+                Assert.DoesNotContain(playbackKey, entry, StringComparison.Ordinal);
+                Assert.DoesNotContain("X-Amz-Signature", entry, StringComparison.OrdinalIgnoreCase);
+            }
+        }
     }
 
-    private sealed class MediaReadLogger : ILogger<MediaReadForwarder>
+    private sealed class DiagnosticExporter<T>(Func<T, string> format) : BaseExporter<T>
+        where T : class
     {
-        public List<(LogLevel Level, string Message, Exception? Error)> Entries { get; } = [];
+        public ConcurrentQueue<string> Entries { get; } = new();
 
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => true;
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter) => Entries.Add((logLevel, formatter(state, exception), exception));
+        public override ExportResult Export(in Batch<T> batch)
+        {
+            foreach (var item in batch)
+            {
+                Entries.Enqueue(format(item));
+            }
+
+            return ExportResult.Success;
+        }
     }
 
     [Fact]
