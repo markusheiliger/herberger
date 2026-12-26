@@ -165,7 +165,7 @@ shows a value.
 |---|---|---|---|
 | `HERBERGER_CLUB_NAME` | `Herberger__Club__Name` | Yes, on first initialization | The club's display name |
 | `HERBERGER_FIRST_ADMINISTRATOR_EMAIL` | `Herberger__Club__FirstAdministratorEmail` | Yes, on first initialization | Receives the first invitation |
-| `HERBERGER_PUBLIC_BASE_URL` | `Herberger__PublicBaseUrl` | Yes | Absolute HTTPS URL callers use to reach the Platform (for example `https://club.example.org`); used in invitation and recovery links and Staff job claims |
+| `HERBERGER_PUBLIC_BASE_URL` | `Herberger__PublicBaseUrl` | Yes | Absolute HTTPS URL without a query or fragment (for example `https://club.example.org`); used in invitation and recovery links and Staff job claims |
 | `HERBERGER_SMTP_HOST`, `_PORT`, `_USERNAME`, `_FROM`, `_USE_STARTTLS` | `Herberger__Smtp__*` | Host and From: yes | The external relay |
 | `HERBERGER_OBJECT_STORE_BUCKET` | `Herberger__ObjectStore__Bucket` | No (default `herberger-media`) | The private media bucket |
 | `HERBERGER_HTTPS_PORT` | | No (default `443`) | The host port for HTTPS |

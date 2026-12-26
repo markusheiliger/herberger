@@ -43,7 +43,7 @@ names the secret but never shows its value (User Story 1, scenario 3).
 |---|---|---|
 | `Herberger__Club__Name` | Yes, on first initialization | The club's display name |
 | `Herberger__Club__FirstAdministratorEmail` | Yes, on first initialization | Receives the first invitation |
-| `Herberger__PublicBaseUrl` | Yes | Absolute HTTPS URL used in invitation and recovery links and as `platformBaseUrl` in Staff job claims |
+| `Herberger__PublicBaseUrl` | Yes | Absolute HTTPS URL without a query or fragment, used in invitation and recovery links and as `platformBaseUrl` in Staff job claims |
 | `Herberger__Database__Host`, `__Port`, `__Name`, `__UserName` | No (defaults `postgres`, `5432`, `herberger`, `herberger`) | Where PostgreSQL is; the password comes from the `postgres_password` secret |
 | `Herberger__ObjectStore__Endpoint`, `__Bucket`, `__Region` | Endpoint: yes (for example `http://rustfs:9000`) | Where the private object store is; the keys come from the `s3_access_key` and `s3_secret_key` secrets |
 | `Herberger__Smtp__Host`, `__Port`, `__UserName`, `__From`, `__UseStartTls` | Yes | The external relay, configured by the operator |

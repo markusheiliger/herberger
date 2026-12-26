@@ -1,5 +1,8 @@
 using System.Diagnostics;
+using Herberger.Platform.Api.Configuration;
 using Herberger.Platform.ContractTests.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Herberger.Platform.IntegrationTests.Operations;
 
@@ -13,6 +16,7 @@ public sealed class SecretsTests : IDisposable
     private const string PostgresPassword = "pg-Secret-Value-4711";
     private const string AccessKey = "s3-Access-Value-4711";
     private const string SecretKey = "s3-Secret-Value-4711";
+    private const string ValidPublicBaseUrl = "https://club.example.org/stamp";
 
     private readonly string _secrets = Directory.CreateTempSubdirectory("herberger-secrets-").FullName;
 
@@ -65,6 +69,10 @@ public sealed class SecretsTests : IDisposable
     [InlineData("relative-stamp-url", false)]
     [InlineData("https://[invalid-host]/stamp", true)]
     [InlineData("https://[invalid-host]/stamp", false)]
+    [InlineData("https://club.example.org/stamp?tracking=value", true)]
+    [InlineData("https://club.example.org/stamp?tracking=value", false)]
+    [InlineData("https://club.example.org/stamp#section", true)]
+    [InlineData("https://club.example.org/stamp#section", false)]
     public async Task Invalid_public_base_url_stops_initialization_and_startup_without_echoing_it(string url, bool initialize)
     {
         WriteSecrets(("postgres_password", PostgresPassword), ("s3_access_key", AccessKey), ("s3_secret_key", SecretKey));
@@ -73,10 +81,23 @@ public sealed class SecretsTests : IDisposable
 
         Assert.NotEqual(0, run.ExitCode);
         Assert.Contains(initialize ? "Initialization failed at step 'configuration'" : "Startup failed", run.Output, StringComparison.Ordinal);
-        Assert.Contains("Herberger:PublicBaseUrl must be an absolute HTTPS URL", run.Output, StringComparison.Ordinal);
+        Assert.Contains("Herberger:PublicBaseUrl must be an absolute HTTPS URL without a query or fragment", run.Output, StringComparison.Ordinal);
         Assert.DoesNotContain(url, run.Output, StringComparison.Ordinal);
         Assert.DoesNotContain("Now listening", run.Output, StringComparison.Ordinal);
         AssertNoSecretValues(run.Output);
+    }
+
+    [Fact]
+    public async Task Startup_accepts_an_https_base_url_with_a_path()
+    {
+        await using var app = PlatformHost.Build([
+            "--environment=Testing", $"--Herberger:PublicBaseUrl={ValidPublicBaseUrl}",
+            $"--postgres_password={PostgresPassword}", $"--s3_access_key={AccessKey}", $"--s3_secret_key={SecretKey}",
+            "--Herberger:ObjectStore:Endpoint=http://127.0.0.1:1",
+        ]);
+
+        var configured = app.Services.GetRequiredService<IOptions<HerbergerOptions>>().Value.PublicBaseUrl;
+        Assert.Equal(new Uri(ValidPublicBaseUrl), configured);
     }
 
     [Fact]
@@ -126,7 +147,7 @@ public sealed class SecretsTests : IDisposable
         start.Environment["ASPNETCORE_ENVIRONMENT"] = "Production";
         start.Environment["DOTNET_ENVIRONMENT"] = "Production";
         start.Environment["HERBERGER_SECRETS_DIR"] = _secrets;
-        start.Environment["Herberger__PublicBaseUrl"] = "https://club.example.org";
+        start.Environment["Herberger__PublicBaseUrl"] = ValidPublicBaseUrl;
         start.Environment["Herberger__Club__Name"] = "Test Club";
         start.Environment["Herberger__Club__FirstAdministratorEmail"] = "first.admin@example.org";
         start.Environment["Herberger__Database__Host"] = "127.0.0.1";
