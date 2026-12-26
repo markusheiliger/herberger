@@ -44,6 +44,156 @@ async function expectAccessible(page: Page): Promise<void> {
   expect(results.violations, results.violations.map((v) => `${v.id}: ${v.help}`).join('\n')).toEqual([]);
 }
 
+const receiptCreatedAt = '2026-01-01T10:00:00Z';
+const receiptVideo = {
+  id: 'receipt-video',
+  originalFileName: 'Receipt.mkv',
+  matchTitle: 'Home game',
+  teamName: 'Juniors',
+  inspectionState: 'accepted',
+  sizeBytes: 100,
+  createdAt: receiptCreatedAt,
+  version: 1,
+};
+const receiptArtifact = {
+  id: 'receipt-artifact',
+  kind: 'overlay-video',
+  sizeBytes: 100,
+  createdAt: receiptCreatedAt,
+  version: 1,
+};
+const receiptAnalysis = {
+  id: 'receipt-analysis',
+  videoId: receiptVideo.id,
+  videoFileName: receiptVideo.originalFileName,
+  matchTitle: receiptVideo.matchTitle,
+  teamName: receiptVideo.teamName,
+  requestedByName: 'Club coach',
+  stage: 'completed',
+  stageChangedAt: receiptCreatedAt,
+  artifacts: [receiptArtifact],
+};
+const receiptDelivery = {
+  id: 'receipt-email',
+  recipient: 'receipt@example.org',
+  template: 'invitation',
+  status: 'failed',
+  attemptCount: 3,
+  createdAt: receiptCreatedAt,
+};
+
+for (const scenario of [
+  {
+    page: '/media',
+    list: '/videos',
+    item: receiptVideo,
+    mutation: `/videos/${receiptVideo.id}`,
+    opener: 'Delete video Receipt.mkv of Home game',
+    retry: 'Retry deletion Receipt.mkv of Home game',
+    confirm: 'Delete video',
+    caption: 'Videos of the club',
+  },
+  {
+    page: '/analyses',
+    list: '/analyses',
+    item: receiptAnalysis,
+    mutation: `/artifacts/${receiptArtifact.id}`,
+    opener: 'Delete overlay video of Receipt.mkv',
+    retry: 'Retry deletion overlay video of Receipt.mkv',
+    confirm: 'Delete results',
+    caption: 'Processing requests of the club',
+  },
+  {
+    page: '/email-deliveries',
+    list: '/email-deliveries',
+    item: receiptDelivery,
+    mutation: `/email-deliveries/${receiptDelivery.id}/retry`,
+    opener: 'Retry email to receipt@example.org',
+    retry: 'Retry submission email to receipt@example.org',
+    confirm: null,
+    caption: 'Email deliveries',
+  },
+]) {
+  for (const denied of [false, true]) {
+    for (const moveAway of [false, true]) {
+      test(`automatic receipt ${denied ? 'denial' : 'acceptance'} preserves retry focus on ${scenario.page} (moved away: ${moveAway})`, async ({
+        page,
+      }) => {
+        const prefix = '/api/management/v1';
+        const email = scenario.confirm === null;
+        const complete = { status: 'completed', totalObjects: 1, remainingObjects: 0 };
+        let operationId: string | null = null;
+        let checks = 0;
+        let submissions = 0;
+        let settle = false;
+        await page.route(`**${prefix}/**`, (route) => {
+          const url = new URL(route.request().url());
+          const path = url.pathname.slice(prefix.length);
+          if (path === '/me') {
+            return route.fulfill({
+              json: { id: 'receipt-admin', displayName: 'Receipt administrator', isAdministrator: true },
+            });
+          }
+          if (path === scenario.list) {
+            return route.fulfill({ json: { items: [scenario.item], nextCursor: null } });
+          }
+          if (path === scenario.mutation && route.request().method() === (email ? 'POST' : 'DELETE')) {
+            submissions++;
+            operationId = url.searchParams.get('operationId');
+            return route.fulfill({ status: 502 });
+          }
+          const receipt = email
+            ? `/email-deliveries/${receiptDelivery.id}/retries/${operationId}`
+            : `/media-deletions/${operationId}`;
+          if (operationId !== null && path === receipt) {
+            checks++;
+            if (!settle) return route.fulfill({ status: 404 });
+            if (denied) return route.fulfill({ status: 403 });
+            return route.fulfill({ json: email ? { status: 'queued' } : { id: operationId, ...complete } });
+          }
+          throw new Error(`Unexpected receipt request: ${route.request().method()} ${path}`);
+        });
+        await page.clock.install();
+        await page.goto(scenario.page);
+        const opener = page.getByRole('button', { name: scenario.opener, exact: true });
+        await opener.waitFor();
+        await keyboardPress(page, opener);
+        if (scenario.confirm !== null) {
+          await keyboardPress(page, page.getByRole('dialog').getByRole('button', { name: scenario.confirm }));
+        }
+        await expect(page.getByText(/The Platform did not confirm the request/)).toBeVisible();
+        if (!email) await expect(opener).toBeVisible();
+        await page.clock.fastForward(5000);
+        const retry = page.getByRole('button', { name: scenario.retry, exact: true });
+        await expect(retry).toBeEnabled();
+        expect(checks).toBeGreaterThanOrEqual(1);
+
+        await tabTo(page, retry);
+        const elsewhere = page.getByRole('button', { name: 'Sign out' });
+        if (moveAway) await tabTo(page, elsewhere);
+        await expect(moveAway ? elsewhere : retry).toBeFocused();
+        settle = true;
+        await page.clock.fastForward(5000);
+
+        const background = page.getByRole('region', { name: 'Background operations' });
+        await expect(
+          background.getByText(
+            denied ? /You don’t have permission/ : email ? /Queued for delivery/ : /Storage cleanup complete/,
+          ),
+        ).toBeVisible();
+        await expect(retry).toHaveCount(0);
+        const landmark = email
+          ? page.getByRole('combobox', { name: 'Show' })
+          : scenario.page === '/media' && !denied
+            ? page.getByText('There are no videos yet. Coaches upload them with the Client.')
+            : page.getByText(scenario.caption, { exact: true });
+        await expect(moveAway ? elsewhere : landmark).toBeFocused();
+        expect(submissions).toBe(1);
+      });
+    }
+  }
+}
+
 for (const administratorSession of [true, false]) {
   const heading = administratorSession ? 'Teams' : 'No permission';
   test(`keyboard focus follows an unavailable session check back to ${heading}`, async ({ page }) => {

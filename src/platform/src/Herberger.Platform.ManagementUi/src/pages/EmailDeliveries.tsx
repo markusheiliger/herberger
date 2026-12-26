@@ -81,6 +81,7 @@ export function EmailDeliveries() {
       </div>
       <DataTable
         caption="Email deliveries"
+        preserveRowFocus
         list={list}
         rowKey={(d) => d.id}
         empty={
@@ -105,7 +106,8 @@ export function EmailDeliveries() {
                 ((retry.pending && busyId === d.id) ||
                   !retries.some(
                     ({ id, status, receiptMissing, targetUnavailable }) =>
-                      id === d.id && (targetUnavailable || (status === 'queued' && !receiptMissing)),
+                      id === d.id &&
+                      (targetUnavailable || ((status === 'queued' || status === 'sent') && !receiptMissing)),
                   )) ? (
                 <PendingButton
                   ref={retryButton}

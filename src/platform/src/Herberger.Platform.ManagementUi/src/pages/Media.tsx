@@ -50,6 +50,7 @@ export function Media() {
       </p>
       <DataTable
         caption="Videos of the club"
+        preserveRowFocus
         list={{ ...list, items: list.items.filter((video) => !hidden(video.id)) }}
         rowKey={(v) => v.id}
         empty="There are no videos yet. Coaches upload them with the Client."
@@ -66,6 +67,7 @@ export function Media() {
               const action = retryId(v.id) ? 'Retry deletion' : 'Delete video';
               return (
                 <button
+                  key={action}
                   type="button"
                   className="danger"
                   aria-label={`${action} ${v.originalFileName} of ${v.matchTitle}`}

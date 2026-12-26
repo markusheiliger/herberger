@@ -110,6 +110,7 @@ export function Analyses() {
                       <li key={artifact.id}>
                         {artifactKindLabel(artifact.kind)} ({formatBytes(artifact.sizeBytes)}){' '}
                         <button
+                          key={action}
                           type="button"
                           className="danger"
                           aria-label={`${action} ${artifactKindLabel(artifact.kind).toLowerCase()} of ${a.videoFileName}`}
