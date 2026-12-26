@@ -92,6 +92,8 @@ paths:
       responses:
         "202":
           description: Accepted
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
         "415":
           $ref: "#/components/responses/UnsupportedMediaType"
   /auth/recovery/{token}:
@@ -533,6 +535,8 @@ paths:
       responses:
         "202":
           description: Queued
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -674,6 +678,8 @@ paths:
       responses:
         "202":
           $ref: "#/components/responses/MediaDeletionAccepted"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -808,6 +814,8 @@ paths:
       responses:
         "202":
           $ref: "#/components/responses/MediaDeletionAccepted"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -1081,6 +1089,12 @@ components:
       description: An RFC 9457 problem document (contracts/http-conventions.md § Errors). It never contains stack traces, SQL, object-store keys or other members' data.
       type: object
       required: [type, title, status]
+      if:
+        properties:
+          type:
+            const: "https://herberger.app/problems/validation-failed"
+      then:
+        required: [errors]
       properties:
         type:
           type: string
@@ -1097,9 +1111,11 @@ components:
           type: string
         errors:
           type: object
-          description: For validation-failed, the messages for each field.
+          description: Required for validation-failed. Messages keyed by field, or a request location when no safe field is available.
+          minProperties: 1
           additionalProperties:
             type: array
+            minItems: 1
             items:
               type: string
         supportedVersions:

@@ -22,4 +22,23 @@ public sealed class ResponseSchemaValidatorTests
 
         Assert.Contains(errors, e => e.Contains("not documented", StringComparison.Ordinal));
     }
+
+    [Theory]
+    [InlineData("/api/client/v1/teams")]
+    [InlineData("/api/staff/v1/manager/jobs/available")]
+    [InlineData("/api/management/v1/teams")]
+    public void Validation_errors_are_required_and_nonempty_only_for_validation_failed(string path)
+    {
+        var contract = path.Split('/')[2] switch
+        {
+            "client" => ResponseSchemaValidator.Client,
+            "staff" => ResponseSchemaValidator.Staff,
+            _ => ResponseSchemaValidator.Management,
+        };
+        IReadOnlyList<string> Check(string body) => contract.Check(HttpMethod.Get, path, 400, "application/problem+json", body);
+
+        Assert.NotEmpty(Check("""{"type":"https://herberger.app/problems/validation-failed","title":"Invalid","status":400}"""));
+        Assert.NotEmpty(Check("""{"type":"https://herberger.app/problems/validation-failed","title":"Invalid","status":400,"errors":{}}"""));
+        Assert.Empty(Check("""{"type":"https://herberger.app/problems/unsupported-version","title":"Unsupported","status":400,"supportedVersions":["v1"]}"""));
+    }
 }

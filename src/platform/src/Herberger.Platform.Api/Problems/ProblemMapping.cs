@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Herberger.Platform.Domain.Common;
+using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Herberger.Platform.Api.Problems;
@@ -28,6 +29,11 @@ public static class ProblemMapping
     public static IResult Validation(IDictionary<string, string[]> errors, string? detail = null)
     {
         ArgumentNullException.ThrowIfNull(errors);
+        if (errors.Count == 0)
+        {
+            return Problem(ProblemTypes.ValidationFailed, detail);
+        }
+
         return Problem(
             ProblemTypes.ValidationFailed,
             detail ?? "Correct the highlighted fields and try again.",
@@ -48,13 +54,19 @@ public static class ProblemMapping
     public static ProblemDetails Create(ProblemType type, string? detail)
     {
         ArgumentNullException.ThrowIfNull(type);
+        var message = string.IsNullOrWhiteSpace(detail) ? NextStep(type) : detail;
         var problem = new ProblemDetails
         {
             Type = type.Type,
             Title = type.Title,
             Status = type.Status,
-            Detail = string.IsNullOrWhiteSpace(detail) ? NextStep(type) : detail,
+            Detail = message,
         };
+        if (type == ProblemTypes.ValidationFailed)
+        {
+            SetValidationError(problem, "request", message);
+        }
+
         if (Activity.Current?.Id is { } traceId)
         {
             problem.Extensions["traceId"] = traceId;
@@ -86,6 +98,18 @@ public static class ProblemMapping
             problem.Type = type.Type;
             problem.Title = type.Title;
             problem.Detail = NextStep(type);
+            if (type == ProblemTypes.ValidationFailed)
+            {
+                var accepts = context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<IAcceptsMetadata>();
+                if (accepts?.RequestType is not null)
+                {
+                    SetValidationError(problem, "body", "Send a valid JSON body that matches the request format.");
+                }
+                else
+                {
+                    SetValidationError(problem, "parameters", "Check the request parameters and use the documented formats.");
+                }
+            }
         }
 
         problem.Instance = null;
@@ -93,6 +117,9 @@ public static class ProblemMapping
         problem.Extensions.Remove("requestId");
         problem.Extensions["traceId"] = Activity.Current?.Id ?? context.HttpContext.TraceIdentifier;
     }
+
+    private static void SetValidationError(ProblemDetails problem, string field, string message) =>
+        problem.Extensions["errors"] = new Dictionary<string, string[]> { [field] = [message] };
 
     private static string NextStep(ProblemType type) => type.Slug switch
     {
