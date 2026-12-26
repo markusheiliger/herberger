@@ -52,6 +52,7 @@ Every error is an RFC 9457 problem document (`application/problem+json`):
 | 409 | `conflict` | A version mismatch, or a state that doesn't allow the action (for example, the job is already claimed or a video isn't accepted) |
 | 409 | `last-administrator` | The change would remove the last active administrator (FR-012) |
 | 413 | `too-large` | Above the configured media limits |
+| 415 | `unsupported-media-type` | The operation expects a JSON body; send it with `Content-Type: application/json` |
 | 428 | `precondition-required` | An update was sent without `If-Match` |
 | 503 | `not-ready` | Initialization hasn't succeeded (FR-035) |
 

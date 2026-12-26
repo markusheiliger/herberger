@@ -241,6 +241,8 @@ paths:
           $ref: "#/components/responses/ValidationFailed"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /job/artifacts/uploads:
     post:
       operationId: createArtifactUpload
@@ -273,6 +275,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "413":
           $ref: "#/components/responses/TooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "503":
           $ref: "#/components/responses/DependencyUnavailable"
   /job/artifacts/uploads/{uploadId}:
@@ -403,6 +407,9 @@ paths:
           $ref: "#/components/responses/Conflict"
         "413":
           $ref: "#/components/responses/TooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+
 components:
   securitySchemes:
     managerSecret:
@@ -797,6 +804,12 @@ components:
             $ref: "#/components/schemas/Problem"
     TooLarge:
       description: "too-large: above the configured media limits"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    UnsupportedMediaType:
+      description: "unsupported-media-type: send a JSON request body with Content-Type: application/json"
       content:
         application/problem+json:
           schema:

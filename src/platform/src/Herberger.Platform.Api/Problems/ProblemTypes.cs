@@ -19,6 +19,7 @@ public static class ProblemTypes
     public static readonly ProblemType Conflict = new("conflict", 409, "This change conflicts with the current state.");
     public static readonly ProblemType LastAdministrator = new("last-administrator", 409, "The club needs at least one administrator.");
     public static readonly ProblemType TooLarge = new("too-large", 413, "This is larger than the configured limits.");
+    public static readonly ProblemType UnsupportedMediaType = new("unsupported-media-type", 415, "This request content type is not supported.");
     public static readonly ProblemType PreconditionRequired = new("precondition-required", 428, "This update needs the current version.");
     public static readonly ProblemType NotReady = new("not-ready", 503, "The Platform isn't ready yet.");
     public static readonly ProblemType DependencyUnavailable = new("dependency-unavailable", 503, "A required service is unavailable.");
@@ -27,7 +28,7 @@ public static class ProblemTypes
     public static IReadOnlyList<ProblemType> All { get; } =
     [
         ValidationFailed, UnsupportedVersion, Unauthenticated, Forbidden, NotFound, Conflict, LastAdministrator,
-        TooLarge, PreconditionRequired, NotReady, DependencyUnavailable, Unexpected,
+        TooLarge, UnsupportedMediaType, PreconditionRequired, NotReady, DependencyUnavailable, Unexpected,
     ];
 
     public static ProblemType ForSlug(string slug) =>

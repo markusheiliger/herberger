@@ -265,6 +265,11 @@ public static class JobEndpoints
 
     private static async Task<(OutcomeRequest? Request, IResult? Problem)> ReadOutcomeAsync(HttpRequest request, CancellationToken cancellationToken)
     {
+        if (!request.HasJsonContentType())
+        {
+            return (null, ProblemMapping.Problem(ProblemTypes.UnsupportedMediaType));
+        }
+
         var bytes = new byte[MaxOutcomeBytes + 1];
         var length = 0;
         while (length < bytes.Length)

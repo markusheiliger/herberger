@@ -32,7 +32,8 @@ public static class TeamsEndpoints
         group.MapPut("/teams/{id:guid}/coaches", SetCoachesAsync)
             .Accepts<SetCoachesRequest>("application/json")
             .Produces<TeamResponse>()
-            .ProducesProblem(StatusCodes.Status413PayloadTooLarge);
+            .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
+            .ProducesProblem(StatusCodes.Status415UnsupportedMediaType);
         return group;
     }
 
@@ -137,7 +138,7 @@ public static class TeamsEndpoints
 
         if (!http.Request.HasJsonContentType())
         {
-            return TypedResults.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+            return ProblemMapping.Problem(ProblemTypes.UnsupportedMediaType);
         }
 
         var bytes = new byte[MaxCoachRequestBytes + 1];

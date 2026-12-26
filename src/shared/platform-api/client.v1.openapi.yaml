@@ -34,6 +34,8 @@ paths:
           $ref: "#/components/responses/ValidationFailed"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /auth/refresh:
     post:
       operationId: refreshToken
@@ -56,6 +58,8 @@ paths:
           $ref: "#/components/responses/ValidationFailed"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /auth/logout:
     post:
       operationId: logout
@@ -72,6 +76,8 @@ paths:
           description: Signed out
         "400":
           $ref: "#/components/responses/ValidationFailed"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /me:
     get:
       operationId: getMe
@@ -110,6 +116,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /teams:
     get:
       operationId: listTeams
@@ -178,6 +186,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /matches/{matchId}:
     parameters:
       - $ref: "#/components/parameters/MatchId"
@@ -223,6 +233,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "428":
           $ref: "#/components/responses/PreconditionRequired"
   /matches/{matchId}/archive:
@@ -292,6 +304,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "413":
           $ref: "#/components/responses/TooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "503":
           $ref: "#/components/responses/DependencyUnavailable"
   /matches/{matchId}/videos/uploads/{uploadId}:
@@ -1068,6 +1082,12 @@ components:
             $ref: "#/components/schemas/Problem"
     TooLarge:
       description: "too-large: above the configured media limits"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    UnsupportedMediaType:
+      description: "unsupported-media-type: send a JSON request body with Content-Type: application/json"
       content:
         application/problem+json:
           schema:

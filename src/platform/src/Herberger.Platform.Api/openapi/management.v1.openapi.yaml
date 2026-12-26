@@ -40,6 +40,8 @@ paths:
           $ref: "#/components/responses/ValidationFailed"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /auth/sign-out:
     post:
       operationId: signOut
@@ -74,6 +76,8 @@ paths:
           $ref: "#/components/responses/ValidationFailed"
         "404":
           $ref: "#/components/responses/NotFound"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /auth/recovery:
     post:
       operationId: requestRecovery
@@ -88,6 +92,8 @@ paths:
       responses:
         "202":
           description: Accepted
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /auth/recovery/{token}:
     post:
       operationId: resetPassword
@@ -108,6 +114,8 @@ paths:
           $ref: "#/components/responses/ValidationFailed"
         "404":
           $ref: "#/components/responses/NotFound"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /members:
     get:
       operationId: listMembers
@@ -165,6 +173,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /members/{id}:
     get:
       operationId: getMember
@@ -219,6 +229,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "428":
           $ref: "#/components/responses/PreconditionRequired"
   /members/{id}/revoke:
@@ -326,6 +338,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /teams/{id}:
     get:
       operationId: getTeam
@@ -380,6 +394,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "428":
           $ref: "#/components/responses/PreconditionRequired"
   /teams/{id}/archive:
@@ -471,6 +487,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "428":
           $ref: "#/components/responses/PreconditionRequired"
   /email-deliveries:
@@ -611,6 +629,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /videos:
     get:
       operationId: listVideos
@@ -711,6 +731,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /staff-managers/{id}:
     get:
       operationId: getStaffManager
@@ -1487,6 +1509,12 @@ components:
             $ref: "#/components/schemas/Problem"
     TooLarge:
       description: "too-large: above the configured media limits"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    UnsupportedMediaType:
+      description: "unsupported-media-type: send a JSON request body with Content-Type: application/json"
       content:
         application/problem+json:
           schema:
