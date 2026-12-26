@@ -3,6 +3,7 @@ import {
   api,
   ApiError,
   isAccessDenial,
+  isMutationAccessDenial,
   pagePath,
   UnconfirmedMutation,
   withReadDeadline,
@@ -188,7 +189,9 @@ function ArchiveDialog({
   const action = useAction({ inlineErrors: true });
   const [current, setCurrent] = useState(team);
   const [step, setStep] = useState<'confirm' | 'check' | 'review'>(needsCheck ? 'check' : 'confirm');
-  const denial = isAccessDenial(action.error) ? action.error : null;
+  const denial = (step === 'check' ? isAccessDenial(action.error) : isMutationAccessDenial(action.error))
+    ? action.error
+    : null;
   const pendingLabel = step === 'check' ? checkingTeam : 'Archiving…';
 
   const finish = (archived: Team) => {
@@ -364,8 +367,12 @@ function useTeamEdit({ team, onCurrent, onDone }: TeamEditProps, edit: 'name' | 
   const [current, setCurrent] = useState<Team | undefined>(team);
   const [review, setReview] = useState('');
   const [reconcilingSave, setReconcilingSave] = useState(false);
+  const [saveCheckDenial, setSaveCheckDenial] = useState<ApiError | null>(null);
   const unconfirmed = action.error instanceof UnconfirmedMutation;
-  const denial = [check.error, action.error].find(isAccessDenial) ?? null;
+  const denial =
+    saveCheckDenial ??
+    (isAccessDenial(check.error) ? check.error : null) ??
+    (isMutationAccessDenial(action.error) ? action.error : null);
   const canCheck = denial === null && (unconfirmed || action.error?.status === 409 || action.error?.status === 412);
 
   const loadCurrent = async () => {
@@ -419,7 +426,10 @@ function useTeamEdit({ team, onCurrent, onDone }: TeamEditProps, edit: 'name' | 
           if (!(error instanceof UnconfirmedMutation)) throw error;
           setReconcilingSave(true);
           const { latest, coaches } = await loadCurrent().catch((caught) => {
-            if (isAccessDenial(caught)) throw caught;
+            if (isAccessDenial(caught)) {
+              setSaveCheckDenial(caught);
+              throw caught;
+            }
             throw new UnconfirmedMutation(
               caught instanceof RosterChanged
                 ? 'The save could not be confirmed because the team changed during the check. Check current team before saving again.'

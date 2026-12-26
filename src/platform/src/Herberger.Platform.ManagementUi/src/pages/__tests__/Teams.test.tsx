@@ -28,6 +28,46 @@ const team = {
   coachAssignmentVersion: 2,
 };
 
+const verificationProblem = {
+  title: 'Forbidden',
+  detail: 'The request could not be verified. Reload the page and try again.',
+};
+
+test('a verification rejection on retry preserves the original team submission for checking', async () => {
+  const id = '00000000-0000-4000-8000-0000000000a2';
+  const random = vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce(id);
+  const lookup = `/teams/${id}`;
+  const rejection = deferred();
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([]) },
+    { path: '/teams', method: 'POST', failure: 'transport' },
+    { path: lookup, status: 404 },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  const name = await screen.findByLabelText('Team name');
+  await user.type(name, 'U18');
+  await user.click(screen.getByRole('button', { name: 'Create team' }));
+  const retry = await screen.findByRole('button', { name: 'Retry team creation' });
+  routes.push({ path: '/teams', method: 'POST', status: 403, body: verificationProblem, delay: rejection.promise });
+  await user.click(retry);
+  await act(async () => rejection.resolve());
+  expect(await screen.findByText(verificationProblem.detail)).toBeVisible();
+  expect(name).toHaveValue('U18');
+  expect(calls.filter((call) => call.path === lookup)).toHaveLength(1);
+  expect(calls.filter((call) => call.method === 'POST').map((call) => call.body)).toEqual([
+    { creationId: id, name: 'U18' },
+    { creationId: id, name: 'U18' },
+  ]);
+  routes.push({ path: lookup, body: { ...team, id, name: 'U18' } });
+  await user.click(screen.getByRole('button', { name: 'Check team' }));
+  expect(await screen.findByRole('cell', { name: 'U18' })).toBeVisible();
+  expect(calls.filter((call) => call.method === 'POST')).toHaveLength(2);
+  random.mockRestore();
+});
+
 test('creating a team with a taken name shows the conflict at the field', async () => {
   fakeApi([
     { path: '/me', body: administrator },
@@ -581,6 +621,48 @@ test.each([401, 403])('coach picker denial (%i) clears loaded choices and remove
   expect(dialog.queryByRole('button', { name: /retry members|load more members/i, hidden: true })).toBeNull();
   expect(dialog.getByRole('button', { name: 'Save coaches', hidden: true })).toBeDisabled();
   expect(calls.filter(({ path }) => path.includes('cursor=next'))).toHaveLength(1);
+});
+
+test.each([
+  { opener: 'Rename U17', submit: 'Save name', method: 'PATCH', suffix: '' },
+  { opener: 'Edit coaches of U17', submit: 'Save coaches', method: 'PUT', suffix: '/coaches' },
+  { opener: 'Archive team U17', submit: 'Archive team', method: 'POST', suffix: '/archive' },
+])('a team verification rejection retains the $submit dialog without checking or replaying', async (operation) => {
+  const path = `/teams/${team.id}`;
+  const rejection = deferred();
+  const calls = fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team]) },
+    { path, body: team },
+    { path: `${path}/coaches`, body: page([]) },
+    { path: '/members', body: page([coach]) },
+    {
+      path: `${path}${operation.suffix}`,
+      method: operation.method,
+      status: 403,
+      body: verificationProblem,
+      delay: rejection.promise,
+    },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await user.click(await screen.findByRole('button', { name: operation.opener }));
+  const dialog = within(await screen.findByRole('dialog', { hidden: true }));
+  const draft = dialog.queryByLabelText('New team name');
+  if (draft !== null) await user.type(draft, ' draft');
+  const choice = operation.method === 'PUT' ? await dialog.findByLabelText(coach.displayName) : null;
+  if (choice !== null) await user.click(choice);
+  const submit = dialog.getByRole('button', { name: operation.submit, hidden: true });
+  const before = calls.length;
+  await user.click(submit);
+  await act(async () => rejection.resolve());
+  expect(await dialog.findByText(verificationProblem.detail)).toBeVisible();
+  expect(submit).toBeEnabled();
+  if (draft !== null) expect(draft).toHaveValue('U17 draft');
+  if (choice !== null) expect(choice).toBeChecked();
+  expect(calls.slice(before)).toEqual([
+    expect.objectContaining({ method: operation.method, path: `${path}${operation.suffix}` }),
+  ]);
 });
 
 test.each([

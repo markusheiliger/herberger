@@ -3,6 +3,7 @@ import {
   ApiError,
   api,
   isAccessDenial,
+  isMutationAccessDenial,
   UnconfirmedMutation,
   withReadDeadline,
   type ManagementRead,
@@ -24,8 +25,10 @@ export function useCreation<TDraft extends object, TRecord, TCreated = TRecord>(
   onRecovered: (record: TRecord, draft: TDraft) => string | undefined;
   unavailable?: string;
 }) {
-  const action = useAction({ inlineErrors: isAccessDenial });
-  const denial = isAccessDenial(action.error) ? action.error : null;
+  const checking = useRef(false);
+  const action = useAction({
+    inlineErrors: (error) => (checking.current ? isAccessDenial(error) : isMutationAccessDenial(error)),
+  });
   type Submission = { id: string; draft: TDraft };
   const [recovery, setRecovery] = useState<{
     submission: Submission;
@@ -33,6 +36,9 @@ export function useCreation<TDraft extends object, TRecord, TCreated = TRecord>(
     conflict: ApiError | undefined;
   } | null>(null);
   const [operation, setOperation] = useState<'submit' | 'check' | 'retry'>('submit');
+  const denial = (operation === 'check' ? isAccessDenial(action.error) : isMutationAccessDenial(action.error))
+    ? action.error
+    : null;
   const lifetime = useRef<AbortController | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -41,6 +47,7 @@ export function useCreation<TDraft extends object, TRecord, TCreated = TRecord>(
   }, []);
 
   const check = async (submission: Submission, conflict?: ApiError) => {
+    checking.current = true;
     const view = lifetime.current?.signal;
     if (!view || view.aborted) return;
     const record = await withReadDeadline(
@@ -68,6 +75,7 @@ export function useCreation<TDraft extends object, TRecord, TCreated = TRecord>(
   };
 
   const send = async (submission: Submission, retrying: boolean) => {
+    checking.current = false;
     let record: TCreated;
     try {
       ({ data: record } = await api<TCreated>(path, {
