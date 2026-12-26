@@ -202,6 +202,56 @@ test('an email submission that never committed can be retried deliberately with 
   expect(posts()).toEqual([original, original]);
 });
 
+test('a temporary receipt-check failure announces that the original email retry is still unconfirmed', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const target = `/email-deliveries/${failed.id}/retry`;
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/email-deliveries', body: page([failed]) },
+    { method: 'POST', path: target, failure: 'transport' },
+  ];
+  const calls = fakeApi(routes);
+  const posts = () => calls.filter(({ method }) => method === 'POST');
+  const originalAction = { name: 'Retry email to new@example.org' };
+  const retryAction = { name: 'Retry submission email to new@example.org' };
+  const tick = () => act(async () => vi.advanceTimersByTimeAsync(5000));
+  await act(async () => renderApp('/email-deliveries'));
+  await act(async () => fireEvent.click(screen.getByRole('button', originalAction)));
+  const [original] = posts();
+  assert.isDefined(original);
+  const retryId = new URLSearchParams(original.path.split('?')[1]).get('operationId');
+  assert.isNotNull(retryId);
+  const path = `/email-deliveries/${failed.id}/retries/${retryId}`;
+  const operations = within(screen.getByRole('region', { name: 'Background operations' }));
+
+  routes.push({ path, status: 404 });
+  await tick();
+  expect(screen.getByRole('alert')).toHaveTextContent('No receipt was found');
+  screen.getByRole('button', retryAction).focus();
+
+  routes.push({ path, status: 503 });
+  await tick();
+  const feedback =
+    'The receipt check is unavailable. The original email retry is still unconfirmed. This tab will keep checking automatically.';
+  expect(operations.getByText(`new@example.org: ${feedback}`)).toBeVisible();
+  const alert = screen.getByRole('alert');
+  expect(alert).toHaveAttribute('aria-live', 'assertive');
+  expect(alert).toHaveTextContent(feedback);
+  expect(alert).not.toHaveTextContent('No receipt was found');
+  expect(screen.queryByRole('button', originalAction)).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', retryAction)).not.toBeInTheDocument();
+  expect(screen.getByRole('combobox', { name: 'Show' })).toHaveFocus();
+
+  routes.push({ path, status: 404 });
+  await tick();
+  expect(screen.getByRole('button', retryAction)).toBeEnabled();
+  routes.push({ path, body: { status: 'sent' } }, { path: /status=failed/, body: page([]) });
+  await tick();
+  expect(operations.getByText('Email to new@example.org: Sent.')).toBeVisible();
+  expect(calls.filter((call) => call.path === path)).toHaveLength(4);
+  expect(posts()).toEqual([original]);
+});
+
 test.each([
   'access denial',
   'ended session denial',

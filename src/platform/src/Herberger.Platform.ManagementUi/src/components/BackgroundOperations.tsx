@@ -497,11 +497,11 @@ function OperationProgress({
             return;
           }
           if (operation.retryTarget || operation.unconfirmed || Date.now() >= operation.confirmBy) {
-            const mediaRetryWithdrawn = operation.kind === 'media' && !missing && operation.receiptMissing === true;
+            const retryWithdrawn = !missing && operation.receiptMissing === true;
             const unavailable = missing
               ? 'No receipt was found. You can retry the original submission. This tab will keep checking automatically.'
-              : operation.kind === 'media'
-                ? 'The receipt check is unavailable. The original deletion is still unconfirmed. This tab will keep checking automatically.'
+              : operation.kind === 'media' || retryWithdrawn
+                ? `The receipt check is unavailable. The original ${operation.kind === 'media' ? 'deletion' : 'email retry'} is still unconfirmed. This tab will keep checking automatically.`
                 : operation.retryTarget
                   ? 'The retry could not be reconciled. This tab will keep checking automatically.'
                   : 'The receipt check is unavailable. This tab will keep checking automatically.';
@@ -511,11 +511,11 @@ function OperationProgress({
             if (
               update(operation, next) &&
               operation.unavailable !== unavailable &&
-              (!operation.unconfirmed || missing || mediaRetryWithdrawn)
+              (!operation.unconfirmed || missing || retryWithdrawn)
             ) {
               notify(
                 'error',
-                `${label}: ${missing || operation.retryTarget || mediaRetryWithdrawn ? unavailable : 'The Platform has not confirmed the request. Check Background operations before trying again.'}`,
+                `${label}: ${missing || operation.retryTarget || retryWithdrawn ? unavailable : 'The Platform has not confirmed the request. Check Background operations before trying again.'}`,
               );
             }
             return;
