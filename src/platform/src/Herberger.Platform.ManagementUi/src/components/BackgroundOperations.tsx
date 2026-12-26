@@ -301,9 +301,21 @@ function OperationTracker({
           }
           const awaiting = pending.current.delete(key);
           if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
-            dismiss(tracked);
-            if (awaiting) reject(error);
-            else notify('error', error.message);
+            if (retrying) {
+              if (!tracked.unconfirmed) track({ ...tracked, unconfirmed: true });
+              const rejection = new ApiError({
+                type: 'about:blank',
+                status: error.status,
+                title:
+                  'The Platform rejected the resubmission. This tab will keep checking whether it accepted the original request.',
+              });
+              if (awaiting) reject(rejection);
+              else notify('error', rejection.message);
+            } else {
+              dismiss(tracked);
+              if (awaiting) reject(error);
+              else notify('error', error.message);
+            }
           } else {
             // Do not replace newer receipt information or interrupt an in-flight poll.
             if (!tracked.unconfirmed) track({ ...tracked, unconfirmed: true });

@@ -200,9 +200,9 @@ test('an email submission that never committed can be retried deliberately with 
   expect(posts()).toEqual([original, original]);
 });
 
-test.each(['current session', 'ended session'])(
-  'email receipt recovery after a denial from the %s',
-  async (session) => {
+test.each(['access denial', 'ended session denial', 'rejected resubmission'])(
+  'email receipt recovery after %s',
+  async (response) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const late = deferred();
     const target = `/email-deliveries/${failed.id}/retry`;
@@ -232,12 +232,13 @@ test.each(['current session', 'ended session'])(
     routes.push({
       method: 'POST',
       path: target,
-      status: 403,
-      body: { title: 'Forbidden', contact: 'Ada Admin' },
-      delay: session === 'ended session' ? late.promise : undefined,
+      ...(response === 'rejected resubmission'
+        ? { status: 422 }
+        : { status: 403, body: { title: 'Forbidden', contact: 'Ada Admin' } }),
+      delay: response === 'ended session denial' ? late.promise : undefined,
     });
     await act(async () => fireEvent.click(screen.getByRole('button', retryAction)));
-    if (session === 'current session') {
+    if (response === 'access denial') {
       const denial = background().getByRole('alert');
       expect(denial).toHaveTextContent('Ask Ada Admin, one of the club’s administrators');
       expect(denial).toHaveTextContent(
@@ -250,7 +251,7 @@ test.each(['current session', 'ended session'])(
       expect(checks()).toHaveLength(1);
       started.unmount();
       await act(async () => renderApp('/email-deliveries'));
-    } else {
+    } else if (response === 'ended session denial') {
       routes.push({ method: 'POST', path: '/auth/sign-out', status: 204 });
       await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Sign out' })));
       expect(screen.getByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
@@ -259,6 +260,11 @@ test.each(['current session', 'ended session'])(
       expect(background().queryByRole('alert')).not.toBeInTheDocument();
       await act(async () => late.resolve());
       expect(background().queryByRole('alert')).not.toBeInTheDocument();
+    } else {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'The Platform rejected the resubmission. This tab will keep checking whether it accepted the original request.',
+      );
+      expect(background().getByText(/Checking whether the Platform accepted the request/)).toBeInTheDocument();
     }
     routes.push({ path, body: { status: 'sent' } }, { path: /status=failed/, body: page([]) });
     await act(async () => vi.advanceTimersByTimeAsync(5000));
