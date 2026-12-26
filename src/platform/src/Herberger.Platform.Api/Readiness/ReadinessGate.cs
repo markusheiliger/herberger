@@ -2,11 +2,11 @@ using System.Net;
 using System.Net.Sockets;
 using Amazon.Runtime;
 using Herberger.Platform.Api.Initialization;
+using Herberger.Platform.Api.Problems;
 using Herberger.Platform.Persistence.Club;
 using Herberger.Platform.Persistence.Migrations;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Storage;
-using Npgsql;
 
 namespace Herberger.Platform.Api.Readiness;
 
@@ -128,7 +128,7 @@ public sealed partial class ReadinessGate(IReadinessProbe probe, ILogger<Readine
                 }
             }
         }
-        catch (Exception ex) when (DescribePostgresOutage(ex) is { } reason)
+        catch (Exception ex) when (PostgresOutage.Describe(ex) is { } reason)
         {
             cancellationToken.ThrowIfCancellationRequested();
             LogPostgresUnavailable(logger, reason);
@@ -187,23 +187,6 @@ public sealed partial class ReadinessGate(IReadinessProbe probe, ILogger<Readine
     public ReadinessReport Last => _last;
 
     public void Dispose() => _checking.Dispose();
-
-    private static string? DescribePostgresOutage(Exception exception) => exception switch
-    {
-        PostgresException
-        {
-            SqlState: PostgresErrorCodes.ConnectionException or PostgresErrorCodes.SqlClientUnableToEstablishSqlConnection
-            or PostgresErrorCodes.ConnectionDoesNotExist or PostgresErrorCodes.SqlServerRejectedEstablishmentOfSqlConnection
-            or PostgresErrorCodes.ConnectionFailure or PostgresErrorCodes.AdminShutdown
-            or PostgresErrorCodes.CrashShutdown or PostgresErrorCodes.CannotConnectNow or PostgresErrorCodes.TooManyConnections
-        } postgres => $"SQLSTATE {postgres.SqlState}",
-        PostgresException => null,
-        TimeoutException or NpgsqlException { InnerException: TimeoutException } => "probe timed out",
-        SocketException socket => $"socket error {socket.SocketErrorCode}",
-        NpgsqlException { InnerException: SocketException socket } => $"socket error {socket.SocketErrorCode}",
-        NpgsqlException { InnerException: IOException } => "transport error",
-        _ => null,
-    };
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "The PostgreSQL readiness probe failed: {Reason}")]
     private static partial void LogPostgresUnavailable(ILogger logger, string reason);

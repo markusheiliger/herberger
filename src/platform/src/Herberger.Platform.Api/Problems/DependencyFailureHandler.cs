@@ -6,16 +6,18 @@ namespace Herberger.Platform.Api.Problems;
 /// Turns an unreachable PostgreSQL or object store into a retryable <c>503</c> problem instead of a 500
 /// (contracts/operations.md § Readiness).
 /// </summary>
-public sealed class DependencyFailureHandler : IExceptionHandler
+public sealed partial class DependencyFailureHandler(ILogger<DependencyFailureHandler> logger) : IExceptionHandler
 {
     public async ValueTask<bool> TryHandleAsync(HttpContext httpContext, Exception exception, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(httpContext);
-        if (!IsDependencyFailure(exception))
+        if (DescribeDependencyFailure(exception) is not { } reason)
         {
             return false;
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
+        LogDependencyUnavailable(logger, reason);
         httpContext.Response.Headers.RetryAfter = "5";
         await ProblemMapping.Problem(
             ProblemTypes.DependencyUnavailable,
@@ -24,12 +26,15 @@ public sealed class DependencyFailureHandler : IExceptionHandler
         return true;
     }
 
-    public static bool IsDependencyFailure(Exception exception) => exception switch
+    private static string? DescribeDependencyFailure(Exception exception) => exception switch
     {
-        Npgsql.PostgresException => false,
-        Npgsql.NpgsqlException or TimeoutException or System.Net.Sockets.SocketException => true,
-        Amazon.Runtime.AmazonServiceException { StatusCode: >= System.Net.HttpStatusCode.InternalServerError } => true,
-        HttpRequestException => true,
-        _ => exception.InnerException is not null && IsDependencyFailure(exception.InnerException),
+        Npgsql.NpgsqlException or TimeoutException or System.Net.Sockets.SocketException => PostgresOutage.Describe(exception),
+        Amazon.Runtime.AmazonServiceException { StatusCode: >= System.Net.HttpStatusCode.InternalServerError } => "object-store server error",
+        HttpRequestException => "HTTP transport error",
+        OperationCanceledException => null,
+        _ => exception.InnerException is { } inner ? DescribeDependencyFailure(inner) : null,
     };
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A Platform request hit a dependency outage: {Reason}")]
+    private static partial void LogDependencyUnavailable(ILogger logger, string reason);
 }

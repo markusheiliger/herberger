@@ -1,8 +1,10 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Text.Json;
 using Amazon.Runtime;
 using Herberger.Platform.Api.Initialization;
+using Herberger.Platform.Api.Problems;
 using Herberger.Platform.Api.Readiness;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
@@ -10,6 +12,8 @@ using Herberger.Platform.Persistence.Club;
 using Herberger.Platform.Persistence.Migrations;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Storage;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -131,7 +135,7 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
 
     [Theory]
     [InlineData("socket", "socket error ConnectionRefused")]
-    [InlineData("timeout", "probe timed out")]
+    [InlineData("timeout", "timed out")]
     [InlineData("shutdown", "SQLSTATE 57P01")]
     public async Task Postgres_outage_withholds_readiness_and_logs_only_safe_context(string failure, string reason)
     {
@@ -172,6 +176,54 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
         Assert.False(gate.Last.IsReady);
         Assert.Equal(0, probe.ObjectStoreChecks);
         Assert.Empty(logger.Entries);
+    }
+
+    [Theory]
+    [InlineData(PostgresErrorCodes.AdminShutdown, HttpStatusCode.ServiceUnavailable, "dependency-unavailable")]
+    [InlineData(PostgresErrorCodes.TooManyConnections, HttpStatusCode.ServiceUnavailable, "dependency-unavailable")]
+    [InlineData(PostgresErrorCodes.UndefinedColumn, HttpStatusCode.InternalServerError, "unexpected")]
+    public async Task Postgres_failures_after_readiness_are_only_retryable_for_outages(
+        string sqlState, HttpStatusCode expectedStatus, string problemType)
+    {
+        const string sensitive = "private database details";
+        var ct = TestContext.Current.CancellationToken;
+        await using var dependencies = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
+        var logger = new ProbeLogger<DependencyFailureHandler>();
+        await using var factory = new PlatformFactory(dependencies.Dependencies, configureServices: services =>
+            services.AddSingleton<ILogger<DependencyFailureHandler>>(logger));
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        var member = await Seed.MemberAsync(factory, "Database error member", isAdministrator: true);
+        Assert.Equal(HttpStatusCode.OK, (await GetReadyAsync(client)).Status);
+        using var signedIn = await client.PostAsJsonAsync("/api/management/v1/auth/sign-in", new { member.Email, member.Password }, ct);
+        Assert.Equal(HttpStatusCode.OK, signedIn.StatusCode);
+
+        // Only the member query faults; the readiness probe can still reach PostgreSQL.
+        await Seed.ExecuteAsync(factory, $"""
+            CREATE FUNCTION app.fail_member_query() RETURNS boolean LANGUAGE plpgsql AS $$
+            BEGIN
+                RAISE EXCEPTION '{sensitive}' USING ERRCODE = '{sqlState}';
+            END;
+            $$;
+            ALTER TABLE app.member RENAME TO member_before_fault;
+            CREATE VIEW app.member AS SELECT * FROM app.member_before_fault WHERE app.fail_member_query();
+            """);
+        using var response = await client.PostAsJsonAsync("/api/management/v1/auth/sign-in", new { member.Email, member.Password }, ct);
+        Assert.Equal(expectedStatus, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync(ct);
+        Assert.DoesNotContain(sensitive, body, StringComparison.Ordinal);
+        using var document = JsonDocument.Parse(body);
+        Assert.Equal($"https://herberger.app/problems/{problemType}", document.RootElement.GetProperty("type").GetString());
+        Assert.Contains("try again", document.RootElement.GetProperty("detail").GetString(), StringComparison.OrdinalIgnoreCase);
+        if (expectedStatus == HttpStatusCode.ServiceUnavailable)
+        {
+            Assert.Equal(TimeSpan.FromSeconds(5), response.Headers.RetryAfter?.Delta);
+            Assert.Equal(($"A Platform request hit a dependency outage: SQLSTATE {sqlState}", null), Assert.Single(logger.Entries));
+        }
+        else
+        {
+            Assert.Null(response.Headers.RetryAfter);
+            Assert.Empty(logger.Entries);
+        }
     }
 
     [Fact]
