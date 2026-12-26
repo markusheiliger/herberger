@@ -146,6 +146,55 @@ public sealed class MediaReadTests(PostgresFixture postgres, RustFsFixture objec
     }
 
     [Fact]
+    public async Task S3_object_requests_do_not_export_private_destinations()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var provisioned = await CreateAsync();
+        using var logs = new DiagnosticExporter<LogRecord>(record =>
+            $"{record.CategoryName} {record.Body} {record.FormattedMessage} {record.Exception} " +
+            string.Join(" ", record.Attributes ?? []));
+        using var traces = new DiagnosticExporter<Activity>(activity =>
+            $"{activity.DisplayName} {activity.StatusDescription} " + string.Join(" ", activity.TagObjects) + " " +
+            string.Join(" ", activity.Events.SelectMany(item => item.Tags)));
+        await using var factory = new PlatformFactory(provisioned.Dependencies,
+            configureServices: services =>
+            {
+                services.AddLogging(logging => logging.AddOpenTelemetry(options =>
+                    options.AddProcessor(new SimpleLogRecordExportProcessor(logs))));
+                services.AddOpenTelemetry().WithTracing(tracing =>
+                    tracing.AddProcessor(new SimpleActivityExportProcessor(traces)));
+            });
+        var store = factory.Services.GetRequiredService<ObjectStore>();
+        var key = $"private/{Guid.NewGuid():N}.mp4";
+        var bytes = new byte[] { 1, 2, 3 };
+        using var content = new MemoryStream(bytes);
+
+        var upload = await store.CreateMultipartUploadAsync(key, "video/mp4", ct);
+        var part = await store.UploadPartAsync(key, upload, 1, content, content.Length, ct);
+        var listed = await store.ListMultipartPartEtagsAsync(key, upload, ct);
+        Assert.Equal(part.ETag, listed[1]);
+        await store.CompleteMultipartUploadAsync(key, upload, [part], ct);
+        var buffer = new byte[bytes.Length];
+        Assert.Equal(bytes.Length, await store.ReadPrefixAsync(key, buffer, ct));
+        Assert.Equal(bytes, buffer);
+        await store.DeleteAsync(key, ct);
+        var failure = await Assert.ThrowsAsync<AmazonS3Exception>(() => store.ReadPrefixAsync(key, buffer, ct));
+        Assert.Equal(HttpStatusCode.NotFound, failure.StatusCode);
+
+        foreach (var entry in logs.Entries.Concat(traces.Entries))
+        {
+            Assert.DoesNotContain(objectStore.Endpoint.AbsoluteUri, entry, StringComparison.Ordinal);
+            Assert.DoesNotContain(key, entry, StringComparison.Ordinal);
+        }
+
+        // An ordinary HTTP request to the same host still gets traced after the failed S3 read.
+        using var client = new HttpClient();
+        var control = new Uri(objectStore.Endpoint, "/telemetry-control");
+        using var response = await client.GetAsync(control, ct);
+        Assert.Contains(traces.Entries, entry => entry.Contains($"[url.full, {control}]", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_cancelled_read_stops_the_upstream_request()
     {
         const int size = 16 * 1024 * 1024;

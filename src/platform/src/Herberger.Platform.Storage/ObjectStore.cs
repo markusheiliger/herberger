@@ -1,8 +1,10 @@
 using System.Net;
 using Amazon.Runtime;
+using Amazon.Runtime.Internal;
 using Amazon.S3;
 using Amazon.S3.Model;
 using Microsoft.Extensions.Options;
+using OpenTelemetry;
 
 namespace Herberger.Platform.Storage;
 
@@ -54,7 +56,7 @@ public sealed class ObjectStore : IDisposable
             ResponseChecksumValidation = ResponseChecksumValidation.WHEN_REQUIRED,
         };
         _unsignedPayloads = endpoint.Scheme == Uri.UriSchemeHttps;
-        _client = new AmazonS3Client(new BasicAWSCredentials(_options.AccessKey, _options.SecretKey), config);
+        _client = new PrivateS3Client(new BasicAWSCredentials(_options.AccessKey, _options.SecretKey), config);
     }
 
     public string Bucket => _options.Bucket;
@@ -365,4 +367,23 @@ public sealed class ObjectStore : IDisposable
         _client.DeleteObjectAsync(new DeleteObjectRequest { BucketName = Bucket, Key = key }, cancellationToken);
 
     public void Dispose() => _client.Dispose();
+
+    private sealed class PrivateS3Client(AWSCredentials credentials, AmazonS3Config config) : AmazonS3Client(credentials, config)
+    {
+        protected override void CustomizeRuntimePipeline(RuntimePipeline pipeline)
+        {
+            base.CustomizeRuntimePipeline(pipeline);
+            pipeline.AddHandlerBefore<HttpHandler<HttpContent>>(new SuppressObjectRequestInstrumentation());
+        }
+    }
+
+    private sealed class SuppressObjectRequestInstrumentation : PipelineHandler
+    {
+        public override async Task<T> InvokeAsync<T>(IExecutionContext executionContext)
+        {
+            // Path-style S3 URLs contain private keys. Suppress HTTP spans on each SDK attempt, not the surrounding operation.
+            using var suppression = SuppressInstrumentationScope.Begin();
+            return await base.InvokeAsync<T>(executionContext).ConfigureAwait(false);
+        }
+    }
 }
