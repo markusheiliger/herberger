@@ -28,7 +28,8 @@ export function PageContinuation<T>({
   children,
 }: Props<T>) {
   const focusedControl = useRef<'first' | 'more' | null>(null);
-  const showFirstRetry = !list.hasMore && (list.error !== null || (list.firstPageRetry && list.loading));
+  const showFirstRetry =
+    !list.accessDenied && !list.hasMore && (list.error !== null || (list.firstPageRetry && list.loading));
   const finalPage = list.appended !== null && !list.hasMore;
   useLayoutEffect(() => {
     const removed =

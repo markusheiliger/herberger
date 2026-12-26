@@ -109,6 +109,51 @@ test('processing refreshes loaded pages in place and keeps the filter and keyboa
   expect(calls.at(-1)?.path).toContain('stage=detecting');
 });
 
+test.each([401, 403])('processing stops live refresh and clears all loaded pages after HTTP %i', async (status) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/analyses', body: page([failed], 'second') },
+    { path: /cursor=second/, body: page([completed], 'third') },
+  ];
+  const calls = fakeApi(routes);
+  await act(async () => {
+    renderApp('/analyses');
+  });
+  const content = within(screen.getByRole('main'));
+  const loadMore = content.getByRole('button', { name: 'Load more' });
+  loadMore.focus();
+  await act(async () => fireEvent.click(loadMore));
+
+  routes.push({ path: /^\/analyses\?limit=50$/, status: 503, body: { title: 'Unavailable' } });
+  await act(async () => vi.advanceTimersByTimeAsync(1500));
+  expect(content.getByText(/checked again automatically/)).toBeInTheDocument();
+  expect(content.getByRole('cell', { name: failed.videoFileName })).toBeInTheDocument();
+  expect(content.getByRole('cell', { name: completed.videoFileName })).toBeInTheDocument();
+
+  routes.push(
+    { path: /^\/analyses\?limit=50$/, body: page([failed], 'refreshed') },
+    { path: /cursor=refreshed/, status, body: { title: 'Denied', contact: 'Ada Admin' } },
+  );
+  await act(async () => vi.advanceTimersByTimeAsync(1500));
+  expect(content.getByRole('cell', { name: completed.videoFileName })).toBeInTheDocument();
+  await act(async () => vi.advanceTimersByTimeAsync(1500));
+  const alert = content.getByRole('alert');
+  expect(alert).toHaveFocus();
+  if (status === 401) {
+    expect(within(alert).getByRole('link', { name: 'Sign in again' })).toHaveAttribute('href', '/sign-in');
+  } else {
+    expect(alert).toHaveTextContent('Ask Ada Admin, one of the club’s administrators, if you need access.');
+  }
+  expect(content.queryByRole('table')).not.toBeInTheDocument();
+  expect(content.queryByRole('button', { name: /Load more|Try again/ })).not.toBeInTheDocument();
+  expect(content.queryByText(/checked again automatically/)).not.toBeInTheDocument();
+
+  const before = calls.length;
+  await act(async () => vi.advanceTimersByTimeAsync(6000));
+  expect(calls).toHaveLength(before);
+});
+
 test('stalled initial and next pages can be retried without losing rows or focus', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const stalled = deferred();

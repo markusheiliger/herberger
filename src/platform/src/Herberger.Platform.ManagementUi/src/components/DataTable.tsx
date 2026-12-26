@@ -1,4 +1,5 @@
 import { Component, createRef, type ReactNode } from 'react';
+import { Link } from 'react-router';
 import { PageContinuation } from './PageContinuation';
 import type { PagedList } from './usePagedList';
 
@@ -22,6 +23,7 @@ export class DataTable<T> extends Component<DataTableProps<T>> {
   private readonly tableCaption = createRef<HTMLTableCaptionElement>();
   private readonly body = createRef<HTMLTableSectionElement>();
   private readonly emptyState = createRef<HTMLParagraphElement>();
+  private readonly accessNotice = createRef<HTMLParagraphElement>();
 
   getSnapshotBeforeUpdate(): Element | null {
     const focused = document.activeElement;
@@ -35,7 +37,7 @@ export class DataTable<T> extends Component<DataTableProps<T>> {
 
   componentDidUpdate(_props: DataTableProps<T>, _state: unknown, focused: Element | null) {
     if (focused !== null && !focused.isConnected && document.activeElement === document.body) {
-      (this.tableCaption.current ?? this.emptyState.current)?.focus();
+      (this.tableCaption.current ?? this.emptyState.current ?? this.accessNotice.current)?.focus();
     }
   }
 
@@ -87,11 +89,38 @@ export class DataTable<T> extends Component<DataTableProps<T>> {
         <PageContinuation
           list={list}
           focusAfterLastPage={() =>
-            (this.firstNewRow.current ?? this.tableCaption.current ?? this.emptyState.current)?.focus()
+            (
+              this.firstNewRow.current ??
+              this.tableCaption.current ??
+              this.emptyState.current ??
+              this.accessNotice.current
+            )?.focus()
           }
         >
           {list.refreshError ? <RefreshError /> : null}
-          {list.error !== null ? <p role="alert">{list.error.message}</p> : null}
+          {list.error !== null &&
+            (list.accessDenied ? (
+              <p ref={this.accessNotice} role="alert" tabIndex={-1}>
+                {list.error.status === 401 ? (
+                  <>
+                    Your session is no longer valid.{' '}
+                    <Link to="/sign-in" reloadDocument>
+                      Sign in again
+                    </Link>{' '}
+                    to view this list.
+                  </>
+                ) : (
+                  <>
+                    You don’t have permission to view this list.{' '}
+                    {list.error.problem.contact === undefined
+                      ? 'Ask one of the club’s administrators if you need access.'
+                      : `Ask ${list.error.problem.contact}, one of the club’s administrators, if you need access.`}
+                  </>
+                )}
+              </p>
+            ) : (
+              <p role="alert">{list.error.message}</p>
+            ))}
         </PageContinuation>
       </div>
     );

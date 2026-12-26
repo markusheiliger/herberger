@@ -7,6 +7,7 @@ export interface PagedList<T> {
   loading: boolean;
   error: ApiError | null;
   refreshError?: boolean;
+  accessDenied?: boolean;
   hasMore: boolean;
   appended: number | null;
   firstPageRetry: boolean;
@@ -67,8 +68,26 @@ function unique<T>(items: T[], key: (item: T) => string, seen: Set<string>): T[]
   });
 }
 
-function applied<T>(state: ListState<T>, loaded: Loaded<T>, append: boolean, key?: (item: T) => string): ListState<T> {
-  if ('error' in loaded) return { ...state, loading: false, error: loaded.error };
+function isAccessDenial(error: ApiError | null): boolean {
+  return error?.status === 401 || error?.status === 403;
+}
+
+function denied<T>(state: ListState<T>, error: ApiError): ListState<T> {
+  return { ...initialList<T>(state.source, state.path), loading: false, error };
+}
+
+function applied<T>(
+  state: ListState<T>,
+  loaded: Loaded<T>,
+  append: boolean,
+  live: boolean,
+  key?: (item: T) => string,
+): ListState<T> {
+  if ('error' in loaded) {
+    return live && isAccessDenial(loaded.error)
+      ? denied(state, loaded.error)
+      : { ...state, loading: false, error: loaded.error };
+  }
   let pages = append ? state.pages : [];
   let items = loaded.page.items;
   if (key !== undefined) {
@@ -142,7 +161,7 @@ export function usePagedList<T>(path: string, { key, live = false }: PagedListOp
         request.cursor = 'page' in loaded ? loaded.page.nextCursor : null;
         if ('page' in loaded) request.depth = 1;
         request.busy = false;
-        setState((current) => (current.source === source ? applied(current, loaded, false, key) : current));
+        setState((current) => (current.source === source ? applied(current, loaded, false, live, key) : current));
       }
     });
     return () => {
@@ -151,7 +170,7 @@ export function usePagedList<T>(path: string, { key, live = false }: PagedListOp
       }
       request.foreground.abort();
     };
-  }, [key, path, source]);
+  }, [key, live, path, source]);
 
   useEffect(() => {
     const request = active.current;
@@ -159,7 +178,8 @@ export function usePagedList<T>(path: string, { key, live = false }: PagedListOp
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     const refresh = async () => {
-      if (!request.busy && request.depth > 0) {
+      if (!request.busy && request.depth === 0) return;
+      if (!request.busy) {
         // Walk fresh cursors from the head, one request per tick, and publish the prefix together.
         const draft = (request.refresh ??= { pages: [], cursor: null, controller: new AbortController() });
         const loaded = await load<T>(path, draft.cursor, draft.controller);
@@ -189,6 +209,13 @@ export function usePagedList<T>(path: string, { key, live = false }: PagedListOp
             }
           } else {
             request.refresh = null;
+            if (isAccessDenial(loaded.error)) {
+              request.cursor = null;
+              request.depth = 0;
+              const { error } = loaded;
+              setState((current) => (current.source === source ? denied(current, error) : current));
+              return;
+            }
             setState((current) => (current.source === source ? { ...current, refreshError: true } : current));
           }
         }
@@ -226,12 +253,15 @@ export function usePagedList<T>(path: string, { key, live = false }: PagedListOp
         if ('page' in loaded) {
           request.cursor = loaded.page.nextCursor;
           request.depth++;
+        } else if (live && isAccessDenial(loaded.error)) {
+          request.cursor = null;
+          request.depth = 0;
         }
         request.busy = false;
-        setState((current) => (current.source === source ? applied(current, loaded, true, key) : current));
+        setState((current) => (current.source === source ? applied(current, loaded, true, live, key) : current));
       }
     });
-  }, [key, path, source, state.cursor]);
+  }, [key, live, path, source, state.cursor]);
 
   const restart = useCallback((retry: boolean) => {
     active.current = null;
@@ -245,6 +275,7 @@ export function usePagedList<T>(path: string, { key, live = false }: PagedListOp
     loading: state.loading,
     error: state.error,
     refreshError: state.refreshError,
+    accessDenied: live && isAccessDenial(state.error),
     hasMore: state.cursor !== null,
     appended: state.appended,
     firstPageRetry: state.firstPageRetry,

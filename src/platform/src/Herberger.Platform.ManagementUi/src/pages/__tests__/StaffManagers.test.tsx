@@ -467,3 +467,42 @@ test('open job attempts refresh through progress, a temporary error and a final 
   await act(async () => vi.advanceTimersByTimeAsync(3000));
   expect(calls).toHaveLength(before);
 });
+
+test.each([401, 403])('open job history clears its rows and stops polling after HTTP %i', async (status) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const path = `/staff-managers/${rig.id}/attempts`;
+  const attempt = {
+    id: 'a1',
+    jobId: 'j1',
+    jobKind: 'detection',
+    attemptNumber: 1,
+    claimedAt: '2026-01-01T11:00:00Z',
+    progressPercent: 10,
+  };
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/staff-managers', body: page([rig]) },
+    { path, body: page([attempt]) },
+  ];
+  const calls = fakeApi(routes);
+  await act(async () => {
+    renderApp('/staff-managers');
+  });
+  const showJobs = screen.getByRole('button', { name: 'Show jobs of Garage rig' });
+  await act(async () => fireEvent.click(showJobs));
+  const dialog = within(screen.getByRole('dialog', { name: 'Jobs of Garage rig', hidden: true }));
+  expect(dialog.getByText('10 %')).toBeInTheDocument();
+
+  routes.push({ path, status, body: { title: 'Denied' } });
+  await act(async () => vi.advanceTimersByTimeAsync(1500));
+  expect(dialog.getByRole('alert', { hidden: true })).toHaveTextContent(
+    status === 401 ? 'Sign in again' : 'Ask one of the club’s administrators if you need access.',
+  );
+  expect(dialog.queryByRole('table', { hidden: true })).not.toBeInTheDocument();
+  expect(dialog.queryByText(/checked again automatically/)).not.toBeInTheDocument();
+  expect(dialog.getByRole('button', { name: 'Close', hidden: true })).toHaveFocus();
+
+  const before = calls.length;
+  await act(async () => vi.advanceTimersByTimeAsync(6000));
+  expect(calls).toHaveLength(before);
+});
