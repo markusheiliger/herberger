@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ApiError, api, UnconfirmedMutation } from '../api/client';
+import { ApiError, api, isAccessDenial, UnconfirmedMutation } from '../api/client';
 import { withRequestDeadline } from '../api/requestDeadline';
 import { useAction } from './useAction';
 
@@ -18,7 +18,8 @@ export function useCreation<TDraft extends object, TRecord, TCreated = TRecord>(
   onRecovered: (record: TRecord, draft: TDraft) => string | undefined;
   unavailable?: string;
 }) {
-  const action = useAction();
+  const action = useAction({ inlineErrors: isAccessDenial });
+  const denial = isAccessDenial(action.error) ? action.error : null;
   type Submission = { id: string; draft: TDraft };
   const [recovery, setRecovery] = useState<{
     submission: Submission;
@@ -43,6 +44,7 @@ export function useCreation<TDraft extends object, TRecord, TCreated = TRecord>(
     ).catch((error) => {
       if (view.aborted || (error instanceof ApiError && error.status === 404)) return undefined;
       setRecovery({ submission, notFound: false, conflict });
+      if (isAccessDenial(error)) throw error;
       throw new UnconfirmedMutation(unavailable);
     });
     if (view.aborted) return;
@@ -78,21 +80,22 @@ export function useCreation<TDraft extends object, TRecord, TCreated = TRecord>(
 
   return {
     ...action,
+    denial,
     operation,
     unconfirmed: recovery !== null,
-    canRetry: recovery?.notFound === true,
+    canRetry: denial === null && recovery?.notFound === true,
     submit: (draft: TDraft) => {
-      if (action.pending || recovery !== null) return;
+      if (action.pending || denial !== null || recovery !== null) return;
       setOperation('submit');
       void action.run(() => send({ id: crypto.randomUUID(), draft }, false));
     },
     check: () => {
-      if (action.pending || recovery === null) return;
+      if (action.pending || denial !== null || recovery === null) return;
       setOperation('check');
       void action.run(() => check(recovery.submission, recovery.conflict));
     },
     retry: () => {
-      if (action.pending || !recovery?.notFound) return;
+      if (action.pending || denial !== null || !recovery?.notFound) return;
       setOperation('retry');
       void action.run(() => send(recovery.submission, true));
     },

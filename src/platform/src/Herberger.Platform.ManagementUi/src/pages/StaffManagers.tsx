@@ -6,7 +6,7 @@ import { AccessDeniedNotice } from '../components/AccessDeniedNotice';
 import { CreationButtons } from '../components/CreationButtons';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog, Dialog } from '../components/Dialog';
-import { useNotify } from '../components/Notices';
+import { useNoticeActions, useNotify } from '../components/Notices';
 import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
 import { TextField } from '../components/TextField';
@@ -30,8 +30,8 @@ export function StaffManagers() {
   const registerButton = useRef<HTMLButtonElement>(null);
   const [inspecting, setInspecting] = useState<StaffManager | null>(null);
   const revoke = useAction();
-  const notify = useNotify();
-  const [unconfirmed, setUnconfirmed] = useState(new Set<string>());
+  const { notify, begin } = useNoticeActions();
+  const [unconfirmed, setUnconfirmed] = useState(new Map<string, ApiError | null>());
   const [checking, setChecking] = useState(new Set<string>());
   const checks = useRef(new Map<string, AbortController>());
 
@@ -46,8 +46,9 @@ export function StaffManagers() {
   const revokedMessage = (manager: StaffManager) =>
     `${manager.displayName} lost access immediately. Open job attempts will be closed in the background. The revocation email is queued.`;
 
-  const checkRevocation = async (manager: StaffManager, recoveredCheck?: HTMLButtonElement) => {
-    if (checks.current.has(manager.id)) return;
+  const checkRevocation = async (manager: StaffManager, checkButton?: HTMLButtonElement) => {
+    if (checks.current.has(manager.id) || unconfirmed.get(manager.id)) return;
+    if (checkButton !== undefined) begin();
     const controller = new AbortController();
     checks.current.set(manager.id, controller);
     setChecking((current) => new Set(current).add(manager.id));
@@ -59,12 +60,12 @@ export function StaffManagers() {
       );
       list.replace(data, managerKey);
       setUnconfirmed((current) => {
-        const next = new Set(current);
+        const next = new Map(current);
         next.delete(manager.id);
         return next;
       });
       if (data.status === 'revoked') {
-        if (document.activeElement === recoveredCheck) listHeading.current?.focus();
+        if (document.activeElement === checkButton) listHeading.current?.focus();
         setRecovered((current) => (current?.id === data.id ? null : current));
         notify('success', revokedMessage(manager));
       } else {
@@ -73,9 +74,14 @@ export function StaffManagers() {
           `${manager.displayName} is still active. The current registration does not confirm revocation. Review it before trying again.`,
         );
       }
-    } catch {
+    } catch (error) {
       if (!checks.current.has(manager.id)) return;
-      setUnconfirmed((current) => new Set(current).add(manager.id));
+      const denial = isAccessDenial(error) ? error : null;
+      setUnconfirmed((current) => new Map(current).set(manager.id, denial));
+      if (denial !== null) {
+        if (document.activeElement === checkButton) listHeading.current?.focus();
+        return;
+      }
       notify(
         'error',
         `Revocation of ${manager.displayName} could not be confirmed. Use Check registration to try again. Do not repeat the revocation until its status is known.`,
@@ -92,7 +98,7 @@ export function StaffManagers() {
 
   const confirmRevoke = async () => {
     const manager = revoking;
-    if (manager === null) {
+    if (manager === null || unconfirmed.has(manager.id)) {
       return;
     }
     await revoke.run(async () => {
@@ -107,6 +113,8 @@ export function StaffManagers() {
       }
     });
   };
+
+  const recoveredDenial = recovered === null ? null : (unconfirmed.get(recovered.id) ?? null);
 
   return (
     <>
@@ -126,26 +134,34 @@ export function StaffManagers() {
           setSecret(registered);
         }}
       />
-      {recovered !== null && (
-        <p>
-          The secret for the recovered registration of {recovered.displayName} ({recovered.contactEmail}) was not
-          received. Revoke it before registering a replacement.{' '}
-          <PendingButton
-            type="button"
-            className="danger"
-            pending={checking.has(recovered.id)}
-            pendingLabel="Checking registration…"
-            onClick={(event) => {
-              if (unconfirmed.has(recovered.id)) {
-                void checkRevocation(recovered, event.currentTarget);
-              } else {
-                setRevoking(recovered);
-              }
-            }}
-          >
-            {unconfirmed.has(recovered.id) ? 'Check recovered registration' : 'Revoke recovered registration'}
-          </PendingButton>
-        </p>
+      {recoveredDenial !== null ? (
+        <AccessDeniedNotice
+          error={recoveredDenial}
+          resource="the recovered registration"
+          context="Revocation of the recovered registration could not be confirmed."
+        />
+      ) : (
+        recovered !== null && (
+          <p>
+            The secret for the recovered registration of {recovered.displayName} ({recovered.contactEmail}) was not
+            received. Revoke it before registering a replacement.{' '}
+            <PendingButton
+              type="button"
+              className="danger"
+              pending={checking.has(recovered.id)}
+              pendingLabel="Checking registration…"
+              onClick={(event) => {
+                if (unconfirmed.has(recovered.id)) {
+                  void checkRevocation(recovered, event.currentTarget);
+                } else {
+                  setRevoking(recovered);
+                }
+              }}
+            >
+              {unconfirmed.has(recovered.id) ? 'Check recovered registration' : 'Revoke recovered registration'}
+            </PendingButton>
+          </p>
+        )
       )}
       <h2 ref={listHeading} tabIndex={-1}>
         All registrations
@@ -164,40 +180,53 @@ export function StaffManagers() {
           { header: 'Registered', cell: (m) => formatDateTime(m.registeredAt) },
           {
             header: 'Actions',
-            cell: (m) => (
-              <div className="row-actions">
-                <button type="button" aria-label={`Show jobs of ${m.displayName}`} onClick={() => setInspecting(m)}>
-                  Show jobs
-                </button>
-                {unconfirmed.has(m.id) ? (
-                  <PendingButton
-                    type="button"
-                    pending={checking.has(m.id)}
-                    pendingLabel="Checking registration…"
-                    pendingAnnouncement={`Checking registration: ${m.displayName}.`}
-                    aria-label={`Check registration: ${m.displayName}`}
-                    onClick={(event) => {
-                      const button = event.currentTarget;
-                      void checkRevocation(m).then(() => {
-                        if (!button.isConnected && document.activeElement === document.body)
-                          listHeading.current?.focus();
-                      });
-                    }}
-                  >
-                    Check registration
-                  </PendingButton>
-                ) : m.status === 'active' ? (
-                  <button
-                    type="button"
-                    className="danger"
-                    aria-label={`Revoke ${m.displayName}`}
-                    onClick={() => setRevoking(m)}
-                  >
-                    Revoke
+            cell: (m) => {
+              const denial = unconfirmed.get(m.id);
+              return (
+                <div className="row-actions">
+                  <button type="button" aria-label={`Show jobs of ${m.displayName}`} onClick={() => setInspecting(m)}>
+                    Show jobs
                   </button>
-                ) : null}
-              </div>
-            ),
+                  {denial ? (
+                    recovered?.id === m.id ? (
+                      <span>Revocation not confirmed.</span>
+                    ) : (
+                      <AccessDeniedNotice
+                        error={denial}
+                        resource="the current registration"
+                        context={`Revocation of ${m.displayName} could not be confirmed.`}
+                      />
+                    )
+                  ) : unconfirmed.has(m.id) ? (
+                    <PendingButton
+                      type="button"
+                      pending={checking.has(m.id)}
+                      pendingLabel="Checking registration…"
+                      pendingAnnouncement={`Checking registration: ${m.displayName}.`}
+                      aria-label={`Check registration: ${m.displayName}`}
+                      onClick={(event) => {
+                        const button = event.currentTarget;
+                        void checkRevocation(m, button).then(() => {
+                          if (!button.isConnected && document.activeElement === document.body)
+                            listHeading.current?.focus();
+                        });
+                      }}
+                    >
+                      Check registration
+                    </PendingButton>
+                  ) : m.status === 'active' ? (
+                    <button
+                      type="button"
+                      className="danger"
+                      aria-label={`Revoke ${m.displayName}`}
+                      onClick={() => setRevoking(m)}
+                    >
+                      Revoke
+                    </button>
+                  ) : null}
+                </div>
+              );
+            },
           },
         ]}
       />

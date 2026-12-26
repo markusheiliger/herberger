@@ -13,14 +13,17 @@ function permissionGuidance(error: ApiError, resource: string): string {
 export function AccessDeniedNotice({
   error,
   resource,
+  context,
   ref,
 }: {
   error: ApiError;
   resource: string;
+  context?: string;
   ref?: Ref<HTMLParagraphElement>;
 }) {
   return (
     <p ref={ref} role="alert" tabIndex={-1}>
+      {context === undefined ? null : `${context} `}
       {error.status === 401 ? (
         <>
           Your session is no longer valid.{' '}

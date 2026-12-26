@@ -13,7 +13,10 @@ export interface ActionState {
 export function useAction({
   inlineErrors = false,
   audience,
-}: { inlineErrors?: boolean; audience?: Parameters<typeof useNoticeActions>[0] } = {}): ActionState {
+}: {
+  inlineErrors?: boolean | ((error: ApiError) => boolean);
+  audience?: Parameters<typeof useNoticeActions>[0];
+} = {}): ActionState {
   const { notify, begin } = useNoticeActions(audience);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
@@ -40,7 +43,9 @@ export function useAction({
                 detail: 'Something went wrong. Try again.',
               });
         setError(apiError);
-        if (!inlineErrors) notify('error', apiError.message);
+        if (!(typeof inlineErrors === 'function' ? inlineErrors(apiError) : inlineErrors)) {
+          notify('error', apiError.message);
+        }
         return false;
       } finally {
         setPending(false);

@@ -119,3 +119,30 @@ test('accepting a persistently different saved preference keeps a newer draft fo
     { enabled: true },
   ]);
 });
+
+test.each([401, 403])('a denied preference check (%i) preserves the unconfirmed save and its draft', async (status) => {
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { method: 'PATCH', path: '/me/notification-settings', failure: 'body' },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/settings');
+  const draft = await screen.findByRole('checkbox', { name: 'Send me notification emails' });
+  routes.push({ path: '/me', status });
+  await user.click(draft);
+  await user.click(screen.getByRole('button', { name: 'Save settings' }));
+
+  const notice = await screen.findByText(/The save could not be confirmed/);
+  expect(notice).toHaveTextContent(status === 401 ? 'Sign in again' : 'Ask one of the club’s administrators');
+  expect(notice).toHaveFocus();
+  expect(draft).not.toBeChecked();
+  expect(screen.getByText('Last confirmed preference: On.')).toBeVisible();
+  expect(screen.getByText('Submitted preference: Off (not yet confirmed).')).toBeVisible();
+  expect(
+    screen.queryByRole('button', { name: /save settings|check saved preference|use checked preference/i }),
+  ).toBeNull();
+  expect(screen.getByRole('status')).toBeEmptyDOMElement();
+  expect(calls.filter(({ method }) => method === 'PATCH')).toHaveLength(1);
+  expect(calls.filter(({ path }) => path === '/me')).toHaveLength(2);
+});

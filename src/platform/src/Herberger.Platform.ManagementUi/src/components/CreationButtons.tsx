@@ -1,4 +1,6 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
+import type { ApiError } from '../api/client';
+import { AccessDeniedNotice } from './AccessDeniedNotice';
 import { PendingButton } from './PendingButton';
 
 export function CreationButtons({
@@ -12,6 +14,7 @@ export function CreationButtons({
 }: {
   action: {
     pending: boolean;
+    denial: ApiError | null;
     unconfirmed: boolean;
     canRetry: boolean;
     operation: 'submit' | 'check' | 'retry';
@@ -28,14 +31,26 @@ export function CreationButtons({
   const localSubmit = useRef<HTMLButtonElement>(null);
   const submit = submitRef ?? localSubmit;
   const check = useRef<HTMLButtonElement>(null);
-  const focusedRecovery = useRef<HTMLButtonElement | null>(null);
+  const notice = useRef<HTMLParagraphElement>(null);
+  const focusedButton = useRef<HTMLButtonElement | null>(null);
   useLayoutEffect(() => {
-    const button = focusedRecovery.current;
+    const button = focusedButton.current;
     if (button && !button.isConnected) {
-      focusedRecovery.current = null;
-      if (document.activeElement === document.body) (check.current ?? submit.current)?.focus();
+      focusedButton.current = null;
+      if (document.activeElement === document.body) (notice.current ?? check.current ?? submit.current)?.focus();
     }
-  }, [action.unconfirmed, action.canRetry, submit]);
+  }, [action.unconfirmed, action.canRetry, action.denial, submit]);
+
+  if (action.denial !== null) {
+    return (
+      <AccessDeniedNotice
+        ref={notice}
+        error={action.denial}
+        resource="the submitted record"
+        context={action.unconfirmed ? 'The submission could not be confirmed.' : 'The submission was denied.'}
+      />
+    );
+  }
 
   return (
     <>
@@ -45,6 +60,7 @@ export function CreationButtons({
         pending={action.pending && !action.unconfirmed}
         pendingLabel={pendingLabel}
         aria-disabled={action.unconfirmed}
+        onFocus={(event) => (focusedButton.current = event.currentTarget)}
       >
         {submitLabel}
       </PendingButton>
@@ -55,7 +71,7 @@ export function CreationButtons({
           pending={action.pending && action.operation === 'check'}
           aria-disabled={action.pending}
           pendingLabel={checkingLabel}
-          onFocus={(event) => (focusedRecovery.current = event.currentTarget)}
+          onFocus={(event) => (focusedButton.current = event.currentTarget)}
           onClick={action.check}
         >
           {checkLabel}
@@ -67,7 +83,7 @@ export function CreationButtons({
           pending={action.pending && action.operation === 'retry'}
           aria-disabled={action.pending}
           pendingLabel={pendingLabel}
-          onFocus={(event) => (focusedRecovery.current = event.currentTarget)}
+          onFocus={(event) => (focusedButton.current = event.currentTarget)}
           onClick={action.retry}
         >
           {retryLabel}

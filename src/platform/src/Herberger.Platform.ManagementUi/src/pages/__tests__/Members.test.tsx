@@ -189,6 +189,62 @@ test('an invitation retry conflict stays recoverable until a check confirms the 
   random.mockRestore();
 });
 
+test('a denied invitation lookup retains the draft and prevents checking or retrying the submission', async () => {
+  const id = '00000000-0000-4000-8000-000000000003';
+  const random = vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce(id);
+  const path = `/members/${id}`;
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/members', body: page([]) },
+    { method: 'POST', path: '/members/invitations', failure: 'body' },
+    { path, status: 404 },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/members');
+  const email = await screen.findByLabelText('Email address');
+  await user.type(email, coach.email);
+  await user.type(screen.getByLabelText('Name'), coach.displayName);
+  await user.click(screen.getByRole('button', { name: 'Send invitation' }));
+  expect(await screen.findByRole('button', { name: 'Retry invitation' })).toBeVisible();
+
+  routes.push({ path, status: 401 });
+  await user.click(screen.getByRole('button', { name: 'Check invitation' }));
+  const notice = await screen.findByText(/The submission could not be confirmed/);
+  expect(notice).toHaveTextContent('Sign in again');
+  expect(notice).toHaveFocus();
+  expect(email).toHaveValue(coach.email);
+  expect(screen.queryByRole('button', { name: /send|check|retry invitation/i })).toBeNull();
+  expect(screen.queryByText(/Invitation email queued/)).toBeNull();
+  expect(calls.filter((call) => call.method === 'POST').map((call) => call.body)).toEqual([
+    expect.objectContaining({ creationId: id, email: coach.email }),
+  ]);
+  expect(calls.filter((call) => call.path === path)).toHaveLength(2);
+  random.mockRestore();
+});
+
+test('a denied member status check leaves the change unconfirmed and removes its row actions', async () => {
+  const path = `/members/${coach.id}`;
+  const calls = fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/members', body: page([coach]) },
+    { method: 'PATCH', path, failure: 'body' },
+    { path, status: 403, body: { title: 'Forbidden', contact: 'Ada Admin' } },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/members');
+  await user.click(await screen.findByRole('button', { name: 'Grant administrator access for Cole Coach' }));
+
+  const row = within(screen.getByRole('row', { name: /^Cole Coach / }));
+  const notice = await row.findByRole('alert');
+  expect(notice).toHaveTextContent('could not be confirmed');
+  expect(notice).toHaveTextContent('Ask Ada Admin, one of the club’s administrators');
+  expect(row.queryByRole('button')).toBeNull();
+  expect(row.getByRole('cell', { name: 'No', exact: true })).toBeVisible();
+  expect(screen.getByRole('status')).toBeEmptyDOMElement();
+  expect(calls.filter((call) => call.path === path).map((call) => call.method)).toEqual(['PATCH', 'GET']);
+});
+
 test('a field error is shown next to its field', async () => {
   fakeApi([
     { path: '/me', body: administrator },

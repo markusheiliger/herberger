@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { boundedRequest } from '../api/boundedRequest';
-import { api, UnconfirmedMutation } from '../api/client';
+import { api, isAccessDenial, UnconfirmedMutation } from '../api/client';
 import type { Me } from '../api/types';
+import { AccessDeniedNotice } from '../components/AccessDeniedNotice';
 import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
 import { useAction } from '../components/useAction';
@@ -17,20 +18,24 @@ function savedMessage(me: Me) {
 export function Settings() {
   const { state, beginPreferenceUpdate } = useSession();
   const me = state.kind === 'signed-in' ? state.me : null;
-  const action = useAction();
+  const action = useAction({ inlineErrors: isAccessDenial });
+  const denial = isAccessDenial(action.error) ? action.error : null;
   const [enabled, setEnabled] = useState(me?.notificationEmailsEnabled ?? true);
   const [unconfirmed, setUnconfirmed] = useState<boolean | null>(null);
   const [checkedPreference, setCheckedPreference] = useState<boolean | null>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
   const checkButton = useRef<HTMLButtonElement>(null);
+  const denialNotice = useRef<HTMLParagraphElement>(null);
   const removedCheck = useRef<HTMLButtonElement | null>(null);
 
   useLayoutEffect(() => {
-    if (action.pending || unconfirmed !== null || removedCheck.current === null) return;
+    if (action.pending || (unconfirmed !== null && denial === null) || removedCheck.current === null) return;
     const check = removedCheck.current;
     removedCheck.current = null;
-    if (!check.isConnected && document.activeElement === document.body) saveButton.current?.focus();
-  }, [action.pending, unconfirmed]);
+    if (!check.isConnected && document.activeElement === document.body) {
+      (denialNotice.current ?? saveButton.current)?.focus();
+    }
+  }, [action.pending, denial, unconfirmed]);
 
   if (me === null) {
     return null;
@@ -42,8 +47,14 @@ export function Settings() {
     let data: Me;
     try {
       ({ data } = await boundedRequest<Me>('/me', new AbortController()));
-    } catch {
+    } catch (error) {
       if (!preferenceUpdate.isCurrent()) return;
+      if (isAccessDenial(error)) {
+        const focused = document.activeElement;
+        if (focused === checkButton.current) removedCheck.current = checkButton.current;
+        if (focused === saveButton.current) removedCheck.current = saveButton.current;
+        throw error;
+      }
       throw new UnconfirmedMutation('The saved preference could not be checked. Check your connection and try again.');
     }
     if (!preferenceUpdate.isCurrent()) return;
@@ -62,7 +73,7 @@ export function Settings() {
   };
 
   const acceptCheckedPreference = () => {
-    if (checkedPreference === null || action.pending) return;
+    if (checkedPreference === null || action.pending || denial !== null) return;
     saveButton.current?.focus();
     setUnconfirmed(null);
     setCheckedPreference(null);
@@ -73,7 +84,7 @@ export function Settings() {
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (action.pending || unconfirmed !== null) return;
+    if (action.pending || unconfirmed !== null || denial !== null) return;
     const submitted = enabled;
     const preferenceUpdate = beginPreferenceUpdate();
     if (!preferenceUpdate.isCurrent()) return;
@@ -83,7 +94,12 @@ export function Settings() {
         ({ data } = await api<Me>('/me/notification-settings', { method: 'PATCH', body: { enabled: submitted } }));
       } catch (error) {
         if (!preferenceUpdate.isCurrent()) return;
-        if (!(error instanceof UnconfirmedMutation)) throw error;
+        if (!(error instanceof UnconfirmedMutation)) {
+          if (isAccessDenial(error) && document.activeElement === saveButton.current) {
+            removedCheck.current = saveButton.current;
+          }
+          throw error;
+        }
         setUnconfirmed(submitted);
         return check(submitted, preferenceUpdate);
       }
@@ -117,31 +133,42 @@ export function Settings() {
           password resets are always sent.
         </p>
         <p>Last confirmed preference: {me.notificationEmailsEnabled ? 'On' : 'Off'}.</p>
-        <PendingButton
-          ref={saveButton}
-          type="submit"
-          pending={action.pending && unconfirmed === null}
-          pendingLabel="Saving…"
-          aria-disabled={unconfirmed !== null}
-        >
-          Save settings
-        </PendingButton>
+        {denial !== null ? (
+          <AccessDeniedNotice
+            ref={denialNotice}
+            error={denial}
+            resource="the saved preference"
+            context={unconfirmed === null ? 'Saving the preference was denied.' : 'The save could not be confirmed.'}
+          />
+        ) : (
+          <PendingButton
+            ref={saveButton}
+            type="submit"
+            pending={action.pending && unconfirmed === null}
+            pendingLabel="Saving…"
+            aria-disabled={unconfirmed !== null}
+          >
+            Save settings
+          </PendingButton>
+        )}
         {unconfirmed !== null && (
           <>
             <p>Submitted preference: {unconfirmed ? 'On' : 'Off'} (not yet confirmed).</p>
-            <PendingButton
-              ref={checkButton}
-              type="button"
-              pending={action.pending}
-              pendingLabel="Checking saved preference…"
-              onClick={() => {
-                const preferenceUpdate = beginPreferenceUpdate();
-                void action.run(() => check(unconfirmed, preferenceUpdate));
-              }}
-            >
-              Check saved preference
-            </PendingButton>
-            {checkedPreference !== null && (
+            {denial === null && (
+              <PendingButton
+                ref={checkButton}
+                type="button"
+                pending={action.pending}
+                pendingLabel="Checking saved preference…"
+                onClick={() => {
+                  const preferenceUpdate = beginPreferenceUpdate();
+                  void action.run(() => check(unconfirmed, preferenceUpdate));
+                }}
+              >
+                Check saved preference
+              </PendingButton>
+            )}
+            {denial === null && checkedPreference !== null && (
               <button type="button" onClick={acceptCheckedPreference}>
                 Use checked preference ({checkedPreference ? 'On' : 'Off'})
               </button>

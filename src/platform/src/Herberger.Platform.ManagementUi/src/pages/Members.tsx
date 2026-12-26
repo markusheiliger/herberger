@@ -1,10 +1,11 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { ApiError, api, UnconfirmedMutation } from '../api/client';
+import { ApiError, api, isAccessDenial, UnconfirmedMutation } from '../api/client';
 import { withRequestDeadline } from '../api/requestDeadline';
 import type { Member } from '../api/types';
+import { AccessDeniedNotice } from '../components/AccessDeniedNotice';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog } from '../components/Dialog';
-import { useNotify } from '../components/Notices';
+import { useNoticeActions } from '../components/Notices';
 import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
 import { TextField } from '../components/TextField';
@@ -20,6 +21,7 @@ type MemberChange = 'administrator' | 'revoke' | 'reinvite';
 interface UncheckedChange {
   member: Member;
   operation: MemberChange;
+  denial?: ApiError;
 }
 
 async function readMember(id: string, signal: AbortSignal) {
@@ -66,7 +68,7 @@ function successMessage(member: Member, change: MemberChange) {
 
 export function Members() {
   const list = usePagedList('/members', { key: memberKey });
-  const notify = useNotify();
+  const { notify, begin } = useNoticeActions();
   const running = useRef(new Set<string>());
   const [pending, setPending] = useState(new Map<string, MemberChange | 'check'>());
   const [unchecked, setUnchecked] = useState(new Map<string, UncheckedChange>());
@@ -112,8 +114,12 @@ export function Members() {
     let latest: Member;
     try {
       latest = await checkMember(member);
-    } catch {
+    } catch (error) {
       preserveFocus(member.id);
+      if (isAccessDenial(error)) {
+        setUnchecked((current) => new Map(current).set(member.id, { ...change, denial: error }));
+        return false;
+      }
       setUnchecked((current) => new Map(current).set(member.id, change));
       notify(
         'error',
@@ -192,6 +198,15 @@ export function Members() {
             cell: (m) => {
               const operation = pending.get(m.id);
               const unresolved = unchecked.get(m.id);
+              if (unresolved?.denial !== undefined) {
+                return (
+                  <AccessDeniedNotice
+                    error={unresolved.denial}
+                    resource="the current member record"
+                    context={`The change for ${m.displayName} could not be confirmed.`}
+                  />
+                );
+              }
               if (unresolved !== undefined) {
                 return (
                   <div
@@ -215,6 +230,7 @@ export function Members() {
                       onClick={(event) => {
                         const button = event.currentTarget;
                         void run(m.id, 'check', async () => {
+                          begin();
                           if ((await reconcile(unresolved)) && document.activeElement === button) {
                             listHeading.current?.focus();
                           }

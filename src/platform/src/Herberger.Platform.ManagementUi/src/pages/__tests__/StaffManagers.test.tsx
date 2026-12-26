@@ -438,6 +438,35 @@ test('a registration lists the jobs it claimed', async () => {
   expect(within(dialog).getByRole('cell', { name: 'no progress for 5 minutes', hidden: true })).toBeInTheDocument();
 });
 
+test('a denied revocation check stops recovery and does not report the Staff Manager revoked', async () => {
+  const path = `/staff-managers/${rig.id}`;
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/staff-managers', body: page([rig]) },
+    { method: 'POST', path: `${path}/revoke`, failure: 'body' },
+    { path, status: 503 },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/staff-managers');
+  await user.click(await screen.findByRole('button', { name: 'Revoke Garage rig' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Revoke Staff Manager' }));
+  await user.click(dialog.getByRole('button', { name: 'Revoke' }));
+  const check = await screen.findByRole('button', { name: 'Check registration: Garage rig' });
+  routes.push({ path, status: 401 });
+  await user.click(check);
+
+  const row = within(screen.getByRole('row', { name: /^Garage rig / }));
+  const notice = await row.findByRole('alert');
+  expect(notice).toHaveTextContent('Revocation of Garage rig could not be confirmed');
+  expect(notice).toHaveTextContent('Sign in again');
+  expect(row.queryByRole('button', { name: /check registration|revoke/i })).toBeNull();
+  expect(screen.queryByText(/Use Check registration to try again/)).toBeNull();
+  expect(row.getByRole('cell', { name: 'Active' })).toBeVisible();
+  expect(screen.getByRole('status')).toBeEmptyDOMElement();
+  expect(calls.filter((call) => call.path.startsWith(path)).map((call) => call.method)).toEqual(['POST', 'GET', 'GET']);
+});
+
 test('open job attempts refresh through progress, a temporary error and a final result', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const path = `/staff-managers/${rig.id}/attempts`;
