@@ -1,0 +1,25 @@
+# Learnings: Herberger Platform
+
+Kept by `/speckit-converge` (preset `learnings`). It records what converge rounds decided and the
+questions the spec leaves open. It is never a source of requirements: tasks trace to `spec.md`,
+`plan.md`, the contracts, the constitution or an original task, never to this file.
+
+## Settled themes
+
+### Private media intake diagnostics
+
+- **Rule**: Presigned source destinations and private object keys stay out of exported HTTP diagnostics, including traces; operators still receive safe retry diagnostics.
+- **Sources**: Constitution II, FR-022/037, plan: private media
+- **Tasks**: T366
+
+### Confirmation of multipart cleanup
+
+- **Rule**: Durable multipart cleanup finishes only after confirmed abort or confirmed absence of the upload; a bucket outage is not confirmation.
+- **Sources**: FR-019, interrupted-upload edge case, `contracts/http-conventions.md`: Multipart uploads
+- **Tasks**: T367
+
+## Open spec decisions
+
+## Round log
+
+- 2026-12-26 · Phase 88 · gaps 2 · settled 0 · new open decisions 0
