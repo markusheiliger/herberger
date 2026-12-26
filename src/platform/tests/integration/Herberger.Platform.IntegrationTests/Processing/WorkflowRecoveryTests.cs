@@ -8,6 +8,7 @@ using Herberger.Platform.Persistence.Email;
 using Herberger.Platform.Persistence.Migrations;
 using Herberger.Platform.Persistence.Recovery;
 using Herberger.Platform.Persistence.Sql;
+using Herberger.Platform.Persistence.Staff;
 using Herberger.Platform.Processing.Recovery;
 using Herberger.Platform.Processing.Workflows;
 using Microsoft.Extensions.DependencyInjection;
@@ -478,6 +479,50 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
 
         Task<string> EmailStatusAsync() =>
             Seed.QueryAsync<string>(after, "SELECT status FROM app.email_delivery WHERE recipient = @recipient", new { recipient });
+    }
+
+    [Fact]
+    public async Task Startup_drains_a_multi_batch_expiry_backlog_without_waiting_for_maintenance_ticks()
+    {
+        const int backlog = 3 * ExpireStaleClaimsCommand.BatchSize + 25;
+        var ct = TestContext.Current.CancellationToken;
+        PlatformDependencies dependencies;
+        await using (var before = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
+            new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false", ["Herberger:Jobs:ExpirySweepEnabled"] = "false" }))
+        {
+            dependencies = before.Dependencies;
+            var club = await StaffSeed.ClubAsync(before, [1, 2, 3]);
+            var manager = await StaffSeed.ManagerAsync(before, club.Administrator.Id);
+            await Seed.ExecuteAsync(before, """
+                WITH analyses AS (
+                    INSERT INTO app.analysis (id, video_id, requested_by, stage, stage_changed_at, created_at)
+                    SELECT gen_random_uuid(), @VideoId, @CoachId, 'detecting', @now, @now FROM generate_series(1, @backlog)
+                    RETURNING id
+                ), jobs AS (
+                    INSERT INTO app.job (id, analysis_id, kind, required_cpu_cores, required_memory_mib, requires_gpu, state, attempt_count, created_at)
+                    SELECT gen_random_uuid(), id, 'detection', 1, 100, false, 'claimed',
+                        CASE WHEN row_number() OVER (ORDER BY id) = 1 THEN 3 ELSE 1 END, @now FROM analyses
+                    RETURNING id, attempt_count
+                )
+                INSERT INTO app.job_attempt (id, job_id, attempt_number, manager_id, credential_hash, claimed_at)
+                SELECT gen_random_uuid(), id, attempt_count, @ManagerId, uuid_send(id), @now FROM jobs
+                """, new { club.VideoId, CoachId = club.Coach.Id, ManagerId = manager.Id, backlog, now = before.Time.GetUtcNow() });
+        }
+
+        await using var after = new PlatformFactory(dependencies,
+            new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false" });
+        // Make the claims stale during downtime, then leave the clock fixed so the timer never ticks.
+        after.Time.Advance(TimeSpan.FromMinutes(5));
+        using var client = after.CreateClient();
+        using var ready = await client.GetAsync("/health/ready", ct);
+        Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
+
+        await AnalysisDriver.WaitForAsync(async () =>
+            await Seed.QueryAsync<long>(after, "SELECT count(*) FROM app.job_attempt WHERE result = 'expired'") == backlog);
+        Assert.Equal(backlog - 1L, await Seed.QueryAsync<long>(after,
+            "SELECT count(*) FROM app.job WHERE state = 'available' AND attempt_count = 1"));
+        Assert.Equal(1L, await Seed.QueryAsync<long>(after,
+            "SELECT count(*) FROM app.job WHERE state = 'failed' AND attempt_count = 3"));
     }
 
     private static PlatformFactory Restart(PlatformDependencies dependencies) =>

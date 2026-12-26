@@ -1,4 +1,5 @@
 using Herberger.Platform.Persistence.Hosting;
+using Herberger.Platform.Persistence.Staff;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -8,7 +9,8 @@ namespace Herberger.Platform.Processing.Jobs;
 
 /// <summary>
 /// Once the Platform is ready, and then every 30 seconds, ends claims without progress for 5 minutes (FR-030).
-/// The first sweep runs at once, so claims that went stale while the Platform was stopped expire then. Uses <see cref="TimeProvider"/> so tests
+/// The first sweep runs at once, and full batches are followed by another sweep without waiting for the timer.
+/// Uses <see cref="TimeProvider"/> so tests
 /// control time; <c>Herberger:Jobs:ExpirySweepEnabled=false</c> turns the sweep off for tests that expire claims
 /// themselves.
 /// </summary>
@@ -29,7 +31,7 @@ public sealed partial class ClaimExpiryService(
 
         await readiness.WhenReadyAsync(stoppingToken).ConfigureAwait(false);
         using var timer = new PeriodicTimer(Interval, time);
-        do
+        while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
@@ -45,6 +47,12 @@ public sealed partial class ClaimExpiryService(
                     await coordinator.SettleRevokedClaimsAsync(stoppingToken).ConfigureAwait(false);
                     await coordinator.AnnounceJobFailuresAsync(stoppingToken).ConfigureAwait(false);
                 }
+
+                if (expired == ExpireStaleClaimsCommand.BatchSize)
+                {
+                    await Task.Yield();
+                    continue;
+                }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -56,8 +64,12 @@ public sealed partial class ClaimExpiryService(
             {
                 LogSweepFailed(logger, ex);
             }
+
+            if (!await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))
+            {
+                return;
+            }
         }
-        while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Count} job claims expired.")]
