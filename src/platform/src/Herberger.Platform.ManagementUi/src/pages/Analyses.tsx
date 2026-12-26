@@ -65,8 +65,8 @@ export function Analyses() {
     <>
       <PageTitle title="Processing status" ref={heading} />
       <p>
-        Processing that coaches requested in the Client. Staff Managers do the work. Each job can be attempted up to
-        three times before it is reported as failed.
+        Processing that coaches requested in the Client. Staff Managers supervise the Staff Containers that perform
+        detection and rendering. Each job can be attempted up to three times before it is reported as failed.
       </p>
       <div className="field">
         <label htmlFor={filterId}>Show</label>
@@ -139,7 +139,7 @@ export function Analyses() {
         open={deleting !== null}
         focusFallback={heading}
         title="Delete results"
-        message={`Delete the ${artifactKindLabel(deleting?.artifact.kind ?? '').toLowerCase()} of ${deleting?.analysis.videoFileName ?? ''} (${deleting?.analysis.matchTitle ?? ''})? Coaches lose access immediately. The stored file is removed in the background. Processing that is still running for this analysis is stopped. This can't be undone.`}
+        message={`Delete the ${artifactKindLabel(deleting?.artifact.kind ?? '').toLowerCase()} of ${deleting?.analysis.videoFileName ?? ''} (${deleting?.analysis.matchTitle ?? ''})? Coaches lose access immediately. An active analysis is withdrawn immediately and its jobs lose access to the Platform. A remote Staff Container may still be running. The stored file is removed in the background. This can't be undone.`}
         confirmLabel="Delete results"
         pendingLabel="Deleting…"
         onConfirm={confirmDelete}

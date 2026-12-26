@@ -52,6 +52,9 @@ test('processing lists the stage, last change and failure reason of every reques
   const user = userEvent.setup();
   renderApp('/analyses');
   expect(await screen.findByRole('heading', { level: 1, name: 'Processing status' })).toBeInTheDocument();
+  expect(
+    screen.getByText(/Staff Managers supervise the Staff Containers that perform detection and rendering\./),
+  ).toBeInTheDocument();
   expect(await screen.findByRole('cell', { name: "Detection didn't succeed after 3 attempts." })).toBeInTheDocument();
   expect(screen.getByRole('cell', { name: 'Failed' })).toBeInTheDocument();
   expect(screen.getByRole('cell', { name: 'Completed' })).toBeInTheDocument();
@@ -233,7 +236,7 @@ test('deleting results needs confirmation and sends If-Match', async () => {
   vi.spyOn(crypto, 'randomUUID').mockReturnValue(deletion.id);
   const calls = fakeApi([
     { path: '/me', body: administrator },
-    { path: '/analyses', body: page([completed]) },
+    { path: '/analyses', body: page([{ ...completed, stage: 'rendering' }]) },
     { method: 'DELETE', path: `/artifacts/${artifact.id}`, status: 202, body: deletion },
     { path: `/media-deletions/${deletion.id}`, body: { ...deletion, status: 'completed', remainingObjects: 0 } },
   ]);
@@ -241,6 +244,10 @@ test('deleting results needs confirmation and sends If-Match', async () => {
   renderApp('/analyses');
   await user.click(await screen.findByRole('button', { name: 'Delete overlay video of final.mp4' }));
   const dialog = await screen.findByRole('dialog', { name: 'Delete results', hidden: true });
+  expect(dialog).toHaveTextContent('Coaches lose access immediately.');
+  expect(dialog).toHaveTextContent(/active analysis is withdrawn immediately and its jobs lose access to the Platform/);
+  expect(dialog).toHaveTextContent('A remote Staff Container may still be running.');
+  expect(dialog).toHaveTextContent('The stored file is removed in the background.');
   expect(dialog).toHaveTextContent("This can't be undone.");
   expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
 
