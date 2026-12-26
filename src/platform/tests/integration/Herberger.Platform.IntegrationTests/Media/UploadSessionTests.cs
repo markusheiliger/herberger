@@ -4,6 +4,7 @@ using Amazon.S3;
 using Amazon.S3.Model;
 using Herberger.Platform.Api.Uploads;
 using Herberger.Platform.ContractTests.Infrastructure;
+using Herberger.Platform.Domain.Processing;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Persistence.Hosting;
 using Herberger.Platform.Persistence.Matches;
@@ -838,6 +839,111 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
             SELECT EXISTS (SELECT 1 FROM app.video WHERE source_key = @key UNION ALL SELECT 1 FROM app.artifact WHERE object_key = @key)
             """, new { key }));
         Assert.Null(await factory.Services.GetRequiredService<ObjectStore>().GetInfoAsync(key, ct));
+    }
+
+    [Theory]
+    [InlineData(false, "part")]
+    [InlineData(false, "part-closing")]
+    [InlineData(false, "complete")]
+    [InlineData(false, "cancel")]
+    [InlineData(true, "part")]
+    [InlineData(true, "part-closing")]
+    [InlineData(true, "complete")]
+    [InlineData(true, "cancel")]
+    public async Task Closed_upload_conflicts_require_current_authorization(bool staff, string operation)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = await CreateAsync(("Herberger:Uploads:CleanupEnabled", "false"));
+        var (coach, matchId) = await CoachAndMatchAsync(factory);
+        using var upload = new UploadDriver((await ClientSession.SignInAsync(factory, coach), matchId));
+        var callerId = coach.Id;
+        if (staff)
+        {
+            var administrator = await Seed.MemberAsync(factory, "Ada Admin", true);
+            var video = await MediaSeed.AcceptedVideoAsync(factory, matchId, coach.Id, [1, 2, 3]);
+            var (_, jobId) = await StaffSeed.JobAsync(factory, video.Id, coach.Id);
+            var registration = await StaffSeed.ManagerAsync(factory, administrator.Id);
+            using var manager = StaffSession.For(factory, registration.Secret);
+            var (attemptId, credential) = await manager.ClaimAsync(jobId);
+            callerId = attemptId;
+            upload.UseStaff(StaffSession.For(factory, credential));
+        }
+
+        var uploadId = await upload.UploadAsync();
+        var path = $"/{uploadId}";
+        Task<HttpResponseMessage> RequestAsync() => operation switch
+        {
+            "part" or "part-closing" => upload.PutPartAsync(uploadId, "{}"u8.ToArray()),
+            "complete" => upload.SendAsync(HttpMethod.Post, $"{path}/complete"),
+            "cancel" => upload.SendAsync(HttpMethod.Delete, path),
+            _ => throw new ArgumentOutOfRangeException(nameof(operation)),
+        };
+
+        if (operation != "part-closing")
+        {
+            var completed = operation == "cancel";
+            using var closed = completed
+                ? await upload.SendAsync(HttpMethod.Post, $"{path}/complete")
+                : await upload.SendAsync(HttpMethod.Delete, path);
+            Assert.Equal(completed ? (staff ? HttpStatusCode.OK : HttpStatusCode.Accepted) : HttpStatusCode.NoContent, closed.StatusCode);
+            using var replay = completed
+                ? await upload.SendAsync(HttpMethod.Post, $"{path}/complete")
+                : await upload.SendAsync(HttpMethod.Delete, path);
+            Assert.Equal(closed.StatusCode, replay.StatusCode);
+            using var conflict = await RequestAsync();
+            Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+            Assert.Equal(completed
+                    ? "This upload is already complete. Nothing more needs to be sent."
+                    : "This upload was cancelled or expired after 24 hours without activity. Start a new upload.",
+                (await ManagementSession.JsonAsync(conflict)).GetProperty("detail").GetString());
+        }
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        var token = timeout.Token;
+        var pending = await factory.Services.GetRequiredService<PlatformDatabase>().WriteAsync(async session =>
+        {
+            var status = await new LockUploadSessionQuery(uploadId).ExecuteAsync(session, token);
+            if (operation == "part-closing")
+            {
+                Assert.Equal("open", status);
+                Assert.True(await new AbortUploadSessionCommand(uploadId, factory.Time.GetUtcNow()).ExecuteAsync(session, token));
+            }
+
+            var request = RequestAsync();
+            var blocker = session.Connection.ProcessID;
+            while (!request.IsCompleted && !await Seed.QueryAsync<bool>(factory, """
+                SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                    WHERE datname = current_database() AND wait_event_type = 'Lock'
+                      AND @blocker = ANY(pg_blocking_pids(pid)))
+                """, new { blocker }))
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(20), token);
+            }
+
+            if (staff)
+            {
+                factory.Time.Advance(JobAttempt.ClaimLifetime);
+            }
+            else
+            {
+                var teamId = await Seed.QueryAsync<Guid>(factory, "SELECT team_id FROM app.match WHERE id = @matchId", new { matchId });
+                var version = await Seed.QueryAsync<int>(factory, "SELECT version FROM app.team WHERE id = @teamId", new { teamId });
+                Assert.Equal(version + 1, (await new SetTeamCoachesCommand(teamId, [], factory.Time.GetUtcNow(), version)
+                    .ExecuteAsync(session, token)).Value);
+            }
+
+            return request;
+        }, token);
+
+        using var denied = await pending.WaitAsync(token);
+        Assert.Equal(staff ? HttpStatusCode.Unauthorized : HttpStatusCode.NotFound, denied.StatusCode);
+        await (staff ? ResponseSchemaValidator.Staff : ResponseSchemaValidator.Client).AssertMatchesAsync(denied);
+        Assert.Equal(staff ? "https://herberger.app/problems/unauthenticated" : "https://herberger.app/problems/not-found",
+            await ManagementSession.ProblemTypeAsync(denied));
+        Assert.Equal(1, await Seed.QueryAsync<int>(factory, """
+            SELECT count(*)::int FROM app.access_denial WHERE caller_id = @callerId AND reason = @reason
+            """, new { callerId, reason = staff ? "unauthenticated" : "out-of-scope" }));
     }
 
     [Theory]

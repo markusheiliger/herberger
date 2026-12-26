@@ -140,33 +140,28 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(request);
-        if (session.Status != "open")
-        {
-            return Closed(session);
-        }
-
-        if (partNumber < 1 || partNumber > session.PartCount)
-        {
-            return FieldErrors.ForField("partNumber", $"Use a part number from 1 to {session.PartCount}.");
-        }
-
-        var expected = session.ExpectedPartSize(partNumber);
-        if (request.ContentLength != expected)
-        {
-            return FieldErrors.ForField("body", $"Part {partNumber} must be exactly {expected} bytes. Send the part again.");
-        }
-
-        if (request.HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } bodySize)
-        {
-            bodySize.MaxRequestBodySize = expected;
-        }
-
         return await database.WriteAsync<IResult?>(async s =>
         {
             var status = await new LockUploadSessionQuery(session.Id).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
             if (status != "open")
             {
-                return Closed(session with { Status = status ?? "aborted" });
+                return await WriteDenialAsync(s, session, authorizeWrite, cancellationToken).ConfigureAwait(false) ?? Closed(status);
+            }
+
+            if (partNumber < 1 || partNumber > session.PartCount)
+            {
+                return FieldErrors.ForField("partNumber", $"Use a part number from 1 to {session.PartCount}.");
+            }
+
+            var expected = session.ExpectedPartSize(partNumber);
+            if (request.ContentLength != expected)
+            {
+                return FieldErrors.ForField("body", $"Part {partNumber} must be exactly {expected} bytes. Send the part again.");
+            }
+
+            if (request.HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } bodySize)
+            {
+                bodySize.MaxRequestBodySize = expected;
             }
 
             UploadedPart? stored;
@@ -195,7 +190,7 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
 
             return await new RecordUploadPartCommand(session.Id, partNumber, stored.ETag, expected, time.GetUtcNow())
                 .ExecuteAsync(s, cancellationToken).ConfigureAwait(false)
-                ? null : Closed(session with { Status = "aborted" });
+                ? null : Closed("aborted");
         }, cancellationToken).ConfigureAwait(false);
     }
 
@@ -221,21 +216,19 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
             return new UploadCompletion(null, ProblemMapping.Problem(ProblemTypes.NotFound, "This upload doesn't exist. Start a new upload."));
         }
 
-        if (session.Status == "completed")
+        if (session.Status != "open")
         {
             if (!await CanWriteAsync(transaction, session, cancellationToken).ConfigureAwait(false))
             {
                 return new UploadCompletion(null, Denials.InactiveJobClaim());
             }
 
-            return authorizeResult is not null && !await authorizeResult(transaction, session).ConfigureAwait(false)
-                ? new UploadCompletion(null, null, AccessLost: true)
-                : Completed(session, parts);
-        }
+            if (authorizeResult is not null && !await authorizeResult(transaction, session).ConfigureAwait(false))
+            {
+                return new UploadCompletion(null, null, AccessLost: true);
+            }
 
-        if (session.Status != "open")
-        {
-            return new UploadCompletion(null, Closed(session));
+            return session.Status == "completed" ? Completed(session, parts) : new UploadCompletion(null, Closed(session.Status));
         }
 
         var received = parts.Where(p => p.SizeBytes == session.ExpectedPartSize(p.PartNumber)).Select(p => p.PartNumber).ToHashSet();
@@ -352,14 +345,14 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         return database.WriteAsync<IResult?>(async s =>
         {
             var status = await new LockUploadSessionQuery(session.Id).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
-            if (status == "completed")
-            {
-                return Closed(session with { Status = status });
-            }
-
             if (await WriteDenialAsync(s, session, authorizeWrite, cancellationToken).ConfigureAwait(false) is { } denial)
             {
                 return denial;
+            }
+
+            if (status == "completed")
+            {
+                return Closed(status);
             }
 
             await new AbortUploadSessionCommand(session.Id, time.GetUtcNow()).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
@@ -395,9 +388,9 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
     private static IResult MultipartLost() => ProblemMapping.Problem(
         ProblemTypes.Conflict, "The stored parts for this upload are no longer available. Start a new upload.");
 
-    private static IResult Closed(UploadSessionRow session) => ProblemMapping.Problem(
+    private static IResult Closed(string? status) => ProblemMapping.Problem(
         ProblemTypes.Conflict,
-        session.Status == "completed"
+        status == "completed"
             ? "This upload is already complete. Nothing more needs to be sent."
             : "This upload was cancelled or expired after 24 hours without activity. Start a new upload.");
 }
