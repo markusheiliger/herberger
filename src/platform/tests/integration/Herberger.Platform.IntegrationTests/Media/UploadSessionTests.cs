@@ -395,6 +395,60 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
     }
 
     [Fact]
+    public async Task Stalled_multipart_abort_is_retried_after_restart_without_blocking_the_next_upload()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var settings = new Dictionary<string, string?>
+        {
+            ["Herberger:Workflows:Enabled"] = "false",
+            ["Herberger:Uploads:CleanupEnabled"] = "false",
+        };
+        var pause = new StorageRequestPause(request =>
+            request.Method == HttpMethod.Delete && request.RequestUri?.Query.Contains("uploadId=", StringComparison.Ordinal) == true);
+        await using var provisioned = await CreateAsync();
+        var dependencies = provisioned.Dependencies;
+        Guid firstId;
+        string firstKey;
+        await using (var before = new PlatformFactory(dependencies, settings, services => services.AddSingleton<HttpClientFactory>(pause)))
+        {
+            using var driver = new UploadDriver(await CoachWithMatchAsync(before));
+            firstId = await driver.UploadAsync();
+            var nextId = await driver.UploadAsync();
+            firstKey = await KeyAsync(firstId);
+            var nextKey = await KeyAsync(nextId);
+            using var firstClose = await driver.SendAsync(HttpMethod.Delete, $"/{firstId}");
+            Assert.Equal(HttpStatusCode.NoContent, firstClose.StatusCode);
+            before.Time.Advance(TimeSpan.FromSeconds(1));
+            using var nextClose = await driver.SendAsync(HttpMethod.Delete, $"/{nextId}");
+            Assert.Equal(HttpStatusCode.NoContent, nextClose.StatusCode);
+
+            using var guard = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            guard.CancelAfter(TimeSpan.FromSeconds(15));
+            pause.Arm();
+            var sweep = before.Services.GetRequiredService<AbandonedUploadCleanup>().RunOnceAsync(guard.Token);
+            await pause.Paused.WaitAsync(guard.Token);
+            before.Time.Advance(TimeSpan.FromSeconds(5));
+            await sweep;
+            Assert.True(await MultipartExistsAsync(dependencies, firstKey, ct));
+            Assert.False(await MultipartExistsAsync(dependencies, nextKey, ct));
+            Assert.True(await Seed.QueryAsync<bool>(before,
+                "SELECT cleanup_due_at > @now FROM app.upload_session WHERE id = @firstId",
+                new { firstId, now = before.Time.GetUtcNow() }));
+            Assert.True(await Seed.QueryAsync<bool>(before,
+                "SELECT cleanup_due_at IS NULL FROM app.upload_session WHERE id = @nextId", new { nextId }));
+
+            Task<string> KeyAsync(Guid id) => Seed.QueryAsync<string>(before, "SELECT target_key FROM app.upload_session WHERE id = @id", new { id });
+        }
+
+        await using var after = new PlatformFactory(dependencies, settings);
+        after.Time.Advance(TimeSpan.FromSeconds(36));
+        await after.Services.GetRequiredService<AbandonedUploadCleanup>().RunOnceAsync(ct);
+        Assert.False(await MultipartExistsAsync(dependencies, firstKey, ct));
+        Assert.True(await Seed.QueryAsync<bool>(after,
+            "SELECT cleanup_due_at IS NULL AND result_id IS NULL FROM app.upload_session WHERE id = @firstId", new { firstId }));
+    }
+
+    [Fact]
     public async Task Unpublished_staff_uploads_are_reclaimed_in_batches_after_retry_and_restart()
     {
         var ct = TestContext.Current.CancellationToken;

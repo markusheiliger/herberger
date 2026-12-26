@@ -12,6 +12,8 @@ public sealed partial class MediaCleanupService(
     PlatformDatabase database, PlatformReadiness readiness, ObjectStore objectStore, IConfiguration configuration,
     TimeProvider time, ILogger<MediaCleanupService> logger) : BackgroundService
 {
+    private static readonly TimeSpan _storageBudget = TimeSpan.FromSeconds(5);
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (!configuration.GetValue("Herberger:Media:CleanupEnabled", true))
@@ -55,7 +57,8 @@ public sealed partial class MediaCleanupService(
 
                 try
                 {
-                    await objectStore.DeleteAsync(key, cancellationToken).ConfigureAwait(false);
+                    await StorageDeadline.RunAsync(ct => objectStore.DeleteAsync(key, ct), _storageBudget, time, cancellationToken)
+                        .ConfigureAwait(false);
                 }
 #pragma warning disable CA1031 // Retain this object for retry without preventing cleanup of other objects.
                 catch (Exception ex) when (ex is not OperationCanceledException)

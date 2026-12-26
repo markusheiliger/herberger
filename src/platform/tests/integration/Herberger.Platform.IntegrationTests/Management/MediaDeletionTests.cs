@@ -1,4 +1,5 @@
 using System.Net;
+using Amazon.Runtime;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Processing;
@@ -263,6 +264,62 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         await _contract.AssertMatchesAsync(response);
         return await ManagementSession.JsonAsync(response);
+    }
+
+    [Fact]
+    public async Task Stalled_media_delete_is_retried_after_restart_without_blocking_the_next_object()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        const string stalledKey = "media/stalled";
+        const string nextKey = "media/subsequent";
+        var settings = new Dictionary<string, string?> { ["Herberger:Media:CleanupEnabled"] = "false" };
+        var pause = new StorageRequestPause(request =>
+            request.Method == HttpMethod.Delete && request.RequestUri?.AbsolutePath.EndsWith("/" + stalledKey, StringComparison.Ordinal) == true);
+        await using var provisioned = await CreateAsync();
+        var dependencies = provisioned.Dependencies;
+        Guid operationId;
+        await using (var before = new PlatformFactory(dependencies, settings, services => services.AddSingleton<HttpClientFactory>(pause)))
+        {
+            var store = await MediaSeed.StoreAsync(before);
+            foreach (var key in new[] { stalledKey, nextKey })
+            {
+                using var content = new MemoryStream([1, 2, 3]);
+                await store.PutAsync(key, content, "video/mp4", ct);
+            }
+
+            var services = before.Services;
+            var database = services.GetRequiredService<PlatformDatabase>();
+            operationId = (await database.WriteAsync(session =>
+                MediaCleanupQueue.EnqueueAsync(session, [stalledKey, nextKey], before.Time.GetUtcNow(), ct), ct)).Id;
+            var worker = new MediaCleanupService(database, services.GetRequiredService<PlatformReadiness>(), store,
+                services.GetRequiredService<IConfiguration>(), before.Time, NullLogger<MediaCleanupService>.Instance);
+            using var guard = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            guard.CancelAfter(TimeSpan.FromSeconds(15));
+            pause.Arm();
+            var sweep = worker.SweepAsync(guard.Token);
+            await pause.Paused.WaitAsync(guard.Token);
+            before.Time.Advance(TimeSpan.FromSeconds(5));
+            await sweep;
+            var progress = await database.ReadAsync(session => MediaCleanupQueue.GetProgressAsync(session, operationId, ct), ct);
+            Assert.NotNull(progress);
+            Assert.True(progress.Retrying);
+            Assert.Equal(1, progress.RemainingObjects);
+            Assert.NotNull(await store.GetInfoAsync(stalledKey, ct));
+            Assert.Null(await store.GetInfoAsync(nextKey, ct));
+        }
+
+        await using var after = new PlatformFactory(dependencies, settings);
+        after.Time.Advance(TimeSpan.FromSeconds(35));
+        var recovered = await MediaSeed.StoreAsync(after);
+        var restarted = after.Services;
+        var restartedDatabase = restarted.GetRequiredService<PlatformDatabase>();
+        await new MediaCleanupService(restartedDatabase, restarted.GetRequiredService<PlatformReadiness>(), recovered,
+            restarted.GetRequiredService<IConfiguration>(), after.Time, NullLogger<MediaCleanupService>.Instance).SweepAsync(ct);
+        var completed = await restartedDatabase.ReadAsync(session => MediaCleanupQueue.GetProgressAsync(session, operationId, ct), ct);
+        Assert.NotNull(completed);
+        Assert.False(completed.Retrying);
+        Assert.Equal(0, completed.RemainingObjects);
+        Assert.Null(await recovered.GetInfoAsync(stalledKey, ct));
     }
 
     internal static Task WaitForDeletionAsync(ObjectStore store, string key) =>

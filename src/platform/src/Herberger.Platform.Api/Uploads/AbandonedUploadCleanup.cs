@@ -15,6 +15,7 @@ public sealed partial class AbandonedUploadCleanup(
 {
     public static readonly TimeSpan InactivityLimit = TimeSpan.FromHours(24);
     public static readonly TimeSpan Interval = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan _storageBudget = TimeSpan.FromSeconds(5);
 
     /// <summary>Closes one batch of abandoned sessions and processes one batch of due cleanup work.</summary>
     public async Task<int> RunOnceAsync(CancellationToken cancellationToken)
@@ -39,8 +40,11 @@ public sealed partial class AbandonedUploadCleanup(
                 DateTimeOffset? retryAt = null;
                 try
                 {
-                    await objectStore.AbortMultipartUploadAsync(upload.TargetKey, upload.S3UploadId, cancellationToken).ConfigureAwait(false);
-                    await objectStore.DeleteAsync(upload.TargetKey, cancellationToken).ConfigureAwait(false);
+                    await StorageDeadline.RunAsync(async ct =>
+                    {
+                        await objectStore.AbortMultipartUploadAsync(upload.TargetKey, upload.S3UploadId, ct).ConfigureAwait(false);
+                        await objectStore.DeleteAsync(upload.TargetKey, ct).ConfigureAwait(false);
+                    }, _storageBudget, time, cancellationToken).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is Amazon.Runtime.AmazonServiceException or HttpRequestException or TimeoutException)
                 {
@@ -58,7 +62,8 @@ public sealed partial class AbandonedUploadCleanup(
                 DateTimeOffset? retryAt = null;
                 try
                 {
-                    if (!await objectStore.AbortMultipartCreationsAsync(key, cancellationToken).ConfigureAwait(false))
+                    if (!await StorageDeadline.RunAsync(ct => objectStore.AbortMultipartCreationsAsync(key, ct),
+                            _storageBudget, time, cancellationToken).ConfigureAwait(false))
                     {
                         retryAt = time.GetUtcNow().AddSeconds(30);
                     }
