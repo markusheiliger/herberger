@@ -98,10 +98,8 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
                 throw new InvalidOperationException("The multipart creation intent expired before storage initiation.");
             }
 
-            cancellationToken.ThrowIfCancellationRequested();
-            // Let an in-flight initiation settle even if the request is cancelled.
-            using var storageDeadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-            var s3UploadId = await objectStore.CreateMultipartUploadAsync(key, contentType, storageDeadline.Token).ConfigureAwait(false);
+            var s3UploadId = await WithStorageDeadlineAsync(
+                ct => objectStore.CreateMultipartUploadAsync(key, contentType, ct), cancellationToken).ConfigureAwait(false);
             var now = time.GetUtcNow();
             var session = new UploadSessionRow
             {
@@ -229,35 +227,13 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
                 $"Parts {ListPartNumbers(missing)} haven't arrived. Send them, then complete the upload again."));
         }
 
-        cancellationToken.ThrowIfCancellationRequested();
-        // Let S3 settle an already-started completion before releasing the row to cancellation and cleanup.
-        using var storageDeadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-        try
+        var changed = await WithStorageDeadlineAsync(
+            ct => ReconcileAndCompleteAsync(session, parts, ct), cancellationToken).ConfigureAwait(false);
+        if (changed.Length > 0)
         {
-            // A failed database write can leave S3 holding a replacement for the recorded part.
-            var stored = await objectStore.ListMultipartPartEtagsAsync(session.TargetKey, session.S3UploadId, storageDeadline.Token)
-                .ConfigureAwait(false);
-            var changed = parts.Where(p => !stored.TryGetValue(p.PartNumber, out var etag)
-                    || !string.Equals(p.Etag.Trim('"'), etag.Trim('"'), StringComparison.Ordinal))
-                .Select(p => p.PartNumber)
-                .ToArray();
-            if (changed.Length > 0)
-            {
-                return new UploadCompletion(null, ProblemMapping.Problem(
-                    ProblemTypes.Conflict,
-                    $"Parts {ListPartNumbers(changed)} no longer match the recorded upload. Resend them, then complete the upload again."));
-            }
-
-            await objectStore.CompleteMultipartUploadAsync(
-                session.TargetKey, session.S3UploadId, parts.Select(p => new UploadedPart(p.PartNumber, p.Etag)), storageDeadline.Token).ConfigureAwait(false);
-        }
-        catch (AmazonS3Exception ex) when (ex.ErrorCode == "NoSuchUpload")
-        {
-            // An earlier attempt may have completed the multipart upload without recording it; then the object is in place.
-            if ((await objectStore.GetInfoAsync(session.TargetKey, storageDeadline.Token).ConfigureAwait(false))?.SizeBytes != session.DeclaredSize)
-            {
-                throw;
-            }
+            return new UploadCompletion(null, ProblemMapping.Problem(
+                ProblemTypes.Conflict,
+                $"Parts {ListPartNumbers(changed)} no longer match the recorded upload. Resend them, then complete the upload again."));
         }
 
         if (!await CanWriteAsync(transaction, session, cancellationToken).ConfigureAwait(false))
@@ -284,6 +260,54 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
 
         await createResult(transaction, session, resultId).ConfigureAwait(false);
         return new UploadCompletion(resultId, null);
+    }
+
+    private async Task<T> WithStorageDeadlineAsync<T>(Func<CancellationToken, Task<T>> operation, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        // Let in-flight storage work settle even if the caller cancels, before releasing the transaction to cleanup.
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2), time);
+        try
+        {
+            return await operation(deadline.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex) when (deadline.IsCancellationRequested)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            throw new TimeoutException("The object store did not confirm the multipart upload operation before its deadline.", ex);
+        }
+    }
+
+    private async Task<int[]> ReconcileAndCompleteAsync(
+        UploadSessionRow session, IReadOnlyList<UploadPartRow> parts, CancellationToken cancellationToken)
+    {
+        try
+        {
+            // A failed database write can leave S3 holding a replacement for the recorded part.
+            var stored = await objectStore.ListMultipartPartEtagsAsync(session.TargetKey, session.S3UploadId, cancellationToken)
+                .ConfigureAwait(false);
+            var changed = parts.Where(p => !stored.TryGetValue(p.PartNumber, out var etag)
+                    || !string.Equals(p.Etag.Trim('"'), etag.Trim('"'), StringComparison.Ordinal))
+                .Select(p => p.PartNumber)
+                .ToArray();
+            if (changed.Length > 0)
+            {
+                return changed;
+            }
+
+            await objectStore.CompleteMultipartUploadAsync(
+                session.TargetKey, session.S3UploadId, parts.Select(p => new UploadedPart(p.PartNumber, p.Etag)), cancellationToken).ConfigureAwait(false);
+        }
+        catch (AmazonS3Exception ex) when (ex.ErrorCode == "NoSuchUpload")
+        {
+            // An earlier attempt may have completed the multipart upload without recording it; then the object is in place.
+            if ((await objectStore.GetInfoAsync(session.TargetKey, cancellationToken).ConfigureAwait(false))?.SizeBytes != session.DeclaredSize)
+            {
+                throw;
+            }
+        }
+
+        return [];
     }
 
     /// <summary>Aborts an open session and removes its parts. Cancelling a cancelled session succeeds.</summary>

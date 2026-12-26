@@ -29,7 +29,7 @@ public sealed class ObjectStore : IDisposable
     // Streaming uploads skip payload hashing, which the SDK only permits over HTTPS (TLS protects integrity there).
     private readonly bool _unsignedPayloads;
 
-    public ObjectStore(IOptions<ObjectStoreOptions> options, TimeProvider time)
+    public ObjectStore(IOptions<ObjectStoreOptions> options, TimeProvider time, HttpClientFactory? httpClientFactory = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         _options = options.Value;
@@ -41,6 +41,7 @@ public sealed class ObjectStore : IDisposable
             ForcePathStyle = true,
             AuthenticationRegion = _options.Region,
             UseHttp = endpoint.Scheme == Uri.UriSchemeHttp,
+            HttpClientFactory = httpClientFactory,
             RequestChecksumCalculation = RequestChecksumCalculation.WHEN_REQUIRED,
             ResponseChecksumValidation = ResponseChecksumValidation.WHEN_REQUIRED,
         };

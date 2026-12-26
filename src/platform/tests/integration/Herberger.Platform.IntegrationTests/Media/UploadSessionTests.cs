@@ -187,6 +187,85 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
     }
 
     [Theory]
+    [InlineData(false, "initiate")]
+    [InlineData(true, "initiate")]
+    [InlineData(false, "list")]
+    [InlineData(true, "list")]
+    [InlineData(false, "complete")]
+    [InlineData(true, "complete")]
+    public async Task Multipart_storage_deadline_returns_retryable_503_and_preserves_recovery(bool staff, string stage)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var provisioned = await CreateAsync();
+        var fault = new MultipartResponsePause(stage);
+        await using var factory = new PlatformFactory(provisioned.Dependencies,
+            new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false", ["Herberger:Uploads:CleanupEnabled"] = "false" },
+            services => services.AddSingleton<HttpClientFactory>(fault));
+        var (coach, matchId) = await CoachAndMatchAsync(factory);
+        using var driver = new UploadDriver((await ClientSession.SignInAsync(factory, coach), matchId));
+        if (staff)
+        {
+            var administrator = await Seed.MemberAsync(factory, "Ada Admin", true);
+            var video = await MediaSeed.AcceptedVideoAsync(factory, matchId, coach.Id, [1, 2, 3]);
+            var (_, jobId) = await StaffSeed.JobAsync(factory, video.Id, coach.Id);
+            using var manager = StaffSession.For(factory, (await StaffSeed.ManagerAsync(factory, administrator.Id)).Secret);
+            var (_, credential) = await manager.ClaimAsync(jobId);
+            driver.UseStaff(StaffSession.For(factory, credential));
+        }
+
+        var uploadId = stage == "initiate" ? Guid.Empty : await driver.UploadAsync();
+        fault.Arm();
+        var request = stage == "initiate" ? driver.CreateAsync("unconfirmed") : driver.SendAsync(HttpMethod.Post, $"/{uploadId}/complete");
+        await fault.Paused.WaitAsync(TimeSpan.FromSeconds(15), ct);
+        factory.Time.Advance(TimeSpan.FromMinutes(2));
+        using var unavailable = await request;
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
+        Assert.Equal(TimeSpan.FromSeconds(5), unavailable.Headers.RetryAfter?.Delta);
+        Assert.Equal("https://herberger.app/problems/dependency-unavailable", await ManagementSession.ProblemTypeAsync(unavailable));
+
+        if (stage == "initiate")
+        {
+            Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.upload_session"));
+            var orphanKey = await Seed.QueryAsync<string>(factory, "SELECT target_key FROM app.upload_creation");
+            Assert.True(await MultipartExistsAsync(factory.Dependencies, orphanKey, ct));
+            factory.Time.Advance(UploadSessionService.CreationCleanupDelay);
+            await factory.Services.GetRequiredService<AbandonedUploadCleanup>().RunOnceAsync(ct);
+            Assert.False(await MultipartExistsAsync(factory.Dependencies, orphanKey, ct));
+            return;
+        }
+
+        var key = await Seed.QueryAsync<string>(factory, "SELECT target_key FROM app.upload_session WHERE id = @uploadId", new { uploadId });
+        Assert.Equal("open", await Seed.QueryAsync<string>(factory, "SELECT status FROM app.upload_session WHERE id = @uploadId", new { uploadId }));
+        Assert.False(await Seed.QueryAsync<bool>(factory,
+            "SELECT EXISTS (SELECT 1 FROM app.video WHERE source_key = @key UNION ALL SELECT 1 FROM app.artifact WHERE object_key = @key)",
+            new { key }));
+        Assert.Equal(stage == "list", await MultipartExistsAsync(factory.Dependencies, key, ct));
+        if (stage == "complete")
+        {
+            Assert.Equal("{}"u8.ToArray(), await ReadObjectAsync(factory, key));
+        }
+
+        using var retried = await driver.SendAsync(HttpMethod.Post, $"/{uploadId}/complete");
+        using var repeated = await driver.SendAsync(HttpMethod.Post, $"/{uploadId}/complete");
+        var expected = staff ? HttpStatusCode.OK : HttpStatusCode.Accepted;
+        Assert.Equal(expected, retried.StatusCode);
+        Assert.Equal(expected, repeated.StatusCode);
+        var firstResult = await ManagementSession.JsonAsync(retried);
+        var repeatedResult = await ManagementSession.JsonAsync(repeated);
+        if (staff)
+        {
+            Assert.Equal("completed", firstResult.GetProperty("status").GetString());
+            Assert.Equal("completed", repeatedResult.GetProperty("status").GetString());
+            Assert.Equal(uploadId, repeatedResult.GetProperty("uploadId").GetGuid());
+        }
+        else
+        {
+            Assert.Equal(firstResult.GetProperty("videoId").GetGuid(), repeatedResult.GetProperty("videoId").GetGuid());
+        }
+        Assert.Equal("{}"u8.ToArray(), await ReadObjectAsync(factory, key));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Failed_session_creation_is_reconciled_after_restart_without_aborting_a_tracked_upload(bool staff)
@@ -554,6 +633,51 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         var page = await s3.ListMultipartUploadsAsync(new ListMultipartUploadsRequest { BucketName = dependencies.Bucket, Prefix = key },
             cancellationToken);
         return (page.MultipartUploads ?? []).Any(upload => upload.Key == key);
+    }
+
+    private sealed class MultipartResponsePause(string stage) : HttpClientFactory
+    {
+        private readonly TaskCompletionSource _paused = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _armed;
+
+        public Task Paused => _paused.Task;
+
+        public void Arm() => Volatile.Write(ref _armed, 1);
+
+        public override HttpClient CreateHttpClient(IClientConfig clientConfig) => new(new PauseHandler(this));
+
+        private sealed class PauseHandler(MultipartResponsePause pause) : DelegatingHandler(new HttpClientHandler())
+        {
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                var response = await base.SendAsync(request, cancellationToken);
+                if (!response.IsSuccessStatusCode || !pause.Matches(request) || Interlocked.Exchange(ref pause._armed, 0) == 0)
+                {
+                    return response;
+                }
+
+                using (response)
+                {
+                    // Let RustFS finish the real operation before withholding its reply from the SDK.
+                    await response.Content.LoadIntoBufferAsync(cancellationToken);
+                    pause._paused.SetResult();
+                    await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                    throw new InvalidOperationException("The paused storage response was not cancelled.");
+                }
+            }
+        }
+
+        private bool Matches(HttpRequestMessage request)
+        {
+            var query = request.RequestUri?.Query;
+            return stage switch
+            {
+                "initiate" => request.Method == HttpMethod.Post && query?.Contains("uploads", StringComparison.Ordinal) == true,
+                "list" => request.Method == HttpMethod.Get && query?.Contains("uploadId=", StringComparison.Ordinal) == true,
+                "complete" => request.Method == HttpMethod.Post && query?.Contains("uploadId=", StringComparison.Ordinal) == true,
+                _ => throw new InvalidOperationException($"Unknown multipart stage: {stage}"),
+            };
+        }
     }
 
     private sealed class UploadDriver((ClientSession Client, Guid MatchId) video) : IDisposable
