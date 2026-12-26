@@ -3,6 +3,7 @@ using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.Domain.Processing;
 using Herberger.Platform.Email.Dispatch;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.Persistence.Analyses;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Staff;
 using Herberger.Platform.Processing.Jobs;
@@ -116,6 +117,76 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Withdrawal_waiting_for_a_claim_or_retryable_outcome_leaves_no_live_claim(bool retryableOutcome)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = await CreateAsync(sweep: false);
+        var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
+        var (analysisId, jobId) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id);
+        var registration = await StaffSeed.ManagerAsync(factory, club.Administrator.Id);
+        using var manager = StaffSession.For(factory, registration.Secret);
+        var (attemptId, credential) = retryableOutcome ? await manager.ClaimAsync(jobId) : (Guid.Empty, string.Empty);
+        using var currentJob = retryableOutcome ? StaffSession.For(factory, credential) : null;
+        var database = factory.Services.GetRequiredService<PlatformDatabase>();
+        Task<HttpResponseMessage>? staff = null;
+        Task? withdrawal = null;
+        await database.WriteAsync(async session =>
+        {
+            if (retryableOutcome)
+            {
+                await new LockJobAttemptQuery(attemptId).ExecuteAsync(session, ct);
+            }
+            else
+            {
+                Assert.NotNull(await new GetJobForUpdateQuery(jobId).ExecuteAsync(session, ct));
+            }
+
+            var blocker = session.Connection.ProcessID;
+            staff = retryableOutcome
+                ? currentJob!.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "failed", failureReason = "Retryable failure" })
+                : manager.SendAsync(HttpMethod.Post, $"/manager/jobs/{jobId}/claims");
+            var staffPid = 0;
+            await WaitForAsync(async () =>
+            {
+                staffPid = await BlockedProcessAsync(factory, blocker);
+                return staffPid != 0;
+            });
+
+            if (!retryableOutcome)
+            {
+                factory.Time.Advance(TimeSpan.FromMinutes(6));
+            }
+
+            withdrawal = database.WriteAsync(
+                s => WithdrawAnalysisCommand.ForAnalysis(analysisId, factory.Time.GetUtcNow()).ExecuteAsync(s, ct), ct);
+            await WaitForAsync(async () =>
+                // The old order queues withdrawal behind the child lock; the new order waits for Staff's analysis lock.
+                await IsBlockedByAsync(factory, staffPid) || await BlockedProcessAsync(factory, blocker, staffPid) != 0);
+        }, ct);
+
+        await withdrawal!.WaitAsync(TimeSpan.FromSeconds(15), ct);
+        using var response = await staff!.WaitAsync(TimeSpan.FromSeconds(15), ct);
+        Assert.Equal(retryableOutcome ? HttpStatusCode.OK : HttpStatusCode.Created, response.StatusCode);
+        if (!retryableOutcome)
+        {
+            var grant = await ManagementSession.JsonAsync(response);
+            attemptId = grant.GetProperty("attemptId").GetGuid();
+            credential = grant.GetProperty("jobCredential").GetString()!;
+            Assert.Equal(factory.Time.GetUtcNow() + JobAttempt.ClaimLifetime, grant.GetProperty("claimExpiresAt").GetDateTimeOffset());
+        }
+
+        Assert.Equal("withdrawn", await Seed.QueryAsync<string>(factory, "SELECT stage FROM app.analysis WHERE id = @analysisId", new { analysisId }));
+        Assert.Equal("withdrawn", await StateAsync(factory, jobId));
+        Assert.Equal(retryableOutcome ? "failed" : "withdrawn", await Seed.QueryAsync<string>(
+            factory, "SELECT result FROM app.job_attempt WHERE id = @attemptId AND ended_at IS NOT NULL", new { attemptId }));
+        using var job = StaffSession.For(factory, credential);
+        using var denied = await job.GetAsync("/job");
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+    }
+
+    [Theory]
     [InlineData(1, "available", false)]
     [InlineData(Job.MaxAttempts, "failed", false)]
     [InlineData(1, "available", true)]
@@ -199,12 +270,16 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
         return await release!;
     }
 
-    private static Task<bool> IsBlockedByAsync(PlatformFactory factory, int blocker) =>
-        Seed.QueryAsync<bool>(factory, """
-            SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+    private static async Task<bool> IsBlockedByAsync(PlatformFactory factory, int blocker) =>
+        await BlockedProcessAsync(factory, blocker) != 0;
+
+    private static Task<int> BlockedProcessAsync(PlatformFactory factory, int blocker, int excluded = 0) =>
+        Seed.QueryAsync<int>(factory, """
+            SELECT COALESCE((SELECT pid FROM pg_stat_activity
                 WHERE datname = current_database() AND wait_event_type = 'Lock'
-                  AND @blocker = ANY(pg_blocking_pids(pid)))
-            """, new { blocker });
+                  AND pid <> @excluded AND @blocker = ANY(pg_blocking_pids(pid))
+                LIMIT 1), 0)
+            """, new { blocker, excluded });
 
     [Fact]
     public async Task Staff_diagnostics_are_not_exposed_in_management_history_or_job_failure_email()

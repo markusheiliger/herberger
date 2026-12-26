@@ -14,7 +14,7 @@ public sealed record WithdrawAnalysisCommand(Guid? AnalysisId, Guid? VideoId, Gu
 
     public static WithdrawAnalysisCommand ForTeam(Guid id, DateTimeOffset now) => new(null, null, null, id, now);
 
-    public Task ExecuteAsync(DbSession session, CancellationToken cancellationToken)
+    public async Task ExecuteAsync(DbSession session, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
         if (new[] { AnalysisId, VideoId, MatchId, TeamId }.Count(id => id is not null) != 1)
@@ -22,10 +22,22 @@ public sealed record WithdrawAnalysisCommand(Guid? AnalysisId, Guid? VideoId, Gu
             throw new InvalidOperationException("Withdraw exactly one analysis, video, match or team.");
         }
 
-        return session.Connection.ExecuteAsync(new CommandDefinition(
-            SqlResource.For<WithdrawAnalysisCommand>(),
-            new { AnalysisId, VideoId, MatchId, TeamId, Now },
+        var targets = await session.Connection.QueryAsync<Guid>(new CommandDefinition(
+            SqlResource.For<WithdrawAnalysisCommand>("LockTargets"),
+            new { AnalysisId, VideoId, MatchId, TeamId },
             session.Transaction,
-            cancellationToken: cancellationToken));
+            cancellationToken: cancellationToken)).ConfigureAwait(false);
+        var analysisIds = targets.ToArray();
+        if (analysisIds.Length == 0)
+        {
+            return;
+        }
+
+        // Take a fresh snapshot after waiting for any claims that were granted before withdrawal.
+        await session.Connection.ExecuteAsync(new CommandDefinition(
+            SqlResource.For<WithdrawAnalysisCommand>(),
+            new { AnalysisIds = analysisIds, Now },
+            session.Transaction,
+            cancellationToken: cancellationToken)).ConfigureAwait(false);
     }
 }

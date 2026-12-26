@@ -50,6 +50,11 @@ public sealed partial class JobCoordinator(
                     return new ClaimResult(ClaimStatus.ManagerInactive, default, default);
                 }
 
+                if (!await LockJobAnalysisQuery.ForJob(jobId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
+                {
+                    return new ClaimResult(ClaimStatus.NotFound, default, default);
+                }
+
                 var row = await new GetJobForUpdateQuery(jobId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
                 if (row is null)
                 {
@@ -87,7 +92,9 @@ public sealed partial class JobCoordinator(
                     return [];
                 }
 
-                if (!await new LockOwnedOpenJobAttemptQuery(attemptId, managerId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
+                if (!await LockJobAnalysisQuery.ForOwnedOpenAttempt(attemptId, managerId)
+                        .ExecuteAsync(session, cancellationToken).ConfigureAwait(false) ||
+                    !await new LockOwnedOpenJobAttemptQuery(attemptId, managerId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
                 {
                     return [];
                 }
@@ -133,7 +140,8 @@ public sealed partial class JobCoordinator(
         var (stored, ended) = await database.WriteAsync<(string? Stored, IReadOnlyList<EndedAttempt> Ended)>(
             async session =>
             {
-                var existing = await new LockActiveJobAttemptQuery(attemptId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+                var existing = await new LockActiveJobAttemptQuery(attemptId, LockAnalysis: true)
+                    .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
                 if (existing is null || existing.EndedAt is not null)
                 {
                     return (existing?.OutcomePayload, []);

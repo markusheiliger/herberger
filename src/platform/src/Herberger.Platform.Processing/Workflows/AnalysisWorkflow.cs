@@ -108,6 +108,11 @@ public sealed class SettleJobStep(PlatformDatabase database, IEmailOutbox outbox
 
     private async Task<Guid?> SettleAsync(DbSession session, CancellationToken cancellationToken)
     {
+        if (!await LockJobAnalysisQuery.ForJob(Data.JobId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
         var job = await new GetJobForUpdateQuery(Data.JobId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
         if (job is null)
         {
