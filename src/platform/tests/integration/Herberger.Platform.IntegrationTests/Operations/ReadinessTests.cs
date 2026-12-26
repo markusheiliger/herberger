@@ -126,17 +126,19 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
     [Theory]
     [InlineData(true, "permission denied")]
     [InlineData(false, "I/O error")]
-    public async Task Bootstrap_status_read_failure_gates_requests_and_logs_only_safe_context(bool denied, string reason)
+    public async Task Invalid_or_unreadable_bootstrap_status_gates_requests_and_logs_only_safe_context(bool denied, string reason)
     {
         const string path = "/private/bootstrap/status";
-        const string currentStatus = "current-attempt:succeeded";
+        const string attempt = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        const string previousAttempt = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        const string currentStatus = attempt + ":succeeded";
         var ct = TestContext.Current.CancellationToken;
         var logger = new ProbeLogger<ReadinessGate>();
         Func<string, string> read = file => throw new FileNotFoundException(file);
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         builder.Services.AddSingleton(_ => new ReadinessGate(new PostgresProbe(() => { }), logger,
-            () => InitializationStatusFile.Read(logger, path, "current-attempt", read)));
+            () => InitializationStatusFile.Read(logger, path, attempt, read)));
         await using var app = builder.Build();
         app.UseRouting();
         app.UseMiddleware<ReadinessMiddleware>();
@@ -163,9 +165,20 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
         Assert.Equal((HttpStatusCode.ServiceUnavailable, ("dependency-unavailable", "bootstrap")), await GetReadyAsync(client));
         Assert.Equal(new[] { diagnostic, diagnostic }, logger.Entries);
 
-        read = _ => "previous-attempt:succeeded";
+        read = _ => previousAttempt + ":succeeded";
         Assert.Equal((HttpStatusCode.ServiceUnavailable, ("initializing", "bootstrap")), await GetReadyAsync(client));
         await AssertNotReadyProblemAsync(client, "/");
+        Assert.Equal(new[] { diagnostic, diagnostic }, logger.Entries);
+
+        var malformedDiagnostic = ("The bootstrap status file contains a malformed status.", (Exception?)null);
+        foreach (var malformed in new[] { "private contents", "invalid-attempt:succeeded", attempt + ":private state", previousAttempt + ":" })
+        {
+            logger.Entries.Clear();
+            read = _ => malformed;
+            await AssertNotReadyProblemAsync(client, "/");
+            Assert.Equal((HttpStatusCode.ServiceUnavailable, ("initialization-failed", "bootstrap")), await GetReadyAsync(client));
+            Assert.Equal(new[] { malformedDiagnostic, malformedDiagnostic }, logger.Entries);
+        }
 
         read = _ => currentStatus;
         Assert.Equal((HttpStatusCode.OK, ("ready", (string?)null)), await GetReadyAsync(client));

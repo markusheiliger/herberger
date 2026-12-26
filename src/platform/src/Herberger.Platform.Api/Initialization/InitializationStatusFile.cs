@@ -49,19 +49,28 @@ internal static partial class InitializationStatusFile
         {
             var status = readStatus(path);
             var separator = status.IndexOf(':', StringComparison.Ordinal);
-            if (separator < 0 || attempt is null || status[..separator] != attempt)
+            if (separator != 32 || !Guid.TryParseExact(status.AsSpan(0, separator), "N", out _))
+            {
+                return MalformedStatus(logger);
+            }
+
+            var state = status[(separator + 1)..];
+            if (state is not (Succeeded or Running or InitializeCommand.ConfigurationStep or
+                InitializeCommand.MigrationsStep or InitializeCommand.ObjectStoreStep or InitializeCommand.ClubStep))
+            {
+                return MalformedStatus(logger);
+            }
+
+            if (status[..separator] != attempt)
             {
                 return new ReadinessReport(ReadinessReport.Initializing, "bootstrap");
             }
 
-            return status[(separator + 1)..] switch
+            return state switch
             {
                 Succeeded => null,
                 Running => new ReadinessReport(ReadinessReport.Initializing, "bootstrap"),
-                (InitializeCommand.ConfigurationStep or InitializeCommand.MigrationsStep or
-                    InitializeCommand.ObjectStoreStep or InitializeCommand.ClubStep) and var step =>
-                    new ReadinessReport(ReadinessReport.InitializationFailed, step),
-                _ => new ReadinessReport(ReadinessReport.InitializationFailed, "bootstrap"),
+                var step => new ReadinessReport(ReadinessReport.InitializationFailed, step),
             };
         }
         catch (FileNotFoundException)
@@ -82,6 +91,15 @@ internal static partial class InitializationStatusFile
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "The bootstrap status file could not be read: {Reason}")]
     private static partial void LogReadFailure(ILogger logger, string reason);
+
+    private static ReadinessReport MalformedStatus(ILogger logger)
+    {
+        LogMalformedStatus(logger);
+        return new ReadinessReport(ReadinessReport.InitializationFailed, "bootstrap");
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The bootstrap status file contains a malformed status.")]
+    private static partial void LogMalformedStatus(ILogger logger);
 
     private static void Write(string path, string state)
     {
