@@ -473,9 +473,9 @@ paths:
         "304":
           $ref: "#/components/responses/StreamNotModified"
         "412":
-          $ref: "#/components/responses/StreamPreconditionFailed"
+          $ref: "#/components/responses/StreamHeadPreconditionFailed"
         "416":
-          $ref: "#/components/responses/StreamRangeNotSatisfiable"
+          $ref: "#/components/responses/StreamHeadRangeNotSatisfiable"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -602,9 +602,9 @@ paths:
         "304":
           $ref: "#/components/responses/StreamNotModified"
         "412":
-          $ref: "#/components/responses/StreamPreconditionFailed"
+          $ref: "#/components/responses/StreamHeadPreconditionFailed"
         "416":
-          $ref: "#/components/responses/StreamRangeNotSatisfiable"
+          $ref: "#/components/responses/StreamHeadRangeNotSatisfiable"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -1154,14 +1154,27 @@ components:
         Last-Modified:
           $ref: "#/components/headers/StreamLastModified"
     StreamPreconditionFailed:
-      description: If-Match or If-Unmodified-Since failed; no body.
+      description: "precondition-failed: refresh the media metadata and retry with a current ETag or modification date."
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
     StreamRangeNotSatisfiable:
-      description: The requested byte range is outside the representation; no body.
-      headers:
+      description: "range-not-satisfiable: request a range within the media length or retry without a Range header."
+      headers: &unsatisfiedRangeHeaders
         Content-Range:
           description: Total length as `bytes */length` when supplied by storage.
           schema:
             type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    StreamHeadPreconditionFailed:
+      description: If-Match or If-Unmodified-Since failed; no body.
+    StreamHeadRangeNotSatisfiable:
+      description: The requested byte range is outside the representation; no body.
+      headers: *unsatisfiedRangeHeaders
     StreamHeadUnavailable:
       description: A backing service or stored object is unavailable; retry later. No body.
       headers:

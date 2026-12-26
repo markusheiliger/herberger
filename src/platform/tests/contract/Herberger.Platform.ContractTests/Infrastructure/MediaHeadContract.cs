@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Text.Json;
 
 namespace Herberger.Platform.ContractTests.Infrastructure;
 
@@ -40,12 +41,12 @@ internal static class MediaHeadContract
             using var staleRequest = new HttpRequestMessage(method, path);
             staleRequest.Headers.IfMatch.Add(new EntityTagHeaderValue("\"stale\""));
             using var stale = await client.SendAsync(staleRequest, ct);
-            await AssertEmptyAsync(contract, stale, HttpStatusCode.PreconditionFailed);
+            await AssertReadErrorAsync(contract, stale, HttpStatusCode.PreconditionFailed, "precondition-failed", "Refresh the media metadata");
 
             using var outsideRequest = new HttpRequestMessage(method, path);
             outsideRequest.Headers.Range = new RangeHeaderValue(size, null);
             using var outside = await client.SendAsync(outsideRequest, ct);
-            await AssertEmptyAsync(contract, outside, HttpStatusCode.RequestedRangeNotSatisfiable);
+            await AssertReadErrorAsync(contract, outside, HttpStatusCode.RequestedRangeNotSatisfiable, "range-not-satisfiable", "Request a range within the media length");
             if (outside.Content.Headers.ContentRange is { } contentRange)
             {
                 Assert.Equal(new ContentRangeHeaderValue(size), contentRange);
@@ -66,6 +67,27 @@ internal static class MediaHeadContract
         using var head = await client.SendAsync(request, ct);
         await AssertEmptyAsync(contract, head, HttpStatusCode.ServiceUnavailable);
         Assert.Equal(get.Headers.RetryAfter, head.Headers.RetryAfter);
+    }
+
+    private static async Task AssertReadErrorAsync(
+        ResponseSchemaValidator contract, HttpResponseMessage response, HttpStatusCode status, string slug, string nextStep)
+    {
+        if (response.RequestMessage!.Method == HttpMethod.Head)
+        {
+            await AssertEmptyAsync(contract, response, status);
+            return;
+        }
+
+        Assert.Equal(status, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        await contract.AssertMatchesAsync(response);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        var problem = body.RootElement;
+        Assert.Equal($"https://herberger.app/problems/{slug}", problem.GetProperty("type").GetString());
+        Assert.Equal((int)status, problem.GetProperty("status").GetInt32());
+        Assert.False(string.IsNullOrWhiteSpace(problem.GetProperty("title").GetString()));
+        Assert.False(string.IsNullOrWhiteSpace(problem.GetProperty("traceId").GetString()));
+        Assert.StartsWith(nextStep, problem.GetProperty("detail").GetString(), StringComparison.Ordinal);
     }
 
     private static async Task AssertEmptyAsync(ResponseSchemaValidator contract, HttpResponseMessage response, HttpStatusCode status)

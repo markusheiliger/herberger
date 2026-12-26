@@ -30,7 +30,8 @@ These rules apply to every Platform HTTP interface: [Client](client-api.md),
 
 ## Errors
 
-Every error is an RFC 9457 problem document (`application/problem+json`):
+Every error with a body is an RFC 9457 problem document (`application/problem+json`). HEAD
+responses have no body.
 
 ```json
 {
@@ -51,8 +52,10 @@ Every error is an RFC 9457 problem document (`application/problem+json`):
 | 404 | `not-found` | The resource doesn't exist, or the caller may not know it exists (FR-005) |
 | 409 | `conflict` | A version mismatch, or a state that doesn't allow the action (for example, the job is already claimed or a video isn't accepted) |
 | 409 | `last-administrator` | The change would remove the last active administrator (FR-012) |
+| 412 | `precondition-failed` | A conditional media read failed; refresh the media metadata before retrying |
 | 413 | `too-large` | Above the configured media limits |
 | 415 | `unsupported-media-type` | The operation expects a JSON body; send it with `Content-Type: application/json` |
+| 416 | `range-not-satisfiable` | The requested media range cannot be served; request a valid range or omit it |
 | 428 | `precondition-required` | An update was sent without `If-Match` |
 | 503 | `not-ready` | Initialization hasn't succeeded (FR-035) |
 
@@ -91,9 +94,11 @@ Video uploads (Client) and artifact uploads (Staff) use the same flow (research 
 
 ## Media reads
 
-Media reads are `GET` requests that support `Range`, `If-Range`, `ETag` and `HEAD`. A partial
-read returns `206 Partial Content`. Responses always stream, and object-store locations are
-never exposed (research R6).
+Media reads support `GET` and `HEAD` with `Range`, `If-Range` and `ETag`. Successful GET
+responses stream; a partial read returns `206 Partial Content`. A failed precondition (`412`)
+or unsatisfiable range (`416`) returns a Platform-authored problem on GET and no body on HEAD.
+Both methods retain `Content-Range: bytes */length` on `416` when supplied by storage.
+Object-store locations and error bodies are never exposed (research R6).
 
 ## Health
 

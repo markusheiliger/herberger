@@ -9,7 +9,7 @@ namespace Herberger.Platform.Api.Media;
 /// <summary>
 /// Streams an authorized media read from the private object store (research R6): the endpoint authorizes first,
 /// then this forwards the request with YARP to a 60-second presigned URL on the internal network. <c>Range</c>,
-/// <c>If-Range</c> and conditional headers pass through, the response streams back unchanged, and a client that
+/// <c>If-Range</c> and conditional headers pass through, successful reads stream back, and a client that
 /// disconnects cancels the upstream request. The presigned URL and store headers never reach the caller.
 /// </summary>
 public sealed partial class MediaReadForwarder(IHttpForwarder forwarder, ObjectStore objectStore, ILogger<MediaReadForwarder> logger) : IDisposable
@@ -66,7 +66,7 @@ public sealed partial class MediaReadForwarder(IHttpForwarder forwarder, ObjectS
             return ProblemMapping.Problem(ProblemTypes.DependencyUnavailable, "The media store is unavailable. Try again in a moment.");
         }
 
-        return Results.Empty;
+        return transformer.ReadProblem is { } problem ? ProblemMapping.Problem(problem) : Results.Empty;
     }
 
     public void Dispose() => _client.Dispose();
@@ -81,6 +81,9 @@ public sealed partial class MediaReadForwarder(IHttpForwarder forwarder, ObjectS
     {
         /// <summary>The store answered with an error other than a failed precondition or an unsatisfiable range.</summary>
         public HttpStatusCode? UpstreamFailureStatus { get; private set; }
+
+        public ProblemType? ReadProblem { get; private set; }
+
         public override ValueTask TransformRequestAsync(
             HttpContext httpContext, HttpRequestMessage proxyRequest, string destinationPrefix, CancellationToken cancellationToken)
         {
@@ -100,8 +103,26 @@ public sealed partial class MediaReadForwarder(IHttpForwarder forwarder, ObjectS
         public override async ValueTask<bool> TransformResponseAsync(
             HttpContext httpContext, HttpResponseMessage? proxyResponse, CancellationToken cancellationToken)
         {
-            var proceed = await base.TransformResponseAsync(httpContext, proxyResponse, cancellationToken).ConfigureAwait(false);
+            var protocolProblem = proxyResponse?.StatusCode switch
+            {
+                HttpStatusCode.PreconditionFailed => ProblemTypes.PreconditionFailed,
+                HttpStatusCode.RequestedRangeNotSatisfiable => ProblemTypes.RangeNotSatisfiable,
+                _ => null,
+            };
             var headers = httpContext.Response.Headers;
+            if (protocolProblem is not null && HttpMethods.IsGet(httpContext.Request.Method))
+            {
+                // The Platform owns the replacement body; do not copy the store's body or its representation headers.
+                if (protocolProblem == ProblemTypes.RangeNotSatisfiable && proxyResponse?.Content.Headers.ContentRange is { } range)
+                {
+                    headers.ContentRange = range.ToString();
+                }
+
+                ReadProblem = protocolProblem;
+                return false;
+            }
+
+            var proceed = await base.TransformResponseAsync(httpContext, proxyResponse, cancellationToken).ConfigureAwait(false);
             foreach (var name in headers.Keys.Where(k => k.StartsWith("x-amz-", StringComparison.OrdinalIgnoreCase) || k.Equals("Server", StringComparison.OrdinalIgnoreCase)).ToArray())
             {
                 headers.Remove(name);
@@ -116,7 +137,7 @@ public sealed partial class MediaReadForwarder(IHttpForwarder forwarder, ObjectS
                 // Store error and redirect bodies may name the bucket and key.
                 headers.ContentLength = 0;
                 headers.Remove("Content-Type");
-                if (proxyResponse.StatusCode is not (HttpStatusCode.PreconditionFailed or HttpStatusCode.RequestedRangeNotSatisfiable))
+                if (protocolProblem is null)
                 {
                     UpstreamFailureStatus = proxyResponse.StatusCode;
                 }
