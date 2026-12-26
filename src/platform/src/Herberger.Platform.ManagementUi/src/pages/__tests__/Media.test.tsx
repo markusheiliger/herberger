@@ -4,7 +4,9 @@ import { afterEach, assert, expect, test, vi } from 'vitest';
 import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
-const background = () => within(screen.getByRole('region', { name: 'Background operations' }));
+const backgroundRegion = { name: 'Background operations' };
+const background = () => within(screen.getByRole('region', backgroundRegion));
+const findBackground = async () => within(await screen.findByRole('region', backgroundRegion));
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -77,13 +79,15 @@ test('deleting a video hides it immediately and resumes retry and cleanup tracki
     path: `/media-deletions/${deletion.id}`,
     body: { ...deletion, status: 'retrying', remainingObjects: 1 },
   });
-  expect(await background().findByText(/1 of 2 stored files removed/, {}, { timeout: 3000 })).toBeInTheDocument();
+  expect(
+    await (await findBackground()).findByText(/1 of 2 stored files removed/, {}, { timeout: 3000 }),
+  ).toBeInTheDocument();
   expect(screen.getByRole('alert')).toHaveTextContent('If this persists, tell the Platform operator.');
   await user.click(screen.getByRole('link', { name: 'Media' }));
   expect(background().getByText(/1 of 2 stored files removed/)).toBeInTheDocument();
   failed.unmount();
   const resumed = renderApp('/teams');
-  expect(await background().findByText(/1 of 2 stored files removed/)).toBeInTheDocument();
+  expect((await findBackground()).getByText(/1 of 2 stored files removed/)).toBeInTheDocument();
   const polls = () => calls.filter((call) => call.path === `/media-deletions/${deletion.id}`).length;
   const beforeRetryPoll = polls();
   await vi.waitFor(() => expect(polls()).toBeGreaterThan(beforeRetryPoll), { timeout: 3000 });
