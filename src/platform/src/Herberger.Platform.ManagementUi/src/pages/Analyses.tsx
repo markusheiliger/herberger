@@ -104,20 +104,23 @@ export function Analyses() {
                 '—'
               ) : (
                 <ul className="plain">
-                  {a.artifacts.map((artifact) => (
-                    <li key={artifact.id}>
-                      {artifactKindLabel(artifact.kind)} ({formatBytes(artifact.sizeBytes)}){' '}
-                      <button
-                        type="button"
-                        className="danger"
-                        aria-label={`Delete ${artifactKindLabel(artifact.kind).toLowerCase()} of ${a.videoFileName}`}
-                        disabled={remove.pending || blocked(artifact.id)}
-                        onClick={() => setDeleting({ analysis: a, artifact })}
-                      >
-                        {retryId(artifact.id) ? 'Retry deletion' : 'Delete'}
-                      </button>
-                    </li>
-                  ))}
+                  {a.artifacts.map((artifact) => {
+                    const action = retryId(artifact.id) ? 'Retry deletion' : 'Delete';
+                    return (
+                      <li key={artifact.id}>
+                        {artifactKindLabel(artifact.kind)} ({formatBytes(artifact.sizeBytes)}){' '}
+                        <button
+                          type="button"
+                          className="danger"
+                          aria-label={`${action} ${artifactKindLabel(artifact.kind).toLowerCase()} of ${a.videoFileName}`}
+                          disabled={remove.pending || blocked(artifact.id)}
+                          onClick={() => setDeleting({ analysis: a, artifact })}
+                        >
+                          {action}
+                        </button>
+                      </li>
+                    );
+                  })}
                 </ul>
               ),
           },

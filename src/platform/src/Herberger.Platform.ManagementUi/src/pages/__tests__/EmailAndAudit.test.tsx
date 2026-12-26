@@ -136,20 +136,20 @@ test('an email submission that never committed can be retried deliberately with 
   ];
   const calls = fakeApi(routes);
   const posts = () => calls.filter(({ method }) => method === 'POST').map(({ path }) => path);
-  const clickRetry = () => fireEvent.click(screen.getByRole('button', { name: 'Retry email to new@example.org' }));
+  const retry = () => screen.getByRole('button', { name: 'Retry submission email to new@example.org' });
   await act(async () => renderApp('/email-deliveries'));
   await act(async () => {
-    clickRetry();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry email to new@example.org' }));
   });
   const [original] = posts();
   assert.isDefined(original);
   await act(async () => vi.advanceTimersByTimeAsync(5000));
-  expect(screen.getByRole('button', { name: 'Retry email to new@example.org' })).toHaveTextContent('Retry submission');
+  expect(retry()).toHaveTextContent('Retry submission');
   expect(posts()).toEqual([original]);
 
   routes.push({ method: 'POST', path: target, status: 202 }, { path: /status=failed/, body: page([]) });
   await act(async () => {
-    clickRetry();
+    fireEvent.click(retry());
   });
   expect(screen.getByText('Email to new@example.org: Queued for delivery.')).toBeInTheDocument();
   expect(posts()).toEqual([original, original]);
@@ -165,11 +165,11 @@ test('a competing email retry ends tracking only after the current delivery can 
     { method: 'POST', path: target, failure: 'transport' },
   ];
   const calls = fakeApi(routes);
-  const retry = () => screen.getByRole('button', { name: 'Retry email to new@example.org' });
+  const retry = () => screen.getByRole('button', { name: 'Retry submission email to new@example.org' });
   const posts = () => calls.filter(({ method }) => method === 'POST').map(({ path }) => path);
   await act(async () => renderApp('/email-deliveries'));
   await act(async () => {
-    fireEvent.click(retry());
+    fireEvent.click(screen.getByRole('button', { name: 'Retry email to new@example.org' }));
   });
   const [original] = posts();
   assert.isDefined(original);
@@ -182,6 +182,7 @@ test('a competing email retry ends tracking only after the current delivery can 
   });
   await act(async () => vi.advanceTimersByTimeAsync(0));
   expect(screen.queryByRole('button', { name: 'Retry email to new@example.org' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Retry submission email to new@example.org' })).not.toBeInTheDocument();
   expect(screen.getByRole('alert')).toHaveTextContent('The retry could not be reconciled');
   expect(screen.queryByRole('button', { name: /Dismiss result/ })).not.toBeInTheDocument();
 

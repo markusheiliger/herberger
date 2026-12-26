@@ -1057,6 +1057,7 @@ test('background resubmissions acknowledge within 100 ms and 95% finish within 1
       items: [video],
       mutation: `/videos/${video.id}`,
       opener: `Delete video ${video.originalFileName} of ${video.matchTitle}`,
+      retry: `Retry deletion ${video.originalFileName} of ${video.matchTitle}`,
       confirm: 'Delete video',
       label: video.originalFileName,
       rejection: 404,
@@ -1068,6 +1069,7 @@ test('background resubmissions acknowledge within 100 ms and 95% finish within 1
       items: [analysis],
       mutation: `/artifacts/${artifact.id}`,
       opener: `Delete overlay video of ${video.originalFileName}`,
+      retry: `Retry deletion overlay video of ${video.originalFileName}`,
       confirm: 'Delete results',
       label: `Overlay video of ${video.originalFileName}`,
       rejection: 412,
@@ -1079,6 +1081,7 @@ test('background resubmissions acknowledge within 100 ms and 95% finish within 1
       items: [delivery],
       mutation: `/email-deliveries/${delivery.id}/retry`,
       opener: `Retry email to ${delivery.recipient}`,
+      retry: `Retry submission email to ${delivery.recipient}`,
       confirm: null,
       label: delivery.recipient,
       rejection: 409,
@@ -1093,6 +1096,7 @@ test('background resubmissions acknowledge within 100 ms and 95% finish within 1
       for (const lateCommit of [false, true]) {
         const email = scenario.confirm === null;
         const opener = page.getByRole('button', { name: scenario.opener, exact: true });
+        const retry = page.getByRole('button', { name: scenario.retry, exact: true });
         const submission =
           scenario.confirm === null
             ? opener
@@ -1157,8 +1161,8 @@ test('background resubmissions acknowledge within 100 ms and 95% finish within 1
         if (!email) await expect(opener).toBeVisible();
         // Advance only the initial receipt poll; the timed resubmission runs at normal speed.
         await page.clock.fastForward(5000);
-        await expect(opener).toHaveText(email ? 'Retry submission' : 'Retry deletion');
-        if (!email) await opener.click();
+        await expect(retry).toHaveText(email ? 'Retry submission' : 'Retry deletion');
+        if (!email) await retry.click();
 
         const result = {
           selector: progress,
@@ -1168,7 +1172,7 @@ test('background resubmissions acknowledge within 100 ms and 95% finish within 1
         };
         timings.push({
           action: `${scenario.action}${lateCommit ? ' after late commit' : ''}`,
-          ...(await measure(submission, result, {
+          ...(await measure(email ? retry : submission, result, {
             requirePending: true,
             transition: lateCommit ? { selector: progress, text: checking } : undefined,
           })),

@@ -185,6 +185,7 @@ test.each(['late receipt', 'competing deletion'])(
     const calls = fakeApi(routes);
     const started = await act(async () => renderApp('/media'));
     const opener = () => screen.getByRole('button', { name: 'Delete video game.mkv of Home game' });
+    const retry = () => screen.getByRole('button', { name: 'Retry deletion game.mkv of Home game' });
     const confirm = () =>
       within(screen.getByRole('dialog', { name: 'Delete video', hidden: true })).getByRole('button', {
         name: 'Delete video',
@@ -208,7 +209,8 @@ test.each(['late receipt', 'competing deletion'])(
     routes.push({ path, status: 404 });
     await act(async () => vi.advanceTimersByTimeAsync(5000));
     expect(screen.getAllByText(/No receipt was found/).length).toBeGreaterThan(0);
-    expect(opener()).toBeEnabled();
+    expect(retry()).toBeEnabled();
+    expect(retry()).toHaveTextContent('Retry deletion');
     started.unmount();
     await act(async () => renderApp('/media'));
     expect(deletions()).toEqual([original]);
@@ -218,7 +220,7 @@ test.each(['late receipt', 'competing deletion'])(
       { method: 'DELETE', path: target, status: 404 },
       { path: `/videos?videoId=${video.id}&limit=1`, body: page([]), delay: targetCheck.promise },
     );
-    fireEvent.click(opener());
+    fireEvent.click(retry());
     await act(async () => {
       fireEvent.click(confirm());
     });
@@ -234,6 +236,7 @@ test.each(['late receipt', 'competing deletion'])(
     const operation = within(screen.getByRole('region', { name: 'Background operations' }));
     expect(operation.getByRole('button', { name: 'Dismiss result for game.mkv' })).toBeEnabled();
     expect(screen.queryByRole('button', { name: 'Delete video game.mkv of Home game' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry deletion game.mkv of Home game' })).not.toBeInTheDocument();
     if (result === 'late receipt') {
       expect(operation.getByText('game.mkv: Storage cleanup complete.')).toBeInTheDocument();
     } else {

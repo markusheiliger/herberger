@@ -185,6 +185,27 @@ test('deleting results needs confirmation and sends If-Match', async () => {
   ).toBeInTheDocument();
 });
 
+test('a missing artifact deletion receipt enables a contextual retry', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  const calls = fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/analyses', body: page([completed]) },
+    { method: 'DELETE', path: `/artifacts/${artifact.id}`, failure: 'transport' },
+  ]);
+  await act(async () => renderApp('/analyses'));
+  fireEvent.click(screen.getByRole('button', { name: 'Delete overlay video of final.mp4' }));
+  const dialog = screen.getByRole('dialog', { name: 'Delete results', hidden: true });
+  await act(async () => {
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete results', hidden: true }));
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+
+  const retry = screen.getByRole('button', { name: 'Retry deletion overlay video of final.mp4' });
+  expect(retry).toHaveTextContent('Retry deletion');
+  expect(retry).toBeEnabled();
+  expect(calls.filter(({ method }) => method === 'DELETE')).toHaveLength(1);
+});
+
 test.each(['in place', 'after reload'])(
   'an artifact deletion receipt reconciles a stalled response %s',
   async (recovery) => {

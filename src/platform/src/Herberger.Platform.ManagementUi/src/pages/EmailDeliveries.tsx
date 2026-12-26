@@ -97,13 +97,16 @@ export function EmailDeliveries() {
           { header: 'Created', cell: (d) => formatDateTime(d.createdAt) },
           {
             header: 'Actions',
-            cell: (d) =>
-              d.status === 'failed' &&
-              ((retry.pending && busyId === d.id) ||
-                !retries.some(
-                  ({ id, status, receiptMissing, targetUnavailable }) =>
-                    id === d.id && (targetUnavailable || (status === 'queued' && !receiptMissing)),
-                )) ? (
+            cell: (d) => {
+              const action = retries.some(({ id, receiptMissing }) => id === d.id && receiptMissing)
+                ? 'Retry submission'
+                : 'Retry';
+              return d.status === 'failed' &&
+                ((retry.pending && busyId === d.id) ||
+                  !retries.some(
+                    ({ id, status, receiptMissing, targetUnavailable }) =>
+                      id === d.id && (targetUnavailable || (status === 'queued' && !receiptMissing)),
+                  )) ? (
                 <PendingButton
                   ref={retryButton}
                   type="button"
@@ -111,19 +114,18 @@ export function EmailDeliveries() {
                   disabled={retry.pending && busyId !== d.id}
                   pendingLabel="Retrying…"
                   pendingAnnouncement={`Retrying email to ${d.recipient}.`}
-                  aria-label={`Retry email to ${d.recipient}`}
+                  aria-label={`${action} email to ${d.recipient}`}
                   onClick={(event) => {
                     retryOpener.current = event.currentTarget;
                     void retryDelivery(d);
                   }}
                 >
-                  {retries.some(({ id, receiptMissing }) => id === d.id && receiptMissing)
-                    ? 'Retry submission'
-                    : 'Retry'}
+                  {action}
                 </PendingButton>
               ) : (
                 '—'
-              ),
+              );
+            },
           },
         ]}
       />

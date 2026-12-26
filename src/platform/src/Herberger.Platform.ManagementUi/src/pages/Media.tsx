@@ -62,17 +62,20 @@ export function Media() {
           { header: 'Uploaded', cell: (v) => formatDateTime(v.createdAt) },
           {
             header: 'Actions',
-            cell: (v) => (
-              <button
-                type="button"
-                className="danger"
-                aria-label={`Delete video ${v.originalFileName} of ${v.matchTitle}`}
-                disabled={remove.pending || blocked(v.id)}
-                onClick={() => setDeleting(v)}
-              >
-                {retryId(v.id) ? 'Retry deletion' : 'Delete video'}
-              </button>
-            ),
+            cell: (v) => {
+              const action = retryId(v.id) ? 'Retry deletion' : 'Delete video';
+              return (
+                <button
+                  type="button"
+                  className="danger"
+                  aria-label={`${action} ${v.originalFileName} of ${v.matchTitle}`}
+                  disabled={remove.pending || blocked(v.id)}
+                  onClick={() => setDeleting(v)}
+                >
+                  {action}
+                </button>
+              );
+            },
           },
         ]}
       />
