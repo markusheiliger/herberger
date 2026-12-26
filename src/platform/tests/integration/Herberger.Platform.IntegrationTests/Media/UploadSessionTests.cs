@@ -314,7 +314,8 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
         Assert.Equal(TimeSpan.FromSeconds(5), unavailable.Headers.RetryAfter?.Delta);
         Assert.Equal("https://herberger.app/problems/dependency-unavailable", await ManagementSession.ProblemTypeAsync(unavailable));
-        Assert.Equal(($"A Platform request hit a dependency outage: {diagnostic}", (Exception?)null), Assert.Single(logger.Entries));
+        Assert.Equal(($"A Platform request hit a dependency outage: Multipart part write: {diagnostic}", (Exception?)null),
+            Assert.Single(logger.Entries));
         Assert.False(await Seed.QueryAsync<bool>(factory,
             "SELECT EXISTS (SELECT 1 FROM app.upload_part WHERE upload_session_id = @uploadId)", new { uploadId }));
         Assert.False(await Seed.QueryAsync<bool>(factory, "SELECT EXISTS (SELECT 1 FROM app.video)"));
@@ -358,7 +359,8 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
         Assert.Equal(TimeSpan.FromSeconds(5), unavailable.Headers.RetryAfter?.Delta);
         Assert.Equal("https://herberger.app/problems/dependency-unavailable", await ManagementSession.ProblemTypeAsync(unavailable));
-        Assert.Equal(("A Platform request hit a dependency outage: configured object-store bucket not found", (Exception?)null),
+        Assert.Equal(("A Platform request hit a dependency outage: Multipart completion reconciliation: configured object-store bucket not found",
+                (Exception?)null),
             Assert.Single(logger.Entries));
         Assert.True(await Seed.QueryAsync<bool>(factory,
             "SELECT status = 'open' AND result_id IS NULL FROM app.upload_session WHERE id = @uploadId", new { uploadId }));
@@ -379,6 +381,71 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         public bool IsEnabled(LogLevel logLevel) => true;
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
             Func<TState, Exception?, string> formatter) => Entries.Add((formatter(state, exception), exception));
+    }
+
+    [Theory]
+    [InlineData("create", "Multipart creation")]
+    [InlineData("part", "Multipart part write")]
+    [InlineData("reconcile", "Multipart completion reconciliation")]
+    public async Task Unexpected_multipart_failure_has_only_safe_framework_diagnostics(string stage, string operation)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        const string unsafeCode = "PrivateStorageErrorCode";
+        var failure = new StorageRequestFailure(request => stage switch
+        {
+            "create" => request.Method == HttpMethod.Post && request.RequestUri?.Query.Contains("uploads", StringComparison.Ordinal) == true,
+            "part" => request.Method == HttpMethod.Put && request.RequestUri?.Query.Contains("partNumber=", StringComparison.Ordinal) == true,
+            _ => request.Method == HttpMethod.Get && request.RequestUri?.Query.Contains("uploadId=", StringComparison.Ordinal) == true,
+        }, HttpStatusCode.BadRequest, unsafeCode, includeObjectPath: true);
+        using var logs = DiagnosticLogs.Create();
+        await using var provisioned = await CreateAsync();
+        await using var factory = new PlatformFactory(provisioned.Dependencies,
+            new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false", ["Herberger:Uploads:CleanupEnabled"] = "false" },
+            services =>
+            {
+                services.AddSingleton<HttpClientFactory>(failure);
+                DiagnosticLogs.Capture(services, logs);
+            });
+        using var upload = new UploadDriver(await CoachWithMatchAsync(factory));
+        var id = stage == "reconcile" ? await upload.UploadAsync() : Guid.Empty;
+        if (stage == "part")
+        {
+            using var created = await upload.CreateAsync("private");
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+            id = (await ManagementSession.JsonAsync(created)).GetProperty("uploadId").GetGuid();
+        }
+
+        failure.FailRequests();
+        using var failed = await (stage switch
+        {
+            "create" => upload.CreateAsync("private"),
+            "part" => upload.PutPartAsync(id, "{}"u8.ToArray()),
+            _ => upload.SendAsync(HttpMethod.Post, $"/{id}/complete"),
+        });
+        Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+        Assert.Null(failed.Headers.RetryAfter);
+        var key = await Seed.QueryAsync<string>(factory, stage == "create"
+            ? "SELECT target_key FROM app.upload_creation"
+            : "SELECT target_key FROM app.upload_session WHERE id = @id", new { id });
+        Assert.DoesNotContain(key, await failed.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+        Assert.Contains(logs.Entries, entry => entry.Contains($"{operation} failed: object-store HTTP 400", StringComparison.Ordinal));
+        Assert.DoesNotContain(logs.Entries, entry => entry.Contains(key, StringComparison.Ordinal)
+            || entry.Contains(unsafeCode, StringComparison.Ordinal) || entry.Contains("private storage diagnostic", StringComparison.Ordinal));
+        Assert.False(await Seed.QueryAsync<bool>(factory, "SELECT EXISTS (SELECT 1 FROM app.video)"));
+
+        failure.RestoreRequests();
+        if (stage == "create")
+        {
+            id = await upload.UploadAsync();
+        }
+        else if (stage == "part")
+        {
+            using var retried = await upload.PutPartAsync(id, "{}"u8.ToArray());
+            Assert.Equal(HttpStatusCode.NoContent, retried.StatusCode);
+        }
+
+        using var completed = await upload.SendAsync(HttpMethod.Post, $"/{id}/complete");
+        Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
     }
 
     [Theory]
@@ -684,6 +751,61 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
             "SELECT status = 'aborted' AND result_id IS NULL AND cleanup_due_at IS NULL FROM app.upload_session WHERE id = @uploadId",
             new { uploadId }));
         Assert.False(await Seed.QueryAsync<bool>(factory, "SELECT EXISTS (SELECT 1 FROM app.video)"));
+    }
+
+    [Fact]
+    public async Task Cleanup_retries_fallback_failures_in_both_queues_without_private_diagnostics()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var failure = new StorageRequestFailure(request =>
+            (request.Method == HttpMethod.Delete && request.RequestUri?.Query.Contains("uploadId=", StringComparison.Ordinal) == true)
+            || (request.Method == HttpMethod.Get && request.RequestUri?.Query.Contains("uploads", StringComparison.Ordinal) == true),
+            HttpStatusCode.InternalServerError, exception: StorageRequestFailure.PrivatePathFailure);
+        using var logs = DiagnosticLogs.Create();
+        await using var provisioned = await CreateAsync();
+        await using var factory = new PlatformFactory(provisioned.Dependencies,
+            new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false", ["Herberger:Uploads:CleanupEnabled"] = "false" },
+            services =>
+            {
+                services.AddSingleton<HttpClientFactory>(failure);
+                DiagnosticLogs.Capture(services, logs);
+            });
+        using var upload = new UploadDriver(await CoachWithMatchAsync(factory));
+        var id = await upload.UploadAsync();
+        var key = await Seed.QueryAsync<string>(factory, "SELECT target_key FROM app.upload_session WHERE id = @id", new { id });
+        using var canceled = await upload.SendAsync(HttpMethod.Delete, $"/{id}");
+        Assert.Equal(HttpStatusCode.NoContent, canceled.StatusCode);
+
+        const string orphan = "private/unfinished-creation/source";
+        var services = factory.Services;
+        var store = services.GetRequiredService<ObjectStore>();
+        await store.CreateMultipartUploadAsync(orphan, "video/x-matroska", ct);
+        await services.GetRequiredService<PlatformDatabase>().WriteAsync(
+            s => UploadCreationQueue.AddAsync(s, orphan, factory.Time.GetUtcNow(), ct), ct);
+        var cleanup = services.GetRequiredService<AbandonedUploadCleanup>();
+
+        failure.FailRequests();
+        await cleanup.RunOnceAsync(ct);
+        Assert.Contains(logs.Entries, entry => entry.Contains($"Cleanup for closed upload {id} failed and will be retried: IOException",
+            StringComparison.Ordinal));
+        Assert.Contains(logs.Entries, entry => entry.Contains("Cleanup for an uncommitted upload creation failed and will be retried: IOException",
+            StringComparison.Ordinal));
+        Assert.DoesNotContain(logs.Entries, entry => entry.Contains("Private storage failure at", StringComparison.Ordinal)
+            || entry.Contains(key, StringComparison.Ordinal) || entry.Contains(orphan, StringComparison.Ordinal));
+        Assert.True(await Seed.QueryAsync<bool>(factory, """
+            SELECT (SELECT cleanup_due_at > @now AND result_id IS NULL FROM app.upload_session WHERE id = @id)
+                AND (SELECT cleanup_due_at > @now FROM app.upload_creation WHERE target_key = @orphan)
+            """, new { id, orphan, now = factory.Time.GetUtcNow() }));
+
+        failure.RestoreRequests();
+        factory.Time.Advance(TimeSpan.FromSeconds(31));
+        await cleanup.RunOnceAsync(ct);
+        Assert.False(await MultipartExistsAsync(factory.Dependencies, key, ct));
+        Assert.False(await MultipartExistsAsync(factory.Dependencies, orphan, ct));
+        Assert.True(await Seed.QueryAsync<bool>(factory, """
+            SELECT (SELECT cleanup_due_at IS NULL AND result_id IS NULL FROM app.upload_session WHERE id = @id)
+                AND NOT EXISTS (SELECT 1 FROM app.upload_creation WHERE target_key = @orphan)
+            """, new { id, orphan }));
     }
 
     [Fact]

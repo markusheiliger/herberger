@@ -3,12 +3,14 @@ using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Text.Json;
 using Amazon.Runtime;
+using Herberger.Platform.Api.Hosting;
 using Herberger.Platform.Api.Initialization;
 using Herberger.Platform.Api.Problems;
 using Herberger.Platform.Api.Readiness;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Persistence.Club;
+using Herberger.Platform.Persistence.Hosting;
 using Herberger.Platform.Persistence.Migrations;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Storage;
@@ -18,6 +20,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -380,17 +383,57 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
     }
 
     [Fact]
-    public async Task Unexpected_object_store_failure_surfaces_from_readiness()
+    public async Task Unexpected_object_store_failure_surfaces_safely_from_http_and_readiness_watcher()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
-        await using var source = NpgsqlDataSource.Create(factory.Dependencies.ConnectionString);
-        var fault = new InvalidOperationException("Broken probe handler");
-        using var storage = ProbeStorage(factory, new ProbeTransport(() => throw fault));
-        using var gate = new ReadinessGate(new DependencyReadinessProbe(new PlatformDatabase(source), storage,
-            NullLogger<DependencyReadinessProbe>.Instance), NullLogger<ReadinessGate>.Instance);
+        const string privatePath = "/private/media/source.mkv";
+        const string safeFailure = "Object-store readiness probe failed: InvalidOperationException";
+        static InvalidOperationException ProbeFailure() => new($"Broken probe at {privatePath}",
+            new IOException("Untrusted readiness inner diagnostic"));
 
-        Assert.Same(fault, await Assert.ThrowsAsync<InvalidOperationException>(() => gate.CheckAsync(ct)));
+        var transport = new StorageRequestFailure(request => request.RequestUri?.Query.TrimEnd('=') == "?location",
+            HttpStatusCode.InternalServerError, exception: _ => ProbeFailure());
+        await using var provisioned = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
+        using var logs = DiagnosticLogs.Create();
+        await using var factory = new PlatformFactory(provisioned.Dependencies, configureServices: services =>
+        {
+            services.AddSingleton<HttpClientFactory>(transport);
+            DiagnosticLogs.Capture(services, logs);
+        });
+        using var client = factory.CreateClient();
+        await factory.Services.GetRequiredService<PlatformReadiness>().WhenReadyAsync(ct).WaitAsync(TimeSpan.FromSeconds(15), ct);
+        transport.FailRequests();
+        using var failed = await client.GetAsync("/health/ready", ct);
+        Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+        Assert.Null(failed.Headers.RetryAfter);
+        Assert.Contains(logs.Entries, entry => entry.Contains(safeFailure, StringComparison.Ordinal));
+        Assert.DoesNotContain(logs.Entries, entry => entry.Contains(privatePath, StringComparison.Ordinal)
+            || entry.Contains("Untrusted readiness inner diagnostic", StringComparison.Ordinal));
+
+        transport.RestoreRequests();
+        using var recovered = await client.GetAsync("/health/ready", ct);
+        Assert.Equal(HttpStatusCode.OK, recovered.StatusCode);
+
+        using var hostLogs = DiagnosticLogs.Create();
+        var builder = Host.CreateApplicationBuilder();
+        DiagnosticLogs.Capture(builder.Services, hostLogs);
+        builder.Services.AddSingleton<IReadinessProbe>(new PostgresProbe(() => { })
+        {
+            CheckObjectStore = () => throw ProbeFailure(),
+        });
+        builder.Services.AddSingleton<PlatformReadiness>();
+        builder.Services.AddSingleton<ReadinessGate>();
+        builder.Services.AddHostedService<ReadinessWatcher>();
+        using var host = builder.Build();
+        var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registration = host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping.Register(() => stopping.TrySetResult());
+        await host.StartAsync(ct);
+        await stopping.Task.WaitAsync(TimeSpan.FromSeconds(15), ct);
+        await host.StopAsync(ct);
+        Assert.Contains(hostLogs.Entries, entry => entry.Contains("BackgroundService failed", StringComparison.Ordinal)
+            && entry.Contains(safeFailure, StringComparison.Ordinal));
+        Assert.DoesNotContain(hostLogs.Entries, entry => entry.Contains(privatePath, StringComparison.Ordinal)
+            || entry.Contains("Untrusted readiness inner diagnostic", StringComparison.Ordinal));
     }
 
     private static ObjectStore ProbeStorage(PlatformFactory factory, HttpClientFactory transport) =>
@@ -418,6 +461,7 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
     private sealed class PostgresProbe(Action check) : IReadinessProbe
     {
         public Action Check { get; set; } = check;
+        public Func<bool> CheckObjectStore { get; init; } = () => true;
         public int ObjectStoreChecks { get; private set; }
 
         public Task<long?> GetAppliedVersionAsync(CancellationToken cancellationToken) =>
@@ -432,7 +476,7 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
         public Task<bool> IsObjectStoreAvailableAsync(CancellationToken cancellationToken)
         {
             ObjectStoreChecks++;
-            return Task.FromResult(true);
+            return Task.FromResult(CheckObjectStore());
         }
     }
 

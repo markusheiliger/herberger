@@ -33,6 +33,7 @@ public sealed class ObjectStore : IDisposable
     private static readonly TimeSpan _readinessBudget = TimeSpan.FromSeconds(3);
 
     private readonly AmazonS3Client _client;
+    private readonly Func<IAmazonS3, GetPreSignedUrlRequest, Task<string>> _presign;
     private readonly ObjectStoreOptions _options;
     private readonly TimeProvider _time;
 
@@ -40,10 +41,17 @@ public sealed class ObjectStore : IDisposable
     private readonly bool _unsignedPayloads;
 
     public ObjectStore(IOptions<ObjectStoreOptions> options, TimeProvider time, HttpClientFactory? httpClientFactory = null)
+        : this(options, time, httpClientFactory, static (client, request) => client.GetPreSignedURLAsync(request))
+    {
+    }
+
+    internal ObjectStore(IOptions<ObjectStoreOptions> options, TimeProvider time, HttpClientFactory? httpClientFactory,
+        Func<IAmazonS3, GetPreSignedUrlRequest, Task<string>> presign)
     {
         ArgumentNullException.ThrowIfNull(options);
         _options = options.Value;
         _time = time;
+        _presign = presign;
         var endpoint = _options.Endpoint ?? throw new InvalidOperationException("The object-store endpoint is not configured.");
         var config = new AmazonS3Config
         {
@@ -238,7 +246,7 @@ public sealed class ObjectStore : IDisposable
     /// real clock, because the object store checks it against its own clock.
     /// </summary>
     public Task<string> GetPresignedReadUrlAsync(string key, TimeSpan? lifetime = null, bool head = false) =>
-        _client.GetPreSignedURLAsync(new GetPreSignedUrlRequest
+        _presign(_client, new GetPreSignedUrlRequest
         {
             BucketName = Bucket,
             Key = key,

@@ -99,7 +99,8 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
             }
 
             var s3UploadId = await WithStorageDeadlineAsync(
-                ct => objectStore.CreateMultipartUploadAsync(key, contentType, ct), cancellationToken).ConfigureAwait(false);
+                ct => objectStore.CreateMultipartUploadAsync(key, contentType, ct), "Multipart creation", cancellationToken)
+                .ConfigureAwait(false);
             var now = time.GetUtcNow();
             var session = new UploadSessionRow
             {
@@ -182,15 +183,16 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
                     assembled = await HasAssembledObjectAsync(session, cancellationToken).ConfigureAwait(false);
                 }
             }
-            catch (Exception ex) when (DependencyFailureHandler.DescribeDependencyFailure(ex) is not null)
+            catch (Exception ex)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (await WriteDenialAsync(s, session, authorizeWrite, cancellationToken).ConfigureAwait(false) is { } denied)
+                var failure = StorageRequestException.Sanitize("Multipart part write", ex, cancellationToken);
+                if (failure is StorageRequestException { Outage: not null }
+                    && await WriteDenialAsync(s, session, authorizeWrite, cancellationToken).ConfigureAwait(false) is { } denied)
                 {
                     return denied;
                 }
 
-                throw;
+                throw failure;
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -258,9 +260,10 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         try
         {
             (changed, lost) = await WithStorageDeadlineAsync(
-                ct => ReconcileAndCompleteAsync(session, parts, missing.Length > 0, ct), cancellationToken).ConfigureAwait(false);
+                ct => ReconcileAndCompleteAsync(session, parts, missing.Length > 0, ct), "Multipart completion reconciliation",
+                cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ObjectStore.IsBucketUnavailable(ex))
+        catch (StorageRequestException ex) when (ex.BucketUnavailable)
         {
             if (await CheckPublicationAccessAsync().ConfigureAwait(false) is { } denied)
             {
@@ -329,7 +332,8 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
     private static UploadCompletion Completed(UploadSessionRow session, IReadOnlyList<UploadPartRow> parts) =>
         new(session.ResultId, null, Progress: session.OwnerJobAttemptId is null ? null : UploadProgressResponse.From(session, parts));
 
-    private async Task<T> WithStorageDeadlineAsync<T>(Func<CancellationToken, Task<T>> operation, CancellationToken cancellationToken)
+    private async Task<T> WithStorageDeadlineAsync<T>(
+        Func<CancellationToken, Task<T>> operation, string context, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         // Let in-flight storage work settle even if the caller cancels, before releasing the transaction to cleanup.
@@ -338,10 +342,13 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         {
             return await operation(deadline.Token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException ex) when (deadline.IsCancellationRequested)
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            throw new TimeoutException("The object store did not confirm the multipart upload operation before its deadline.", ex);
+            throw StorageRequestException.Sanitize(context, new TimeoutException(), cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            throw StorageRequestException.Sanitize(context, ex, cancellationToken);
         }
     }
 

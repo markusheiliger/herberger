@@ -782,6 +782,53 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         Assert.Equal(HttpStatusCode.OK, playback.StatusCode);
     }
 
+    [Theory]
+    [InlineData(0, "inspection")]
+    [InlineData(1, "playback preparation")]
+    public async Task Presign_failure_during_intake_keeps_private_diagnostics_out_of_workflow_retry(int successfulCalls, string operation)
+    {
+        var clip = await GenerateClipAsync("mkv", "-c:v", "libx264", "-pix_fmt", "yuv420p");
+        await using var provisioned = await CreateAsync();
+        var failure = new PresignFailure(successfulCalls);
+        using var logs = DiagnosticLogs.Create();
+        await using var factory = new PlatformFactory(provisioned.Dependencies, configureServices: services =>
+        {
+            failure.Register(services);
+            DiagnosticLogs.Capture(services, logs);
+        });
+        var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
+        using var session = client;
+        using var completed = await client.UploadVideoAsync(matchId, "presign-retry.mkv", clip);
+        Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
+        var videoId = (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid();
+        var key = await Seed.QueryAsync<string>(factory, "SELECT source_key FROM app.video WHERE id = @videoId", new { videoId });
+        string? persistedError = null;
+        await AnalysisDriver.WaitForAsync(async () =>
+        {
+            persistedError = await Seed.QueryAsync<string?>(factory, """
+                SELECT e."Message"
+                FROM app.video v LEFT JOIN wfc."ExecutionError" e ON e."WorkflowId" = v.intake_workflow_id
+                WHERE v.id = @videoId
+                ORDER BY e."PersistenceId"
+                LIMIT 1
+                """, new { videoId });
+            return persistedError is not null;
+        });
+        var expected = $"Media source {operation} presign failed and will be retried: InvalidOperationException";
+        Assert.Equal(expected, persistedError);
+        Assert.Contains(logs.Entries, entry => entry.Contains("WorkflowCore.Services.WorkflowExecutor", StringComparison.Ordinal)
+            && entry.Contains(expected, StringComparison.Ordinal));
+        Assert.DoesNotContain(logs.Entries, entry => entry.Contains(key, StringComparison.Ordinal)
+            || entry.Contains("Untrusted presign inner diagnostic", StringComparison.Ordinal));
+        using var pending = await client.GetAsync($"/videos/{videoId}");
+        Assert.Equal("pending", (await ManagementSession.JsonAsync(pending)).GetProperty("inspectionState").GetString());
+
+        failure.Restore();
+        Assert.Equal("accepted", (await WaitForInspectionAsync(client, videoId)).GetProperty("inspectionState").GetString());
+        using var playback = await client.GetAsync($"/videos/{videoId}/playback");
+        Assert.Equal(HttpStatusCode.OK, playback.StatusCode);
+    }
+
     [Fact]
     public async Task Rendition_storage_failure_keeps_private_diagnostics_out_of_workflow_retry()
     {

@@ -46,8 +46,14 @@ public sealed partial class AbandonedUploadCleanup(
                         await objectStore.DeleteAsync(upload.TargetKey, ct).ConfigureAwait(false);
                     }, _storageBudget, time, cancellationToken).ConfigureAwait(false);
                 }
-                catch (Exception ex) when (ex is Amazon.Runtime.AmazonServiceException or HttpRequestException or TimeoutException)
+                catch (Exception ex)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (ex is OperationCanceledException)
+                    {
+                        throw StorageFailure.Sanitize("Closed upload cleanup failed", ex, cancellationToken);
+                    }
+
                     LogUploadDeferred(logger, upload.Id, StorageFailure.Describe(ex));
                     await UploadCleanupQueue.RescheduleAsync(session, upload.Id, time.GetUtcNow().AddSeconds(30), cancellationToken)
                         .ConfigureAwait(false);
@@ -70,8 +76,14 @@ public sealed partial class AbandonedUploadCleanup(
                         retryAt = time.GetUtcNow().AddSeconds(30);
                     }
                 }
-                catch (Exception ex) when (ex is Amazon.Runtime.AmazonServiceException or HttpRequestException or TimeoutException)
+                catch (Exception ex)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (ex is OperationCanceledException)
+                    {
+                        throw StorageFailure.Sanitize("Upload creation cleanup failed", ex, cancellationToken);
+                    }
+
                     retryAt = time.GetUtcNow().AddSeconds(30);
                     LogCreationDeferred(logger, StorageFailure.Describe(ex));
                 }

@@ -4,7 +4,8 @@ using Amazon.Runtime;
 namespace Herberger.Platform.IntegrationTests.Infrastructure;
 
 internal sealed class StorageRequestFailure(
-    Func<HttpRequestMessage, bool> matches, HttpStatusCode statusCode, string? errorCode = null, bool includeObjectPath = false)
+    Func<HttpRequestMessage, bool> matches, HttpStatusCode statusCode, string? errorCode = null, bool includeObjectPath = false,
+    Func<HttpRequestMessage, Exception>? exception = null)
     : HttpClientFactory
 {
     private int _enabled;
@@ -23,10 +24,17 @@ internal sealed class StorageRequestFailure(
         {
             cancellationToken.ThrowIfCancellationRequested();
             return failure.ShouldFail(request)
-                ? Task.FromResult(failure.CreateResponse(request))
+                ? failure.FailAsync(request)
                 : base.SendAsync(request, cancellationToken);
         }
     }
+
+    public static IOException PrivatePathFailure(HttpRequestMessage request) =>
+        new($"Private storage failure at {Uri.UnescapeDataString(request.RequestUri?.PathAndQuery ?? "")}");
+
+    private Task<HttpResponseMessage> FailAsync(HttpRequestMessage request) => exception is null
+        ? Task.FromResult(CreateResponse(request))
+        : Task.FromException<HttpResponseMessage>(exception(request));
 
     private HttpResponseMessage CreateResponse(HttpRequestMessage request) => new(statusCode)
     {

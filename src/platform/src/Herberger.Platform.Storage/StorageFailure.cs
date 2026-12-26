@@ -14,6 +14,19 @@ public static class StorageFailure
             : DescribeOne(exception);
     }
 
+    /// <summary>Replaces a storage failure before it reaches a boundary that logs or persists exceptions.</summary>
+    public static Exception Sanitize(string context, Exception exception, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var message = $"{context}: {Describe(exception)}";
+        return exception switch
+        {
+            OperationCanceledException canceled => new OperationCanceledException(message, canceled.CancellationToken),
+            TimeoutException => new TimeoutException(message),
+            _ => new IOException(message),
+        };
+    }
+
     private static string DescribeOne(Exception exception) => exception switch
     {
         AmazonServiceException { StatusCode: not 0 } storage => $"object-store HTTP {(int)storage.StatusCode}",

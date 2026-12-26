@@ -31,6 +31,7 @@ public sealed partial class DependencyFailureHandler(ILogger<DependencyFailureHa
 
     internal static string? DescribeDependencyFailure(Exception exception) => exception switch
     {
+        StorageRequestException storage => storage.Outage,
         _ when ObjectStore.IsBucketUnavailable(exception) => "configured object-store bucket not found",
         Npgsql.NpgsqlException or TimeoutException or System.Net.Sockets.SocketException => PostgresOutage.Describe(exception),
         AmazonServiceException { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden } storage =>

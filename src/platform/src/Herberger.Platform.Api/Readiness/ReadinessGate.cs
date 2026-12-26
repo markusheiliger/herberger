@@ -150,7 +150,17 @@ public sealed partial class ReadinessGate : IDisposable
             return Remember(new ReadinessReport(ReadinessReport.DependencyUnavailable, "postgres"));
         }
 
-        if (!await _probe.IsObjectStoreAvailableAsync(cancellationToken).ConfigureAwait(false))
+        bool storageAvailable;
+        try
+        {
+            storageAvailable = await _probe.IsObjectStoreAvailableAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            throw StorageRequestException.Sanitize("Object-store readiness probe", ex, cancellationToken, classifyOutage: false);
+        }
+
+        if (!storageAvailable)
         {
             return Remember(new ReadinessReport(ReadinessReport.DependencyUnavailable, "object-store"));
         }

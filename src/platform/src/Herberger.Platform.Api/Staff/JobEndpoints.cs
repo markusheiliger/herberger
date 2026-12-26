@@ -93,6 +93,10 @@ public static partial class JobEndpoints
             {
                 return MetadataUnavailable(http, loggerFactory, "object-store metadata lookup exceeded its deadline", cancellationToken);
             }
+            catch (Exception ex)
+            {
+                throw StorageRequestException.Sanitize("Job input metadata lookup", ex, cancellationToken);
+            }
 
             if (size is null)
             {

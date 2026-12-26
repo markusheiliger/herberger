@@ -135,7 +135,7 @@ public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore obje
                 return ExecutionResult.Next();
             }
 
-            var url = await objectStore.GetPresignedReadUrlAsync(video.SourceKey, ObjectStore.ProcessingReadLifetime).ConfigureAwait(false);
+            var url = await MediaSourceRead.PresignAsync(objectStore, video.SourceKey, "playback preparation", cancellationToken).ConfigureAwait(false);
             try
             {
                 if (await preparer.PrepareAsync(url, StorePlaybackAsync, cancellationToken).ConfigureAwait(false))

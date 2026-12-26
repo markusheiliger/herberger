@@ -20,7 +20,7 @@ public sealed class MediaInspector(IMediaProcessRunner supervisor, ObjectStore o
     /// <summary>Inspects the source, reporting safe storage read failures so intake can retry instead of rejecting it.</summary>
     public async Task<(MediaProperties? Properties, bool OutputLimitExceeded)> InspectAsync(string sourceKey, CancellationToken cancellationToken)
     {
-        var sourceUrl = await objectStore.GetPresignedReadUrlAsync(sourceKey, ObjectStore.ProcessingReadLifetime).ConfigureAwait(false);
+        var sourceUrl = await MediaSourceRead.PresignAsync(objectStore, sourceKey, "inspection", cancellationToken).ConfigureAwait(false);
         var outcome = await supervisor.RunAsync(
             FfmpegSupervisor.Ffprobe,
             ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", sourceUrl],

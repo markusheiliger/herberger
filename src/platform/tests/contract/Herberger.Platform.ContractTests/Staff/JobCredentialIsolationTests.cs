@@ -24,25 +24,31 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
     private static readonly ResponseSchemaValidator _contract = ResponseSchemaValidator.Staff;
 
     [Theory]
-    [InlineData(false, null)]
-    [InlineData(true, null)]
-    [InlineData(false, HttpStatusCode.RequestTimeout)]
-    [InlineData(false, HttpStatusCode.TooManyRequests)]
-    public async Task Job_descriptor_can_be_retried_on_the_same_claim_after_storage_recovers(bool stalled, HttpStatusCode? storageError)
+    [InlineData(false, null, false)]
+    [InlineData(true, null, false)]
+    [InlineData(false, HttpStatusCode.RequestTimeout, false)]
+    [InlineData(false, HttpStatusCode.TooManyRequests, false)]
+    [InlineData(false, HttpStatusCode.InternalServerError, true)]
+    public async Task Job_descriptor_can_be_retried_on_the_same_claim_after_storage_recovers(
+        bool stalled, HttpStatusCode? storageError, bool fallbackException)
     {
         var ct = TestContext.Current.CancellationToken;
         await using var original = await CreateAsync();
         static bool IsPlaybackMetadata(HttpRequestMessage request) =>
             request.Method == HttpMethod.Head && request.RequestUri?.AbsolutePath.EndsWith("/playback.mp4", StringComparison.Ordinal) == true;
         var pause = new StorageRequestPause(IsPlaybackMetadata, afterResponse: true);
-        var failure = storageError is { } status ? new StorageRequestFailure(IsPlaybackMetadata, status) : null;
+        var failure = storageError is { } status
+            ? new StorageRequestFailure(IsPlaybackMetadata, status,
+                exception: fallbackException ? StorageRequestFailure.PrivatePathFailure : null) : null;
         var missing = !stalled && failure is null;
         var logger = new JobDescriptorLogger();
+        using var logs = DiagnosticLogs.Create();
         await using var factory = new PlatformFactory(original.Dependencies,
             configureServices: services =>
             {
                 services.AddSingleton<HttpClientFactory>(failure is null ? pause : failure);
                 services.AddLogging(logging => logging.AddProvider(logger));
+                DiagnosticLogs.Capture(services, logs);
             });
         byte[] content = [1, 2, 3, 4];
         var club = await StaffSeed.ClubAsync(factory, content);
@@ -80,10 +86,17 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
 
         using var unavailable = await request.WaitAsync(TimeSpan.FromSeconds(15), ct);
         await _contract.AssertMatchesAsync(unavailable);
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
-        Assert.Equal("https://herberger.app/problems/dependency-unavailable", await ManagementSession.ProblemTypeAsync(unavailable));
-        Assert.Equal(TimeSpan.FromSeconds(5), unavailable.Headers.RetryAfter?.Delta);
+        Assert.Equal(fallbackException ? HttpStatusCode.InternalServerError : HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
+        Assert.Equal(fallbackException ? "https://herberger.app/problems/unexpected" : "https://herberger.app/problems/dependency-unavailable",
+            await ManagementSession.ProblemTypeAsync(unavailable));
+        Assert.Equal(fallbackException ? null : TimeSpan.FromSeconds(5), unavailable.Headers.RetryAfter?.Delta);
         Assert.DoesNotContain(playbackKey, await unavailable.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+        if (fallbackException)
+        {
+            Assert.Contains(logs.Entries, error => error.Contains("Job input metadata lookup failed: IOException", StringComparison.Ordinal));
+            Assert.DoesNotContain(logs.Entries, error => error.Contains(playbackKey, StringComparison.Ordinal)
+                || error.Contains("Private storage failure at", StringComparison.Ordinal));
+        }
 
         if (missing || stalled)
         {
@@ -121,7 +134,6 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
     private sealed class JobDescriptorLogger : ILoggerProvider, ILogger
     {
         public ConcurrentQueue<(LogLevel Level, string Message, Exception? Error)> Entries { get; } = new();
-
         public ILogger CreateLogger(string categoryName) =>
             categoryName == typeof(JobEndpoints).FullName ? this : Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
 

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using Herberger.Platform.Storage;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -17,6 +18,23 @@ internal sealed class MediaSourceRead(string sourceUrl, IHttpClientFactory clien
 
     public bool HasPendingRead => Volatile.Read(ref _pendingReads) != 0;
     public bool Failed => Volatile.Read(ref _failed) != 0;
+
+    internal static async Task<string> PresignAsync(ObjectStore store, string key, string operation, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        string url;
+        try
+        {
+            url = await store.GetPresignedReadUrlAsync(key, ObjectStore.ProcessingReadLifetime).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            throw StorageFailure.Sanitize($"Media source {operation} presign failed and will be retried", ex, cancellationToken);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return url;
+    }
 
     public async Task<ProcessOutcome> RunAsync(Func<string, Task<ProcessOutcome>> run, CancellationToken cancellationToken)
     {

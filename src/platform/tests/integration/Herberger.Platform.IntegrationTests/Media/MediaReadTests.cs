@@ -80,6 +80,35 @@ public sealed class MediaReadTests(PostgresFixture postgres, RustFsFixture objec
     }
 
     [Fact]
+    public async Task Media_read_presign_failure_is_an_unexpected_error_without_private_diagnostics()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var provisioned = await CreateAsync();
+        using var logs = DiagnosticLogs.Create();
+        var failure = new PresignFailure();
+        await using var factory = new PlatformFactory(provisioned.Dependencies, configureServices: services =>
+        {
+            failure.Register(services);
+            DiagnosticLogs.Capture(services, logs);
+        });
+        var (client, videoId, _) = await AcceptedVideoAsync(factory, Size);
+        using var session = client;
+        var key = await Seed.QueryAsync<string>(factory, "SELECT playback_key FROM app.video WHERE id = @videoId", new { videoId });
+
+        using var failed = await PlaybackAsync(client, videoId, _ => { });
+        Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+        Assert.Null(failed.Headers.RetryAfter);
+        Assert.DoesNotContain(key, await failed.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+        Assert.Contains(logs.Entries, entry => entry.Contains("Media read presign failed: InvalidOperationException", StringComparison.Ordinal));
+        Assert.DoesNotContain(logs.Entries, entry => entry.Contains(key, StringComparison.Ordinal)
+            || entry.Contains("Untrusted presign inner diagnostic", StringComparison.Ordinal));
+
+        failure.Restore();
+        using var recovered = await PlaybackAsync(client, videoId, _ => { });
+        Assert.Equal(HttpStatusCode.OK, recovered.StatusCode);
+    }
+
+    [Fact]
     public async Task Authorized_reads_export_only_safe_diagnostics_even_when_the_store_fails()
     {
         await using var provisioned = await CreateAsync();

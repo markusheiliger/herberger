@@ -30,7 +30,17 @@ public sealed partial class MediaReadForwarder(IHttpForwarder forwarder, ObjectS
     public async Task<IResult> ForwardAsync(HttpContext context, string key)
     {
         ArgumentNullException.ThrowIfNull(context);
-        var target = new Uri(await objectStore.GetPresignedReadUrlAsync(key, head: HttpMethods.IsHead(context.Request.Method)).ConfigureAwait(false));
+        Uri target;
+        try
+        {
+            context.RequestAborted.ThrowIfCancellationRequested();
+            target = new Uri(await objectStore.GetPresignedReadUrlAsync(key, head: HttpMethods.IsHead(context.Request.Method)).ConfigureAwait(false));
+        }
+        catch (Exception ex)
+        {
+            throw StorageRequestException.Sanitize("Media read presign", ex, context.RequestAborted);
+        }
+
         var transformer = new PresignedTransformer(target);
         ForwarderError error;
         // Outbound HTTP spans can retain the object path even when query strings are redacted.
