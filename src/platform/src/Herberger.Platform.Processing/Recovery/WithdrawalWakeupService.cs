@@ -22,7 +22,8 @@ public sealed partial class WithdrawalWakeupService(
         }
 
         await readiness.WhenReadyAsync(stoppingToken).ConfigureAwait(false);
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1), time);
+        // Polling for new work does not depend on the domain clock used for retry deadlines.
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
         while (!stoppingToken.IsCancellationRequested)
         {
             try
