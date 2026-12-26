@@ -62,8 +62,9 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 
 - **Rule**: Time user-triggered paged reads from activation to their own visible pending state and to fresh results, an explicit empty state, or actionable failure. A fast result does not establish that pending feedback appeared, and an acknowledgement check alone does not establish the completion budget.
 - **Sources**: Constitution IX, FR-016, US2/AC5, SC-006, `contracts/management-api.md`: Responsiveness
-- **Tasks**: T377
+- **Tasks**: T377, T379
 - **Occurrences**: Management UI `e2e/performance.spec.ts` (job history opening, Processing stage changes, shared table continuation, and coach-picker continuation), `src/pages/StaffManagers.tsx` (`AttemptsDialog`), `src/pages/Analyses.tsx` (stage filter), `src/components/{DataTable,PageContinuation}.tsx` (shared pagination), and `src/pages/Teams.tsx` (eligible-member pagination).
+- **Additional occurrences**: The initial Processing list read initiated by in-page navigation from `src/pages/Media.tsx` and `src/pages/AnalysisDetails.tsx`; the main-navigation measurement does not exercise either origin.
 
 ### Ordinary asynchronous submission timing
 
@@ -95,3 +96,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-26 · Phase 97 · gaps 1 · settled 7 · new open decisions 0
 - 2026-12-26 · Phase 98 · gaps 1 · settled 8 · new open decisions 0
 - 2026-12-26 · Phase 99 · gaps 1 · settled 2 · new open decisions 0
+- 2026-12-26 · Phase 100 · gaps 1 · settled 2 · new open decisions 0
