@@ -1,14 +1,22 @@
+-- Serialize by member before taking the statement snapshot used for replay revocation.
+SELECT m.id
+FROM app.member m
+JOIN app.member_refresh_token t ON t.member_id = m.id
+WHERE t.token_hash = @TokenHash
+FOR UPDATE OF m;
+
 WITH presented AS (
-    SELECT id, member_id, revoked_at, expires_at
-    FROM app.member_refresh_token
-    WHERE token_hash = @TokenHash
-    FOR UPDATE
+    SELECT t.id, t.member_id, t.revoked_at, t.expires_at, t.replaced_by
+    FROM app.member_refresh_token t
+    JOIN app.member m ON m.id = t.member_id
+    WHERE t.token_hash = @TokenHash AND m.status = 'active'
+    FOR UPDATE OF t
 ),
 reused AS (
     UPDATE app.member_refresh_token t
     SET revoked_at = @Now
     FROM presented p
-    WHERE p.revoked_at IS NOT NULL AND t.member_id = p.member_id AND t.revoked_at IS NULL
+    WHERE p.replaced_by IS NOT NULL AND t.member_id = p.member_id AND t.revoked_at IS NULL
     RETURNING 1
 ),
 issued AS (

@@ -5,6 +5,7 @@ using Herberger.Platform.Domain.Members;
 using Herberger.Platform.Email;
 using Herberger.Platform.Email.Outbox;
 using Herberger.Platform.Persistence.Club;
+using Herberger.Platform.Persistence.Email;
 using Herberger.Platform.Persistence.Members;
 using Herberger.Platform.Persistence.Migrations;
 using Herberger.Platform.Persistence.Sql;
@@ -34,6 +35,7 @@ public static partial class InitializeCommand
     /// <summary>Runs initialization as a process: builds the host, runs every step and returns the exit code.</summary>
     public static async Task<int> RunAsync(string[] args)
     {
+        var attempt = InitializationStatusFile.Start();
         WebApplication app;
         try
         {
@@ -41,6 +43,7 @@ public static partial class InitializeCommand
         }
         catch (Exception ex) when (ex is PlatformStartupException or OptionsValidationException)
         {
+            InitializationStatusFile.Finish(attempt, ConfigurationStep);
             await Console.Error.WriteLineAsync($"Initialization failed at step '{ConfigurationStep}': {ex.Message}").ConfigureAwait(false);
             return 1;
         }
@@ -48,9 +51,11 @@ public static partial class InitializeCommand
         await using (app.ConfigureAwait(false))
         {
             var result = await RunStepsAsync(app.Services, CancellationToken.None).ConfigureAwait(false);
+            InitializationStatusFile.Finish(attempt, result.FailedStep);
             if (result.ExitCode != 0)
             {
-                await Console.Error.WriteLineAsync($"Initialization failed at step '{result.FailedStep}': {result.Message}").ConfigureAwait(false);
+                var redactor = app.Services.GetRequiredService<SecretRedactor>();
+                await Console.Error.WriteLineAsync(redactor.Redact($"Initialization failed at step '{result.FailedStep}': {result.Message}")).ConfigureAwait(false);
             }
 
             return result.ExitCode;
@@ -70,7 +75,8 @@ public static partial class InitializeCommand
         }
         catch (OptionsValidationException ex)
         {
-            return Fail(logger, ConfigurationStep, string.Join(" ", ex.Failures));
+            return await BootstrapFailedAsync(services, logger, ConfigurationStep, string.Join(" ", ex.Failures), cancellationToken)
+                .ConfigureAwait(false);
         }
 
         LogStep(logger, ConfigurationStep);
@@ -92,81 +98,101 @@ public static partial class InitializeCommand
         {
             await services.GetRequiredService<ObjectStore>().EnsurePrivateBucketAsync(cancellationToken).ConfigureAwait(false);
         }
+        catch (TimeoutException)
+        {
+            return await BootstrapFailedAsync(services, logger, ObjectStoreStep,
+                "The media bucket could not be created or made private before the storage deadline.", cancellationToken).ConfigureAwait(false);
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return Fail(logger, ObjectStoreStep, $"The media bucket could not be created or made private: {Describe(ex)}");
+            return await BootstrapFailedAsync(services, logger, ObjectStoreStep,
+                $"The media bucket could not be created or made private: {StorageFailure.Describe(ex)}.", cancellationToken).ConfigureAwait(false);
         }
 
         LogStep(logger, ObjectStoreStep);
 
         try
         {
-            var error = await EnsureClubAsync(services, options.Club, cancellationToken).ConfigureAwait(false);
-            if (error is not null)
-            {
-                return Fail(logger, ClubStep, error);
-            }
+            await EnsureClubAsync(services, options.Club, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return Fail(logger, ClubStep, Describe(ex));
+            return await BootstrapFailedAsync(services, logger, ClubStep, Describe(ex), cancellationToken).ConfigureAwait(false);
         }
 
         LogStep(logger, ClubStep);
         return InitializeResult.Success;
     }
 
-    private static async Task<string?> EnsureClubAsync(IServiceProvider services, ClubOptions club, CancellationToken cancellationToken)
+    private static async Task<InitializeResult> BootstrapFailedAsync(
+        IServiceProvider services, ILogger logger, string step, string reason, CancellationToken cancellationToken)
+    {
+        var failure = Fail(logger, step, reason);
+        try
+        {
+            await services.GetRequiredService<PlatformDatabase>().WriteAsync(
+                session => new RecordBootstrapFailureCommand(MigrationRunner.LatestVersion, step).ExecuteAsync(session, cancellationToken),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is Npgsql.NpgsqlException or TimeoutException or System.Net.Sockets.SocketException)
+        {
+            LogDiagnosticUnavailable(logger, step);
+        }
+
+        return failure;
+    }
+
+    private static async Task EnsureClubAsync(IServiceProvider services, ClubOptions club, CancellationToken cancellationToken)
     {
         var time = services.GetRequiredService<TimeProvider>();
         var tokens = services.GetRequiredService<MemberTokenService>();
         var outbox = services.GetRequiredService<EmailOutbox>();
-        return await services.GetRequiredService<PlatformDatabase>().WriteAsync(
+        await services.GetRequiredService<PlatformDatabase>().WriteAsync(
             async session =>
             {
                 if (!await new EnsureClubCommand(Ids.New(time), string.IsNullOrWhiteSpace(club.Name) ? null : club.Name.Trim(), time.GetUtcNow()).ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
                 {
-                    return "Herberger__Club__Name is required on first initialization.";
+                    throw new PlatformStartupException("Herberger__Club__Name is required on first initialization.");
                 }
 
-                if (string.IsNullOrWhiteSpace(club.FirstAdministratorEmail))
+                if (!await AdministratorExistsQuery.ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
                 {
-                    return await AdministratorExistsAsync(session, cancellationToken).ConfigureAwait(false)
-                        ? null
-                        : "Herberger__Club__FirstAdministratorEmail is required on first initialization.";
+                    if (string.IsNullOrWhiteSpace(club.FirstAdministratorEmail))
+                    {
+                        throw new PlatformStartupException("Herberger__Club__FirstAdministratorEmail is required on first initialization.");
+                    }
+
+                    await QueueFirstInvitationAsync(session, club.FirstAdministratorEmail, time, tokens, outbox, cancellationToken)
+                        .ConfigureAwait(false);
                 }
 
-                var invited = Member.Invite(club.FirstAdministratorEmail, "Club administrator", isAdministrator: true, invitedBy: null, time);
-                if (!invited.IsSuccess)
-                {
-                    return $"Herberger__Club__FirstAdministratorEmail is not valid: {invited.Error!.Message}";
-                }
-
-                var token = tokens.Create(MemberTokenPurpose.Invitation);
-                var member = invited.Value!;
-                if (await new CreateFirstAdministratorInvitationCommand(member, token.Id, token.Hash, token.ExpiresAt)
-                    .ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
-                {
-                    await outbox.EnqueueAsync(
-                        session,
-                        EmailTemplate.Invitation,
-                        member.Email,
-                        new Dictionary<string, string?> { ["displayName"] = member.DisplayName, ["token"] = token.Token },
-                        cancellationToken).ConfigureAwait(false);
-                }
-
-                return null;
+                await new CompleteInitializationCommand(MigrationRunner.LatestVersion).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
             },
             cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task<bool> AdministratorExistsAsync(DbSession session, CancellationToken cancellationToken) =>
-        await Dapper.SqlMapper.ExecuteScalarAsync<bool>(
-            session.Connection,
-            new Dapper.CommandDefinition(
-                "SELECT EXISTS (SELECT 1 FROM app.member WHERE is_administrator AND status <> 'revoked')",
-                transaction: session.Transaction,
-                cancellationToken: cancellationToken)).ConfigureAwait(false);
+    private static async Task QueueFirstInvitationAsync(
+        DbSession session, string email, TimeProvider time, MemberTokenService tokens, EmailOutbox outbox, CancellationToken cancellationToken)
+    {
+        var invited = Member.Invite(email, "Club administrator", isAdministrator: true, invitedBy: null, time);
+        if (!invited.IsSuccess)
+        {
+            throw new PlatformStartupException($"Herberger__Club__FirstAdministratorEmail is not valid: {invited.Error!.Message}");
+        }
+
+        var token = tokens.Create(MemberTokenPurpose.Invitation);
+        var member = invited.Value!;
+        if (await new CreateFirstAdministratorInvitationCommand(member, token.Id, token.Hash, token.ExpiresAt)
+            .ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
+        {
+            await outbox.EnqueueAsync(
+                session,
+                EmailTemplate.Invitation,
+                member.Email,
+                new Dictionary<string, string?> { ["displayName"] = member.DisplayName, ["token"] = token.Token },
+                cancellationToken).ConfigureAwait(false);
+        }
+    }
 
     private static InitializeResult Fail(ILogger logger, string step, string message)
     {
@@ -179,8 +205,6 @@ public static partial class InitializeCommand
     {
         Npgsql.PostgresException pg => $"PostgreSQL error {pg.SqlState}: {pg.MessageText}",
         Npgsql.NpgsqlException => "PostgreSQL could not be reached.",
-        Amazon.S3.AmazonS3Exception s3 => $"The object store answered {(int)s3.StatusCode} {s3.ErrorCode}.",
-        HttpRequestException or Amazon.Runtime.AmazonServiceException => "The object store could not be reached.",
         _ when ex.InnerException is not null => Describe(ex.InnerException),
         _ => ex.Message,
     };
@@ -190,4 +214,7 @@ public static partial class InitializeCommand
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Initialization step {Step} failed: {Reason}")]
     private static partial void LogStepFailed(ILogger logger, string step, string reason);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not persist diagnostics for bootstrap step {Step}.")]
+    private static partial void LogDiagnosticUnavailable(ILogger logger, string step);
 }

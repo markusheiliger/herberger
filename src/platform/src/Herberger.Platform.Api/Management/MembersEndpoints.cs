@@ -3,8 +3,8 @@ using Herberger.Platform.Api.Http;
 using Herberger.Platform.Api.Problems;
 using Herberger.Platform.Domain.Common;
 using Herberger.Platform.Domain.Members;
-using Herberger.Platform.Email;
 using Herberger.Platform.Email.Outbox;
+using Herberger.Platform.Persistence.Email;
 using Herberger.Platform.Persistence.Members;
 using Herberger.Platform.Persistence.Sql;
 
@@ -21,6 +21,7 @@ public static class MembersEndpoints
     {
         ArgumentNullException.ThrowIfNull(group);
         group.MapGet("/members", ListAsync).Produces<PageResponse<MemberResponse>>();
+        group.MapGet("/members/{id:guid}", GetAsync).Produces<MemberResponse>().ProducesProblem(StatusCodes.Status404NotFound);
         group.MapPost("/members/invitations", InviteAsync).Produces<MemberResponse>(StatusCodes.Status201Created);
         group.MapPatch("/members/{id:guid}", UpdateAsync).Produces<MemberResponse>();
         group.MapPost("/members/{id:guid}/revoke", RevokeAsync).Produces<MemberResponse>();
@@ -28,29 +29,47 @@ public static class MembersEndpoints
         return group;
     }
 
-    private static async Task<IResult> ListAsync([AsParameters] PageParameters paging, PlatformDatabase database, CancellationToken cancellationToken)
+    private static async Task<IResult> ListAsync(
+        bool? eligibleForCoaching, [AsParameters] PageParameters paging, PlatformDatabase database, CancellationToken cancellationToken)
     {
         if (!paging.TryGetRequest(out var page, out var problem))
         {
             return problem!;
         }
 
-        var result = await database.ReadAsync(s => new ListMembersQuery(page).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var result = await database.ReadAsync(s => new ListMembersQuery(page, eligibleForCoaching == true).ExecuteAsync(s, cancellationToken), cancellationToken)
+            .ConfigureAwait(false);
         return TypedResults.Ok(result.ToResponse(MemberResponse.From));
+    }
+
+    private static async Task<IResult> GetAsync(Guid id, HttpContext http, PlatformDatabase database, CancellationToken cancellationToken)
+    {
+        var member = await database.ReadAsync(s => GetMemberForAuthQuery.ById(id).ExecuteAsync(s, cancellationToken), cancellationToken)
+            .ConfigureAwait(false);
+        if (member is null)
+        {
+            return ProblemMapping.Problem(ProblemTypes.NotFound, "This member doesn't exist. Reload the list to see the current state.");
+        }
+
+        ETags.Set(http.Response, member.Version);
+        return TypedResults.Ok(MemberResponse.From(member));
     }
 
     private static async Task<IResult> InviteAsync(
         InviteMemberRequest request, HttpContext http, PlatformDatabase database, MemberTokenService tokens, EmailOutbox outbox,
         TimeProvider time, CancellationToken cancellationToken)
     {
-        var invalid = FieldErrors.From(("email", Member.ValidateEmail(request.Email)), ("displayName", Member.ValidateDisplayName(request.DisplayName)));
+        var invalid = FieldErrors.From(
+            ("email", Member.ValidateEmail(request.Email)),
+            ("displayName", Member.ValidateDisplayName(request.DisplayName)),
+            ("creationId", request.CreationId == Guid.Empty ? DomainError.Validation("Use a non-empty creation ID.") : null));
         if (invalid is not null)
         {
             return invalid;
         }
 
-        var member = Member.Invite(request.Email!, request.DisplayName!, request.IsAdministrator, http.GetCurrentMember().Id, time).Value!;
-        var created = await database.WriteAsync(
+        var member = Member.Invite(request.Email!, request.DisplayName!, request.IsAdministrator, http.GetCurrentMember().Id, time, request.CreationId).Value!;
+        return await AdministratorWrite.ExecuteAsync(http, database,
             async session =>
             {
                 if (!await new InviteMemberCommand(member).ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
@@ -61,26 +80,30 @@ public static class MembersEndpoints
                 await QueueInvitationAsync(session, member, tokens, outbox, cancellationToken).ConfigureAwait(false);
                 return true;
             },
-            cancellationToken).ConfigureAwait(false);
-        if (!created)
-        {
-            return ProblemMapping.Problem(ProblemTypes.Conflict, "A member with this email address already exists. Find them in the member list instead.");
-        }
+            created =>
+            {
+                if (!created)
+                {
+                    return ProblemMapping.Problem(
+                        ProblemTypes.Conflict, "This invitation conflicts with an existing member. Find them in the member list or use a different email address.");
+                }
 
-        ETags.Set(http.Response, member.Version);
-        return TypedResults.Created(new Uri($"{Routing.ApiRoutes.Management}/members/{member.Id}", UriKind.Relative), MemberResponse.From(member));
+                ETags.Set(http.Response, member.Version);
+                return TypedResults.Created(new Uri($"{Routing.ApiRoutes.Management}/members/{member.Id}", UriKind.Relative), MemberResponse.From(member));
+            },
+            cancellationToken).ConfigureAwait(false);
     }
 
     private static Task<IResult> UpdateAsync(Guid id, UpdateMemberRequest request, HttpContext http, PlatformDatabase database, CancellationToken cancellationToken) =>
         ChangeAsync(
-            id, http, database, guardAdministrators: true,
+            id, http, database, lockAdministrators: true, lockCoachRoster: false,
             (member, administrators) => member.SetAdministratorAccess(request.IsAdministrator, administrators),
             (session, member, expected) => new SetAdministratorAccessCommand(member.Id, member.IsAdministrator, member.SecurityStamp, expected).ExecuteAsync(session, cancellationToken),
             cancellationToken);
 
     private static Task<IResult> RevokeAsync(Guid id, HttpContext http, PlatformDatabase database, TimeProvider time, CancellationToken cancellationToken) =>
         ChangeAsync(
-            id, http, database, guardAdministrators: true,
+            id, http, database, lockAdministrators: true, lockCoachRoster: true,
             (member, administrators) => member.Revoke(time.GetUtcNow(), administrators),
             (session, member, expected) => new RevokeMemberCommand(member.Id, member.SecurityStamp, member.RevokedAt!.Value, expected).ExecuteAsync(session, cancellationToken),
             cancellationToken);
@@ -89,7 +112,7 @@ public static class MembersEndpoints
         Guid id, HttpContext http, PlatformDatabase database, MemberTokenService tokens, EmailOutbox outbox, TimeProvider time,
         CancellationToken cancellationToken) =>
         ChangeAsync(
-            id, http, database, guardAdministrators: false,
+            id, http, database, lockAdministrators: false, lockCoachRoster: true,
             (member, _) => member.Reinvite(http.GetCurrentMember().Id, time.GetUtcNow()),
             async (session, member, expected) =>
             {
@@ -112,7 +135,8 @@ public static class MembersEndpoints
         Guid id,
         HttpContext http,
         PlatformDatabase database,
-        bool guardAdministrators,
+        bool lockAdministrators,
+        bool lockCoachRoster,
         Func<Member, int, Result> change,
         Func<DbSession, Member, int, Task<int?>> save,
         CancellationToken cancellationToken)
@@ -122,14 +146,9 @@ public static class MembersEndpoints
             return problem!;
         }
 
-        var (outcome, member) = await database.WriteAsync<(IResult? Outcome, Member? Member)>(
+        return await AdministratorWrite.ExecuteAsync<(IResult? Outcome, Member? Member)>(http, database,
             async session =>
             {
-                if (guardAdministrators)
-                {
-                    await LockAdministratorsCommand.ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-                }
-
                 var member = await GetMemberForAuthQuery.ById(id).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
                 if (member is null)
                 {
@@ -157,14 +176,18 @@ public static class MembersEndpoints
                 member.Version = version.Value;
                 return (null, member);
             },
-            cancellationToken).ConfigureAwait(false);
-        if (outcome is not null)
-        {
-            return outcome;
-        }
+            result =>
+            {
+                var (outcome, member) = result;
+                if (outcome is not null)
+                {
+                    return outcome;
+                }
 
-        ETags.Set(http.Response, member!.Version);
-        return TypedResults.Ok(MemberResponse.From(member));
+                ETags.Set(http.Response, member!.Version);
+                return TypedResults.Ok(MemberResponse.From(member));
+            },
+            cancellationToken, lockAdministrators, lockCoachRoster, updatesMember: true).ConfigureAwait(false);
     }
 
     private static async Task QueueInvitationAsync(DbSession session, Member member, MemberTokenService tokens, EmailOutbox outbox, CancellationToken cancellationToken)

@@ -11,7 +11,6 @@ test('signing in shows pending feedback, then opens administration', async () =>
   const delay = new Promise<void>((resolve) => {
     release = resolve;
   });
-  let signedIn = false;
   fakeApi([
     { path: '/me', status: 401, body: { title: 'Sign in', status: 401 } },
     { method: 'POST', path: '/auth/sign-in', status: 204, delay },
@@ -21,20 +20,22 @@ test('signing in shows pending feedback, then opens administration', async () =>
   renderApp('/sign-in');
 
   await user.type(await screen.findByLabelText('Email address'), administrator.email);
-  await user.type(screen.getByLabelText('Password'), 'correct horse battery');
+  const password = screen.getByLabelText('Password');
+  await user.type(password, 'correct horse battery');
   await user.keyboard('{Enter}');
 
   const pending = await screen.findByRole('button', { name: /Signing in/ });
   expect(pending).toHaveAttribute('aria-busy', 'true');
+  expect(password).toHaveFocus();
+  expect(screen.getByText('Signing in…', { selector: '[aria-live="polite"]' })).toBeInTheDocument();
 
   fakeApi([
     { path: '/me', body: administrator },
     { path: '/members', body: page([]) },
   ]);
-  signedIn = true;
   release();
   expect(await screen.findByRole('heading', { level: 1, name: 'Members' })).toBeInTheDocument();
-  expect(signedIn).toBe(true);
+  expect(screen.queryByText('Signing in…', { selector: '[aria-live="polite"]' })).not.toBeInTheDocument();
 });
 
 test('a wrong password is announced as an error', async () => {
@@ -57,4 +58,24 @@ test('a wrong password is announced as an error', async () => {
   await user.type(screen.getByLabelText('Password'), 'wrong password here');
   await user.click(screen.getByRole('button', { name: 'Sign in' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('The email address or password is wrong');
+});
+
+test('a failed sign-out is announced without discarding the live session', async () => {
+  fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/members', body: page([]) },
+    {
+      method: 'POST',
+      path: '/auth/sign-out',
+      status: 503,
+      body: { title: 'Sign-out failed', status: 503, detail: 'Could not sign out. Try again.' },
+    },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/members');
+
+  await user.click(await screen.findByRole('button', { name: 'Sign out' }));
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not sign out. Try again.');
+  expect(screen.getByRole('navigation', { name: 'Administration' })).toBeInTheDocument();
 });

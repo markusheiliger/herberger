@@ -1,5 +1,6 @@
 using System.Xml.Linq;
 using Dapper;
+using Herberger.Platform.Persistence.Sql;
 using Microsoft.AspNetCore.DataProtection.Repositories;
 using Npgsql;
 
@@ -11,7 +12,7 @@ public sealed class PostgresXmlRepository(NpgsqlDataSource dataSource) : IXmlRep
     public IReadOnlyCollection<XElement> GetAllElements()
     {
         using var connection = dataSource.OpenConnection();
-        return connection.Query<string>("SELECT xml FROM app.data_protection_key ORDER BY id")
+        return connection.Query<string>(SqlResource.For<PostgresXmlRepository>(nameof(GetAllElements)))
             .Select(XElement.Parse)
             .ToArray();
     }
@@ -21,7 +22,7 @@ public sealed class PostgresXmlRepository(NpgsqlDataSource dataSource) : IXmlRep
         ArgumentNullException.ThrowIfNull(element);
         using var connection = dataSource.OpenConnection();
         connection.Execute(
-            "INSERT INTO app.data_protection_key (friendly_name, xml) VALUES (@FriendlyName, @Xml)",
+            SqlResource.For<PostgresXmlRepository>(nameof(StoreElement)),
             new { FriendlyName = friendlyName, Xml = element.ToString(SaveOptions.DisableFormatting) });
     }
 }

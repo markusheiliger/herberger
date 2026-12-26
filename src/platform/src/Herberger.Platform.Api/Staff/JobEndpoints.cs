@@ -2,10 +2,12 @@ using System.Text.Json;
 using Herberger.Platform.Api.Authentication;
 using Herberger.Platform.Api.Authorization;
 using Herberger.Platform.Api.Configuration;
+using Herberger.Platform.Api.Hosting;
 using Herberger.Platform.Api.Media;
 using Herberger.Platform.Api.Problems;
 using Herberger.Platform.Api.Routing;
 using Herberger.Platform.Api.Uploads;
+using Herberger.Platform.Domain.Authorization;
 using Herberger.Platform.Domain.Common;
 using Herberger.Platform.Domain.Processing;
 using Herberger.Platform.Persistence.Sql;
@@ -41,9 +43,10 @@ public sealed record OutcomeResponse(string Result, IReadOnlyList<Guid> Artifact
 /// the credential alone; paths never name a job, so a container can't reach another job's data (User Story 5
 /// scenario 5, FR-029).
 /// </summary>
-public static class JobEndpoints
+public static partial class JobEndpoints
 {
     private const string Uploads = "/artifacts/uploads";
+    private const int MaxOutcomeBytes = 16 * 1024;
 
     private static readonly JsonSerializerOptions _payloadJson = new(JsonSerializerDefaults.Web);
 
@@ -51,23 +54,28 @@ public static class JobEndpoints
     {
         ArgumentNullException.ThrowIfNull(group);
         group.RequireAuthorization(Policies.JobCredential);
-        group.MapGet(string.Empty, DescribeAsync).Produces<JobDescriptorResponse>();
+        group.MapGet(string.Empty, DescribeAsync)
+            .Produces<JobDescriptorResponse>()
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
         group.MapMethods("/inputs/{inputId:guid}", [HttpMethods.Get, HttpMethods.Head], ReadInputAsync)
             .Produces(StatusCodes.Status200OK, contentType: "application/octet-stream")
             .Produces(StatusCodes.Status206PartialContent, contentType: "application/octet-stream");
         group.MapPost("/progress", ProgressAsync).Produces<ProgressResponse>();
         group.MapPost(Uploads, CreateUploadAsync).Produces<UploadCreatedResponse>(StatusCodes.Status201Created);
         group.MapPut(Uploads + "/{uploadId:guid}/parts/{partNumber:int}", PutPartAsync)
+            .WithBinaryRequestBody()
             .Produces(StatusCodes.Status204NoContent)
             .WithMetadata(new RequestSizeLimitAttribute(UploadSessionService.MaxPartSize));
         group.MapGet(Uploads + "/{uploadId:guid}", GetUploadAsync).Produces<UploadProgressResponse>();
         group.MapPost(Uploads + "/{uploadId:guid}/complete", CompleteUploadAsync).Produces<UploadProgressResponse>();
         group.MapDelete(Uploads + "/{uploadId:guid}", CancelUploadAsync).Produces(StatusCodes.Status204NoContent);
-        group.MapPost("/outcome", ReportOutcomeAsync).Produces<OutcomeResponse>();
+        group.MapPost("/outcome", ReportOutcomeAsync).Accepts<OutcomeRequest>("application/json").Produces<OutcomeResponse>();
         return group;
     }
 
-    private static async Task<IResult> DescribeAsync(HttpContext http, PlatformDatabase database, ObjectStore objectStore, CancellationToken cancellationToken)
+    private static async Task<IResult> DescribeAsync(
+        HttpContext http, PlatformDatabase database, ObjectStore objectStore, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
     {
         var attempt = http.GetCurrentAttempt();
         var (job, inputs) = await database.ReadAsync(
@@ -78,10 +86,27 @@ public static class JobEndpoints
         var described = new List<JobInputResponse>(inputs.Count);
         foreach (var input in inputs)
         {
-            var size = input.SizeBytes
-                ?? (await objectStore.GetInfoAsync(input.ObjectKey, cancellationToken).ConfigureAwait(false))?.SizeBytes
-                ?? 0;
-            described.Add(new JobInputResponse(input.InputId, input.Kind, input.ContentType, size));
+            long? size;
+            try
+            {
+                size = input.SizeBytes
+                    ?? (await objectStore.GetInfoAsync(input.ObjectKey, cancellationToken).ConfigureAwait(false))?.SizeBytes;
+            }
+            catch (TimeoutException)
+            {
+                return MetadataUnavailable(http, loggerFactory, "object-store metadata lookup exceeded its deadline", cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                throw StorageRequestException.Sanitize("Job input metadata lookup", ex, cancellationToken);
+            }
+
+            if (size is null)
+            {
+                return MetadataUnavailable(http, loggerFactory, "job input metadata is missing", cancellationToken);
+            }
+
+            described.Add(new JobInputResponse(input.InputId, input.Kind, input.ContentType, size.Value));
         }
 
         return TypedResults.Ok(new JobDescriptorResponse(
@@ -92,6 +117,17 @@ public static class JobEndpoints
             described,
             new ResourceNeedsResponse(job!.RequiredCpuCores, job.RequiredMemoryMib, job.RequiresGpu)));
     }
+
+    private static IResult MetadataUnavailable(HttpContext http, ILoggerFactory loggerFactory, string reason, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        LogMetadataUnavailable(loggerFactory.CreateLogger(typeof(JobEndpoints).FullName!), reason);
+        http.Response.Headers.RetryAfter = "5";
+        return ProblemMapping.Problem(ProblemTypes.DependencyUnavailable, "The job input metadata is unavailable. Try again in a moment.");
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Staff job descriptor is unavailable: {Reason}")]
+    private static partial void LogMetadataUnavailable(ILogger logger, string reason);
 
     private static async Task<IResult> ReadInputAsync(
         Guid inputId, HttpContext http, PlatformDatabase database, MediaReadForwarder forwarder, CancellationToken cancellationToken)
@@ -113,7 +149,7 @@ public static class JobEndpoints
         }
 
         var expiresAt = await coordinator.ReportProgressAsync(http.GetCurrentAttempt().Id, (short?)request.Percent, cancellationToken).ConfigureAwait(false);
-        return expiresAt is null ? Ended() : TypedResults.Ok(new ProgressResponse(expiresAt.Value));
+        return expiresAt is null ? Denials.InactiveJobClaim() : TypedResults.Ok(new ProgressResponse(expiresAt.Value));
     }
 
     private static async Task<IResult> CreateUploadAsync(
@@ -123,7 +159,7 @@ public static class JobEndpoints
         var expectedKind = Job.ArtifactKindOf(EnumText.Parse<JobKind>(attempt.JobKind));
         if (!string.Equals(request.Kind, expectedKind, StringComparison.Ordinal))
         {
-            return Management.FieldErrors.ForField("kind", $"This job produces {expectedKind}.");
+            return Management.FieldErrors.ForField("kind", $"This job produces {expectedKind}. Set kind to {expectedKind} and try again.");
         }
 
         var expectedContentType = Job.ArtifactContentTypeOf(expectedKind);
@@ -167,15 +203,14 @@ public static class JobEndpoints
             return await Denials.NotFoundAsync(http).ConfigureAwait(false);
         }
 
-        // The artifact record is created by the analysis workflow from the reported outcome.
+        // Take the progress snapshot under the same claim guard as completion, including replays.
         var completion = await uploads.CompleteAsync(uploadId, (_, _, _) => Task.CompletedTask, cancellationToken).ConfigureAwait(false);
         if (completion.Problem is not null)
         {
             return completion.Problem;
         }
 
-        var found = await uploads.GetAsync(uploadId, cancellationToken).ConfigureAwait(false);
-        return TypedResults.Ok(UploadProgressResponse.From(found!.Value.Session, found.Value.Parts));
+        return TypedResults.Ok(completion.Progress ?? throw new InvalidOperationException("A completed Staff upload must have progress."));
     }
 
     private static async Task<IResult> CancelUploadAsync(Guid uploadId, HttpContext http, UploadSessionService uploads, CancellationToken cancellationToken)
@@ -187,7 +222,7 @@ public static class JobEndpoints
     }
 
     private static async Task<IResult> ReportOutcomeAsync(
-        OutcomeRequest request, HttpContext http, UploadSessionService uploads, JobCoordinator coordinator, TimeProvider time, CancellationToken cancellationToken)
+        HttpContext http, PlatformDatabase database, JobCoordinator coordinator, AccessDenialRecorder denials, CancellationToken cancellationToken)
     {
         var attempt = http.GetCurrentAttempt();
         if (attempt.EndedAt is not null)
@@ -195,42 +230,125 @@ public static class JobEndpoints
             return Stored(attempt.OutcomePayload);
         }
 
-        if (request.Result is not ("succeeded" or "failed"))
+        var (request, problem) = await ReadOutcomeAsync(http.Request, cancellationToken).ConfigureAwait(false);
+        if (problem is not null)
         {
-            return Management.FieldErrors.ForField("result", "Report succeeded or failed.");
+            return await RejectAsync(problem).ConfigureAwait(false);
         }
 
-        var uploadIds = request.ArtifactUploadIds?.Distinct().ToList() ?? [];
-        foreach (var uploadId in uploadIds)
+        if (request is null)
         {
-            var found = await uploads.GetAsync(uploadId, cancellationToken).ConfigureAwait(false);
-            if (found is not { } upload
-                || upload.Session.Purpose != EnumText.ToText(UploadPurpose.Artifact)
-                || upload.Session.OwnerJobAttemptId != attempt.Id)
-            {
-                return ProblemMapping.Problem(ProblemTypes.Conflict, "An artifact upload doesn't belong to this job attempt. Report only uploads this attempt created.");
-            }
+            return await RejectAsync(Management.FieldErrors.ForField("body", "Send a JSON outcome report.")).ConfigureAwait(false);
+        }
 
-            if (upload.Session.Status != "completed")
-            {
-                return ProblemMapping.Problem(ProblemTypes.Conflict, "An artifact upload isn't complete. Complete it before reporting the outcome.");
-            }
+        if (request.Result is not ("succeeded" or "failed"))
+        {
+            return await RejectAsync(Management.FieldErrors.ForField("result", "Report succeeded or failed.")).ConfigureAwait(false);
         }
 
         var unmet = request.ResourceNeedsUnmet ?? false;
         var result = JobAttempt.ResultOf(request.Result == "succeeded", unmet);
-        var failureReason = result == AttemptResult.Succeeded ? null : JobAttempt.FailureReasonOf(unmet, request.FailureReason);
-        var outcome = new OutcomeResponse(EnumText.ToText(result), uploadIds, failureReason, unmet, time.GetUtcNow());
-        var stored = await coordinator.ReportOutcomeAsync(attempt.Id, result, failureReason, JsonSerializer.Serialize(outcome, _payloadJson), cancellationToken)
+        var uploadIds = request.ArtifactUploadIds ?? [];
+        var artifactKind = Job.ArtifactKindOf(EnumText.Parse<JobKind>(attempt.JobKind));
+        if (uploadIds.Count > 1)
+        {
+            return await RejectAsync(ProblemMapping.Problem(ProblemTypes.Conflict, "Report at most one artifact upload for this attempt."))
+                .ConfigureAwait(false);
+        }
+
+        if (result == AttemptResult.Succeeded && uploadIds.Count != 1)
+        {
+            return await RejectAsync(ProblemMapping.Problem(ProblemTypes.Conflict, $"Complete and report exactly one {artifactKind} upload before reporting success."))
+                .ConfigureAwait(false);
+        }
+
+        var expectedContentType = Job.ArtifactContentTypeOf(artifactKind);
+        foreach (var uploadId in uploadIds)
+        {
+            var upload = await database.ReadAsync(
+                session => new GetUploadMetadataQuery(uploadId).ExecuteAsync(session, cancellationToken), cancellationToken).ConfigureAwait(false);
+            if (upload is null
+                || upload.Purpose != EnumText.ToText(UploadPurpose.Artifact)
+                || upload.OwnerJobAttemptId != attempt.Id)
+            {
+                return await RejectAsync(
+                    ProblemMapping.Problem(ProblemTypes.Conflict, "An artifact upload doesn't belong to this job attempt. Report only uploads this attempt created."),
+                    outOfScope: true).ConfigureAwait(false);
+            }
+
+            if (!string.Equals(upload.ContentType, expectedContentType, StringComparison.OrdinalIgnoreCase))
+            {
+                return await RejectAsync(ProblemMapping.Problem(ProblemTypes.Conflict, $"An artifact upload doesn't match this job. Report only {artifactKind} uploaded as {expectedContentType}."))
+                    .ConfigureAwait(false);
+            }
+
+            if (upload.Status != "completed")
+            {
+                return await RejectAsync(ProblemMapping.Problem(ProblemTypes.Conflict, "An artifact upload isn't complete. Complete it before reporting the outcome."))
+                    .ConfigureAwait(false);
+            }
+        }
+
+        var failureReason = result == AttemptResult.Succeeded ? null : JobAttempt.FailureReasonOf(unmet);
+        var stored = await coordinator.ReportOutcomeAsync(attempt.Id, result, failureReason,
+            now => JsonSerializer.Serialize(new OutcomeResponse(EnumText.ToText(result), uploadIds, failureReason, unmet, now), _payloadJson), cancellationToken)
             .ConfigureAwait(false);
         return Stored(stored);
+
+        async Task<IResult> RejectAsync(IResult validationProblem, bool outOfScope = false)
+        {
+            var (canReport, storedOutcome) = await coordinator.CheckOutcomeReportAsync(attempt.Id, cancellationToken).ConfigureAwait(false);
+            if (!canReport)
+            {
+                return Stored(storedOutcome);
+            }
+
+            if (outOfScope)
+            {
+                await denials.RecordAsync(http, DenialReason.OutOfScope).ConfigureAwait(false);
+            }
+
+            return validationProblem;
+        }
+    }
+
+    private static async Task<(OutcomeRequest? Request, IResult? Problem)> ReadOutcomeAsync(HttpRequest request, CancellationToken cancellationToken)
+    {
+        if (!request.HasJsonContentType())
+        {
+            return (null, ProblemMapping.Problem(ProblemTypes.UnsupportedMediaType));
+        }
+
+        var bytes = new byte[MaxOutcomeBytes + 1];
+        var length = 0;
+        while (length < bytes.Length)
+        {
+            var read = await request.Body.ReadAsync(bytes.AsMemory(length), cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+            {
+                break;
+            }
+
+            length += read;
+        }
+
+        if (length > MaxOutcomeBytes)
+        {
+            return (null, ProblemMapping.Problem(ProblemTypes.TooLarge, "The outcome report exceeds 16 KiB. Send at most one upload ID and shorten the failure details."));
+        }
+
+        try
+        {
+            return (JsonSerializer.Deserialize<OutcomeRequest>(bytes.AsSpan(0, length), _payloadJson), null);
+        }
+        catch (JsonException)
+        {
+            return (null, Management.FieldErrors.ForField("body", "Send a valid JSON outcome report."));
+        }
     }
 
     private static IResult Stored(string? payload) =>
-        payload is null ? Ended() : TypedResults.Ok(JsonSerializer.Deserialize<OutcomeResponse>(payload, _payloadJson));
-
-    private static IResult Ended() =>
-        ProblemMapping.Problem(ProblemTypes.Unauthenticated, "This job attempt has ended. The job credential is no longer valid.");
+        payload is null ? Denials.InactiveJobClaim() : TypedResults.Ok(JsonSerializer.Deserialize<OutcomeResponse>(payload, _payloadJson));
 
     private static async Task<(UploadSessionRow Session, IReadOnlyList<UploadPartRow> Parts)?> OwnedUploadAsync(
         Guid uploadId, HttpContext http, UploadSessionService uploads, CancellationToken cancellationToken)

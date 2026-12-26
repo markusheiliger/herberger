@@ -15,6 +15,7 @@ public sealed class M202612210001_Foundation : Migration
             name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 120),
             created_at timestamptz NOT NULL
         );
+        CREATE UNIQUE INDEX ux_club_singleton ON app.club ((true));
 
         CREATE TABLE app.member (
             id uuid PRIMARY KEY,

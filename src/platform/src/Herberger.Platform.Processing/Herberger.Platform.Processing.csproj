@@ -1,5 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <InternalsVisibleTo Include="Herberger.Platform.IntegrationTests" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="OpenTelemetry" />
     <PackageReference Include="WorkflowCore" />
     <PackageReference Include="WorkflowCore.Persistence.PostgreSQL" />
   </ItemGroup>
@@ -8,7 +12,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Herberger.Platform.Domain\Herberger.Platform.Domain.csproj" />
-    <ProjectReference Include="..\Herberger.Platform.Email\Herberger.Platform.Email.csproj" />
     <ProjectReference Include="..\Herberger.Platform.Persistence\Herberger.Platform.Persistence.csproj" />
     <ProjectReference Include="..\Herberger.Platform.Storage\Herberger.Platform.Storage.csproj" />
   </ItemGroup>

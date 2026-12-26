@@ -28,9 +28,9 @@ npm --prefix src/platform/src/Herberger.Platform.ManagementUi run typecheck
 ## 2. Automated suites (Principle VII)
 
 ```powershell
-dotnet test src/platform/tests/unit
-dotnet test src/platform/tests/integration   # Testcontainers: PostgreSQL + RustFS
-dotnet test src/platform/tests/contract      # drift + shape checks against src/shared/platform-api and the Management API document
+dotnet test --project src/platform/tests/unit/Herberger.Platform.UnitTests --no-build
+dotnet test --project src/platform/tests/integration/Herberger.Platform.IntegrationTests --no-build
+dotnet test --project src/platform/tests/contract/Herberger.Platform.ContractTests --no-build
 npm --prefix src/platform/src/Herberger.Platform.ManagementUi test
 npm --prefix src/platform/src/Herberger.Platform.ManagementUi run e2e   # Playwright + axe
 ```
@@ -95,7 +95,8 @@ docker compose -f src/platform/deploy/workload/compose.yaml ps
 ```
 
 **Expected**:
-- `init` exits with `0` before `platform` starts, and `platform` becomes healthy.
+- `init` logs successful completion of the one-shot process before `platform` becomes healthy,
+  including when Docker restarts only `platform`.
 - `postgres` and `rustfs` publish no host ports.
 - Removing `smtp_password` from the secrets makes the next start fail with a message naming
   the secret ([operations contract](contracts/operations.md)).
@@ -105,20 +106,23 @@ acceptance check (§7.1).
 
 ## 6. Performance check (Principle IX)
 
-`src/platform/actions/test` starts a Compose stamp with test secrets, runs the k6 scripts against it, removes it, and runs the Playwright
-timing tests in the `e2e` suite. A missed threshold fails the run. To run the k6 scripts by hand
-against a running stamp:
+`src/platform/actions/test` runs Playwright timings in the `e2e` suite, then runs the k6
+checks on a disposable Compose stamp. A missed threshold fails the run. To run the same
+Compose check from the repository root after the Build action:
 
-```powershell
-k6 run src/platform/tests/integration/Herberger.Platform.IntegrationTests/performance/management-ui.js
-k6 run src/platform/tests/integration/Herberger.Platform.IntegrationTests/performance/media-range.js
+```bash
+bash src/platform/actions/test/performance.sh
 ```
+
+To run only k6 against an existing test stamp, follow the
+[performance guide](../../src/platform/tests/integration/Herberger.Platform.IntegrationTests/performance/README.md).
 
 **Expected**:
 - Management actions: visible acknowledgement within 100 ms and 95% complete within 1 second
   (Playwright timings, SC-006).
 - Management HTTP reads: 95% complete within 1 second (k6).
 - Media range reads: first byte within 500 ms (k6, SC-005).
+- Authenticated media playback and seek: each within 2 s on the local stamp (k6 browser, SC-005).
 - The Platform container stays under 1 GiB of memory (research R16).
 
 ## 7. Manual acceptance checks

@@ -1,5 +1,6 @@
 using Dapper;
 using Herberger.Platform.Persistence.Sql;
+using Herberger.Platform.Persistence.Teams;
 
 namespace Herberger.Platform.Persistence.Members;
 
@@ -9,13 +10,14 @@ namespace Herberger.Platform.Persistence.Members;
 /// </summary>
 public sealed record ReinviteMemberCommand(Guid Id, Guid InvitedBy, string SecurityStamp, DateTimeOffset Now, int ExpectedVersion)
 {
-    public Task<int?> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
+    public async Task<int?> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
-        return session.Connection.QuerySingleOrDefaultAsync<int?>(new CommandDefinition(
+        await LockCoachRosterCommand.ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+        return await session.Connection.QuerySingleOrDefaultAsync<int?>(new CommandDefinition(
             SqlResource.For<ReinviteMemberCommand>(),
             new { Id, InvitedBy, SecurityStamp, Now, ExpectedVersion },
             session.Transaction,
-            cancellationToken: cancellationToken));
+            cancellationToken: cancellationToken)).ConfigureAwait(false);
     }
 }

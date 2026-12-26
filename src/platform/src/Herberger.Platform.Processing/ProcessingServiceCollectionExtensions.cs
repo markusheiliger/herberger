@@ -1,11 +1,11 @@
 using Herberger.Platform.Domain.Media;
-using Herberger.Platform.Domain.Processing;
 using Herberger.Platform.Processing.Jobs;
 using Herberger.Platform.Processing.Media;
 using Herberger.Platform.Processing.Recovery;
 using Herberger.Platform.Processing.Workflows;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using WorkflowCore.Interface;
 
 namespace Herberger.Platform.Processing;
@@ -20,25 +20,30 @@ public static class ProcessingServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(configuration);
         services.AddOptions<MediaLimits>().Bind(configuration.GetSection("Herberger:Media"));
-        services.AddOptions<JobResourceDefaults>().Bind(configuration.GetSection("Herberger:Jobs"));
         services.AddSingleton<FfmpegSupervisor>();
+        services.AddSingleton<IMediaProcessRunner>(s => s.GetRequiredService<FfmpegSupervisor>());
+        services.AddHttpClient(MediaSourceRead.ClientName)
+            .RemoveAllLoggers() // Requests include presigned URLs.
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
         services.AddSingleton<MediaInspector>();
         services.AddSingleton<MediaPreparer>();
+        services.AddHostedService<MediaScratchCleanup>();
         services.AddWorkflow(o =>
         {
             o.UsePostgreSQL(connectionString, canCreateDB: false, canMigrateDB: false, WorkflowSchema.Name);
             o.UsePollInterval(TimeSpan.FromSeconds(5));
         });
+        services.Replace(ServiceDescriptor.Singleton<IWorkflowHost>(StartupReconciler.CreateWorkflowHost));
         services.AddTransient<InspectVideoStep>();
         services.AddTransient<FinishIntakeStep>();
-        services.AddSingleton<MediaIntake>();
+        services.AddHostedService<MediaIntake>();
         services.AddTransient<CreateDetectionJobStep>();
         services.AddTransient<SettleJobStep>();
         services.AddSingleton<AnalysisRequests>();
         services.AddSingleton<JobCoordinator>();
         services.AddHostedService<ClaimExpiryService>();
-        services.AddSingleton<StartupReconciler>();
-        services.AddHostedService(sp => sp.GetRequiredService<StartupReconciler>());
+        services.AddHostedService<WithdrawalWakeupService>();
+        services.AddHostedService<MediaCleanupService>();
         return services;
     }
 

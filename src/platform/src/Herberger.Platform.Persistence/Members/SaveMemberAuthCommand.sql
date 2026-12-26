@@ -7,4 +7,5 @@ SET email = @Email,
     status = @Status,
     activated_at = @ActivatedAt,
     version = version + 1
-WHERE id = @Id;
+WHERE id = @Id AND version = @Version
+RETURNING version;

@@ -40,12 +40,12 @@ public sealed record MeResponse(Guid Id, string Email, string DisplayName, bool 
 }
 
 public sealed record TeamResponse(
-    Guid Id, string Name, bool Archived, DateTimeOffset? ArchivedAt, DateTimeOffset CreatedAt, IReadOnlyList<Guid> CoachIds, int Version)
+    Guid Id, string Name, bool Archived, DateTimeOffset? ArchivedAt, DateTimeOffset CreatedAt, int Version, int CoachAssignmentVersion)
 {
     public static TeamResponse From(TeamRow row)
     {
         ArgumentNullException.ThrowIfNull(row);
-        return new(row.Id, row.Name, row.ArchivedAt is not null, row.ArchivedAt, row.CreatedAt, row.CoachIds, row.Version);
+        return new(row.Id, row.Name, row.ArchivedAt is not null, row.ArchivedAt, row.CreatedAt, row.Version, row.CoachAssignmentVersion);
     }
 }
 
@@ -74,12 +74,13 @@ public sealed record PasswordRequest(string? Password);
 
 public sealed record RecoveryRequest(string? Email);
 
-public sealed record InviteMemberRequest(string? Email, string? DisplayName, bool IsAdministrator);
+public sealed record InviteMemberRequest(string? Email, string? DisplayName, bool IsAdministrator, Guid? CreationId);
 
 public sealed record UpdateMemberRequest(bool IsAdministrator);
 
 public sealed record TeamNameRequest(string? Name);
+public sealed record CreateTeamRequest(string? Name, Guid? CreationId);
 
 public sealed record SetCoachesRequest(IReadOnlyList<Guid>? MemberIds);
 
-public sealed record NotificationSettingsRequest(bool Enabled);
+public sealed record NotificationSettingsRequest(bool? Enabled);

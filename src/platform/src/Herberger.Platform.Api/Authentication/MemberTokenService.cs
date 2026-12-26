@@ -22,8 +22,13 @@ public sealed class MemberTokenService(TimeProvider time)
 
     public IssuedMemberToken Create(MemberTokenPurpose purpose)
     {
+        var lifetime = purpose switch
+        {
+            MemberTokenPurpose.Invitation => InvitationLifetime,
+            MemberTokenPurpose.Recovery => RecoveryLifetime,
+            _ => throw new ArgumentOutOfRangeException(nameof(purpose)),
+        };
         var token = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
-        var lifetime = purpose == MemberTokenPurpose.Invitation ? InvitationLifetime : RecoveryLifetime;
         return new IssuedMemberToken(Ids.New(time), token, Hash(token), time.GetUtcNow() + lifetime);
     }
 

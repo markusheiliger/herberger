@@ -1,8 +1,12 @@
-import type { ReactNode } from 'react';
+import { useLayoutEffect, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router';
+import { useNotify } from './components/Notices';
 import { PageTitle } from './components/PageTitle';
+import { SessionCheckUnavailable } from './components/SessionCheckUnavailable';
+import { useAction } from './components/useAction';
 import { AccessDenials } from './pages/AccessDenials';
 import { Analyses } from './pages/Analyses';
+import { AnalysisDetails } from './pages/AnalysisDetails';
 import { ActivateInvitation } from './pages/ActivateInvitation';
 import { EmailDeliveries } from './pages/EmailDeliveries';
 import { Media } from './pages/Media';
@@ -20,6 +24,27 @@ import { useSession } from './session';
  * the desktop Client (FR-013).
  */
 export function AppRoutes() {
+  const { state, acknowledgeSignOut } = useSession();
+  const { pathname } = useLocation();
+  const notify = useNotify('public');
+  const signedOut = state.kind === 'signed-out' && state.confirmed === true;
+  const stillSignedIn = (state.kind === 'signed-in' || state.kind === 'no-permission') && state.signOutFailed === true;
+
+  // Publish the result before the destination page is painted.
+  useLayoutEffect(() => {
+    if (signedOut && pathname === '/sign-in') {
+      notify('success', 'You are signed out.');
+      acknowledgeSignOut();
+    } else if (stillSignedIn) {
+      notify('error', 'You are still signed in. Try signing out again.');
+      acknowledgeSignOut();
+    }
+  }, [signedOut, stillSignedIn, pathname, notify, acknowledgeSignOut]);
+
+  if (signedOut && pathname !== '/sign-in') {
+    return <Navigate to="/sign-in" replace />;
+  }
+
   return (
     <Routes>
       <Route path="/sign-in" element={<SignIn />} />
@@ -56,6 +81,14 @@ export function AppRoutes() {
         element={
           <RequireAdministrator>
             <Analyses />
+          </RequireAdministrator>
+        }
+      />
+      <Route
+        path="/analyses/:id"
+        element={
+          <RequireAdministrator>
+            <AnalysisDetails />
           </RequireAdministrator>
         }
       />
@@ -104,11 +137,30 @@ function RequireAdministrator({ children }: { children: ReactNode }) {
       return <p aria-live="polite">Loading…</p>;
     case 'signed-out':
       return <Navigate to="/sign-in" replace state={{ returnTo: location.pathname }} />;
+    case 'unavailable':
+      return <SessionUnavailable duringSignOut={state.duringSignOut === true} />;
     case 'no-permission':
       return <NoPermission contact={state.contact} />;
     default:
       return children;
   }
+}
+
+function SessionUnavailable({ duringSignOut }: { duringSignOut: boolean }) {
+  const { refresh } = useSession();
+  const retry = useAction({ audience: 'public' });
+  return (
+    <SessionCheckUnavailable
+      pending={retry.pending}
+      duringSignOut={duringSignOut}
+      onRetry={() =>
+        void retry.run(async () => {
+          await refresh();
+          return undefined;
+        })
+      }
+    />
+  );
 }
 
 function NotFound() {

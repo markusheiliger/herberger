@@ -1,41 +1,53 @@
 import { useState, type FormEvent } from 'react';
-import { Link, Navigate, useLocation, useNavigate } from 'react-router';
-import { api } from '../api/client';
+import { Link, Navigate, useLocation } from 'react-router';
+import { api, UnconfirmedMutation } from '../api/client';
 import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
+import { SessionCheckUnavailable } from '../components/SessionCheckUnavailable';
 import { TextField } from '../components/TextField';
 import { useAction } from '../components/useAction';
 import { useSession } from '../session';
 
 export function SignIn() {
   const { state, refresh } = useSession();
-  const navigate = useNavigate();
   const location = useLocation();
-  const action = useAction();
+  const action = useAction({ audience: 'public' });
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const returnTo = (location.state as { returnTo?: string } | null)?.returnTo ?? '/members';
 
-  if (state.kind === 'signed-in') {
+  const check = async () => {
+    const current = await refresh();
+    if (current?.kind === 'signed-out') {
+      throw new UnconfirmedMutation('No signed-in session was found. Try signing in again.');
+    }
+    return undefined;
+  };
+
+  if (state.kind === 'signed-in' || state.kind === 'no-permission') {
     return <Navigate to={returnTo} replace />;
   }
+  if (state.kind === 'unavailable') {
+    return <SessionCheckUnavailable pending={action.pending} onRetry={() => void action.run(check)} />;
+  }
 
-  const submit = async (event: FormEvent) => {
+  const submit = (event: FormEvent) => {
     event.preventDefault();
-    const signedIn = await action.run(async () => {
-      await api('/auth/sign-in', { method: 'POST', body: { email, password } });
-      return undefined;
+    if (action.pending) return;
+    void action.run(async () => {
+      try {
+        await api('/auth/sign-in', { method: 'POST', body: { email, password } });
+      } catch (error) {
+        if (!(error instanceof UnconfirmedMutation)) throw error;
+      }
+      return check();
     });
-    if (signedIn) {
-      await refresh();
-      void navigate(returnTo, { replace: true });
-    }
   };
 
   return (
     <>
       <PageTitle title="Sign in" />
-      <form onSubmit={(event) => void submit(event)} noValidate>
+      <form onSubmit={submit} noValidate>
         <TextField
           label="Email address"
           type="email"
@@ -52,7 +64,12 @@ export function SignIn() {
           onChange={(e) => setPassword(e.target.value)}
           required
         />
-        <PendingButton type="submit" pending={action.pending} pendingLabel="Signing in…">
+        <PendingButton
+          type="submit"
+          pending={action.pending}
+          pendingLabel="Signing in…"
+          pendingAnnouncement="Signing in…"
+        >
           Sign in
         </PendingButton>
       </form>

@@ -1,47 +1,106 @@
 using Herberger.Platform.Persistence.Hosting;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Uploads;
+using Herberger.Platform.Storage;
 
 namespace Herberger.Platform.Api.Uploads;
 
 /// <summary>
-/// Once the Platform is ready, and then every 15 minutes, aborts upload sessions inactive for 24 hours and removes
-/// their parts (research R5). The first pass runs at once, so sessions abandoned while the Platform was stopped go
-/// then.
+/// Closes inactive sessions and retries removal of multipart uploads and any uncommitted objects after readiness.
 /// </summary>
 public sealed partial class AbandonedUploadCleanup(
-    IServiceScopeFactory scopes, PlatformDatabase database, PlatformReadiness readiness, TimeProvider time, ILogger<AbandonedUploadCleanup> logger)
+    PlatformDatabase database, PlatformReadiness readiness, ObjectStore objectStore, TimeProvider time,
+    IConfiguration configuration, ILogger<AbandonedUploadCleanup> logger)
     : BackgroundService
 {
     public static readonly TimeSpan InactivityLimit = TimeSpan.FromHours(24);
-    public static readonly TimeSpan Interval = TimeSpan.FromMinutes(15);
+    public static readonly TimeSpan Interval = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan _storageBudget = TimeSpan.FromSeconds(5);
 
-    /// <summary>Aborts every abandoned session now; returns how many were aborted.</summary>
+    /// <summary>Closes one batch of abandoned sessions and processes one batch of due cleanup work.</summary>
     public async Task<int> RunOnceAsync(CancellationToken cancellationToken)
     {
-        using var scope = scopes.CreateScope();
-        var uploads = scope.ServiceProvider.GetRequiredService<UploadSessionService>();
-        var total = 0;
-        while (true)
+        var now = time.GetUtcNow();
+        var aborted = await database.WriteAsync(async session =>
         {
-            var ids = await database.ReadAsync(
-                s => new ListAbandonedUploadSessionsQuery(time.GetUtcNow() - InactivityLimit).ExecuteAsync(s, cancellationToken),
-                cancellationToken).ConfigureAwait(false);
+            await UploadCleanupQueue.QueueUnusedArtifactsAsync(session, now, now.AddSeconds(30), cancellationToken).ConfigureAwait(false);
+            var ids = await new ListAbandonedUploadSessionsQuery(now - InactivityLimit)
+                .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
             foreach (var id in ids)
             {
-                await uploads.AbortAsync(id, cancellationToken).ConfigureAwait(false);
+                await new AbortUploadSessionCommand(id, now).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
             }
 
-            total += ids.Count;
-            if (ids.Count < 100)
+            return ids.Count;
+        }, cancellationToken).ConfigureAwait(false);
+        await database.WriteAsync(async session =>
+        {
+            foreach (var upload in await UploadCleanupQueue.TakeAsync(session, now, cancellationToken).ConfigureAwait(false))
             {
-                return total;
+                try
+                {
+                    await StorageDeadline.RunAsync(async ct =>
+                    {
+                        // Deleting the object does not remove any parts left by an unconfirmed abort.
+                        await objectStore.AbortMultipartUploadAsync(upload.TargetKey, upload.S3UploadId, ct).ConfigureAwait(false);
+                        await objectStore.DeleteAsync(upload.TargetKey, ct).ConfigureAwait(false);
+                    }, _storageBudget, time, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (ex is OperationCanceledException)
+                    {
+                        throw StorageFailure.Sanitize("Closed upload cleanup failed", ex, cancellationToken);
+                    }
+
+                    LogUploadDeferred(logger, upload.Id, StorageFailure.Describe(ex));
+                    await UploadCleanupQueue.RescheduleAsync(session, upload.Id, time.GetUtcNow().AddSeconds(30), cancellationToken)
+                        .ConfigureAwait(false);
+                    continue;
+                }
+
+                await UploadCleanupQueue.RescheduleAsync(session, upload.Id, dueAt: null, cancellationToken).ConfigureAwait(false);
             }
-        }
+        }, cancellationToken).ConfigureAwait(false);
+        await database.WriteAsync(async session =>
+        {
+            foreach (var key in await UploadCreationQueue.TakeAsync(session, now, cancellationToken).ConfigureAwait(false))
+            {
+                DateTimeOffset? retryAt = null;
+                try
+                {
+                    if (!await StorageDeadline.RunAsync(ct => objectStore.AbortMultipartCreationsAsync(key, ct),
+                            _storageBudget, time, cancellationToken).ConfigureAwait(false))
+                    {
+                        retryAt = time.GetUtcNow().AddSeconds(30);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (ex is OperationCanceledException)
+                    {
+                        throw StorageFailure.Sanitize("Upload creation cleanup failed", ex, cancellationToken);
+                    }
+
+                    retryAt = time.GetUtcNow().AddSeconds(30);
+                    LogCreationDeferred(logger, StorageFailure.Describe(ex));
+                }
+
+                await UploadCreationQueue.RescheduleAsync(session, key, retryAt, cancellationToken).ConfigureAwait(false);
+            }
+        }, cancellationToken).ConfigureAwait(false);
+        return aborted;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (!configuration.GetValue("Herberger:Uploads:CleanupEnabled", true))
+        {
+            return;
+        }
+
         await readiness.WhenReadyAsync(stoppingToken).ConfigureAwait(false);
         using var timer = new PeriodicTimer(Interval, time);
         do
@@ -67,4 +126,10 @@ public sealed partial class AbandonedUploadCleanup(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Cleaning up abandoned uploads failed; it runs again later")]
     private static partial void LogFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Cleanup for closed upload {UploadId} failed and will be retried: {Failure}")]
+    private static partial void LogUploadDeferred(ILogger logger, Guid uploadId, string failure);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Cleanup for an uncommitted upload creation failed and will be retried: {Failure}")]
+    private static partial void LogCreationDeferred(ILogger logger, string failure);
 }

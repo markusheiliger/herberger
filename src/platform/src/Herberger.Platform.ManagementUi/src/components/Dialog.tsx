@@ -1,32 +1,57 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { PendingButton } from './PendingButton';
 
 interface DialogProps {
   title: string;
   open: boolean;
   onClose: () => void;
   children: ReactNode;
+  focusFallback?: RefObject<HTMLElement | null>;
+  focusOpener?: RefObject<HTMLElement | null>;
 }
 
-/** A modal dialog; Escape and "Cancel" close it, and focus returns to where it was. */
-export function Dialog({ title, open, onClose, children }: DialogProps) {
+/** A modal dialog that restores focus to its opener or a nearby landmark. */
+export function Dialog({ title, open, onClose, children, focusFallback, focusOpener }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current;
-    if (dialog === null) {
+    if (dialog === null || !open) {
       return;
     }
-    if (open && !dialog.open) {
-      dialog.showModal();
-      dialog.querySelector<HTMLElement>('[data-initial-focus]')?.focus();
-    } else if (!open && dialog.open) {
+    const opener = focusOpener?.current ?? document.activeElement;
+    const fallback = focusFallback?.current;
+    dialog.showModal();
+    dialog.querySelector<HTMLElement>('[data-initial-focus]')?.focus();
+    return () => {
       dialog.close();
-    }
-  }, [open]);
+      // Wait for the commit to finish: the action may have removed the opener's row button.
+      queueMicrotask(() => {
+        if (dialog.open || document.activeElement?.closest('dialog[open]')) return;
+        if (
+          opener instanceof HTMLElement &&
+          opener !== document.body &&
+          opener.isConnected &&
+          !opener.matches(':disabled')
+        ) {
+          opener.focus();
+          if (opener === document.activeElement) return;
+        }
+        if (fallback?.isConnected) fallback.focus();
+      });
+    };
+  }, [open, focusFallback, focusOpener]);
 
   return (
-    <dialog ref={ref} aria-labelledby={titleId} onClose={onClose} onCancel={onClose}>
+    <dialog
+      ref={ref}
+      aria-labelledby={titleId}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+    >
       {open ? (
         <>
           <h2 id={titleId}>{title}</h2>
@@ -42,10 +67,10 @@ interface ConfirmDialogProps {
   title: string;
   message: string;
   confirmLabel: string;
-  pending: boolean;
   pendingLabel: string;
-  onConfirm: () => void;
+  onConfirm: () => Promise<void>;
   onCancel: () => void;
+  focusFallback: RefObject<HTMLElement | null>;
 }
 
 /**
@@ -57,21 +82,43 @@ export function ConfirmDialog({
   title,
   message,
   confirmLabel,
-  pending,
   pendingLabel,
   onConfirm,
   onCancel,
+  focusFallback,
 }: ConfirmDialogProps) {
+  const [pending, setPending] = useState(false);
+  const cancel = () => {
+    if (!pending) onCancel();
+  };
+  const confirm = async () => {
+    if (pending) return;
+    setPending(true);
+    try {
+      await onConfirm();
+      onCancel();
+    } finally {
+      setPending(false);
+    }
+  };
+
   return (
-    <Dialog title={title} open={open} onClose={onCancel}>
+    <Dialog title={title} open={open} onClose={cancel} focusFallback={focusFallback}>
       <p>{message}</p>
       <div className="dialog-actions">
-        <button type="button" data-initial-focus onClick={onCancel}>
+        <button type="button" data-initial-focus disabled={pending} onClick={cancel}>
           Cancel
         </button>
-        <button type="button" className="danger" aria-busy={pending} onClick={pending ? undefined : onConfirm}>
-          {pending ? pendingLabel : confirmLabel}
-        </button>
+        <PendingButton
+          type="button"
+          className="danger"
+          pending={pending}
+          pendingLabel={pendingLabel}
+          pendingAnnouncement={pendingLabel}
+          onClick={() => void confirm()}
+        >
+          {confirmLabel}
+        </PendingButton>
       </div>
     </Dialog>
   );

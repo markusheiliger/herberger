@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router';
-import { api } from '../api/client';
+import { api, UnconfirmedMutation } from '../api/client';
 import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
 import { TextField } from '../components/TextField';
@@ -14,27 +14,45 @@ export function Recovery() {
 }
 
 function RequestRecovery() {
-  const action = useAction();
+  const action = useAction({ audience: 'public' });
   const [email, setEmail] = useState('');
-  const [sent, setSent] = useState(false);
+  const [accepted, setAccepted] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
+  const signIn = useRef<HTMLAnchorElement>(null);
+  const moveFocus = useRef(false);
+  const unconfirmed = action.error instanceof UnconfirmedMutation;
+
+  useLayoutEffect(() => {
+    if (accepted && moveFocus.current && document.activeElement === document.body) {
+      signIn.current?.focus();
+    }
+  }, [accepted]);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    void action
-      .run(async () => {
+    if (action.pending) return;
+    void action.run(async () => {
+      try {
         await api('/auth/recovery', { method: 'POST', body: { email } });
-        return 'Check your email.';
-      })
-      .then(setSent);
+      } catch (error) {
+        if (!(error instanceof UnconfirmedMutation)) throw error;
+        throw new UnconfirmedMutation(
+          'We couldn’t confirm your reset link request. Check your inbox before requesting another link.',
+        );
+      }
+      moveFocus.current = form.current?.contains(document.activeElement) ?? false;
+      setAccepted(true);
+      return 'Reset link request accepted.';
+    });
   };
 
   return (
     <>
       <PageTitle title="Reset your password" />
-      {sent ? (
-        <p>If an account uses this address, we sent it a link to reset the password. The link works for 1 hour.</p>
+      {accepted ? (
+        <p>If an active account uses this address, a password reset email is queued. The link works for 1 hour.</p>
       ) : (
-        <form onSubmit={submit} noValidate>
+        <form ref={form} onSubmit={submit} noValidate>
           <TextField
             label="Email address"
             type="email"
@@ -43,41 +61,38 @@ function RequestRecovery() {
             onChange={(e) => setEmail(e.target.value)}
             required
           />
-          <PendingButton type="submit" pending={action.pending} pendingLabel="Sending…">
-            Send reset link
+          <PendingButton
+            type="submit"
+            pending={action.pending}
+            pendingLabel="Requesting…"
+            pendingAnnouncement="Requesting a password reset link…"
+          >
+            {unconfirmed ? 'Request another reset link' : 'Send reset link'}
           </PendingButton>
         </form>
       )}
       <p>
-        <Link to="/sign-in">Back to sign in</Link>
+        <Link ref={signIn} to="/sign-in">
+          Back to sign in
+        </Link>
       </p>
     </>
   );
 }
 
 function ResetPassword({ token }: { token: string }) {
-  const action = useAction();
-  const [done, setDone] = useState(false);
-
-  const reset = (password: string) =>
-    void action
-      .run(async () => {
-        await api(`/auth/recovery/${encodeURIComponent(token)}`, { method: 'POST', body: { password } });
-        return 'Your password is changed.';
-      })
-      .then(setDone);
-
   return (
     <>
       <PageTitle title="Choose a new password" />
-      {done ? (
-        <p>
-          Your password is changed and you are signed out everywhere. <Link to="/sign-in">Sign in</Link> with the new
-          password.
-        </p>
-      ) : (
-        <PasswordForm submitLabel="Change password" pending={action.pending} error={action.error} onSubmit={reset} />
-      )}
+      <PasswordForm
+        key={token}
+        submitLabel="Change password"
+        endpoint={`/auth/recovery/${encodeURIComponent(token)}`}
+        successMessage="Your password is changed."
+        completionDetail="You are signed out everywhere."
+        unconfirmedMessage="We couldn’t confirm whether your password was changed."
+        requestAnotherLink="request a new password reset link."
+      />
     </>
   );
 }

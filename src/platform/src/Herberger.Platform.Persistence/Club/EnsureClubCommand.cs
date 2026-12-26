@@ -9,13 +9,15 @@ namespace Herberger.Platform.Persistence.Club;
 /// </summary>
 public sealed record EnsureClubCommand(Guid Id, string? Name, DateTimeOffset Now)
 {
-    public Task<bool> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
+    public async Task<bool> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
-        return session.Connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+        using var results = await session.Connection.QueryMultipleAsync(new CommandDefinition(
             SqlResource.For<EnsureClubCommand>(),
             new { Id, Name = Name?.Trim(), Now },
             session.Transaction,
-            cancellationToken: cancellationToken));
+            cancellationToken: cancellationToken)).ConfigureAwait(false);
+        await results.ReadAsync().ConfigureAwait(false);
+        return await results.ReadSingleAsync<bool>().ConfigureAwait(false);
     }
 }

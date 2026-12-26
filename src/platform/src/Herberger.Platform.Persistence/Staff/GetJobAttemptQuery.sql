@@ -1,5 +1,6 @@
 SELECT a.id, a.job_id, a.attempt_number, a.manager_id, a.claimed_at, a.last_progress_at, a.progress_percent, a.ended_at, a.result,
-       a.failure_reason, a.outcome_payload::text AS outcome_payload, j.kind AS job_kind, j.analysis_id
+       a.failure_reason, a.outcome_payload::text AS outcome_payload, j.kind AS job_kind, j.analysis_id, n.stage AS analysis_stage
 FROM app.job_attempt a
 JOIN app.job j ON j.id = a.job_id
+JOIN app.analysis n ON n.id = j.analysis_id
 WHERE a.id = @Id;

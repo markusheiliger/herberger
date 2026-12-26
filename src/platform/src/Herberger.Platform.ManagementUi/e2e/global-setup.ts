@@ -1,10 +1,19 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
-import { administrator, baseURL, coach, e2ePort } from './environment';
+import {
+  accountTimingLinksVariable,
+  administrator,
+  baseURL,
+  coach,
+  e2ePort,
+  failedAnalysisLinkVariable,
+  timingSamples,
+  type AccountTimingLinks,
+} from './environment';
 import { SmtpCapture } from './smtp-capture';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -15,6 +24,7 @@ export interface E2eState {
   rustfs: StartedTestContainer;
   smtp: SmtpCapture;
   platform: ChildProcess;
+  secrets: string;
 }
 
 declare global {
@@ -58,7 +68,6 @@ export default async function globalSetup(): Promise<void> {
   ]);
 
   const secrets = mkdtempSync(path.join(tmpdir(), 'herberger-e2e-'));
-  mkdirSync(secrets, { recursive: true });
   const certificatePassword = 'e2e-certificate';
   const certificate = path.join(secrets, 'tls_certificate');
   const exported = spawnSync('dotnet', ['dev-certs', 'https', '-ep', certificate, '-p', certificatePassword], {
@@ -74,7 +83,7 @@ export default async function globalSetup(): Promise<void> {
     smtp_password: '',
     tls_certificate_password: certificatePassword,
   })) {
-    writeFileSync(path.join(secrets, name), value);
+    writeFileSync(path.join(secrets, name), value, { mode: 0o600 });
   }
 
   const env: NodeJS.ProcessEnv = {
@@ -82,7 +91,7 @@ export default async function globalSetup(): Promise<void> {
     ASPNETCORE_ENVIRONMENT: 'Production',
     HERBERGER_SECRETS_DIR: secrets,
     Herberger__Https__Port: String(e2ePort),
-    Herberger__PublicBaseUrl: baseURL,
+    Herberger__PublicBaseUrl: new URL('/', baseURL).href,
     Herberger__Club__Name: 'E2E Club',
     Herberger__Club__FirstAdministratorEmail: administrator.email,
     Herberger__Database__Host: postgres.getHost(),
@@ -107,10 +116,13 @@ export default async function globalSetup(): Promise<void> {
   let output = '';
   platform.stdout.on('data', (chunk: Buffer) => (output += chunk.toString()));
   platform.stderr.on('data', (chunk: Buffer) => (output += chunk.toString()));
-  globalThis.herbergerE2e = { postgres, rustfs, smtp, platform };
+  globalThis.herbergerE2e = { postgres, rustfs, smtp, platform, secrets };
 
   await waitUntilReady(platform, () => output);
   await seed(smtp);
+  await seedTimingFixtures(postgres);
+  process.env[accountTimingLinksVariable] = JSON.stringify(await seedAccountTimingLinks(smtp));
+  process.env[failedAnalysisLinkVariable] = await smtp.waitForUrl(administrator.email, '/analyses');
 }
 
 function findApiDll(): string {
@@ -194,4 +206,120 @@ async function seed(smtp: SmtpCapture): Promise<void> {
   await anonymous.request('POST', `/auth/invitations/${encodeURIComponent(coachToken)}/activate`, {
     password: coach.password,
   });
+}
+
+async function seedAccountTimingLinks(smtp: SmtpCapture): Promise<AccountTimingLinks[]> {
+  const admin = new Session();
+  await admin.request('POST', '/auth/sign-in', administrator);
+  await admin.request('GET', '/me');
+  const anonymous = new Session();
+  const fixtures = [];
+  for (let sample = 1; sample <= timingSamples; sample++) {
+    const email = `activate-${sample}@e2e.example.org`;
+    const recoveryEmail = `recover-${sample}@e2e.example.org`;
+    await admin.request('POST', '/members/invitations', {
+      email,
+      displayName: `Activation Fixture ${sample}`,
+      isAdministrator: false,
+    });
+    await admin.request('POST', '/members/invitations', {
+      email: recoveryEmail,
+      displayName: `Recovery Fixture ${sample}`,
+      isAdministrator: false,
+    });
+    const activation = await smtp.waitForLink(recoveryEmail, '/invitations');
+    await anonymous.request('POST', `/auth/invitations/${encodeURIComponent(activation)}/activate`, {
+      password: 'temporary account password',
+    });
+    await anonymous.request('POST', '/auth/recovery', { email: recoveryEmail });
+    fixtures.push({
+      email,
+      invitation: await smtp.waitForUrl(email, '/invitations'),
+      recovery: await smtp.waitForUrl(recoveryEmail, '/recovery'),
+    });
+  }
+  return fixtures;
+}
+
+async function seedTimingFixtures(postgres: StartedTestContainer): Promise<void> {
+  const { exitCode, output } = await postgres.exec([
+    'psql',
+    '-U',
+    'herberger',
+    '-d',
+    'herberger',
+    '-v',
+    'ON_ERROR_STOP=1',
+    '-c',
+    `
+      WITH team AS (
+        INSERT INTO app.team (id, name, created_at)
+        VALUES (gen_random_uuid(), 'Timing Fixtures', now())
+        RETURNING id
+      ), match AS (
+        INSERT INTO app.match (id, team_id, title, created_by, created_at)
+        VALUES (gen_random_uuid(), (SELECT id FROM team), 'Timing Match',
+                (SELECT id FROM app.member WHERE display_name = 'Casey Coach'), now())
+        RETURNING id, created_by
+      ), videos AS (
+        INSERT INTO app.video (id, match_id, uploaded_by, original_file_name, source_key, playback_key,
+                               inspection_state, size_bytes, created_at)
+        SELECT gen_random_uuid(), match.id, match.created_by, 'timing-' || sample || '.mkv',
+               'timing/source/' || sample, 'timing/playback/' || sample, 'accepted', 1, now()
+        FROM match CROSS JOIN generate_series(1, ${timingSamples}) AS sample
+        RETURNING id, uploaded_by
+      ), analyses AS (
+        INSERT INTO app.analysis (id, video_id, requested_by, stage, stage_changed_at, created_at)
+        SELECT gen_random_uuid(), id, uploaded_by, 'completed', now(), now() FROM videos
+        RETURNING id
+      ), jobs AS (
+        INSERT INTO app.job (id, analysis_id, kind, required_cpu_cores, required_memory_mib, requires_gpu,
+                             state, attempt_count, created_at)
+        SELECT gen_random_uuid(), id, 'render', 1, 128, false, 'succeeded', 1, now() FROM analyses
+        RETURNING id, analysis_id
+      ), manager AS (
+        INSERT INTO app.staff_manager (id, display_name, contact_email, secret_hash, status, registered_by, registered_at)
+        VALUES (gen_random_uuid(), 'Timing Fixture Manager', 'fixture@e2e.example.org', uuid_send(gen_random_uuid()),
+                'active', (SELECT id FROM app.member WHERE is_administrator), now())
+        RETURNING id
+      ), attempts AS (
+        INSERT INTO app.job_attempt (id, job_id, attempt_number, manager_id, credential_hash, claimed_at, ended_at, result)
+        SELECT gen_random_uuid(), jobs.id, 1, manager.id, uuid_send(gen_random_uuid()), now(), now(), 'succeeded'
+        FROM jobs CROSS JOIN manager
+        RETURNING id, job_id
+      )
+      INSERT INTO app.artifact (id, analysis_id, job_attempt_id, kind, object_key, content_type, size_bytes, created_at)
+      SELECT gen_random_uuid(), jobs.analysis_id, attempts.id, 'overlay-video', 'timing/artifact/' || attempts.id,
+             'video/mp4', 1, now()
+      FROM attempts JOIN jobs ON jobs.id = attempts.job_id;
+
+      WITH match AS (
+        SELECT id, created_by FROM app.match WHERE title = 'Timing Match'
+      ), video AS (
+        INSERT INTO app.video (id, match_id, uploaded_by, original_file_name, source_key, playback_key, inspection_state,
+                               size_bytes, created_at)
+        SELECT gen_random_uuid(), id, created_by, 'failed-analysis.mkv', 'fixture/failed-source',
+               'fixture/failed-playback', 'accepted', 1, now()
+        FROM match
+        RETURNING id, uploaded_by
+      ), analysis AS (
+        INSERT INTO app.analysis (id, video_id, requested_by, stage, stage_changed_at, failure_reason, created_at)
+        SELECT gen_random_uuid(), id, uploaded_by, 'failed', now(), 'The detection job failed.', now() FROM video
+        RETURNING id, failure_reason
+      )
+      INSERT INTO app.email_delivery (id, template, recipient, model, status, next_attempt_at, created_at)
+      SELECT gen_random_uuid(), 'job-failed', '${administrator.email}',
+             jsonb_build_object('analysisId', id, 'jobKind', 'detection', 'attemptCount', '3', 'failureReason', failure_reason),
+             'queued', now(), now()
+      FROM analysis;
+
+      INSERT INTO app.email_delivery (id, template, recipient, model, status, attempt_count, last_error, created_at)
+      SELECT gen_random_uuid(), 'manager-revoked', 'retry-' || sample || '@e2e.example.org',
+             '{"managerName":"Timing Fixture"}', 'failed', 3, 'Relay unavailable.', now()
+      FROM generate_series(1, ${timingSamples}) AS sample;
+    `,
+  ]);
+  if (exitCode !== 0) {
+    throw new Error(`Seeding timing fixtures failed: ${output}`);
+  }
 }

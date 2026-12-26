@@ -82,6 +82,47 @@ public sealed class StaffManagerContractTests(PostgresFixture postgres, RustFsFi
     }
 
     [Fact]
+    public async Task Releasing_a_foreign_or_unknown_claim_returns_the_same_denial_and_audits_both()
+    {
+        await using var factory = await CreateAsync();
+        var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
+        var (_, jobId) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id);
+        var other = await StaffSeed.ManagerAsync(factory, club.Administrator.Id, "Claim owner");
+        var caller = await StaffSeed.ManagerAsync(factory, club.Administrator.Id, "Other manager");
+        using var owner = StaffSession.For(factory, other.Secret);
+        using var manager = StaffSession.For(factory, caller.Secret);
+        var (attemptId, credential) = await owner.ClaimAsync(jobId);
+
+        foreach (var id in new[] { attemptId, Guid.NewGuid() })
+        {
+            using var denied = await manager.SendAsync(HttpMethod.Delete, $"/manager/claims/{id}");
+            Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+            await _contract.AssertMatchesAsync(denied);
+            var problem = await ManagementSession.JsonAsync(denied);
+            Assert.Equal("https://herberger.app/problems/not-found", problem.GetProperty("type").GetString());
+            Assert.Equal("No open claim could be released. Check the claim reference saved by this Staff Manager before retrying.",
+                problem.GetProperty("detail").GetString());
+        }
+
+        using var job = StaffSession.For(factory, credential);
+        using var stillClaimed = await job.GetAsync("/job");
+        Assert.Equal(HttpStatusCode.OK, stillClaimed.StatusCode);
+        using var administrator = await ManagementSession.SignInAsync(factory, club.Administrator);
+        using var audit = await administrator.GetAsync("/access-denials");
+        Assert.Equal(HttpStatusCode.OK, audit.StatusCode);
+        await _management.AssertMatchesAsync(audit);
+        var denials = (await ManagementSession.JsonAsync(audit)).GetProperty("items").EnumerateArray().ToArray();
+        Assert.Equal(2, denials.Length);
+        Assert.All(denials, denial =>
+        {
+            Assert.Equal("manager", denial.GetProperty("callerKind").GetString());
+            Assert.Equal(caller.Id, denial.GetProperty("callerId").GetGuid());
+            Assert.Equal("DELETE /api/staff/v1/manager/claims/{attemptId:guid}", denial.GetProperty("operation").GetString());
+            Assert.Equal("out-of-scope", denial.GetProperty("reason").GetString());
+        });
+    }
+
+    [Fact]
     public async Task Discovery_filters_by_kind_and_declared_resources()
     {
         await using var factory = await CreateAsync();
@@ -108,6 +149,22 @@ public sealed class StaffManagerContractTests(PostgresFixture postgres, RustFsFi
     }
 
     [Fact]
+    public async Task Claiming_a_missing_job_tells_the_manager_to_refresh_available_jobs()
+    {
+        await using var factory = await CreateAsync();
+        var club = await StaffSeed.ClubAsync(factory, [1]);
+        var registration = await StaffSeed.ManagerAsync(factory, club.Administrator.Id);
+        using var manager = StaffSession.For(factory, registration.Secret);
+        using var missing = await manager.SendAsync(HttpMethod.Post, $"/manager/jobs/{Guid.NewGuid()}/claims");
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        await _contract.AssertMatchesAsync(missing);
+        var problem = await ManagementSession.JsonAsync(missing);
+        Assert.Equal("https://herberger.app/problems/not-found", problem.GetProperty("type").GetString());
+        Assert.Equal("This job could not be found. Refresh the list of available jobs and choose a job from that list.",
+            problem.GetProperty("detail").GetString());
+    }
+
+    [Fact]
     public async Task Unknown_and_revoked_Managers_get_401()
     {
         await using var factory = await CreateAsync();
@@ -120,6 +177,8 @@ public sealed class StaffManagerContractTests(PostgresFixture postgres, RustFsFi
         var unknownMe = await unknown.GetAsync("/manager/me");
         await _contract.AssertMatchesAsync(unknownMe);
         Assert.Equal(HttpStatusCode.Unauthorized, unknownMe.StatusCode);
+        const string detail = "The Platform could not authenticate the Staff Manager. Check the configured Staff Manager credential or ask a club administrator for help.";
+        Assert.Equal(detail, (await ManagementSession.JsonAsync(unknownMe)).GetProperty("detail").GetString());
         using var anonymous = StaffSession.For(factory, "not-a-secret");
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/manager/jobs/available")).StatusCode);
         using var coach = await ClientSession.SignInAsync(factory, club.Coach);
@@ -137,6 +196,7 @@ public sealed class StaffManagerContractTests(PostgresFixture postgres, RustFsFi
         var claim = await manager.SendAsync(HttpMethod.Post, $"/manager/jobs/{jobId}/claims");
         await _contract.AssertMatchesAsync(claim);
         Assert.Equal(HttpStatusCode.Unauthorized, claim.StatusCode);
+        Assert.Equal(detail, (await ManagementSession.JsonAsync(claim)).GetProperty("detail").GetString());
         Assert.Equal(HttpStatusCode.Unauthorized, (await manager.GetAsync("/manager/me")).StatusCode);
     }
 
@@ -158,7 +218,15 @@ public sealed class StaffManagerContractTests(PostgresFixture postgres, RustFsFi
             var claims = sessions.Select(async s =>
             {
                 await start.WaitAsync(TestContext.Current.CancellationToken);
-                return (await s.SendAsync(HttpMethod.Post, $"/manager/jobs/{jobId}/claims")).StatusCode;
+                using var response = await s.SendAsync(HttpMethod.Post, $"/manager/jobs/{jobId}/claims");
+                await _contract.AssertMatchesAsync(response);
+                if (response.StatusCode == HttpStatusCode.Conflict)
+                {
+                    var problem = await ManagementSession.JsonAsync(response);
+                    Assert.Equal("https://herberger.app/problems/conflict", problem.GetProperty("type").GetString());
+                }
+
+                return response.StatusCode;
             }).ToArray();
             start.Release(claims.Length);
             var statuses = await Task.WhenAll(claims);

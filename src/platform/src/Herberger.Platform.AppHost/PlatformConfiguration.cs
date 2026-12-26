@@ -20,7 +20,6 @@ internal static class PlatformConfiguration
             .WithEnvironment("Herberger__ObjectStore__Bucket", "herberger")
             .WithEnvironment("Herberger__Club__Name", "Development club")
             .WithEnvironment("Herberger__Club__FirstAdministratorEmail", "admin@herberger.localhost")
-            .WithEnvironment("Herberger__PublicBaseUrl", "http://localhost:5173")
             .WithEnvironment("Herberger__Smtp__Host", "localhost")
             .WithEnvironment("Herberger__Smtp__Port", "2525")
             .WithEnvironment("Herberger__Smtp__UseStartTls", "false")

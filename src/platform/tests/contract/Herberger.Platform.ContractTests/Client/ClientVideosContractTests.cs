@@ -19,7 +19,7 @@ public sealed class ClientVideosContractTests(PostgresFixture postgres, RustFsFi
         var coach = await Seed.MemberAsync(factory, "Carl Coach", false);
         var teamId = await MediaSeed.TeamAsync(factory, "Under 12", coach.Id);
         var matchId = await MediaSeed.MatchAsync(factory, teamId, coach.Id);
-        await MediaSeed.StoreAsync(factory);
+        var store = await MediaSeed.StoreAsync(factory);
         using var client = await ClientSession.SignInAsync(factory, coach);
         var content = new byte[4096];
         Random.Shared.NextBytes(content);
@@ -62,6 +62,10 @@ public sealed class ClientVideosContractTests(PostgresFixture postgres, RustFsFi
         var playback = await client.GetAsync($"/videos/{accepted.Id}/playback");
         await _contract.AssertMatchesAsync(playback);
         Assert.Equal(content, await playback.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+        var playbackPath = $"{ClientSession.Prefix}/videos/{accepted.Id}/playback";
+        await MediaHeadContract.AssertReadableAsync(_contract, client.Client, playbackPath, content.LongLength);
+        await store.DeleteAsync(accepted.PlaybackKey, TestContext.Current.CancellationToken);
+        await MediaHeadContract.AssertUnavailableAsync(_contract, client.Client, playbackPath);
 
         var cancelled = await client.SendAsync(
             HttpMethod.Post, $"/matches/{matchId}/videos/uploads", new { fileName = "other.mkv", sizeBytes = 10L, contentType = "video/x-matroska" });
@@ -122,9 +126,13 @@ public sealed class ClientVideosContractTests(PostgresFixture postgres, RustFsFi
                     ? await caller.PutPartAsync(matchId, uploadId, 1, [1, 2, 3])
                     : await caller.SendAsync(method, path, body);
                 Assert.True(expected == response.StatusCode, $"{method} {path}: expected {expected}, got {response.StatusCode}.");
+                await _contract.AssertMatchesAsync(response);
                 if (method != HttpMethod.Head)
                 {
-                    await _contract.AssertMatchesAsync(response);
+                    var problem = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+                    Assert.DoesNotContain(video.Id.ToString(), problem, StringComparison.Ordinal);
+                    Assert.DoesNotContain(uploadId.ToString(), problem, StringComparison.Ordinal);
+                    Assert.DoesNotContain(video.PlaybackKey, problem, StringComparison.Ordinal);
                 }
             }
         }
@@ -138,6 +146,7 @@ public sealed class ClientVideosContractTests(PostgresFixture postgres, RustFsFi
 
         Assert.Equal(1, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.upload_session"));
         Assert.Equal("open", await Seed.QueryAsync<string>(factory, "SELECT status FROM app.upload_session WHERE id = @uploadId", new { uploadId }));
+        Assert.Equal((requests.Length * 4) + 1, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.access_denial"));
     }
 
     private Task<PlatformFactory> CreateAsync() => PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());

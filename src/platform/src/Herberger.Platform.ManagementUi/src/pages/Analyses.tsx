@@ -1,6 +1,7 @@
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { api } from '../api/client';
-import type { ManagedAnalysis, ManagedArtifact } from '../api/types';
+import type { ManagedAnalysis, ManagedArtifact, MediaDeletion } from '../api/types';
+import { useMediaDeletions, useOperationListDenial } from '../components/BackgroundOperations';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog } from '../components/Dialog';
 import { PageTitle } from '../components/PageTitle';
@@ -11,7 +12,10 @@ import { artifactKindLabel, formatBytes, formatDateTime, stageLabel } from '../f
 interface Deleting {
   analysis: ManagedAnalysis;
   artifact: ManagedArtifact;
+  receiptId: string | undefined;
 }
+
+const analysisKey = (analysis: ManagedAnalysis) => analysis.id;
 
 /**
  * Club-wide processing status (FR-011, FR-033): where each requested analysis stands, when it last changed and
@@ -20,22 +24,43 @@ interface Deleting {
 export function Analyses() {
   const filterId = useId();
   const [stage, setStage] = useState('');
-  const list = usePagedList<ManagedAnalysis>(stage === '' ? '/analyses' : `/analyses?stage=${stage}`);
+  const onAccessDenied = useOperationListDenial('artifact');
+  const list = usePagedList(stage === '' ? '/analyses' : `/analyses?stage=${stage}`, {
+    key: analysisKey,
+    live: true,
+    onAccessDenied,
+  });
   const [deleting, setDeleting] = useState<Deleting | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const { submit, hidden, blocked, retryId } = useMediaDeletions(list.reload);
   const remove = useAction();
+
+  const retryWithdrawn = deleting?.receiptId !== undefined && retryId(deleting.artifact.id) !== deleting.receiptId;
+  if (deleting !== null && (list.accessDenied || (retryWithdrawn && !remove.pending))) {
+    setDeleting(null);
+  }
 
   const confirmDelete = async () => {
     const target = deleting;
-    if (target === null) {
+    if (target === null || list.accessDenied || retryWithdrawn) {
       return;
     }
-    const { analysis, artifact } = target;
+    const { analysis, artifact, receiptId } = target;
     const ok = await remove.run(async () => {
-      await api(`/artifacts/${artifact.id}`, { method: 'DELETE', ifMatch: artifact.version });
-      list.replace({ ...analysis, artifacts: analysis.artifacts.filter((a) => a.id !== artifact.id) }, (a) => a.id);
-      return `Deleted the ${artifactKindLabel(artifact.kind).toLowerCase()} of ${analysis.videoFileName}.`;
+      const label = `${artifactKindLabel(artifact.kind)} of ${analysis.videoFileName}`;
+      const id = receiptId ?? crypto.randomUUID();
+      await submit(
+        { kind: 'media', id, label, resourceId: artifact.id },
+        () =>
+          api<MediaDeletion>(`/artifacts/${artifact.id}?operationId=${id}`, {
+            method: 'DELETE',
+            ifMatch: artifact.version,
+          }),
+        ({ data }) => ({ kind: 'media', id, progress: data, label, resourceId: artifact.id }),
+        { kind: 'artifact', analysisId: analysis.id },
+        receiptId !== undefined,
+      );
     });
-    setDeleting(null);
     if (!ok) {
       list.reload();
     }
@@ -43,10 +68,10 @@ export function Analyses() {
 
   return (
     <>
-      <PageTitle title="Processing status" />
+      <PageTitle title="Processing status" ref={heading} />
       <p>
-        Processing that coaches requested in the Client. Staff Managers do the work; a failed step is retried up to
-        three times before it is reported as failed.
+        Processing that coaches requested in the Client. Staff Managers supervise the Staff Containers that perform
+        detection and rendering. Each job can be attempted up to three times before it is reported as failed.
       </p>
       <div className="field">
         <label htmlFor={filterId}>Show</label>
@@ -62,8 +87,15 @@ export function Analyses() {
       </div>
       <DataTable
         caption="Processing requests of the club"
-        list={list}
-        rowKey={(a) => a.id}
+        preserveRowFocus
+        list={{
+          ...list,
+          items: list.items.map((analysis) => ({
+            ...analysis,
+            artifacts: analysis.artifacts.filter((artifact) => !hidden(artifact.id)),
+          })),
+        }}
+        rowKey={analysisKey}
         empty={
           stage === ''
             ? 'Nothing has been processed yet. Coaches request processing in the Client.'
@@ -84,19 +116,25 @@ export function Analyses() {
                 '—'
               ) : (
                 <ul className="plain">
-                  {a.artifacts.map((artifact) => (
-                    <li key={artifact.id}>
-                      {artifactKindLabel(artifact.kind)} ({formatBytes(artifact.sizeBytes)}){' '}
-                      <button
-                        type="button"
-                        className="danger"
-                        aria-label={`Delete ${artifactKindLabel(artifact.kind).toLowerCase()} of ${a.videoFileName}`}
-                        onClick={() => setDeleting({ analysis: a, artifact })}
-                      >
-                        Delete
-                      </button>
-                    </li>
-                  ))}
+                  {a.artifacts.map((artifact) => {
+                    const receiptId = retryId(artifact.id);
+                    const action = receiptId ? 'Retry deletion' : 'Delete';
+                    return (
+                      <li key={artifact.id}>
+                        {artifactKindLabel(artifact.kind)} ({formatBytes(artifact.sizeBytes)}){' '}
+                        <button
+                          key={action}
+                          type="button"
+                          className="danger"
+                          aria-label={`${action} ${artifactKindLabel(artifact.kind).toLowerCase()} of ${a.videoFileName}`}
+                          disabled={remove.pending || blocked(artifact.id)}
+                          onClick={() => setDeleting({ analysis: a, artifact, receiptId })}
+                        >
+                          {action}
+                        </button>
+                      </li>
+                    );
+                  })}
                 </ul>
               ),
           },
@@ -104,12 +142,12 @@ export function Analyses() {
       />
       <ConfirmDialog
         open={deleting !== null}
+        focusFallback={heading}
         title="Delete results"
-        message={`Delete the ${artifactKindLabel(deleting?.artifact.kind ?? '').toLowerCase()} of ${deleting?.analysis.videoFileName ?? ''} (${deleting?.analysis.matchTitle ?? ''})? They are removed from storage and coaches can no longer open them. Processing that is still running for this video is stopped. This can't be undone.`}
+        message={`Delete the ${artifactKindLabel(deleting?.artifact.kind ?? '').toLowerCase()} of ${deleting?.analysis.videoFileName ?? ''} (${deleting?.analysis.matchTitle ?? ''})? Coaches lose access immediately. An active analysis is withdrawn immediately and its jobs lose access to the Platform. A remote Staff Container may still be running. The stored file is removed in the background. This can't be undone.`}
         confirmLabel="Delete results"
-        pending={remove.pending}
         pendingLabel="Deleting…"
-        onConfirm={() => void confirmDelete()}
+        onConfirm={confirmDelete}
         onCancel={() => setDeleting(null)}
       />
     </>

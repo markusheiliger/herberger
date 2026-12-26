@@ -22,7 +22,7 @@ public static class JobAttempt
     public const string ExpiredReason = "no progress for 5 minutes";
     public const string RevokedReason = "the Staff Manager was revoked";
     public const string ResourceNeedsUnmetReason = "the Staff Manager couldn't provide the declared resources";
-    public const string DefaultFailureReason = "the job reported a failure";
+    public const string DefaultFailureReason = "the job reported a failure; check the Staff Manager's logs";
 
     public static DateTimeOffset ExpiresAt(DateTimeOffset claimedAt, DateTimeOffset? lastProgressAt) =>
         (lastProgressAt ?? claimedAt) + ClaimLifetime;
@@ -35,14 +35,13 @@ public static class JobAttempt
         reportedSuccess && !resourceNeedsUnmet ? AttemptResult.Succeeded : AttemptResult.Failed;
 
     /// <summary>The user-safe reason stored for a failed outcome.</summary>
-    public static string FailureReasonOf(bool resourceNeedsUnmet, string? reportedReason)
-    {
-        if (resourceNeedsUnmet)
-        {
-            return ResourceNeedsUnmetReason;
-        }
+    public static string FailureReasonOf(bool resourceNeedsUnmet) =>
+        resourceNeedsUnmet ? ResourceNeedsUnmetReason : DefaultFailureReason;
 
-        var reason = reportedReason?.Trim();
-        return string.IsNullOrEmpty(reason) ? DefaultFailureReason : reason.Length > 500 ? reason[..500] : reason;
-    }
+    /// <summary>Prevents historical Staff diagnostics from being exposed, even when stored by an older Platform.</summary>
+    public static string? PublicFailureReason(string? storedReason) => storedReason switch
+    {
+        null or ReleasedReason or ExpiredReason or RevokedReason or ResourceNeedsUnmetReason or DefaultFailureReason => storedReason,
+        _ => DefaultFailureReason,
+    };
 }

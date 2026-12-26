@@ -4,19 +4,17 @@ using Herberger.Platform.Persistence.Sql;
 namespace Herberger.Platform.Persistence.Email;
 
 /// <summary>
-/// Takes queued emails that are due and pushes their next attempt back by <see cref="Lease"/>, so a crash
-/// mid-send retries them later instead of losing them.
+/// Claims one due email. Its new next-attempt timestamp serves as the lease deadline and fences updates.
 /// </summary>
-public sealed record ClaimDueEmailsQuery(DateTimeOffset Now, int BatchSize, TimeSpan Lease)
+public sealed record ClaimDueEmailsQuery(DateTimeOffset Now, TimeSpan Lease)
 {
-    public async Task<IReadOnlyList<EmailDeliveryRow>> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
+    public Task<EmailDeliveryRow?> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
-        var rows = await session.Connection.QueryAsync<EmailDeliveryRow>(new CommandDefinition(
+        return session.Connection.QuerySingleOrDefaultAsync<EmailDeliveryRow>(new CommandDefinition(
             SqlResource.For<ClaimDueEmailsQuery>(),
-            new { Now, BatchSize, LeaseUntil = Now + Lease },
+            new { Now, LeaseUntil = Now + Lease },
             session.Transaction,
-            cancellationToken: cancellationToken)).ConfigureAwait(false);
-        return rows.AsList();
+            cancellationToken: cancellationToken));
     }
 }

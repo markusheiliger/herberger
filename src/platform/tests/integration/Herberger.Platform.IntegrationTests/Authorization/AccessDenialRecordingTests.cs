@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
 using Dapper;
@@ -48,6 +50,40 @@ public sealed class AccessDenialRecordingTests(PostgresFixture postgres, RustFsF
 
         Assert.Equal(401, context.Response.StatusCode);
         Assert.Equal(("member", (Guid?)memberId, $"GET /{Template}", "revoked"), Assert.Single(await DenialsAsync(factory)));
+    }
+
+    [Theory]
+    [InlineData("/api/management/v1/auth/sign-in", false)]
+    [InlineData("/api/management/v1/auth/sign-in", true)]
+    [InlineData("/api/client/v1/auth/token", false)]
+    [InlineData("/api/client/v1/auth/token", true)]
+    [InlineData("/api/client/v1/auth/refresh", false)]
+    [InlineData("/api/client/v1/auth/refresh", true)]
+    public async Task Failed_authentication_records_one_denial_without_submitted_credentials(string path, bool alternate)
+    {
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
+        using var client = factory.CreateDefaultClient(new Uri("https://localhost"));
+        var refresh = path.EndsWith("/refresh", StringComparison.Ordinal);
+        object body;
+        if (refresh)
+        {
+            body = new { refreshToken = alternate ? new string('x', 101) : "synthetic-invalid-refresh-token" };
+        }
+        else
+        {
+            var email = alternate ? (await Seed.MemberAsync(factory, "Existing member", true)).Email : "unknown@example.test";
+            body = new { email, password = "synthetic-incorrect-password" };
+        }
+
+        using var response = await client.PostAsJsonAsync($"{path}?submitted=synthetic-query-value", body, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        var problem = await ManagementSession.JsonAsync(response);
+        Assert.Equal("https://herberger.app/problems/unauthenticated", problem.GetProperty("type").GetString());
+        Assert.Equal(refresh
+            ? "Your session has ended. Sign in again."
+            : "The email address or password is incorrect. After several failed attempts, wait a few minutes before trying again.",
+            problem.GetProperty("detail").GetString());
+        Assert.Equal(("anonymous", (Guid?)null, $"POST {path}", "unauthenticated"), Assert.Single(await DenialsAsync(factory)));
     }
 
     [Fact]

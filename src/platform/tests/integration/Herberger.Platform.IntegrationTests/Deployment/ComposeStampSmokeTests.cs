@@ -1,0 +1,359 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Net;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
+using Herberger.Platform.ContractTests.Infrastructure;
+using Herberger.Platform.Persistence.Migrations;
+using Npgsql;
+
+namespace Herberger.Platform.IntegrationTests.Deployment;
+
+public sealed class ComposeStampSmokeTests
+{
+    [Fact]
+    public async Task Populated_stamp_stays_not_ready_until_ordered_upgrade_succeeds_after_a_failure()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var stamp = Directory.CreateTempSubdirectory("herberger-upgrade-");
+        var directory = stamp.FullName;
+        try
+        {
+            PrepareStamp(directory, withSmtpPassword: true);
+            File.WriteAllText(Path.Combine(directory, "compose.override.yaml"), """
+                services:
+                  postgres:
+                    networks: [internal, egress]
+                    ports: ["127.0.0.1::5432"]
+                """);
+            AssertSucceeded(await ComposeAsync(directory, cancellation, "up", "--no-build", "--wait", "--wait-timeout", "120", "postgres"));
+            var binding = await ComposeAsync(directory, cancellation, "port", "postgres", "5432");
+            AssertSucceeded(binding);
+            var connection = new NpgsqlConnectionStringBuilder
+            {
+                Host = "127.0.0.1",
+                Port = IPEndPoint.Parse(binding.Output.Trim()).Port,
+                Database = "herberger",
+                Username = "herberger",
+                Password = "test-postgres",
+            };
+            new MigrationRunner(connection.ConnectionString).MigrateUp(202612210014);
+
+            var club = Guid.NewGuid();
+            var member = Guid.NewGuid();
+            var team = Guid.NewGuid();
+            var deletion = Guid.NewGuid();
+            await SqlAsync(directory, $"""
+                INSERT INTO app.club (id, name, created_at) VALUES ('{club}', 'Existing Club', now());
+                INSERT INTO app.member (id, email, display_name, is_administrator, status, security_stamp, invited_at)
+                    VALUES ('{member}', 'admin@example.org', 'Existing Administrator', true, 'active', 'existing', now());
+                INSERT INTO app.team (id, name, created_at) VALUES ('{team}', 'Existing Team', now());
+                INSERT INTO app.team_assignment (team_id, member_id, assigned_at) VALUES ('{team}', '{member}', now());
+                INSERT INTO app.media_deletion (id, total_objects, pending_keys) VALUES ('{deletion}', 1, ARRAY['existing-file']);
+                CREATE TABLE app.email_retry (test_conflict boolean);
+                """, cancellation);
+
+            AssertSucceeded(await ComposeAsync(directory, cancellation, "up", "--no-build", "-d", "platform"));
+            await AssertNotReadyAsync(directory, "initializing", "bootstrap", cancellation);
+            Assert.Equal("202612210014", await SchemaVersionAsync());
+
+            AssertSucceeded(await ComposeAsync(directory, cancellation, "up", "--no-build", "-d", "init"));
+            await WaitUntilAsync(async ct =>
+            {
+                var logs = await ComposeAsync(directory, ct, "logs", "--no-color", "init");
+                AssertSucceeded(logs);
+                return (logs.Output + logs.Error).Contains("Initialization exited with code 1.", StringComparison.Ordinal);
+            }, cancellation);
+            await AssertNotReadyAsync(directory, "initialization-failed", "migrations", cancellation);
+            Assert.Equal("202612210015", await SchemaVersionAsync());
+            Assert.Equal("202612210015", await SqlAsync(directory, """
+                SELECT "Version" FROM app."VersionInfo" WHERE "Version" > 202612210014 ORDER BY "Version";
+                """, cancellation));
+            Assert.Equal("existing-file", await SqlAsync(directory, $"""
+                SELECT object_key FROM app.media_deletion_object WHERE deletion_id = '{deletion}' AND pending;
+                """, cancellation));
+
+            await SqlAsync(directory, "DROP TABLE app.email_retry;", cancellation);
+            AssertSucceeded(await ComposeAsync(directory, cancellation, "up", "--no-build", "--force-recreate", "--no-deps", "-d", "init"));
+            AssertSucceeded(await ComposeAsync(directory, cancellation, "up", "--no-build", "--wait", "--wait-timeout", "120", "platform"));
+            var ready = await ReadinessAsync(directory, cancellation);
+            AssertSucceeded(ready);
+            Assert.EndsWith("\n200", ready.Output, StringComparison.Ordinal);
+            Assert.Equal(MigrationRunner.LatestVersion.ToString(CultureInfo.InvariantCulture), await SchemaVersionAsync());
+            Assert.Equal("Existing Club|Existing Team|Existing Administrator", await SqlAsync(directory, $"""
+                SELECT c.name, t.name, m.display_name
+                FROM app.club c CROSS JOIN app.team_assignment a
+                JOIN app.team t ON t.id = a.team_id JOIN app.member m ON m.id = a.member_id
+                WHERE c.id = '{club}' AND t.id = '{team}' AND m.id = '{member}';
+                """, cancellation));
+        }
+        finally
+        {
+            await RemoveStampAsync(stamp);
+        }
+
+        Task<string> SchemaVersionAsync() => SqlAsync(directory, """SELECT max("Version") FROM app."VersionInfo";""", cancellation);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Stamp_requires_its_secrets_and_completed_initialization(bool withSmtpPassword)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var stamp = Directory.CreateTempSubdirectory("herberger-compose-");
+        try
+        {
+            PrepareStamp(stamp.FullName, withSmtpPassword);
+            var services = await ComposeAsync(stamp.FullName, cancellation, "config", "--services");
+            AssertSucceeded(services);
+            Assert.Equal(
+                ["init", "platform", "postgres", "rustfs"],
+                services.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Order());
+
+            if (!withSmtpPassword)
+            {
+                var start = await ComposeAsync(stamp.FullName, cancellation, "up", "--no-build", "--wait", "--wait-timeout", "120", "platform");
+                Assert.NotEqual(0, start.ExitCode);
+                var logs = await ComposeAsync(stamp.FullName, cancellation, "logs", "--no-color", "platform", "init");
+                Assert.Contains("smtp_password", start.Output + start.Error + logs.Output + logs.Error, StringComparison.Ordinal);
+                return;
+            }
+
+            var fault = Path.Combine(stamp.FullName, "compose.override.yaml");
+            File.WriteAllText(fault, """
+                services:
+                  init:
+                    environment:
+                      PGOPTIONS: "-c default_transaction_read_only=on"
+                """);
+            AssertSucceeded(await ComposeAsync(stamp.FullName, cancellation, "up", "--no-build", "-d", "init"));
+            await WaitUntilAsync(async ct =>
+            {
+                var logs = await ComposeAsync(stamp.FullName, ct, "logs", "--no-color", "init");
+                AssertSucceeded(logs);
+                return logs.Output.Contains("Initialization exited with code 1.", StringComparison.Ordinal);
+            }, cancellation);
+            var failed = await ComposeAsync(stamp.FullName, cancellation, "logs", "--no-color", "init");
+            AssertSucceeded(failed);
+            Assert.Contains("Initialization failed at step 'migrations'", failed.Output + failed.Error, StringComparison.Ordinal);
+            await AssertNotReadyAsync(stamp.FullName, "initialization-failed", "migrations", cancellation);
+
+            File.Delete(fault);
+            AssertSucceeded(await ComposeAsync(stamp.FullName, cancellation, "up", "--no-build", "--force-recreate", "--no-deps", "-d", "init"));
+            AssertSucceeded(await ComposeAsync(stamp.FullName, cancellation, "up", "--no-build", "--wait", "--wait-timeout", "120", "platform"));
+            var ids = await ComposeAsync(stamp.FullName, cancellation, "ps", "--all", "--quiet");
+            AssertSucceeded(ids);
+            var inspect = await RunDockerAsync(
+                stamp.FullName, ["inspect", .. ids.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)], cancellation);
+            AssertSucceeded(inspect);
+            using var json = JsonDocument.Parse(inspect.Output);
+            var containers = json.RootElement.EnumerateArray().ToDictionary(
+                container => container.GetProperty("Config").GetProperty("Labels").GetProperty("com.docker.compose.service").GetString()!,
+                StringComparer.Ordinal);
+            var platform = containers["platform"].GetProperty("State");
+            Assert.Equal("healthy", platform.GetProperty("Health").GetProperty("Status").GetString());
+
+            foreach (var service in new[] { "postgres", "rustfs" })
+            {
+                var ports = containers[service].GetProperty("NetworkSettings").GetProperty("Ports");
+                Assert.True(ports.ValueKind == JsonValueKind.Null || ports.EnumerateObject().All(p => p.Value.ValueKind == JsonValueKind.Null));
+            }
+
+            await VerifyAutomaticRestartAsync(stamp.FullName, containers["platform"].GetProperty("Id").GetString()!,
+                containers["init"].GetProperty("Id").GetString()!, cancellation);
+        }
+        finally
+        {
+            await RemoveStampAsync(stamp);
+        }
+    }
+
+    private static async Task RemoveStampAsync(DirectoryInfo stamp)
+    {
+        try
+        {
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            AssertSucceeded(await ComposeAsync(stamp.FullName, cleanup.Token, "down", "--volumes", "--remove-orphans"));
+        }
+        finally
+        {
+            stamp.Delete(recursive: true);
+        }
+    }
+
+    private static async Task VerifyAutomaticRestartAsync(string directory, string platform, string init, CancellationToken cancellation)
+    {
+        var analysis = Guid.NewGuid();
+        await SqlAsync(directory, $"""
+            WITH member AS (SELECT id FROM app.member WHERE is_administrator LIMIT 1),
+                team AS (
+                    INSERT INTO app.team (id, name, created_at)
+                    VALUES (gen_random_uuid(), 'Recovery team', now()) RETURNING id
+                ),
+                match AS (
+                    INSERT INTO app.match (id, team_id, title, created_by, created_at)
+                    SELECT gen_random_uuid(), team.id, 'Recovery match', member.id, now() FROM team, member RETURNING id
+                ),
+                video AS (
+                    INSERT INTO app.video (id, match_id, uploaded_by, original_file_name, source_key, playback_key,
+                                           inspection_state, size_bytes, created_at)
+                    SELECT gen_random_uuid(), match.id, member.id, 'recovery.mp4', 'source', 'playback', 'accepted', 1, now()
+                    FROM match, member RETURNING id
+                )
+            INSERT INTO app.analysis (id, video_id, requested_by, stage, stage_changed_at, created_at)
+            SELECT '{analysis}', video.id, member.id, 'waiting', now(), now() FROM video, member;
+            """, cancellation);
+        await WaitUntilAsync(async ct => await SqlAsync(directory, $$"""
+            SELECT count(*) FROM app.analysis a JOIN wfc."Workflow" w ON w."InstanceId"::text = a.workflow_instance_id
+            WHERE a.id = '{{analysis}}' AND w."Data"::jsonb->>'JobId' IS NOT NULL;
+            """, ct) == "1", cancellation);
+
+        AssertSucceeded(await RunDockerAsync(directory, ["pause", init], cancellation));
+        try
+        {
+            AssertSucceeded(await RunDockerAsync(directory,
+                ["exec", platform, "sh", "-ec", """pid=$(cat /proc/1/task/1/children); kill -KILL "${pid%% *}" """], cancellation));
+            await WaitUntilAsync(async ct =>
+            {
+                var restarted = await RunDockerAsync(directory, ["inspect", "--format", "{{.RestartCount}}", platform], ct);
+                AssertSucceeded(restarted);
+                var ready = await ReadinessAsync(directory, ct);
+                return restarted.Output.Trim() == "1" && ready.ExitCode == 0
+                    && ready.Output.Contains("initializing", StringComparison.Ordinal);
+            }, cancellation);
+            await AssertNotReadyAsync(directory, "initializing", "bootstrap", cancellation);
+            // Model an outcome committed but not yet published when the old process stopped.
+            await SqlAsync(directory, $"UPDATE app.job SET state = 'failed', failure_reason = 'Test outcome' WHERE analysis_id = '{analysis}';",
+                cancellation);
+        }
+        finally
+        {
+            AssertSucceeded(await RunDockerAsync(directory, ["unpause", init], CancellationToken.None));
+        }
+
+        await WaitUntilAsync(async ct =>
+        {
+            var ready = await ReadinessAsync(directory, ct);
+            return ready.ExitCode == 0 && ready.Output.EndsWith("\n200", StringComparison.Ordinal);
+        }, cancellation);
+        await WaitUntilAsync(async ct =>
+            await SqlAsync(directory, $"SELECT stage FROM app.analysis WHERE id = '{analysis}';", ct) == "failed", cancellation);
+    }
+
+    private static async Task<string> SqlAsync(string directory, string sql, CancellationToken cancellation)
+    {
+        var result = await ComposeAsync(directory, cancellation, "exec", "-T", "postgres", "psql", "-U", "herberger",
+            "-d", "herberger", "-v", "ON_ERROR_STOP=1", "-Atq", "-c", sql);
+        AssertSucceeded(result);
+        return result.Output.Trim();
+    }
+
+    private static async Task WaitUntilAsync(Func<CancellationToken, Task<bool>> predicate, CancellationToken cancellation)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        while (!await predicate(timeout.Token))
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(250), timeout.Token);
+        }
+    }
+
+    private static Task<CommandResult> ReadinessAsync(string directory, CancellationToken cancellation) =>
+        ComposeAsync(directory, cancellation, "exec", "-T", "platform", "curl",
+            "-ksS", "--max-time", "5", "--write-out", "\n%{http_code}", "https://localhost:8443/health/ready");
+
+    private static async Task AssertNotReadyAsync(string directory, string status, string check, CancellationToken cancellation)
+    {
+        await WaitForLiveAsync(directory, cancellation);
+        var ready = await ReadinessAsync(directory, cancellation);
+        AssertSucceeded(ready);
+        Assert.EndsWith("\n503", ready.Output, StringComparison.Ordinal);
+        using var report = JsonDocument.Parse(ready.Output[..ready.Output.LastIndexOf('\n')]);
+        Assert.Equal(status, report.RootElement.GetProperty("status").GetString());
+        Assert.Equal(check, report.RootElement.GetProperty("check").GetString());
+
+        var api = await ComposeAsync(directory, cancellation, "exec", "-T", "platform", "curl",
+            "-ksS", "--max-time", "5", "--write-out", "\n%{http_code}", "https://localhost:8443/api/client/v1/teams");
+        AssertSucceeded(api);
+        Assert.EndsWith("\n503", api.Output, StringComparison.Ordinal);
+        using var problem = JsonDocument.Parse(api.Output[..api.Output.LastIndexOf('\n')]);
+        Assert.Equal("https://herberger.app/problems/not-ready", problem.RootElement.GetProperty("type").GetString());
+    }
+
+    private static async Task WaitForLiveAsync(string directory, CancellationToken cancellation) =>
+        AssertSucceeded(await ComposeAsync(directory, cancellation, "exec", "-T", "platform", "curl",
+            "-kfsS", "--retry", "10", "--retry-connrefused", "--retry-max-time", "30", "--max-time", "5", "https://localhost:8443/health/live"));
+
+    private static void PrepareStamp(string directory, bool withSmtpPassword)
+    {
+        File.Copy(
+            Path.Combine(RepositoryPaths.Root, "src", "platform", "deploy", "workload", "compose.yaml"),
+            Path.Combine(directory, "compose.yaml"));
+        File.WriteAllText(Path.Combine(directory, "operator.env"), """
+            HERBERGER_PLATFORM_IMAGE=herberger-platform:ci
+            HERBERGER_HTTPS_PORT=127.0.0.1:0
+            HERBERGER_PUBLIC_BASE_URL=https://localhost
+            HERBERGER_CLUB_NAME=Test Club
+            HERBERGER_FIRST_ADMINISTRATOR_EMAIL=admin@example.org
+            HERBERGER_SMTP_HOST=127.0.0.1
+            HERBERGER_SMTP_USERNAME=test
+            HERBERGER_SMTP_FROM=platform@example.org
+            """);
+
+        var secrets = Directory.CreateDirectory(Path.Combine(directory, "secrets")).FullName;
+        const string certificatePassword = "test-certificate";
+        File.WriteAllText(Path.Combine(secrets, "postgres_password"), "test-postgres");
+        File.WriteAllText(Path.Combine(secrets, "s3_access_key"), "test-s3-access");
+        File.WriteAllText(Path.Combine(secrets, "s3_secret_key"), "test-s3-secret");
+        File.WriteAllText(Path.Combine(secrets, "tls_certificate_password"), certificatePassword);
+        if (withSmtpPassword)
+        {
+            File.WriteAllText(Path.Combine(secrets, "smtp_password"), "test-smtp");
+        }
+
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        File.WriteAllBytes(Path.Combine(secrets, "tls_certificate"), certificate.Export(X509ContentType.Pkcs12, certificatePassword));
+    }
+
+    private static Task<CommandResult> ComposeAsync(string directory, CancellationToken cancellation, params string[] args) =>
+        RunDockerAsync(directory, ["compose", "--project-name", Path.GetFileName(directory).ToLowerInvariant(), "--env-file", "operator.env", .. args], cancellation);
+
+    private static async Task<CommandResult> RunDockerAsync(string directory, string[] args, CancellationToken cancellation)
+    {
+        var start = new ProcessStartInfo("docker")
+        {
+            WorkingDirectory = directory,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        foreach (var arg in args)
+        {
+            start.ArgumentList.Add(arg);
+        }
+
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("Docker did not start.");
+        var stdout = process.StandardOutput.ReadToEndAsync(cancellation);
+        var stderr = process.StandardError.ReadToEndAsync(cancellation);
+        try
+        {
+            await process.WaitForExitAsync(cancellation);
+        }
+        catch (OperationCanceledException) when (!process.HasExited)
+        {
+            process.Kill(entireProcessTree: true);
+            throw;
+        }
+
+        return new(process.ExitCode, await stdout, await stderr);
+    }
+
+    private static void AssertSucceeded(CommandResult result) =>
+        Assert.True(result.ExitCode == 0, $"Docker exited with {result.ExitCode}:{Environment.NewLine}{result.Output}{result.Error}");
+
+    private sealed record CommandResult(int ExitCode, string Output, string Error);
+}

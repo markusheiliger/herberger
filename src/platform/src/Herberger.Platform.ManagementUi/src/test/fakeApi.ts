@@ -7,6 +7,9 @@ export interface FakeRoute {
   body?: unknown;
   /** Waits for this promise before answering, to observe the pending state. */
   delay?: Promise<void>;
+  /** Answers with headers immediately, but waits for this promise before sending the body. */
+  bodyDelay?: Promise<void>;
+  failure?: 'transport' | 'body';
 }
 
 export interface Call {
@@ -16,7 +19,18 @@ export interface Call {
   body: unknown;
 }
 
-/** Replaces fetch with answers for the given routes; later routes win. Returns the recorded calls. */
+export function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+/**
+ * Replaces fetch with answers for the given routes; later routes win. Returns the recorded calls.
+ * String paths without a query match any query; string paths with one must match exactly.
+ */
 export function fakeApi(routes: FakeRoute[]): Call[] {
   const calls: Call[] = [];
   vi.stubGlobal(
@@ -31,7 +45,9 @@ export function fakeApi(routes: FakeRoute[]): Call[] {
         .find(
           (r) =>
             (r.method ?? 'GET') === method &&
-            (typeof r.path === 'string' ? path.split('?')[0] === r.path : r.path.test(path)),
+            (typeof r.path === 'string'
+              ? (r.path.includes('?') ? path : path.split('?')[0]) === r.path
+              : r.path.test(path)),
         );
       if (route === undefined) {
         return new Response(
@@ -43,6 +59,29 @@ export function fakeApi(routes: FakeRoute[]): Call[] {
         await route.delay;
       }
       const status = route.status ?? 200;
+      if (route.failure === 'transport') throw new TypeError('Connection lost');
+      if (route.failure === 'body') {
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(new TypeError('Response body lost'));
+            },
+          }),
+          { status },
+        );
+      }
+      if (route.bodyDelay !== undefined) {
+        return new Response(
+          new ReadableStream({
+            async pull(controller) {
+              await route.bodyDelay;
+              controller.enqueue(new TextEncoder().encode(JSON.stringify(route.body)));
+              controller.close();
+            },
+          }),
+          { status },
+        );
+      }
       return new Response(route.body === undefined ? null : JSON.stringify(route.body), {
         status,
         headers: { 'Content-Type': status >= 400 ? 'application/problem+json' : 'application/json' },

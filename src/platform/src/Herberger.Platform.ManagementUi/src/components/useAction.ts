@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { ApiError } from '../api/client';
-import { useNotify } from './Notices';
+import { useNoticeActions } from './Notices';
 
 export interface ActionState {
   pending: boolean;
@@ -10,22 +10,32 @@ export interface ActionState {
 }
 
 /** One user action with pending feedback and a final success or error notice (FR-016). */
-export function useAction(): ActionState {
-  const notify = useNotify();
+export function useAction({
+  inlineErrors = false,
+  audience,
+  isDenied,
+}: {
+  inlineErrors?: boolean | ((error: ApiError) => boolean);
+  audience?: Parameters<typeof useNoticeActions>[0];
+  isDenied?: (() => boolean) | undefined;
+} = {}): ActionState {
+  const { notify, begin } = useNoticeActions(audience);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
 
   const run = useCallback(
     async (work: () => Promise<string | undefined>) => {
+      begin();
       setPending(true);
       setError(null);
       try {
         const message = await work();
-        if (message !== undefined) {
+        if (message !== undefined && !isDenied?.()) {
           notify('success', message);
         }
         return true;
       } catch (caught) {
+        if (isDenied?.()) return false;
         const apiError =
           caught instanceof ApiError
             ? caught
@@ -36,13 +46,15 @@ export function useAction(): ActionState {
                 detail: 'Something went wrong. Try again.',
               });
         setError(apiError);
-        notify('error', apiError.message);
+        if (!(typeof inlineErrors === 'function' ? inlineErrors(apiError) : inlineErrors)) {
+          notify('error', apiError.message);
+        }
         return false;
       } finally {
         setPending(false);
       }
     },
-    [notify],
+    [begin, inlineErrors, isDenied, notify],
   );
 
   return { pending, error, run };

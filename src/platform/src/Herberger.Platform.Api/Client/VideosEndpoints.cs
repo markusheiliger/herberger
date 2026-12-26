@@ -1,6 +1,7 @@
 using Herberger.Platform.Api.Authentication;
 using Herberger.Platform.Api.Authorization;
 using Herberger.Platform.Api.Configuration;
+using Herberger.Platform.Api.Hosting;
 using Herberger.Platform.Api.Http;
 using Herberger.Platform.Api.Media;
 using Herberger.Platform.Api.Problems;
@@ -10,7 +11,6 @@ using Herberger.Platform.Domain.Media;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Uploads;
 using Herberger.Platform.Persistence.Videos;
-using Herberger.Platform.Processing.Workflows;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 
@@ -30,6 +30,7 @@ public static class VideosEndpoints
         ArgumentNullException.ThrowIfNull(group);
         group.MapPost(Uploads, CreateUploadAsync).Produces<UploadCreatedResponse>(StatusCodes.Status201Created);
         group.MapPut(Uploads + "/{uploadId:guid}/parts/{partNumber:int}", PutPartAsync)
+            .WithBinaryRequestBody()
             .Produces(StatusCodes.Status204NoContent)
             .WithMetadata(new RequestSizeLimitAttribute(UploadSessionService.MaxPartSize));
         group.MapGet(Uploads + "/{uploadId:guid}", GetUploadAsync).Produces<UploadProgressResponse>();
@@ -53,7 +54,9 @@ public static class VideosEndpoints
         }
 
         var owner = new UploadOwner(http.GetCurrentMember().Id, null);
-        var (session, problem) = await uploads.CreateAsync(UploadPurpose.Video, owner, matchId, request, options.Value.Media.MaxSizeBytes, cancellationToken)
+        var (session, problem) = await uploads.CreateAsync(
+            UploadPurpose.Video, owner, matchId, request, options.Value.Media.MaxSizeBytes, cancellationToken,
+            AuthorizeUploadWrite(matchId, http, cancellationToken))
             .ConfigureAwait(false);
         if (problem is not null)
         {
@@ -74,7 +77,8 @@ public static class VideosEndpoints
             return await Denials.NotFoundAsync(http).ConfigureAwait(false);
         }
 
-        return await uploads.PutPartAsync(owned.Value.Session, partNumber, http.Request, cancellationToken).ConfigureAwait(false)
+        return await uploads.PutPartAsync(
+            owned.Value.Session, partNumber, http.Request, cancellationToken, AuthorizeUploadWrite(matchId, http, cancellationToken)).ConfigureAwait(false)
             ?? TypedResults.NoContent();
     }
 
@@ -88,7 +92,7 @@ public static class VideosEndpoints
     }
 
     private static async Task<IResult> CompleteUploadAsync(
-        Guid matchId, Guid uploadId, HttpContext http, PlatformDatabase database, UploadSessionService uploads, MediaIntake intake, TimeProvider time,
+        Guid matchId, Guid uploadId, HttpContext http, PlatformDatabase database, UploadSessionService uploads, TimeProvider time,
         CancellationToken cancellationToken)
     {
         if (await OwnedUploadAsync(matchId, uploadId, http, database, uploads, cancellationToken).ConfigureAwait(false) is null)
@@ -97,12 +101,10 @@ public static class VideosEndpoints
         }
 
         var memberId = http.GetCurrentMember().Id;
-        var startIntake = false;
         var completion = await uploads.CompleteAsync(
             uploadId,
             async (session, upload, videoId) =>
             {
-                startIntake = true;
                 var video = new Video
                 {
                     Id = videoId,
@@ -115,22 +117,22 @@ public static class VideosEndpoints
                 };
                 await new CreateVideoCommand(video).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
             },
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            AuthorizeUploadWrite(matchId, http, cancellationToken)).ConfigureAwait(false);
+        if (completion.AccessLost)
+        {
+            return await Denials.NotFoundAsync(http).ConfigureAwait(false);
+        }
+
         if (completion.Problem is not null)
         {
             return completion.Problem;
         }
 
         var videoId = completion.ResultId!.Value;
-        if (startIntake)
-        {
-            await intake.StartAsync(videoId).ConfigureAwait(false);
-        }
-
-        var row = await database.ReadAsync(s => new GetVideoQuery(videoId, null).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
         return TypedResults.Accepted(
             $"{Routing.ApiRoutes.Client}/videos/{videoId}",
-            new VideoUploadCompletedResponse(videoId, row?.InspectionState ?? EnumText.ToText(InspectionState.Pending)));
+            new VideoUploadCompletedResponse(videoId, EnumText.ToText(InspectionState.Pending)));
     }
 
     private static async Task<IResult> CancelUploadAsync(
@@ -142,7 +144,8 @@ public static class VideosEndpoints
             return await Denials.NotFoundAsync(http).ConfigureAwait(false);
         }
 
-        return await uploads.AbortAsync(owned.Value.Session, cancellationToken).ConfigureAwait(false) ?? TypedResults.NoContent();
+        return await uploads.AbortAsync(owned.Value.Session, cancellationToken, AuthorizeUploadWrite(matchId, http, cancellationToken))
+            .ConfigureAwait(false) ?? TypedResults.NoContent();
     }
 
     private static async Task<IResult> ListVideosAsync(
@@ -158,7 +161,9 @@ public static class VideosEndpoints
             return await Denials.NotFoundAsync(http).ConfigureAwait(false);
         }
 
-        var result = await database.ReadAsync(s => new ListMatchVideosQuery(matchId, page).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var memberId = http.GetCurrentMember().Id;
+        var result = await database.ReadAsync(s => new ListMatchVideosQuery(matchId, memberId, page).ExecuteAsync(s, cancellationToken), cancellationToken)
+            .ConfigureAwait(false);
         return TypedResults.Ok(result.ToResponse(VideoResponse.From));
     }
 
@@ -205,11 +210,17 @@ public static class VideosEndpoints
         }
 
         var found = await uploads.GetAsync(uploadId, cancellationToken).ConfigureAwait(false);
-        return found is { } upload
-            && upload.Session.Purpose == EnumText.ToText(UploadPurpose.Video)
-            && upload.Session.MatchId == matchId
-            && upload.Session.OwnerMemberId == http.GetCurrentMember().Id
-                ? upload
-                : null;
+        return found is { } upload && IsOwnedVideoUpload(upload.Session, matchId, http.GetCurrentMember().Id) ? upload : null;
+    }
+
+    private static bool IsOwnedVideoUpload(UploadSessionRow upload, Guid matchId, Guid memberId) =>
+        upload.Purpose == EnumText.ToText(UploadPurpose.Video) && upload.MatchId == matchId && upload.OwnerMemberId == memberId;
+
+    private static UploadWriteAuthorization AuthorizeUploadWrite(Guid matchId, HttpContext http, CancellationToken cancellationToken)
+    {
+        var member = http.GetCurrentMember();
+        return (session, upload) => IsOwnedVideoUpload(upload, matchId, member.Id)
+            ? CreateVideoCommand.AuthorizeAsync(session, matchId, member.Id, member.SecurityStamp, cancellationToken)
+            : Task.FromResult(false);
     }
 }

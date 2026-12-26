@@ -3,7 +3,7 @@ using Herberger.Platform.Persistence.Sql;
 
 namespace Herberger.Platform.Persistence.Teams;
 
-/// <summary>Loads one team, archived or not, with the IDs of the members who coach it.</summary>
+/// <summary>Loads one team, archived or not.</summary>
 public sealed record GetTeamQuery(Guid Id)
 {
     public Task<TeamRow?> ExecuteAsync(DbSession session, CancellationToken cancellationToken)

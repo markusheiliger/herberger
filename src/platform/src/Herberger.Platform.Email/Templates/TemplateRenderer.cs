@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Encodings.Web;
 using Fluid;
 using Herberger.Platform.Domain.Common;
+using Herberger.Platform.Persistence.Email;
 
 namespace Herberger.Platform.Email.Templates;
 

@@ -7,15 +7,15 @@ namespace Herberger.Platform.Persistence.Email;
 /// Records a failed send. With a <see cref="NextAttemptAt"/> the email stays queued for an automatic retry;
 /// without one it becomes <c>failed</c> and is shown to administrators (research R11).
 /// </summary>
-public sealed record MarkEmailAttemptFailedCommand(Guid Id, string Error, DateTimeOffset? NextAttemptAt)
+public sealed record MarkEmailAttemptFailedCommand(Guid Id, DateTimeOffset LeaseUntil, DateTimeOffset Now, string Error, DateTimeOffset? NextAttemptAt)
 {
-    public Task ExecuteAsync(DbSession session, CancellationToken cancellationToken)
+    public async Task<bool> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
-        return session.Connection.ExecuteAsync(new CommandDefinition(
+        return await session.Connection.ExecuteAsync(new CommandDefinition(
             SqlResource.For<MarkEmailAttemptFailedCommand>(),
-            new { Id, Error, NextAttemptAt },
+            new { Id, LeaseUntil, Now, Error, NextAttemptAt },
             session.Transaction,
-            cancellationToken: cancellationToken));
+            cancellationToken: cancellationToken)).ConfigureAwait(false) == 1;
     }
 }

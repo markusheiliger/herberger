@@ -46,7 +46,7 @@ public sealed class Member
 
     /// <summary>Creates an invited member (FR-008).</summary>
     public static Result<Member> Invite(
-        string email, string displayName, bool isAdministrator, Guid? invitedBy, TimeProvider time)
+        string email, string displayName, bool isAdministrator, Guid? invitedBy, TimeProvider time, Guid? id = null)
     {
         ArgumentNullException.ThrowIfNull(time);
         var error = ValidateEmail(email) ?? ValidateDisplayName(displayName);
@@ -57,7 +57,7 @@ public sealed class Member
 
         return Result.Success<Member>(new Member
         {
-            Id = Ids.New(time),
+            Id = id ?? Ids.New(time),
             Email = email.Trim(),
             DisplayName = displayName.Trim(),
             IsAdministrator = isAdministrator,
@@ -81,6 +81,22 @@ public sealed class Member
         PasswordHash = passwordHash;
         ActivatedAt = now;
         SecurityStamp = NewSecurityStamp();
+        return Result.Success();
+    }
+
+    /// <summary>Replaces an active member's password and invalidates their existing sessions.</summary>
+    public Result ChangePassword(string passwordHash)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(passwordHash);
+        if (Status != MemberStatus.Active)
+        {
+            return Result.Failure(DomainError.Conflict("Only active members can change their password."));
+        }
+
+        PasswordHash = passwordHash;
+        SecurityStamp = NewSecurityStamp();
+        AccessFailedCount = 0;
+        LockoutEnd = null;
         return Result.Success();
     }
 
@@ -111,14 +127,17 @@ public sealed class Member
     {
         if (Status != MemberStatus.Revoked)
         {
-            return Result.Failure(DomainError.Conflict("This member still has access. Only members whose access was revoked can be invited again."));
+            return Result.Failure(DomainError.Conflict("This member's access has not been revoked. Ask them to sign in or use their existing invitation instead."));
         }
 
         Status = MemberStatus.Invited;
         InvitedBy = invitedBy;
         InvitedAt = now;
+        ActivatedAt = null;
         RevokedAt = null;
         PasswordHash = null;
+        AccessFailedCount = 0;
+        LockoutEnd = null;
         SecurityStamp = NewSecurityStamp();
         return Result.Success();
     }

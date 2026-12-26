@@ -3,21 +3,17 @@ using Herberger.Platform.Persistence.Sql;
 
 namespace Herberger.Platform.Persistence.Staff;
 
-/// <summary>Revokes an active registration and, in the same statement, ends every open attempt it claimed as failed, which invalidates their job credentials. Returns null when the registration wasn't active.</summary>
-public sealed record RevokeManagerCommand(Guid Id, Guid RevokedBy, string Reason, DateTimeOffset Now)
+/// <summary>Revokes an active registration immediately; its open attempts are settled by the maintenance sweep.</summary>
+public sealed record RevokeManagerCommand(Guid Id, Guid RevokedBy, DateTimeOffset Now)
 {
-    public async Task<IReadOnlyList<EndedAttempt>?> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
+    public async Task<bool> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
-        var rows = (await session.Connection.QueryAsync<RevokedRow>(new CommandDefinition(
+        return await session.Connection.ExecuteAsync(new CommandDefinition(
             SqlResource.For<RevokeManagerCommand>(),
-            new { Id, RevokedBy, Reason, Now },
+            new { Id, RevokedBy, Now },
             session.Transaction,
-            cancellationToken: cancellationToken)).ConfigureAwait(false)).AsList();
-        return rows.Count == 0
-            ? null
-            : rows.Where(r => r.AttemptId is not null).Select(r => new EndedAttempt(r.AttemptId!.Value, r.JobId!.Value)).ToList();
+            cancellationToken: cancellationToken)).ConfigureAwait(false) == 1;
     }
 
-    private sealed record RevokedRow(Guid ManagerId, Guid? AttemptId, Guid? JobId);
 }

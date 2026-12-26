@@ -25,10 +25,50 @@ public static class SecretsConfiguration
     /// <summary>Secrets the Platform and <c>initialize</c> cannot run without.</summary>
     public static readonly IReadOnlyList<string> Required = [PostgresPassword, S3AccessKey, S3SecretKey];
 
-    public static IConfigurationBuilder AddPlatformSecrets(this IConfigurationBuilder builder, string? directory = null)
+    private static readonly string[] _textSecrets = [PostgresPassword, S3AccessKey, S3SecretKey, SmtpPassword, TlsCertificatePassword];
+
+    public static IConfigurationBuilder AddPlatformSecrets(
+        this IConfigurationBuilder builder, bool allowLocalOverrides, string? directory = null)
     {
         ArgumentNullException.ThrowIfNull(builder);
+        if (!allowLocalOverrides)
+        {
+            // Mask conventional configuration sources before adding the mounted files.
+            builder.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [PostgresPassword] = null,
+                [S3AccessKey] = null,
+                [S3SecretKey] = null,
+                [SmtpPassword] = null,
+                [TlsCertificatePassword] = null,
+                [$"ConnectionStrings:{ConnectionStringName}"] = null,
+                ["Herberger:ObjectStore:AccessKey"] = null,
+                ["Herberger:ObjectStore:SecretKey"] = null,
+                ["Herberger:Smtp:Password"] = null,
+            });
+        }
+
         var path = directory ?? Environment.GetEnvironmentVariable("HERBERGER_SECRETS_DIR") ?? DefaultDirectory;
+        if (!allowLocalOverrides && Directory.Exists(path))
+        {
+            foreach (var name in _textSecrets.Append(TlsCertificate))
+            {
+                var file = Path.Combine(path, name);
+                try
+                {
+                    using var stream = File.OpenRead(file);
+                }
+                catch (FileNotFoundException)
+                {
+                    // Required secrets are checked after the configuration sources are loaded.
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    throw new PlatformStartupException($"The secret '{name}' could not be read. Check the mounted file and its permissions.");
+                }
+            }
+        }
+
         return Directory.Exists(path) ? builder.AddKeyPerFile(path, optional: true) : builder;
     }
 
@@ -77,7 +117,7 @@ public static class SecretsConfiguration
     public static IReadOnlyList<string> SecretValues(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
-        return new[] { PostgresPassword, S3AccessKey, S3SecretKey, SmtpPassword, TlsCertificatePassword }
+        return _textSecrets
             .Select(name => configuration[name])
             .Where(v => !string.IsNullOrEmpty(v) && v.Length >= 4)
             .Select(v => v!)

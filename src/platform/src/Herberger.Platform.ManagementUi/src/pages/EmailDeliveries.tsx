@@ -1,6 +1,7 @@
-import { useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { api } from '../api/client';
 import type { EmailDelivery } from '../api/types';
+import { useBackgroundOperations, useOperationListDenial } from '../components/BackgroundOperations';
 import { DataTable } from '../components/DataTable';
 import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
@@ -12,16 +13,57 @@ import { deliveryStatusLabel, formatDateTime, templateLabel } from '../format';
 export function EmailDeliveries() {
   const filterId = useId();
   const [status, setStatus] = useState('failed');
-  const list = usePagedList<EmailDelivery>(status === '' ? '/email-deliveries' : `/email-deliveries?status=${status}`);
+  const onAccessDenied = useOperationListDenial('delivery');
+  const list = usePagedList<EmailDelivery>(status === '' ? '/email-deliveries' : `/email-deliveries?status=${status}`, {
+    onAccessDenied,
+  });
+  const { reload } = list;
   const retry = useAction();
   const [busyId, setBusyId] = useState<string | null>(null);
+  const filter = useRef<HTMLSelectElement>(null);
+  // A list reload remounts rows, so any focused retry control that disappears hands focus to the filter.
+  const retryButton = useCallback((button: HTMLButtonElement | null) => {
+    return () => {
+      if (button !== null && document.activeElement === button) filter.current?.focus();
+    };
+  }, []);
+  const { operations, submit } = useBackgroundOperations();
+  const retries = operations.filter((operation) => operation.kind === 'email');
+  const retryStatuses = retries
+    .filter(({ confirmBy, retryTarget, receiptMissing }) => confirmBy === undefined || (retryTarget && receiptMissing))
+    .map(
+      ({ id, retryId, status, targetUnavailable, receiptMissing }) =>
+        `${id}:${retryId}:${status}:${targetUnavailable}:${receiptMissing}`,
+    )
+    .sort()
+    .join(',');
+  const previousStatuses = useRef(retryStatuses);
+
+  useEffect(() => {
+    if (previousStatuses.current !== retryStatuses) {
+      previousStatuses.current = retryStatuses;
+      reload();
+    }
+  }, [retryStatuses, reload]);
 
   const retryDelivery = async (delivery: EmailDelivery) => {
     setBusyId(delivery.id);
     await retry.run(async () => {
-      await api(`/email-deliveries/${delivery.id}/retry`, { method: 'POST' });
-      list.replace({ ...delivery, status: 'queued', attemptCount: 0, lastError: null }, (d) => d.id);
-      return `The email to ${delivery.recipient} is queued again.`;
+      const retryId =
+        retries.find(({ id, receiptMissing }) => id === delivery.id && receiptMissing)?.retryId ?? crypto.randomUUID();
+      const operation = {
+        kind: 'email',
+        id: delivery.id,
+        label: delivery.recipient,
+        status: 'queued',
+        retryId,
+      } as const;
+      await submit(
+        operation,
+        () => api(`/email-deliveries/${delivery.id}/retry?operationId=${retryId}`, { method: 'POST' }),
+        () => operation,
+        { kind: 'delivery' },
+      );
     });
     setBusyId(null);
   };
@@ -31,7 +73,7 @@ export function EmailDeliveries() {
       <PageTitle title="Email deliveries" />
       <div className="field">
         <label htmlFor={filterId}>Show</label>
-        <select id={filterId} value={status} onChange={(e) => setStatus(e.target.value)}>
+        <select ref={filter} id={filterId} value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="failed">Failed deliveries</option>
           <option value="queued">Queued deliveries</option>
           <option value="sent">Sent deliveries</option>
@@ -40,6 +82,7 @@ export function EmailDeliveries() {
       </div>
       <DataTable
         caption="Email deliveries"
+        preserveRowFocus
         list={list}
         rowKey={(d) => d.id}
         empty={
@@ -56,20 +99,33 @@ export function EmailDeliveries() {
           { header: 'Created', cell: (d) => formatDateTime(d.createdAt) },
           {
             header: 'Actions',
-            cell: (d) =>
-              d.status === 'failed' ? (
+            cell: (d) => {
+              const action = retries.some(({ id, receiptMissing }) => id === d.id && receiptMissing)
+                ? 'Retry submission'
+                : 'Retry';
+              return d.status === 'failed' &&
+                ((retry.pending && busyId === d.id) ||
+                  !retries.some(
+                    ({ id, status, receiptMissing, targetUnavailable }) =>
+                      id === d.id &&
+                      (targetUnavailable || ((status === 'queued' || status === 'sent') && !receiptMissing)),
+                  )) ? (
                 <PendingButton
+                  ref={retryButton}
                   type="button"
                   pending={retry.pending && busyId === d.id}
+                  disabled={retry.pending && busyId !== d.id}
                   pendingLabel="Retrying…"
-                  aria-label={`Retry email to ${d.recipient}`}
+                  pendingAnnouncement={`Retrying email to ${d.recipient}.`}
+                  aria-label={`${action} email to ${d.recipient}`}
                   onClick={() => void retryDelivery(d)}
                 >
-                  Retry
+                  {action}
                 </PendingButton>
               ) : (
                 '—'
-              ),
+              );
+            },
           },
         ]}
       />

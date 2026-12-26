@@ -23,6 +23,8 @@ public sealed record StaffManagerRow
     public DateTimeOffset? RevokedAt { get; init; }
 
     public DateTimeOffset? LastSeenAt { get; init; }
+
+    public string? SettlementStatus { get; init; }
 }
 
 /// <summary>A job (data-model.md Job).</summary>
@@ -92,6 +94,8 @@ public sealed record JobAttemptRow
     public Guid AnalysisId { get; init; }
 
     public DateTimeOffset ClaimExpiresAt => JobAttempt.ExpiresAt(ClaimedAt, LastProgressAt);
+
+    public string? AnalysisStage { get; init; }
 }
 
 /// <summary>An input a job may read.</summary>
@@ -110,3 +114,5 @@ public sealed record JobInputRow
 
 /// <summary>An attempt that just ended, and its job.</summary>
 public sealed record EndedAttempt(Guid AttemptId, Guid JobId);
+
+public sealed record SweptAttempt(Guid AttemptId, Guid JobId, Guid ManagerId);

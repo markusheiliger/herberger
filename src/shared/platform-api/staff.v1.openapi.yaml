@@ -133,39 +133,63 @@ paths:
                 $ref: "#/components/schemas/JobDescriptor"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "500":
+          description: "unexpected: a Platform error prevented reading the job descriptor; retry with the same active claim"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          $ref: "#/components/responses/JobDescriptorUnavailable"
   /job/inputs/{inputId}:
+    parameters:
+      - name: inputId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/Range"
+      - $ref: "#/components/parameters/IfRange"
+      - $ref: "#/components/parameters/StreamIfMatch"
+      - $ref: "#/components/parameters/IfNoneMatch"
+      - $ref: "#/components/parameters/IfModifiedSince"
+      - $ref: "#/components/parameters/IfUnmodifiedSince"
     get:
       operationId: readJobInput
       summary: Stream one listed input; supports Range, If-Range, ETag and HEAD (research R6).
       security:
         - jobCredential: []
-      parameters:
-        - name: inputId
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-        - name: Range
-          in: header
-          required: false
-          schema:
-            type: string
       responses:
         "200":
           description: The whole input, with its stored content type (video/mp4 or the detection results' type)
-          content:
+          headers: &inputHeaders
+            Accept-Ranges:
+              schema:
+                type: string
+            Content-Range:
+              description: Byte interval and total size for a partial response.
+              schema:
+                type: string
+            Content-Length:
+              description: Size in bytes of the full representation or the selected range.
+              schema:
+                type: integer
+                format: int64
+            ETag:
+              $ref: "#/components/headers/StreamETag"
+            Last-Modified:
+              $ref: "#/components/headers/StreamLastModified"
+          content: &inputContent
             "*/*":
               schema:
                 $ref: "#/components/schemas/Binary"
         "206":
           description: The requested range
-          content:
-            "*/*":
-              schema:
-                $ref: "#/components/schemas/Binary"
+          headers: *inputHeaders
+          content: *inputContent
         "304":
-          description: Not modified
+          $ref: "#/components/responses/StreamNotModified"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "404":
@@ -181,27 +205,25 @@ paths:
       summary: The input's headers without its content.
       security:
         - jobCredential: []
-      parameters:
-        - name: inputId
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-        - name: Range
-          in: header
-          required: false
-          schema:
-            type: string
       responses:
         "200":
           description: The whole input's headers
+          headers: *inputHeaders
         "206":
           description: The requested range's headers
+          headers: *inputHeaders
+        "304":
+          $ref: "#/components/responses/StreamNotModified"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "404":
           $ref: "#/components/responses/NotFound"
+        "412":
+          $ref: "#/components/responses/StreamHeadPreconditionFailed"
+        "416":
+          $ref: "#/components/responses/StreamHeadRangeNotSatisfiable"
+        "503":
+          $ref: "#/components/responses/StreamHeadUnavailable"
   /job/progress:
     post:
       operationId: reportProgress
@@ -225,6 +247,8 @@ paths:
           $ref: "#/components/responses/ValidationFailed"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /job/artifacts/uploads:
     post:
       operationId: createArtifactUpload
@@ -240,6 +264,13 @@ paths:
       responses:
         "201":
           description: Created
+          headers:
+            Location:
+              required: true
+              description: The artifact upload session's progress URL.
+              schema:
+                type: string
+                format: uri-reference
           content:
             application/json:
               schema:
@@ -250,6 +281,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "413":
           $ref: "#/components/responses/TooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "503":
           $ref: "#/components/responses/DependencyUnavailable"
   /job/artifacts/uploads/{uploadId}:
@@ -291,6 +324,9 @@ paths:
     put:
       operationId: putArtifactUploadPart
       summary: Send one part; re-sending a part replaces it.
+      description: >-
+        If the Platform returns 409 because the stored upload no longer exists, start a new upload.
+        If the file is already assembled, complete the existing upload without resending parts.
       security:
         - jobCredential: []
       parameters:
@@ -327,6 +363,9 @@ paths:
     post:
       operationId: completeArtifactUpload
       summary: Complete the upload. Completing it again returns the same result.
+      description: >-
+        If an interrupted replacement left parts out of sync, resend the parts named in the 409 problem detail and retry completion.
+        If the stored upload no longer exists and no assembled file can be recovered, the 409 problem detail directs you to start a new upload.
       security:
         - jobCredential: []
       parameters:
@@ -350,6 +389,12 @@ paths:
     post:
       operationId: reportOutcome
       summary: Report the final outcome. Idempotent; a repeated report returns the stored outcome (FR-031).
+      description: >-
+        Success requires exactly one completed artifact upload owned by this attempt and matching the job's
+        artifact kind (409 otherwise). After an outcome is recorded, the credential can only replay it here.
+        First reports accept at most one upload ID, including failures (409 otherwise), and at most
+        16 KiB of JSON (413 otherwise). Replay returns the stored outcome without validating new output metadata.
+        Expiry, analysis withdrawal, and Manager revocation invalidate the credential.
       security:
         - jobCredential: []
       requestBody:
@@ -371,6 +416,11 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/TooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+
 components:
   securitySchemes:
     managerSecret:
@@ -536,6 +586,8 @@ components:
           enum: [succeeded, failed]
         artifactUploadIds:
           type: [array, "null"]
+          maxItems: 1
+          description: At most one upload for a first report; success requires exactly one completed upload.
           items:
             type: string
             format: uuid
@@ -567,6 +619,12 @@ components:
       description: An RFC 9457 problem document (contracts/http-conventions.md § Errors). It never contains stack traces, SQL, object-store keys or other members' data.
       type: object
       required: [type, title, status]
+      if:
+        properties:
+          type:
+            const: "https://herberger.app/problems/validation-failed"
+      then:
+        required: [errors]
       properties:
         type:
           type: string
@@ -583,9 +641,11 @@ components:
           type: string
         errors:
           type: object
-          description: For validation-failed, the messages for each field.
+          description: Required for validation-failed. Messages keyed by field, or a request location when no safe field is available.
+          minProperties: 1
           additionalProperties:
             type: array
+            minItems: 1
             items:
               type: string
         supportedVersions:
@@ -681,6 +741,55 @@ components:
       description: The record's current ETag. Missing returns 428; stale returns 409.
       schema:
         type: string
+    Range:
+      name: Range
+      in: header
+      description: A single byte range, for example `bytes=0-1048575`.
+      schema:
+        type: string
+    IfRange:
+      name: If-Range
+      in: header
+      description: With Range, return 206 if the strong ETag or HTTP-date matches; otherwise ignore Range and return 200.
+      schema:
+        type: string
+    StreamIfMatch:
+      name: If-Match
+      in: header
+      description: Require a matching strong ETag (or `*` for an existing representation); otherwise return 412.
+      schema:
+        type: string
+    IfNoneMatch:
+      name: If-None-Match
+      in: header
+      description: Return 304 if an ETag matches (or `*` matches an existing representation).
+      schema:
+        type: string
+    IfModifiedSince:
+      name: If-Modified-Since
+      in: header
+      description: Return 304 if the representation has not changed since this HTTP-date; ignored with If-None-Match.
+      schema:
+        type: string
+    IfUnmodifiedSince:
+      name: If-Unmodified-Since
+      in: header
+      description: Return 412 if the representation has changed since this HTTP-date; ignored with If-Match.
+      schema:
+        type: string
+  headers:
+    StreamETag:
+      description: Entity tag for the stored representation.
+      schema:
+        type: string
+    StreamLastModified:
+      description: Last modification time of the stored representation as an HTTP-date.
+      schema:
+        type: string
+    RetryAfter:
+      description: Seconds to wait before retrying.
+      schema:
+        type: integer
   responses:
     ValidationFailed:
       description: "validation-failed or unsupported-version"
@@ -718,6 +827,12 @@ components:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
+    UnsupportedMediaType:
+      description: "unsupported-media-type: send a JSON request body with Content-Type: application/json"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
     PreconditionRequired:
       description: "precondition-required: If-Match is missing"
       content:
@@ -730,12 +845,54 @@ components:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
+    StreamNotModified:
+      description: The input is unchanged (If-None-Match or If-Modified-Since); no body.
+      headers:
+        ETag:
+          $ref: "#/components/headers/StreamETag"
+        Last-Modified:
+          $ref: "#/components/headers/StreamLastModified"
     PreconditionFailed:
-      description: "If-Range or If-Match didn't match"
+      description: "precondition-failed: refresh the media metadata and retry with a current ETag or modification date."
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
     RangeNotSatisfiable:
-      description: The requested range is outside the content
+      description: "range-not-satisfiable: request a range within the media length or retry without a Range header."
+      headers: &unsatisfiedRangeHeaders
+        Content-Range:
+          description: Total length as `bytes */length` when supplied by storage.
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    StreamHeadPreconditionFailed:
+      description: If-Match or If-Unmodified-Since failed; no body.
+    StreamHeadRangeNotSatisfiable:
+      description: The requested byte range is outside the input; no body.
+      headers: *unsatisfiedRangeHeaders
+    StreamHeadUnavailable:
+      description: A backing service or stored input is unavailable; retry later. No body.
+      headers:
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
+    JobDescriptorUnavailable:
+      description: "dependency-unavailable: job input metadata or a backing service is unavailable; retry with the same active claim"
+      headers:
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
     DependencyUnavailable:
       description: "dependency-unavailable: a backing service is unavailable; retry after the Retry-After interval"
+      headers:
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
       content:
         application/problem+json:
           schema:

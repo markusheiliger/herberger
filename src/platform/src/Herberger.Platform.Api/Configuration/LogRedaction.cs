@@ -13,6 +13,11 @@ public sealed partial class SecretRedactor(IReadOnlyList<string> secretValues)
     public string Redact(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
+        text = UrlCredentialsPattern().Replace(text, m =>
+            m.Groups["scheme"].Value +
+            (m.Groups["userinfo"].Success ? Mask + "@" : string.Empty) +
+            m.Groups["location"].Value +
+            (m.Groups["delimiter"].Success ? m.Groups["delimiter"].Value + Mask : string.Empty));
         foreach (var secret in secretValues)
         {
             text = text.Replace(secret, Mask, StringComparison.Ordinal);
@@ -21,8 +26,11 @@ public sealed partial class SecretRedactor(IReadOnlyList<string> secretValues)
         return CredentialPattern().Replace(text, m => m.Groups["prefix"].Value + Mask);
     }
 
-    [GeneratedRegex(@"(?<prefix>\b(?:hm_|hj_|Bearer\s+|Password=|password=))[^\s;,""']+")]
+    [GeneratedRegex(@"(?<prefix>\b(?:hm_|hj_|Bearer\s+|Password=))(?:""[^""]*""|'[^']*'|[^\s;,""']+)", RegexOptions.IgnoreCase)]
     private static partial Regex CredentialPattern();
+
+    [GeneratedRegex(@"(?<scheme>https?://)(?:(?<userinfo>[^\s/?#@""'<>]+)@)?(?<location>[^\s?#""'<>]+)(?:(?<delimiter>[?#])[^\s""'<>]*)?", RegexOptions.IgnoreCase)]
+    private static partial Regex UrlCredentialsPattern();
 }
 
 /// <summary>A console formatter that writes the simple format with secrets and credentials redacted.</summary>

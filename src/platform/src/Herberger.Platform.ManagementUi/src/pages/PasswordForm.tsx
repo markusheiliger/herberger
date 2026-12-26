@@ -1,32 +1,95 @@
-import { useState, type FormEvent } from 'react';
-import { ApiError } from '../api/client';
+import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { Link } from 'react-router';
+import { api, UnconfirmedMutation } from '../api/client';
 import { PendingButton } from '../components/PendingButton';
 import { TextField } from '../components/TextField';
+import { useAction } from '../components/useAction';
 
 interface PasswordFormProps {
   submitLabel: string;
-  pending: boolean;
-  error: ApiError | null;
-  onSubmit: (password: string) => void;
+  endpoint: string;
+  successMessage: string;
+  completionDetail?: string;
+  unconfirmedMessage: string;
+  requestAnotherLink: string;
+  instructions?: string;
 }
 
 /** A new password with confirmation, used by invitation activation and account recovery. */
-export function PasswordForm({ submitLabel, pending, error, onSubmit }: PasswordFormProps) {
+export function PasswordForm({
+  submitLabel,
+  endpoint,
+  successMessage,
+  completionDetail,
+  unconfirmedMessage,
+  requestAnotherLink,
+  instructions,
+}: PasswordFormProps) {
+  const action = useAction({ audience: 'public' });
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [mismatch, setMismatch] = useState(false);
+  const [outcome, setOutcome] = useState<'done' | 'unconfirmed' | null>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const confirmationField = useRef<HTMLInputElement>(null);
+  const continuation = useRef<HTMLAnchorElement>(null);
+  const moveFocus = useRef(false);
+
+  useLayoutEffect(() => {
+    if (outcome !== null && moveFocus.current && document.activeElement === document.body) {
+      continuation.current?.focus();
+    }
+  }, [outcome]);
+
+  useLayoutEffect(() => {
+    if (mismatch) confirmationField.current?.focus();
+  }, [mismatch]);
+
+  const finish = (result: NonNullable<typeof outcome>) => {
+    moveFocus.current = form.current?.contains(document.activeElement) ?? false;
+    setPassword('');
+    setConfirmation('');
+    setOutcome(result);
+  };
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (action.pending) return;
     const differs = password !== confirmation;
     setMismatch(differs);
+    if (differs && mismatch) confirmationField.current?.focus();
     if (!differs) {
-      onSubmit(password);
+      void action.run(async () => {
+        try {
+          await api(endpoint, { method: 'POST', body: { password } });
+        } catch (error) {
+          if (!(error instanceof UnconfirmedMutation)) throw error;
+          finish('unconfirmed');
+          throw new UnconfirmedMutation(`${unconfirmedMessage} Try signing in before requesting another link.`);
+        }
+        finish('done');
+        return successMessage;
+      });
     }
   };
 
+  if (outcome !== null) {
+    return (
+      <p>
+        {outcome === 'done' ? completionDetail && `${completionDetail} ` : `${unconfirmedMessage} `}
+        <Link ref={continuation} to="/sign-in">
+          {outcome === 'done' ? 'Sign in' : 'Try signing in'}
+        </Link>{' '}
+        {outcome === 'done'
+          ? 'with your email address and the new password.'
+          : `with the password you just submitted. If it doesn’t work, ${requestAnotherLink}`}
+      </p>
+    );
+  }
+
   return (
-    <form onSubmit={submit} noValidate>
+    <form ref={form} onSubmit={submit} noValidate>
+      {instructions !== undefined && <p>{instructions}</p>}
       <TextField
         label="New password"
         type="password"
@@ -34,10 +97,11 @@ export function PasswordForm({ submitLabel, pending, error, onSubmit }: Password
         hint="Use at least 12 characters. A few unrelated words work well."
         value={password}
         onChange={(e) => setPassword(e.target.value)}
-        error={error?.fieldError('password')}
+        error={action.error?.fieldError('password')}
         required
       />
       <TextField
+        ref={confirmationField}
         label="Repeat the new password"
         type="password"
         autoComplete="new-password"
@@ -46,7 +110,12 @@ export function PasswordForm({ submitLabel, pending, error, onSubmit }: Password
         error={mismatch ? 'The passwords are different. Type the same password in both fields.' : undefined}
         required
       />
-      <PendingButton type="submit" pending={pending} pendingLabel="Saving…">
+      <PendingButton
+        type="submit"
+        pending={action.pending}
+        pendingLabel="Saving…"
+        pendingAnnouncement="Saving your new password…"
+      >
         {submitLabel}
       </PendingButton>
     </form>

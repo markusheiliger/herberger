@@ -5,6 +5,15 @@
     <IsTestProject>true</IsTestProject>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\..\integration\Herberger.Platform.IntegrationTests\Infrastructure\PlatformFactory.cs" Link="Infrastructure\PlatformFactory.cs" />
+    <Compile Include="..\..\integration\Herberger.Platform.IntegrationTests\Infrastructure\PostgresFixture.cs" Link="Infrastructure\PostgresFixture.cs" />
+    <Compile Include="..\..\integration\Herberger.Platform.IntegrationTests\Infrastructure\RustFsFixture.cs" Link="Infrastructure\RustFsFixture.cs" />
+    <Compile Include="..\..\integration\Herberger.Platform.IntegrationTests\Infrastructure\SmtpCaptureServer.cs" Link="Infrastructure\SmtpCaptureServer.cs" />
+    <Compile Include="..\..\integration\Herberger.Platform.IntegrationTests\Infrastructure\StorageRequestFailure.cs" Link="Infrastructure\StorageRequestFailure.cs" />
+    <Compile Include="..\..\integration\Herberger.Platform.IntegrationTests\Infrastructure\StorageRequestPause.cs" Link="Infrastructure\StorageRequestPause.cs" />
+    <Compile Include="..\..\integration\Herberger.Platform.IntegrationTests\Infrastructure\DiagnosticExporter.cs" Link="Infrastructure\DiagnosticExporter.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="xunit.runner.visualstudio" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />

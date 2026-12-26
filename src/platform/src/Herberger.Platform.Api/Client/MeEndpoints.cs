@@ -1,4 +1,5 @@
 using Herberger.Platform.Api.Authentication;
+using Herberger.Platform.Api.Authorization;
 using Herberger.Platform.Api.Management;
 using Herberger.Platform.Persistence.Members;
 using Herberger.Platform.Persistence.Sql;
@@ -17,7 +18,8 @@ public static class MeEndpoints
     }
 
     private static async Task<IResult> UpdateAsync(
-        ClientNotificationSettingsRequest request, HttpContext http, PlatformDatabase database, CancellationToken cancellationToken)
+        ClientNotificationSettingsRequest request, HttpContext http, PlatformDatabase database,
+        AccessDenialRecorder recorder, CancellationToken cancellationToken)
     {
         if (request.NotificationEmailsEnabled is not { } enabled)
         {
@@ -25,8 +27,13 @@ public static class MeEndpoints
         }
 
         var member = http.GetCurrentMember();
-        await database.WriteAsync(s => new SetNotificationSettingCommand(member.Id, enabled).ExecuteAsync(s, cancellationToken), cancellationToken)
-            .ConfigureAwait(false);
+        var command = new SetNotificationSettingCommand(member.Id, member.SecurityStamp, RequireAdministrator: false, enabled);
+        var denial = await database.WriteAsync(s => command.ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        if (denial is { } reason)
+        {
+            return await DenialResultHandler.AuthorizationFailureAsync(http, reason, recorder).ConfigureAwait(false);
+        }
+
         member.NotificationEmailsEnabled = enabled;
         return TypedResults.Ok(MeResponse.From(member));
     }

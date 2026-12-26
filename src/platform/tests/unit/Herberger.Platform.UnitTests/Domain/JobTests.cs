@@ -70,14 +70,28 @@ public sealed class JobTests
         Assert.Equal(JobSettlement.Unchanged, claimed.EndAttempt(AttemptResult.Failed, "late"));
     }
 
-    [Fact]
-    public void Ending_an_attempt_of_a_job_that_is_not_claimed_changes_nothing()
+    [Theory]
+    [InlineData(JobState.Available)]
+    [InlineData(JobState.Succeeded)]
+    [InlineData(JobState.Failed)]
+    [InlineData(JobState.Withdrawn)]
+    public void Ending_any_attempt_of_a_job_that_is_not_claimed_changes_nothing(JobState state)
     {
-        var job = NewJob();
+        var attemptCount = state == JobState.Available ? 0 : Job.MaxAttempts;
+        var job = Job.Restore(Guid.NewGuid(), Guid.NewGuid(), JobKind.Detection, new ResourceNeeds(1, 1024, false), state, attemptCount, null);
 
-        Assert.Equal(JobSettlement.Unchanged, job.EndAttempt(AttemptResult.Failed, "stale"));
-        Assert.Equal(JobState.Available, job.State);
-        Assert.Equal(0, job.AttemptCount);
+        foreach (var result in Enum.GetValues<AttemptResult>())
+        {
+            Assert.Equal(JobSettlement.Unchanged, job.EndAttempt(result, "stale"));
+            Assert.Equal(state, job.State);
+            Assert.Equal(attemptCount, job.AttemptCount);
+        }
+
+        if (state != JobState.Available)
+        {
+            Assert.False(job.Claim().IsSuccess);
+            Assert.False(job.Withdraw().IsSuccess);
+        }
     }
 
     [Fact]
@@ -95,15 +109,15 @@ public sealed class JobTests
         Assert.Equal(expected, JobAttempt.ResultOf(reportedSuccess, resourceNeedsUnmet));
         if (resourceNeedsUnmet)
         {
-            Assert.Equal(JobAttempt.ResourceNeedsUnmetReason, JobAttempt.FailureReasonOf(true, "whatever"));
+            Assert.Equal(JobAttempt.ResourceNeedsUnmetReason, JobAttempt.FailureReasonOf(true));
         }
     }
 
     [Fact]
-    public void Failure_reason_defaults_and_is_bounded()
+    public void Historical_untrusted_failure_reason_is_replaced()
     {
-        Assert.Equal(JobAttempt.DefaultFailureReason, JobAttempt.FailureReasonOf(false, "  "));
-        Assert.Equal(500, JobAttempt.FailureReasonOf(false, new string('x', 600)).Length);
+        Assert.Equal(JobAttempt.DefaultFailureReason, JobAttempt.PublicFailureReason("Internal failure at /private/model.py"));
+        Assert.Equal(JobAttempt.ResourceNeedsUnmetReason, JobAttempt.PublicFailureReason(JobAttempt.ResourceNeedsUnmetReason));
     }
 
     [Fact]

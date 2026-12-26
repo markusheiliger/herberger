@@ -26,6 +26,12 @@ paths:
       responses:
         "200":
           description: OK
+          headers:
+            Set-Cookie:
+              required: true
+              description: Sets __Host-herberger with Secure, HttpOnly, SameSite=Strict and Path=/.
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -34,6 +40,8 @@ paths:
           $ref: "#/components/responses/ValidationFailed"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /auth/sign-out:
     post:
       operationId: signOut
@@ -42,6 +50,12 @@ paths:
       responses:
         "204":
           description: Signed out
+          headers:
+            Set-Cookie:
+              required: true
+              description: Expires the Management session cookie.
+              schema:
+                type: string
   /auth/invitations/{token}/activate:
     post:
       operationId: activateInvitation
@@ -62,6 +76,8 @@ paths:
           $ref: "#/components/responses/ValidationFailed"
         "404":
           $ref: "#/components/responses/NotFound"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /auth/recovery:
     post:
       operationId: requestRecovery
@@ -76,6 +92,10 @@ paths:
       responses:
         "202":
           description: Accepted
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /auth/recovery/{token}:
     post:
       operationId: resetPassword
@@ -96,11 +116,18 @@ paths:
           $ref: "#/components/responses/ValidationFailed"
         "404":
           $ref: "#/components/responses/NotFound"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /members:
     get:
       operationId: listMembers
       summary: List members.
       parameters:
+        - name: eligibleForCoaching
+          in: query
+          description: Omit revoked members when true.
+          schema:
+            type: boolean
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
       responses:
@@ -130,6 +157,10 @@ paths:
         "201":
           description: Invited
           headers:
+            Location:
+              description: Path to the created member.
+              schema:
+                type: string
             ETag:
               $ref: "#/components/headers/ETag"
           content:
@@ -144,7 +175,30 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /members/{id}:
+    get:
+      operationId: getMember
+      summary: Read the current member record, including revoked members.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Member
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Member"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
     patch:
       operationId: updateMember
       summary: Grant or remove administrator access; rotates the member's security stamp.
@@ -177,6 +231,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "428":
           $ref: "#/components/responses/PreconditionRequired"
   /members/{id}/revoke:
@@ -261,11 +317,15 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/TeamNameRequest"
+              $ref: "#/components/schemas/CreateTeamRequest"
       responses:
         "201":
           description: Created
           headers:
+            Location:
+              description: Path to the created team.
+              schema:
+                type: string
             ETag:
               $ref: "#/components/headers/ETag"
           content:
@@ -280,7 +340,30 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /teams/{id}:
+    get:
+      operationId: getTeam
+      summary: Read the current team record, including archived teams. Coach assignments are paged separately.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Team
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Team"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
     patch:
       operationId: renameTeam
       summary: Rename an active team.
@@ -313,6 +396,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "428":
           $ref: "#/components/responses/PreconditionRequired"
   /teams/{id}/archive:
@@ -343,9 +428,32 @@ paths:
         "428":
           $ref: "#/components/responses/PreconditionRequired"
   /teams/{id}/coaches:
+    get:
+      operationId: listTeamCoaches
+      summary: List a team's non-revoked coach assignments.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeamCoachPage"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
     put:
       operationId: setTeamCoaches
       summary: Replace the members who coach a team. Any member who isn't revoked can be assigned, administrators included.
+      description: The JSON body is limited to 32 KiB (32768 bytes) and 500 member ID entries, including duplicates. A rejected request leaves the roster and team version unchanged.
       parameters:
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"
@@ -375,6 +483,14 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          description: The coach roster request body exceeds 32 KiB.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "428":
           $ref: "#/components/responses/PreconditionRequired"
   /email-deliveries:
@@ -388,6 +504,12 @@ paths:
           schema:
             type: string
             enum: [queued, sent, failed]
+        - name: deliveryId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
       responses:
@@ -409,9 +531,12 @@ paths:
       summary: Queue a failed delivery again.
       parameters:
         - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/OperationId"
       responses:
         "202":
           description: Queued
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -420,6 +545,36 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /email-deliveries/{id}/retries/{operationId}:
+    get:
+      operationId: getEmailRetry
+      summary: Check the delivery status of one committed administrator retry.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - name: operationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Delivery status for this retry
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [queued, sent, failed]
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /access-denials:
     get:
       operationId: listAccessDenials
@@ -478,6 +633,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /videos:
     get:
       operationId: listVideos
@@ -485,6 +642,18 @@ paths:
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
+        - name: matchId
+          in: query
+          description: Limit the list to videos from this match.
+          schema:
+            type: string
+            format: uuid
+        - name: videoId
+          in: query
+          description: Limit the list to this exact video, if it has not been deleted.
+          schema:
+            type: string
+            format: uuid
       responses:
         "200":
           description: OK
@@ -501,13 +670,16 @@ paths:
   /videos/{id}:
     delete:
       operationId: deleteVideo
-      summary: Delete a video, its stored objects and its analyses' artifacts (FR-026).
+      summary: Delete a video, its stored objects and all uploaded processing results for it (FR-026).
       parameters:
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"
+        - $ref: "#/components/parameters/OperationId"
       responses:
-        "204":
-          description: Deleted
+        "202":
+          $ref: "#/components/responses/MediaDeletionAccepted"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -543,6 +715,7 @@ paths:
     post:
       operationId: registerStaffManager
       summary: Register a Staff Manager. The secret is returned only in this response.
+      description: Supply a fresh registrationId to check the exact registration with GET /staff-managers/{id} if this response is lost.
       requestBody:
         required: true
         content:
@@ -562,6 +735,30 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+  /staff-managers/{id}:
+    get:
+      operationId: getStaffManager
+      summary: Read a Staff Manager registration, including progress closing any attempts after revocation.
+      description: Never returns a secret. After a lost creation response, a not-found result allows an explicit retry with the original registration ID and values; a duplicate ID never reissues a secret.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Staff Manager registration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffManager"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /staff-managers/{id}/revoke:
     post:
       operationId: revokeStaffManager
@@ -613,9 +810,12 @@ paths:
       parameters:
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"
+        - $ref: "#/components/parameters/OperationId"
       responses:
-        "204":
-          description: Deleted
+        "202":
+          $ref: "#/components/responses/MediaDeletionAccepted"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -626,6 +826,27 @@ paths:
           $ref: "#/components/responses/Conflict"
         "428":
           $ref: "#/components/responses/PreconditionRequired"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
+  /media-deletions/{id}:
+    get:
+      operationId: getMediaDeletion
+      summary: Check physical cleanup after an administrator has removed a video or artifact from coach access.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Current cleanup progress
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MediaDeletion"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "503":
           $ref: "#/components/responses/DependencyUnavailable"
   /analyses:
@@ -654,9 +875,12 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
   /analyses/{id}:
     get:
       operationId: getAnalysis
+      summary: Get processing status, the last stage change and available artifacts.
       parameters:
         - $ref: "#/components/parameters/Id"
       responses:
@@ -672,6 +896,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
 components:
   securitySchemes:
     managementCookie:
@@ -749,6 +975,10 @@ components:
       type: object
       required: [displayName, contactEmail]
       properties:
+        registrationId:
+          type: string
+          format: uuid
+          description: Optional fresh, non-empty UUID for this submission. If omitted, the Platform assigns the ID.
         displayName:
           type: string
           minLength: 1
@@ -779,6 +1009,10 @@ components:
         lastSeenAt:
           type: [string, "null"]
           format: date-time
+        settlementStatus:
+          type: string
+          enum: [pending, retrying, completed]
+          description: Background attempt settlement after revocation, independent of email delivery. Omitted for active registrations.
     StaffManagerRegistered:
       type: object
       required: [id, displayName, contactEmail, status, registeredAt, secret]
@@ -855,6 +1089,12 @@ components:
       description: An RFC 9457 problem document (contracts/http-conventions.md § Errors). It never contains stack traces, SQL, object-store keys or other members' data.
       type: object
       required: [type, title, status]
+      if:
+        properties:
+          type:
+            const: "https://herberger.app/problems/validation-failed"
+      then:
+        required: [errors]
       properties:
         type:
           type: string
@@ -871,9 +1111,11 @@ components:
           type: string
         errors:
           type: object
-          description: For validation-failed, the messages for each field.
+          description: Required for validation-failed. Messages keyed by field, or a request location when no safe field is available.
+          minProperties: 1
           additionalProperties:
             type: array
+            minItems: 1
             items:
               type: string
         supportedVersions:
@@ -944,7 +1186,7 @@ components:
           type: [string, "null"]
     Team:
       type: object
-      required: [id, name, archived, createdAt, coachIds, version]
+      required: [id, name, archived, createdAt, version, coachAssignmentVersion]
       properties:
         id:
           type: string
@@ -959,13 +1201,12 @@ components:
         createdAt:
           type: string
           format: date-time
-        coachIds:
-          type: array
-          items:
-            type: string
-            format: uuid
         version:
           type: integer
+          description: Also increases when revocation or reinvitation changes the coach roster.
+        coachAssignmentVersion:
+          type: integer
+          description: Team version of the last explicit roster replacement, or zero if none was recorded.
     TeamPage:
       type: object
       required: [items]
@@ -976,6 +1217,45 @@ components:
             $ref: "#/components/schemas/Team"
         nextCursor:
           type: [string, "null"]
+    TeamCoachPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [memberId, displayName, assignedAt]
+            properties:
+              memberId:
+                type: string
+                format: uuid
+              displayName:
+                type: string
+              assignedAt:
+                type: string
+                format: date-time
+        nextCursor:
+          type: [string, "null"]
+    MediaDeletion:
+      type: object
+      required: [id, status, totalObjects, remainingObjects, discovering]
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [pending, retrying, completed]
+        totalObjects:
+          type: integer
+          minimum: 1
+        remainingObjects:
+          type: integer
+          minimum: 0
+        discovering:
+          type: boolean
+          description: Whether more related files may still be discovered. The counts cover only files found so far.
     ManagedVideo:
       type: object
       required: [id, matchId, matchTitle, teamName, originalFileName, inspectionState, sizeBytes, createdAt, version]
@@ -1109,6 +1389,10 @@ components:
         isAdministrator:
           type: boolean
           default: false
+        creationId:
+          type: string
+          format: uuid
+          description: A fresh non-empty UUID to use as the member ID when checking an unconfirmed invitation.
     UpdateMemberRequest:
       type: object
       required: [isAdministrator]
@@ -1122,12 +1406,24 @@ components:
         name:
           type: string
           maxLength: 120
+    CreateTeamRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 120
+        creationId:
+          type: string
+          format: uuid
+          description: A fresh non-empty UUID to use as the team ID when checking an unconfirmed creation.
     SetCoachesRequest:
       type: object
       required: [memberIds]
       properties:
         memberIds:
           type: array
+          maxItems: 500
           items:
             type: string
             format: uuid
@@ -1176,7 +1472,27 @@ components:
       description: The record's current ETag. Missing returns 428; stale returns 409.
       schema:
         type: string
+    OperationId:
+      name: operationId
+      in: query
+      required: false
+      description: Caller-generated UUID recorded with the committed operation so its status can be recovered without replaying the mutation.
+      schema:
+        type: string
+        format: uuid
   responses:
+    MediaDeletionAccepted:
+      description: Removed from coach access; physical deletion is queued.
+      headers:
+        Location:
+          required: true
+          description: Management URL for the cleanup progress.
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/MediaDeletion"
     ValidationFailed:
       description: "validation-failed or unsupported-version"
       content:
@@ -1209,6 +1525,12 @@ components:
             $ref: "#/components/schemas/Problem"
     TooLarge:
       description: "too-large: above the configured media limits"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    UnsupportedMediaType:
+      description: "unsupported-media-type: send a JSON request body with Content-Type: application/json"
       content:
         application/problem+json:
           schema:

@@ -1,4 +1,7 @@
 using System.Net;
+using Amazon.Runtime;
+using Amazon.S3;
+using Amazon.S3.Model;
 using Dapper;
 using Herberger.Platform.Api.Initialization;
 using Herberger.Platform.ContractTests.Infrastructure;
@@ -30,16 +33,130 @@ public sealed class InitializationTests(PostgresFixture postgres, RustFsFixture 
     }
 
     [Fact]
-    public async Task Running_again_changes_nothing_and_succeeds()
+    public async Task Running_again_restores_public_access_protections_without_changing_club_data()
     {
+        var ct = TestContext.Current.CancellationToken;
         await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(), migrate: false);
         Assert.Equal(0, (await factory.InitializeAsync()).ExitCode);
-        var before = await ReadStateAsync(factory);
+        var before = await ReadBootstrapRowsAsync(factory);
+        var store = factory.Services.GetRequiredService<ObjectStore>();
+        using var s3 = new AmazonS3Client(new BasicAWSCredentials(RustFsFixture.AccessKey, RustFsFixture.SecretKey),
+            new AmazonS3Config { ServiceURL = objectStore.Endpoint.ToString(), ForcePathStyle = true, AuthenticationRegion = "us-east-1" });
+        var bucket = store.Bucket;
+        const string key = "probe/existing.bin";
+        var bytes = "existing footage"u8.ToArray();
+        await using var content = new MemoryStream(bytes);
+        await store.PutAsync(key, content, "application/octet-stream", ct);
+        await s3.DeletePublicAccessBlockAsync(new DeletePublicAccessBlockRequest { BucketName = bucket }, ct);
+        await s3.PutBucketPolicyAsync(new PutBucketPolicyRequest
+        {
+            BucketName = bucket,
+            Policy = $$"""
+                {"Version":"2012-10-17","Statement":[
+                    {"Effect":"Allow","Principal":"*","Action":"s3:ListBucket","Resource":"arn:aws:s3:::{{bucket}}"},
+                    {"Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::{{bucket}}/*"}
+                ]}
+                """,
+        }, ct);
+
+        using var anonymous = new HttpClient();
+        var bucketUrl = new Uri(objectStore.Endpoint, $"{bucket}/");
+        using var publicListing = await anonymous.GetAsync(bucketUrl, ct);
+        using var publicRead = await anonymous.GetAsync(new Uri(bucketUrl, key), ct);
+        Assert.Equal(HttpStatusCode.OK, publicListing.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, publicRead.StatusCode);
 
         var again = await factory.InitializeAsync();
 
         Assert.Equal(InitializeResult.Success, again);
-        Assert.Equal(before, await ReadStateAsync(factory));
+        var access = await s3.GetPublicAccessBlockAsync(new GetPublicAccessBlockRequest { BucketName = bucket }, ct);
+        Assert.True(access.PublicAccessBlockConfiguration.BlockPublicAcls);
+        Assert.True(access.PublicAccessBlockConfiguration.IgnorePublicAcls);
+        Assert.True(access.PublicAccessBlockConfiguration.BlockPublicPolicy);
+        Assert.True(access.PublicAccessBlockConfiguration.RestrictPublicBuckets);
+        using var privateListing = await anonymous.GetAsync(bucketUrl, ct);
+        using var privateRead = await anonymous.GetAsync(new Uri(bucketUrl, key), ct);
+        Assert.Equal(HttpStatusCode.Forbidden, privateListing.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, privateRead.StatusCode);
+        var stored = new byte[bytes.Length];
+        Assert.Equal(bytes.Length, await store.ReadPrefixAsync(key, stored, ct));
+        Assert.Equal(bytes, stored);
+        Assert.Equal(InitializeResult.Success, await factory.InitializeAsync());
+        Assert.Equal(before, await ReadBootstrapRowsAsync(factory));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Stalled_bucket_privacy_check_keeps_requests_gated_until_retry(bool cancelByCaller)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var pause = new StorageRequestPause(request =>
+            request.Method == HttpMethod.Get &&
+            request.RequestUri?.Query is "?publicAccessBlock" or "?publicAccessBlock=", afterResponse: true);
+        var dependencies = new PlatformDependencies(
+            await postgres.CreateDatabaseAsync(), objectStore.Endpoint, RustFsFixture.NewBucketName(), SmtpCaptureServer.UnreachablePort());
+        await using var factory = new PlatformFactory(dependencies, configureServices: services => services.AddSingleton<HttpClientFactory>(pause));
+        using var guard = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        guard.CancelAfter(TimeSpan.FromMinutes(1));
+
+        pause.Arm();
+        var initialize = InitializeCommand.RunStepsAsync(factory.Services, guard.Token);
+        await pause.Paused.WaitAsync(guard.Token);
+        if (cancelByCaller)
+        {
+            await guard.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => initialize);
+            await ReadinessTests.AssertNotReadyAsync(factory, "initializing", "bootstrap");
+        }
+        else
+        {
+            factory.Time.Advance(TimeSpan.FromSeconds(30));
+            var result = await initialize;
+            Assert.Equal(1, result.ExitCode);
+            Assert.Equal(InitializeCommand.ObjectStoreStep, result.FailedStep);
+            Assert.Contains("storage deadline", result.Message, StringComparison.Ordinal);
+            await ReadinessTests.AssertNotReadyAsync(factory, "initialization-failed", "object-store");
+        }
+
+        Assert.Equal(InitializeResult.Success, await factory.InitializeAsync());
+        using var client = factory.CreateClient();
+        Assert.Equal((HttpStatusCode.OK, ("ready", (string?)null)), await ReadinessTests.GetReadyAsync(client));
+        using var served = await client.GetAsync("/api/client/v1/no-such-endpoint", ct);
+        Assert.Equal(HttpStatusCode.NotFound, served.StatusCode);
+        await AssertBucketIsPrivateAsync(factory);
+    }
+
+    [Fact]
+    public async Task Unexpected_bucket_failure_omits_private_path_and_keeps_requests_gated_until_retry()
+    {
+        const string privatePath = "/private/media-bucket/bootstrap.xml";
+        var fault = new BucketFailureClientFactory(privatePath);
+        using var logs = DiagnosticLogs.Create();
+        var dependencies = new PlatformDependencies(
+            await postgres.CreateDatabaseAsync(), objectStore.Endpoint, RustFsFixture.NewBucketName(), SmtpCaptureServer.UnreachablePort());
+        await using var factory = new PlatformFactory(dependencies, configureServices: services =>
+        {
+            services.AddSingleton<HttpClientFactory>(fault);
+            DiagnosticLogs.Capture(services, logs);
+        });
+
+        var result = await factory.InitializeAsync();
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(InitializeCommand.ObjectStoreStep, result.FailedStep);
+        Assert.Contains("IOException", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(privatePath, result.Message, StringComparison.Ordinal);
+        Assert.Contains(logs.Entries, entry => entry.Contains("Initialization step object-store failed:", StringComparison.Ordinal) &&
+            entry.Contains("IOException", StringComparison.Ordinal));
+        Assert.DoesNotContain(logs.Entries, entry => entry.Contains(privatePath, StringComparison.Ordinal));
+        await ReadinessTests.AssertNotReadyAsync(factory, "initialization-failed", "object-store");
+
+        fault.RestoreRequests();
+        Assert.Equal(InitializeResult.Success, await factory.InitializeAsync());
+        using var client = factory.CreateClient();
+        Assert.Equal((HttpStatusCode.OK, ("ready", (string?)null)), await ReadinessTests.GetReadyAsync(client));
+        await AssertBucketIsPrivateAsync(factory);
     }
 
     [Fact]
@@ -107,5 +224,34 @@ public sealed class InitializationTests(PostgresFixture postgres, RustFsFixture 
         return new StampState(version, row.Item1, row.Item2, row.Item3, row.Item4, row.Item5);
     }
 
+    private static async Task<string> ReadBootstrapRowsAsync(PlatformFactory factory)
+    {
+        await using var connection = await factory.Services.GetRequiredService<PlatformDatabase>().DataSource.OpenConnectionAsync();
+        return await connection.QuerySingleAsync<string>("""
+            SELECT jsonb_build_array(
+                (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.id) FROM app.club c),
+                (SELECT jsonb_agg(to_jsonb(m) ORDER BY m.id) FROM app.member m),
+                (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM app.member_token t),
+                (SELECT jsonb_agg(to_jsonb(e) ORDER BY e.id) FROM app.email_delivery e))::text
+            """);
+    }
+
     private sealed record StampState(long? Version, string? ClubName, long Administrators, long Tokens, long QueuedInvitations, string? InvitationRecipient);
+
+    private sealed class BucketFailureClientFactory(string privatePath) : HttpClientFactory
+    {
+        private int _fail = 1;
+
+        public void RestoreRequests() => Volatile.Write(ref _fail, 0);
+
+        public override HttpClient CreateHttpClient(IClientConfig clientConfig) => new(new Handler(this, privatePath));
+
+        private sealed class Handler(BucketFailureClientFactory factory, string privatePath) : DelegatingHandler(new HttpClientHandler())
+        {
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+                Volatile.Read(ref factory._fail) == 1
+                    ? Task.FromException<HttpResponseMessage>(new IOException($"Could not read {privatePath}"))
+                    : base.SendAsync(request, cancellationToken);
+        }
+    }
 }

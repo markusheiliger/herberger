@@ -1,18 +1,26 @@
 using Dapper;
+using Herberger.Platform.Domain.Authorization;
 using Herberger.Platform.Persistence.Sql;
 
 namespace Herberger.Platform.Persistence.Members;
 
-/// <summary>Turns a member's notification emails on or off (data-model.md Member.notification_emails_enabled, FR-038b).</summary>
-public sealed record SetNotificationSettingCommand(Guid Id, bool Enabled)
+/// <summary>Updates notification emails only if the member and their credential still have access (FR-038b).</summary>
+public sealed record SetNotificationSettingCommand(Guid Id, string SecurityStamp, bool RequireAdministrator, bool Enabled)
 {
-    public Task<int?> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
+    public async Task<DenialReason?> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
-        return session.Connection.QuerySingleOrDefaultAsync<int?>(new CommandDefinition(
+        var outcome = await session.Connection.QuerySingleAsync<string>(new CommandDefinition(
             SqlResource.For<SetNotificationSettingCommand>(),
-            new { Id, Enabled },
+            new { Id, SecurityStamp, RequireAdministrator, Enabled },
             session.Transaction,
-            cancellationToken: cancellationToken));
+            cancellationToken: cancellationToken)).ConfigureAwait(false);
+        return outcome switch
+        {
+            "updated" => null,
+            "forbidden" => DenialReason.Forbidden,
+            "revoked" => DenialReason.Revoked,
+            _ => throw new InvalidOperationException($"Unexpected notification setting outcome: {outcome}."),
+        };
     }
 }

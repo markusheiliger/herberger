@@ -74,18 +74,22 @@ public static class ManagerEndpoints
         var claim = await coordinator.ClaimAsync(jobId, http.GetCurrentManager().Id, hash, cancellationToken).ConfigureAwait(false);
         return claim.Status switch
         {
-            ClaimStatus.NotFound => ProblemMapping.Problem(ProblemTypes.NotFound, "This job doesn't exist."),
+            ClaimStatus.NotFound => ProblemMapping.Problem(ProblemTypes.NotFound,
+                "This job could not be found. Refresh the list of available jobs and choose a job from that list."),
             ClaimStatus.Conflict => ProblemMapping.Problem(ProblemTypes.Conflict, "This job was already claimed or is no longer available. Look for another job."),
-            _ => TypedResults.Created(
+            ClaimStatus.ManagerInactive => await Denials.UnauthenticatedAsync(
+                http, "This Staff Manager registration is no longer active. Ask a club administrator to register it again before claiming jobs.").ConfigureAwait(false),
+            ClaimStatus.Claimed => TypedResults.Created(
                 new Uri($"{ApiRoutes.StaffManager}/claims/{claim.AttemptId}", UriKind.Relative),
                 new ClaimResponse(claim.AttemptId, credential, claim.ClaimExpiresAt, PlatformBaseUrl(http, options.Value))),
+            _ => throw new InvalidOperationException($"Unexpected claim status: {claim.Status}."),
         };
     }
 
     private static async Task<IResult> ReleaseAsync(Guid attemptId, HttpContext http, JobCoordinator coordinator, CancellationToken cancellationToken) =>
         await coordinator.ReleaseAsync(attemptId, http.GetCurrentManager().Id, cancellationToken).ConfigureAwait(false)
             ? TypedResults.NoContent()
-            : ProblemMapping.Problem(ProblemTypes.NotFound, "This Manager has no open claim with this ID.");
+            : await Denials.NotFoundAsync(http, "No open claim could be released. Check the claim reference saved by this Staff Manager before retrying.").ConfigureAwait(false);
 
     private static string PlatformBaseUrl(HttpContext http, HerbergerOptions options) =>
         options.PublicBaseUrl?.ToString().TrimEnd('/') ?? $"{http.Request.Scheme}://{http.Request.Host}";

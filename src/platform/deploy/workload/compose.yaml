@@ -27,36 +27,73 @@ x-platform: &platform
     Herberger__Smtp__From: ${HERBERGER_SMTP_FROM:?Set HERBERGER_SMTP_FROM in operator.env}
     Herberger__Smtp__UseStartTls: ${HERBERGER_SMTP_USE_STARTTLS:-true}
     Herberger__ReverseProxy__Trusted: ${HERBERGER_REVERSE_PROXY_TRUSTED:-false}
+    HERBERGER_INITIALIZATION_STATUS_FILE: /var/lib/herberger-init/status
 
 services:
   init:
     <<: *platform
-    command: ["initialize"]
-    restart: "no"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        status="$$HERBERGER_INITIALIZATION_STATUS_FILE"
+        previous=
+        while :; do
+          if [ -s "$$status.attempt" ]; then
+            attempt=$$(cat "$$status.attempt")
+            if [ "$$attempt" != "$$previous" ]; then
+              previous="$$attempt"
+              result=
+              if [ -f "$$status" ]; then result=$$(cat "$$status"); fi
+              if [ "$$result" != "$$attempt:succeeded" ]; then
+                if HERBERGER_INITIALIZATION_ATTEMPT="$$attempt" dotnet Herberger.Platform.Api.dll initialize; then
+                  echo "Initialization completed successfully."
+                else
+                  code=$$?
+                  echo "Initialization exited with code $$code." >&2
+                  result=
+                  if [ -f "$$status" ]; then result=$$(cat "$$status"); fi
+                  case "$$result" in
+                    "$$attempt:configuration"|"$$attempt:migrations"|"$$attempt:object-store"|"$$attempt:club") ;;
+                    *) printf '%s:bootstrap' "$$attempt" > "$$status.failed"; mv "$$status.failed" "$$status" ;;
+                  esac
+                fi
+              fi
+            fi
+          fi
+          sleep 1
+        done
+    restart: unless-stopped
     secrets: [postgres_password, s3_access_key, s3_secret_key]
+    volumes: [init-status:/var/lib/herberger-init]
     depends_on:
-      postgres:
-        condition: service_healthy
-      rustfs:
-        condition: service_healthy
+      platform:
+        condition: service_started
 
   platform:
     <<: *platform
+    init: true
     restart: unless-stopped
-    # The SMTP relay is external, so the Platform also joins the default network for outbound mail.
+    mem_limit: 1g
+    # The SMTP relay is external, so only the Platform joins the egress network in the base stamp.
     networks: [internal, egress]
     ports:
       - "${HERBERGER_HTTPS_PORT:-443}:8443"
     secrets: [postgres_password, s3_access_key, s3_secret_key, smtp_password, tls_certificate, tls_certificate_password]
+    volumes: [init-status:/var/lib/herberger-init]
     healthcheck:
-      test: ["CMD-SHELL", "curl --fail --silent --insecure https://localhost:8443/health/ready || curl --fail --silent http://localhost:8080/health/ready"]
+      test:
+        - CMD-SHELL
+        - >-
+          if [ "$${Herberger__ReverseProxy__Trusted}" = "true" ]; then
+            curl --fail --silent http://localhost:8080/health/ready;
+          else
+            curl --fail --silent --insecure https://localhost:8443/health/ready;
+          fi
       interval: 15s
       timeout: 5s
       retries: 5
       start_period: 30s
     depends_on:
-      init:
-        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       rustfs:
@@ -74,7 +111,7 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready --username herberger --dbname herberger"]
+      test: ["CMD-SHELL", "pg_isready --host 127.0.0.1 --username herberger --dbname herberger"]
       interval: 5s
       timeout: 5s
       retries: 12
@@ -102,6 +139,7 @@ networks:
   egress: {}
 
 volumes:
+  init-status:
   postgres-data:
   rustfs-data:
 

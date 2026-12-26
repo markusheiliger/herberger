@@ -1,0 +1,97 @@
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, expect, test, vi } from 'vitest';
+import { deferred, fakeApi } from '../../test/fakeApi';
+import { renderApp } from '../../test/renderApp';
+
+afterEach(() => vi.unstubAllGlobals());
+
+test.each([false, true])(
+  'an accepted recovery request remains account-neutral and respects focus (moved away: %s)',
+  async (movedAway) => {
+    const response = deferred();
+    fakeApi([{ method: 'POST', path: '/auth/recovery', status: 202, delay: response.promise }]);
+    const user = userEvent.setup();
+    renderApp('/recovery');
+    await user.type(await screen.findByLabelText('Email address'), 'member@example.org');
+    await user.tab();
+    await user.keyboard('{Enter}');
+    const signIn = screen.getByRole('link', { name: 'Back to sign in' });
+    if (movedAway) {
+      screen.getByRole('link', { name: 'Skip to main content' }).focus();
+    }
+    const before = document.activeElement;
+    response.resolve();
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Reset link request accepted.');
+    expect(screen.getByText(/If an active account uses this address, a password reset email is queued/)).toBeVisible();
+    await waitFor(() => expect(movedAway ? before : signIn).toHaveFocus());
+  },
+);
+
+test('a lost reset link response suggests checking the inbox without replaying the request', async () => {
+  const calls = fakeApi([{ method: 'POST', path: '/auth/recovery', failure: 'transport' }]);
+  const user = userEvent.setup();
+  renderApp('/recovery');
+  await user.type(await screen.findByLabelText('Email address'), 'member@example.org');
+  await user.keyboard('{Enter}');
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('Check your inbox before requesting another link.');
+  expect(screen.getByRole('button', { name: 'Request another reset link' })).toBeVisible();
+  expect(screen.queryByText(/email is queued/)).not.toBeInTheDocument();
+  expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
+});
+
+test('submitting a mismatched password reset from the password field focuses the confirmation', async () => {
+  const calls = fakeApi([
+    { path: '/me', status: 401 },
+    { method: 'POST', path: '/auth/recovery/abc', status: 204 },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/recovery/abc');
+  const password = await screen.findByLabelText(/^New password/);
+  const confirmation = screen.getByLabelText('Repeat the new password');
+  await user.type(password, 'a long enough password');
+  await user.type(confirmation, 'another password');
+  await user.tab({ shift: true });
+  expect(password).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(confirmation).toHaveFocus();
+  expect(confirmation).toHaveAccessibleDescription(
+    'The passwords are different. Type the same password in both fields.',
+  );
+  expect(password).toHaveValue('a long enough password');
+  expect(confirmation).toHaveValue('another password');
+  expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(0);
+
+  await user.clear(confirmation);
+  await user.type(confirmation, 'a long enough password');
+  await user.keyboard('{Enter}');
+  expect(await screen.findByText(/Your password is changed/)).toBeVisible();
+  expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
+});
+
+test.each([false, true])('a submitted password reset provides a sign-in continuation (lost: %s)', async (lost) => {
+  const calls = fakeApi([
+    { path: '/me', status: 401 },
+    { method: 'POST', path: '/auth/recovery/abc', status: lost ? 504 : 204 },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/recovery/abc');
+  await user.type(await screen.findByLabelText(/^New password/), 'a long enough password');
+  await user.type(screen.getByLabelText('Repeat the new password'), 'a long enough password');
+  await user.keyboard('{Enter}');
+
+  const signIn = await screen.findByRole('link', { name: lost ? 'Try signing in' : 'Sign in' });
+  expect(signIn).toHaveFocus();
+  expect(signIn).toHaveAttribute('href', '/sign-in');
+  if (lost) {
+    expect(screen.getByText(/with the password you just submitted.*request a new password reset link/)).toBeVisible();
+    expect(screen.queryByText(/Your password is changed/)).not.toBeInTheDocument();
+  } else {
+    expect(screen.getByRole('status')).toHaveTextContent('Your password is changed.');
+    expect(screen.getByText(/You are signed out everywhere/)).toBeVisible();
+  }
+  expect(screen.queryByRole('button', { name: 'Change password' })).not.toBeInTheDocument();
+  expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
+});

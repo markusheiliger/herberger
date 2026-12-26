@@ -1,6 +1,7 @@
 using Herberger.Platform.Email.Dispatch;
 using Herberger.Platform.Email.Outbox;
 using Herberger.Platform.Email.Templates;
+using Herberger.Platform.Persistence.Email;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -30,6 +31,7 @@ public static class EmailServiceCollectionExtensions
                 o.DispatcherEnabled = !string.Equals(configuration["Herberger:Email:DispatcherEnabled"], "false", StringComparison.OrdinalIgnoreCase);
             });
         services.AddSingleton<EmailOutbox>();
+        services.AddSingleton<IEmailOutbox>(sp => sp.GetRequiredService<EmailOutbox>());
         services.AddSingleton<TemplateRenderer>();
         services.AddSingleton<ISmtpSender, MailKitSmtpSender>();
         services.AddSingleton<EmailDispatcher>();

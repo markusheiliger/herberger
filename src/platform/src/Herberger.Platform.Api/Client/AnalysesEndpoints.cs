@@ -3,6 +3,8 @@ using Herberger.Platform.Api.Authorization;
 using Herberger.Platform.Api.Http;
 using Herberger.Platform.Api.Media;
 using Herberger.Platform.Api.Problems;
+using Herberger.Platform.Domain.Common;
+using Herberger.Platform.Domain.Media;
 using Herberger.Platform.Persistence.Analyses;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Videos;
@@ -45,25 +47,36 @@ public static class AnalysesEndpoints
         group.MapGet("/matches/{matchId:guid}/analyses", ListAsync).Produces<PageResponse<AnalysisResponse>>();
         group.MapGet("/analyses/{analysisId:guid}", GetAsync).Produces<AnalysisResponse>();
         group.MapMethods("/artifacts/{artifactId:guid}", [HttpMethods.Get, HttpMethods.Head], StreamArtifactAsync)
-            .Produces(StatusCodes.Status200OK, contentType: "application/json")
-            .Produces(StatusCodes.Status200OK, contentType: "video/mp4")
-            .Produces(StatusCodes.Status206PartialContent, contentType: "video/mp4");
+            .Produces(StatusCodes.Status200OK, contentType: "application/json", additionalContentTypes: ["video/mp4"])
+            .Produces(StatusCodes.Status206PartialContent, contentType: "application/json", additionalContentTypes: ["video/mp4"]);
         return group;
     }
 
     private static async Task<IResult> RequestAsync(
         Guid videoId, HttpContext http, PlatformDatabase database, AnalysisRequests analyses, CancellationToken cancellationToken)
     {
-        var memberId = http.GetCurrentMember().Id;
-        if (await database.ReadAsync(s => new GetVideoQuery(videoId, memberId).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false) is null)
+        var member = http.GetCurrentMember();
+        if (await database.ReadAsync(s => new GetVideoQuery(videoId, member.Id).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false) is null)
         {
             return await Denials.NotFoundAsync(http).ConfigureAwait(false);
         }
 
-        var analysisId = await analyses.RequestAsync(videoId, memberId, cancellationToken).ConfigureAwait(false);
-        return analysisId is null
-            ? ProblemMapping.Problem(ProblemTypes.Conflict, "Only an accepted video can be analysed. Wait until the video is accepted.")
-            : TypedResults.Accepted($"{Routing.ApiRoutes.Client}/analyses/{analysisId}", new AnalysisRequestedResponse(analysisId.Value, "waiting"));
+        var (analysisId, inspectionState) = await analyses.RequestAsync(videoId, member.Id, member.SecurityStamp, cancellationToken).ConfigureAwait(false);
+        if (analysisId is { } id)
+        {
+            return TypedResults.Accepted($"{Routing.ApiRoutes.Client}/analyses/{id}", new AnalysisRequestedResponse(id, "waiting"));
+        }
+
+        if (inspectionState is null)
+        {
+            return await Denials.NotFoundAsync(http).ConfigureAwait(false);
+        }
+
+        return ProblemMapping.Problem(
+            ProblemTypes.Conflict,
+            inspectionState == EnumText.ToText(InspectionState.Rejected)
+                ? "This video was rejected and can't be analysed. Check the rejection reason in the video details and upload a corrected file."
+                : "The video must be accepted before it can be analysed. Check its inspection status before trying again.");
     }
 
     private static async Task<IResult> ListAsync(
@@ -82,7 +95,8 @@ public static class AnalysesEndpoints
         var (result, artifacts) = await database.ReadAsync(
             async s =>
             {
-                var analyses = await new ListMatchAnalysesQuery(matchId, page).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+                var analyses = await new ListMatchAnalysesQuery(matchId, http.GetCurrentMember().Id, page).ExecuteAsync(s, cancellationToken)
+                    .ConfigureAwait(false);
                 var artifacts = await new ListAnalysisArtifactsQuery([.. analyses.Items.Select(a => a.Id)]).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
                 return (analyses, artifacts);
             },

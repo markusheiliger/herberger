@@ -1,5 +1,5 @@
 name: Build Platform
-description: Check formatting and lint, build the Platform and the Management Web UI, then build and check the Platform image. Run Prepare Platform first.
+description: Prepare the toolchains, check and build the Platform and Management Web UI, then build and check the Platform image.
 
 inputs:
   ghcr-token:
@@ -9,30 +9,36 @@ inputs:
 runs:
   using: composite
   steps:
+    - uses: ./src/platform/actions/prepare
+
     - name: Check formatting
+      if: env.HERBERGER_PLATFORM_BUILT != 'true'
       shell: bash
-      working-directory: src/platform
-      run: dotnet format Herberger.Platform.slnx --verify-no-changes --no-restore
+      run: dotnet format src/platform --verify-no-changes
 
     - name: Build
+      if: env.HERBERGER_PLATFORM_BUILT != 'true'
       shell: bash
-      working-directory: src/platform
-      run: dotnet build Herberger.Platform.slnx --no-restore -warnaserror
+      run: dotnet build src/platform -warnaserror
 
     - name: Lint and typecheck the Management Web UI
+      if: env.HERBERGER_PLATFORM_BUILT != 'true'
       shell: bash
       working-directory: src/platform/src/Herberger.Platform.ManagementUi
       run: npm run lint && npm run typecheck
 
     - name: Build the Management Web UI
+      if: env.HERBERGER_PLATFORM_BUILT != 'true'
       shell: bash
       working-directory: src/platform/src/Herberger.Platform.ManagementUi
       run: npm run build
 
     - name: Set up Docker Buildx
+      if: env.HERBERGER_PLATFORM_BUILT != 'true'
       uses: docker/setup-buildx-action@v3
 
     - name: Build the Platform image
+      if: env.HERBERGER_PLATFORM_BUILT != 'true'
       uses: docker/build-push-action@v6
       with:
         context: .
@@ -45,14 +51,19 @@ runs:
 
     # The image runs as the non-root `app` user and ships FFmpeg and ffprobe for media work.
     - name: Check the Platform image
+      if: env.HERBERGER_PLATFORM_BUILT != 'true'
       shell: bash
       run: |
         test "$(docker image inspect --format '{{.Config.User}}' herberger-platform:ci)" = app
         docker run --rm --entrypoint ffmpeg herberger-platform:ci -version > /dev/null
         docker run --rm --entrypoint ffprobe herberger-platform:ci -version > /dev/null
 
+    - name: Record successful local build for this job
+      shell: bash
+      run: echo 'HERBERGER_PLATFORM_BUILT=true' >> "$GITHUB_ENV"
+
     - name: Log in to GitHub Container Registry
-      if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.ghcr-token != ''
       uses: docker/login-action@v3
       with:
         registry: ghcr.io
@@ -60,7 +71,7 @@ runs:
         password: ${{ inputs.ghcr-token }}
 
     - name: Publish the Platform image
-      if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.ghcr-token != ''
       uses: docker/build-push-action@v6
       with:
         context: .

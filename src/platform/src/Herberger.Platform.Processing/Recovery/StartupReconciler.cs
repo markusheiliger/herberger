@@ -1,17 +1,20 @@
+using System.Data.Common;
 using Herberger.Platform.Persistence.Hosting;
 using Herberger.Platform.Persistence.Recovery;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Processing.Jobs;
 using Herberger.Platform.Processing.Workflows;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using WorkflowCore.Interface;
+using WorkflowCore.Services;
 
 namespace Herberger.Platform.Processing.Recovery;
 
 /// <summary>
-/// Once the Platform is ready, starts embedded Workflow Core, which resumes every persisted workflow, then repairs
+/// Once the Platform is ready, starts embedded Workflow Core, which resumes every persisted workflow, then keeps repairing
 /// what a stop could have interrupted: analyses whose workflow was never recorded get one, and jobs that ended
 /// without their workflow hearing about it are announced again (FR-027, FR-031, User Story 6). Repeating an
 /// announcement is harmless because workflows re-read the job's stored state. With
@@ -26,8 +29,8 @@ public sealed partial class StartupReconciler(
     IConfiguration configuration,
     ILogger<StartupReconciler> logger) : BackgroundService
 {
-    private bool _started;
-
+    private const int BatchSize = 50;
+    private static readonly TimeSpan _retryInterval = TimeSpan.FromSeconds(5);
     private bool Enabled => !string.Equals(configuration["Herberger:Workflows:Enabled"], "false", StringComparison.OrdinalIgnoreCase);
 
     public override Task StartAsync(CancellationToken cancellationToken)
@@ -39,72 +42,194 @@ public sealed partial class StartupReconciler(
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await readiness.WhenReadyAsync(stoppingToken).ConfigureAwait(false);
-        await host.StartAsync(stoppingToken).ConfigureAwait(false);
-        _started = true;
-        LogStarted(logger);
-
+        await StartHostAsync(stoppingToken).ConfigureAwait(false);
         try
         {
-            var (started, announced) = await ReconcileAsync(stoppingToken).ConfigureAwait(false);
-            LogReconciled(logger, started, announced);
+            LogStarted(logger);
+            await ReconcileUntilStoppedAsync(stoppingToken).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        finally
         {
-        }
-#pragma warning disable CA1031 // Persisted workflows still resume; only the repair is skipped until the next start.
-        catch (Exception ex)
-#pragma warning restore CA1031
-        {
-            LogReconcileFailed(logger, ex);
+            try
+            {
+                await host.StopAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+                // The lifecycle publisher can already be disposed during host teardown.
+            }
         }
     }
 
-    /// <summary>Starts missing workflows and announces unconsumed job ends. Returns how many of each.</summary>
-    public async Task<(int Started, int Announced)> ReconcileAsync(CancellationToken cancellationToken)
+    private async Task StartHostAsync(CancellationToken stoppingToken)
     {
-        var unstarted = await database.ReadAsync(s => ListUnstartedAnalysesQuery.ExecuteAsync(s, cancellationToken), cancellationToken)
-            .ConfigureAwait(false);
-        foreach (var analysis in unstarted)
+        while (true)
         {
-            await analyses.StartAsync(analysis.Id, analysis.ExistingInstanceId, cancellationToken).ConfigureAwait(false);
+            stoppingToken.ThrowIfCancellationRequested();
+            try
+            {
+                await host.StartAsync(stoppingToken).ConfigureAwait(false);
+                return;
+            }
+#pragma warning disable CA1031 // Undo any partial start before retrying transient failures or surfacing permanent ones.
+            catch (Exception ex)
+#pragma warning restore CA1031
+            {
+                await host.StopAsync(CancellationToken.None).ConfigureAwait(false);
+                if (ex is not (DbException { IsTransient: true } or TimeoutException))
+                {
+                    throw;
+                }
+
+                LogStartFailed(logger, ex);
+            }
+
+            await Task.Delay(_retryInterval, stoppingToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task ReconcileUntilStoppedAsync(CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                var (started, announced) = await ReconcileAsync(stoppingToken).ConfigureAwait(false);
+                if (started > 0 || announced > 0)
+                {
+                    LogReconciled(logger, started, announced);
+                }
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                return;
+            }
+#pragma warning disable CA1031 // The next tick retries durable reconciliation work.
+            catch (Exception ex)
+#pragma warning restore CA1031
+            {
+                LogReconcileFailed(logger, ex);
+            }
+
+            // Like Workflow Core polling, recovery retries do not depend on the domain clock.
+            await Task.Delay(_retryInterval, stoppingToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Scans both backlogs in bounded pages, without revisiting records until the next sweep.</summary>
+    internal async Task<(int Started, int Announced)> ReconcileAsync(CancellationToken cancellationToken)
+    {
+        Guid? afterAnalysis = Guid.Empty;
+        Guid? afterJob = Guid.Empty;
+        var started = 0;
+        var announced = 0;
+        while (afterAnalysis.HasValue || afterJob.HasValue)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (afterAnalysis is { } analysisCursor)
+            {
+                var (count, next) = await StartAnalysisPageAsync(analysisCursor, cancellationToken).ConfigureAwait(false);
+                started += count;
+                afterAnalysis = next;
+            }
+
+            if (afterJob is { } jobCursor)
+            {
+                var (count, next) = await AnnounceJobPageAsync(jobCursor, cancellationToken).ConfigureAwait(false);
+                announced += count;
+                afterJob = next;
+            }
+
+            if (afterAnalysis.HasValue || afterJob.HasValue)
+            {
+                await Task.Yield();
+            }
         }
 
-        var ended = await database.ReadAsync(s => ListUnconsumedJobEndsQuery.ExecuteAsync(s, cancellationToken), cancellationToken)
+        return (started, announced);
+    }
+
+    private async Task<(int Count, Guid? Next)> StartAnalysisPageAsync(Guid after, CancellationToken cancellationToken)
+    {
+        var unstarted = await database.ReadAsync(s => ListUnstartedAnalysesQuery.ExecuteAsync(s, after, BatchSize, cancellationToken), cancellationToken)
             .ConfigureAwait(false);
+        var started = 0;
+        foreach (var analysisId in unstarted)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (await analyses.TryStartAsync(analysisId, cancellationToken).ConfigureAwait(false))
+            {
+                started++;
+            }
+        }
+
+        return (started, unstarted.Count == BatchSize ? unstarted[^1] : null);
+    }
+
+    private async Task<(int Count, Guid? Next)> AnnounceJobPageAsync(Guid after, CancellationToken cancellationToken)
+    {
+        var ended = await database.ReadAsync(s => ListUnconsumedJobEndsQuery.ExecuteAsync(s, after, BatchSize, cancellationToken), cancellationToken)
+            .ConfigureAwait(false);
+        var announced = 0;
         foreach (var jobId in ended)
         {
-            await host.PublishEvent(JobCoordinator.AttemptEndedEvent, jobId.ToString("N"), new AttemptEndedData(Guid.Empty, "reconciled"))
-                .ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                await host.PublishEvent(JobCoordinator.AttemptEndedEvent, jobId.ToString("N"), new AttemptEndedData(Guid.Empty, "reconciled"))
+                    .ConfigureAwait(false);
+                announced++;
+            }
+#pragma warning disable CA1031 // Retry on the next sweep without blocking later jobs.
+            catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+            {
+                LogPublishFailed(logger, ex, jobId);
+            }
         }
 
-        return (unstarted.Count, ended.Count);
+        return (announced, ended.Count == BatchSize ? ended[^1] : null);
     }
 
-    public override async Task StopAsync(CancellationToken cancellationToken)
+    internal static IWorkflowHost CreateWorkflowHost(IServiceProvider services)
     {
-        await base.StopAsync(cancellationToken).ConfigureAwait(false);
-        if (!_started)
+        IEnumerable<IBackgroundTask> workers = services.GetServices<IBackgroundTask>().Select(worker => new StartTrackedWorker(worker)).ToArray();
+        return ActivatorUtilities.CreateInstance<WorkflowHost>(services, workers);
+    }
+
+    // Workflow Core stops every registered worker, even those a failed start never reached.
+    private sealed class StartTrackedWorker(IBackgroundTask worker) : IBackgroundTask
+    {
+        private bool _startAttempted;
+
+        public void Start()
         {
-            return;
+            _startAttempted = true;
+            worker.Start();
         }
 
-        try
+        public void Stop()
         {
-            await host.StopAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (ObjectDisposedException)
-        {
-            // Workflow Core's lifecycle publisher is also a transient background task and may already be disposed
-            // at shutdown; the workers have stopped by then and persisted state is unaffected.
+            if (_startAttempted)
+            {
+                worker.Stop();
+                _startAttempted = false;
+            }
         }
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "The workflow engine started")]
     private static partial void LogStarted(ILogger logger);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Startup reconciliation started {Started} missing workflows and announced {Announced} job ends")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The workflow engine could not start; it will retry")]
+    private static partial void LogStartFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Workflow reconciliation started {Started} missing workflows and announced {Announced} job ends")]
     private static partial void LogReconciled(ILogger logger, int started, int announced);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Startup reconciliation failed; persisted workflows still resume")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Workflow reconciliation failed; it will retry")]
     private static partial void LogReconcileFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not republish the outcome for job {JobId}; it will be retried")]
+    private static partial void LogPublishFailed(ILogger logger, Exception exception, Guid jobId);
 }

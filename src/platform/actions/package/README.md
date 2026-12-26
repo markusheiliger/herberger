@@ -1,9 +1,13 @@
 # Package Platform
 
-`action.yml` saves the Platform image that [build](../build/README.md) built and
-[test](../test/README.md) tested as the `platform-image` artifact, which the Deploy workflow
-deploys. Build and test runs it for pull requests and pushes to `main`; artifacts of `main` are
-kept for 30 days so older builds can still be deployed.
+From a repository-root checkout, call `uses: ./src/platform/actions/package` with no inputs.
+The runner needs Docker and the tested `herberger-platform:ci` image from
+[build](../build/README.md). The action saves the image as the `platform-image` Actions artifact
+consumed by [deploy](../deploy/README.md). Push artifacts are kept for 30 days and other
+artifacts for 7 days.
+
+To create the same archive locally, run `docker save herberger-platform:ci | gzip -1 > platform-image.tar.gz`.
+Uploading it as an Actions artifact requires a workflow run.
 
 Back to the [Platform CI actions](../README.md).
 

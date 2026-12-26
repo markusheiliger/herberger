@@ -32,15 +32,23 @@ export class SmtpCapture {
   }
 
   /** Waits for a message to the recipient and returns the token of the link with the given path prefix. */
-  async waitForLink(recipient: string, pathPrefix: string, timeoutMs = 60_000): Promise<string> {
+  async waitForLink(recipient: string, pathPrefix: string): Promise<string> {
+    const url = await this.waitForUrl(recipient, pathPrefix);
+    const token = new URL(url).pathname.split('/').at(-1);
+    if (!token) throw new Error(`The ${pathPrefix} link has no token.`);
+    return decodeURIComponent(token);
+  }
+
+  /** Returns the actual URL as sent in a message to the recipient. */
+  async waitForUrl(recipient: string, pathPrefix: string, timeoutMs = 60_000): Promise<string> {
     const deadline = Date.now() + timeoutMs;
-    const pattern = new RegExp(`${pathPrefix}/([A-Za-z0-9_\\-~.%]+)`);
+    const pattern = new RegExp(`https://[^\\s<>"']+${pathPrefix}/[^\\s<>"']+`);
     while (Date.now() < deadline) {
       for (const message of this.messages) {
         if (message.to.some((to) => to.toLowerCase() === recipient.toLowerCase())) {
           const match = pattern.exec(decodeQuotedPrintable(message.data));
-          if (match?.[1] !== undefined) {
-            return decodeURIComponent(match[1]);
+          if (match !== null) {
+            return match[0];
           }
         }
       }

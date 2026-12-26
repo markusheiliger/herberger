@@ -26,8 +26,14 @@ export interface Team {
   archived: boolean;
   archivedAt?: string | null;
   createdAt: string;
-  coachIds: string[];
   version: number;
+  coachAssignmentVersion: number;
+}
+
+export interface TeamCoach {
+  memberId: string;
+  displayName: string;
+  assignedAt: string;
 }
 
 export interface EmailDelivery {
@@ -50,6 +56,14 @@ export interface AccessDenial {
   reason: string;
 }
 
+export interface MediaDeletion {
+  id: string;
+  status: 'pending' | 'retrying' | 'completed';
+  totalObjects: number;
+  remainingObjects: number;
+  discovering: boolean;
+}
+
 export interface ManagedVideo {
   id: string;
   matchId: string;
@@ -70,6 +84,7 @@ export interface StaffManager {
   registeredAt: string;
   revokedAt?: string | null;
   lastSeenAt?: string | null;
+  settlementStatus?: 'pending' | 'retrying' | 'completed';
 }
 
 export interface StaffManagerRegistered {

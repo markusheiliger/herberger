@@ -9,12 +9,13 @@ host operating systems, CPU architectures or hardware (Principle IV; FR-045).
 | Service | Image | Role | Exposed |
 |---|---|---|---|
 | `platform` | Herberger Platform (Linux) | Serves the API and the Management Web UI | HTTPS port (default `443`) |
-| `init` | The same image, run with the `initialize` command | One-shot initialization: migrations, bucket, first administrator | Nothing; exits |
+| `init` | The same image | Runs a separate one-shot `initialize` process for each Platform start | Nothing |
 | `postgres` | PostgreSQL | Club data and workflow state | Internal network only |
 | `rustfs` | RustFS | Private media and artifacts | Internal network only |
 
-- `platform` depends on `init` with `condition: service_completed_successfully`, and on
-  `postgres` and `rustfs` with `condition: service_healthy`.
+- `platform` starts after PostgreSQL and RustFS are healthy. `init` watches for each new Platform
+  startup, including Docker's automatic restarts. The listener can diagnose failures before serving
+  ordinary requests; a prior startup's initialization result cannot make the Platform ready.
 - No other service exists: no UI container, workflow server, broker or cache.
 - **Automatic HTTPS (optional)**: the `compose.caddy.yaml` override adds a `caddy` service that
   obtains Let's Encrypt certificates for `HERBERGER_PUBLIC_HOST`, terminates TLS and forwards to
@@ -33,7 +34,7 @@ environment variables.
 | `smtp_password` | `platform` (optional when the relay needs no authentication) |
 | `tls_certificate`, `tls_certificate_password` | `platform` (omitted in trusted reverse-proxy mode) |
 
-When a required secret is missing, `init` or `platform` exits with a non-zero code. The message
+When a required secret is missing, the one-shot command or `platform` exits with a non-zero code. The message
 names the secret but never shows its value (User Story 1, scenario 3).
 
 ## Configuration (environment)
@@ -42,13 +43,19 @@ names the secret but never shows its value (User Story 1, scenario 3).
 |---|---|---|
 | `Herberger__Club__Name` | Yes, on first initialization | The club's display name |
 | `Herberger__Club__FirstAdministratorEmail` | Yes, on first initialization | Receives the first invitation |
-| `Herberger__PublicBaseUrl` | Yes | Used in email links |
+| `Herberger__PublicBaseUrl` | Yes | HTTPS origin, used in invitation, recovery, and job-failure links and as `platformBaseUrl` in Staff job claims |
 | `Herberger__Database__Host`, `__Port`, `__Name`, `__UserName` | No (defaults `postgres`, `5432`, `herberger`, `herberger`) | Where PostgreSQL is; the password comes from the `postgres_password` secret |
 | `Herberger__ObjectStore__Endpoint`, `__Bucket`, `__Region` | Endpoint: yes (for example `http://rustfs:9000`) | Where the private object store is; the keys come from the `s3_access_key` and `s3_secret_key` secrets |
 | `Herberger__Smtp__Host`, `__Port`, `__UserName`, `__From`, `__UseStartTls` | Yes | The external relay, configured by the operator |
 | `Herberger__Media__MaxSizeBytes`, `__MaxDurationSeconds`, `__MaxWidth`, `__MaxHeight` | No | Media limits (research R10) |
 | `Herberger__Jobs__Detection__CpuCores`, `__MemoryMib`, `__RequiresGpu`; the same under `Herberger__Jobs__Render__` | No (detection `4`, `8192`, `false`; render `2`, `4096`, `false`) | The resource needs declared on new jobs, which Staff Managers match against their machine (FR-028a). No GPU setup is qualified as supported, so no job requires one by default. |
 | `Herberger__ReverseProxy__Trusted` | No | Accept forwarded headers from the operator's proxy |
+| `Herberger__ReverseProxy__TrustedPeer` | In trusted reverse-proxy mode | The single immediate proxy IP address as seen by the Platform; only this peer's forwarded headers are accepted |
+
+The Management UI and Platform APIs must be served from the root of the public origin, even behind
+a proxy. A port and a single trailing slash are allowed; path prefixes, credentials, queries, and
+fragments are not. Initialization and startup reject a missing or invalid public base URL, naming
+the setting without printing its value.
 
 ## `initialize` command
 
@@ -68,8 +75,8 @@ scenario 2).
 
 | `/health/ready` status | Meaning | Non-health requests |
 |---|---|---|
-| `initializing` | The schema version hasn't been confirmed yet | `503 not-ready` |
-| `initialization-failed` | The schema is older than the Platform expects | `503 not-ready` |
+| `initializing` | The schema has not been confirmed or bootstrap has not finished | `503 not-ready` |
+| `initialization-failed` | The schema does not match, or a bootstrap step failed. `check` identifies the failed step; a successful retry clears it. | `503 not-ready` |
 | `dependency-unavailable` | PostgreSQL or the object store can't be reached | Affected operations get `503` with a retryable problem |
 | `ready` | Serving | Served normally |
 

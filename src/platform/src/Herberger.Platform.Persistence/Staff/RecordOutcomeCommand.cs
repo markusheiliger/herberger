@@ -1,4 +1,5 @@
 using Dapper;
+using Herberger.Platform.Domain.Processing;
 using Herberger.Platform.Persistence.Sql;
 
 namespace Herberger.Platform.Persistence.Staff;
@@ -11,7 +12,7 @@ public sealed record RecordOutcomeCommand(Guid AttemptId, string Result, string?
         ArgumentNullException.ThrowIfNull(session);
         return session.Connection.QuerySingleOrDefaultAsync<EndedAttempt?>(new CommandDefinition(
             SqlResource.For<RecordOutcomeCommand>(),
-            new { AttemptId, Result, FailureReason, PayloadJson, Now },
+            new { AttemptId, Result, FailureReason, PayloadJson, Now, NotExpiredAfter = Now - JobAttempt.ClaimLifetime },
             session.Transaction,
             cancellationToken: cancellationToken));
     }

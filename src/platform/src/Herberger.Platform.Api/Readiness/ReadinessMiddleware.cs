@@ -11,7 +11,7 @@ public sealed class ReadinessMiddleware(RequestDelegate next, ReadinessGate gate
     public async Task InvokeAsync(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        if (context.Request.Path.StartsWithSegments("/health"))
+        if (context.GetEndpoint()?.Metadata.GetMetadata<HealthProbeMetadata>() is not null)
         {
             await next(context).ConfigureAwait(false);
             return;
@@ -42,7 +42,7 @@ public static class ReadinessEndpoints
             return report.IsReady
                 ? Results.Ok(new { status = report.Status })
                 : Results.Json(new { status = report.Status, check = report.Check }, statusCode: StatusCodes.Status503ServiceUnavailable);
-        }).ExcludeFromDescription().AllowAnonymous();
+        }).WithMetadata(new HealthProbeMetadata()).ExcludeFromDescription().AllowAnonymous();
         return app;
     }
 }

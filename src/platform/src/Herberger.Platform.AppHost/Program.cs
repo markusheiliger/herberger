@@ -1,8 +1,7 @@
+#pragma warning disable ASPIRECERTIFICATES001 // Aspire's local development certificate provisioning.
+
 using Herberger.Platform.AppHost;
 
-// Local development only: PostgreSQL, RustFS, one-shot initialization, the Platform and the Vite development
-// server. Staff and the Client are never orchestrated here; they reach the Platform only through its published
-// interfaces (FR-040). Nothing here is a production deployment definition or a support claim.
 var builder = DistributedApplication.CreateBuilder(args);
 
 // Development secrets are generated once and kept in the AppHost's user secrets.
@@ -21,27 +20,38 @@ var rustfs = builder.AddContainer("rustfs", "rustfs/rustfs", "latest")
     .WithHttpEndpoint(targetPort: 9000, name: "s3")
     .WithHttpHealthCheck("/health", endpointName: "s3");
 
+var managementUi = builder.AddViteApp("management-ui", "../Herberger.Platform.ManagementUi")
+    .WithNpm(install: false)
+    .WithHttpsDeveloperCertificate()
+    .WithDeveloperCertificateTrust(true)
+    .WithEndpoint("http", endpoint => endpoint.UriScheme = "https")
+    .WithEnvironment("HERBERGER_REQUIRE_VITE_HTTPS", "true")
+    .WithHttpHealthCheck("/", endpointName: "http");
+var publicUrl = managementUi.GetEndpoint("http");
+
 var initialize = builder.AddDotnetProject("initialize", PlatformProject)
     .WithArgs("initialize")
     .WithPlatformConfiguration(database, rustfs, s3AccessKey, s3SecretKey)
+    .WithEnvironment("Herberger__PublicBaseUrl", publicUrl)
     .WaitFor(database)
     .WaitFor(rustfs);
 
 var platform = builder.AddDotnetProject("platform", PlatformProject)
     .WithHttpEndpoint(name: "http")
+    // Vite forwards to HTTPS so ASP.NET can issue the secure Management cookies.
+    .WithHttpsEndpoint(name: "https")
     .WithPlatformConfiguration(database, rustfs, s3AccessKey, s3SecretKey)
-    .WithHttpHealthCheck("/health/ready")
+    .WithEnvironment("Herberger__PublicBaseUrl", publicUrl)
+    .WithHttpHealthCheck("/health/ready", endpointName: "http")
     .WaitForCompletion(initialize);
 
-var managementUi = builder.AddViteApp("management-ui", "../Herberger.Platform.ManagementUi")
-    .WithReference(platform)
+managementUi
+    .WithReference(platform.GetEndpoint("https"))
     .WaitFor(platform);
-
-platform.WithEnvironment("Herberger__PublicBaseUrl", managementUi.GetEndpoint("http"));
 
 builder.Build().Run();
 
-/// <summary>The AppHost entry point; public so the integration suite can start it (T109).</summary>
+/// <summary>The AppHost entry point; public so the integration suite can start it.</summary>
 public static partial class Program
 {
     private const string PlatformProject = "../Herberger.Platform.Api/Herberger.Platform.Api.csproj";

@@ -1,5 +1,6 @@
 using Herberger.Platform.Api.Authentication;
 using Herberger.Platform.Api.Problems;
+using Herberger.Platform.Api.Routing;
 using Herberger.Platform.Domain.Authorization;
 using Herberger.Platform.Persistence.Members;
 using Herberger.Platform.Persistence.Sql;
@@ -33,11 +34,28 @@ public sealed class DenialResultHandler(AccessDenialRecorder recorder) : IAuthor
             reason = DenialReason.Unauthenticated;
         }
 
-        await recorder.RecordAsync(context, reason).ConfigureAwait(false);
-        var result = reason == DenialReason.Forbidden
-            ? await ForbiddenAsync(context).ConfigureAwait(false)
-            : ProblemMapping.Problem(ProblemTypes.Unauthenticated, "Sign in again to continue.");
+        var result = await AuthorizationFailureAsync(context, reason, recorder).ConfigureAwait(false);
         await result.ExecuteAsync(context).ConfigureAwait(false);
+    }
+
+    internal static async Task<IResult> AuthorizationFailureAsync(HttpContext context, DenialReason reason, AccessDenialRecorder recorder)
+    {
+        await recorder.RecordAsync(context, reason).ConfigureAwait(false);
+        if (reason == DenialReason.Forbidden)
+        {
+            return await ForbiddenAsync(context).ConfigureAwait(false);
+        }
+
+        var path = context.Request.Path;
+        if (path.StartsWithSegments(ApiRoutes.StaffJob, StringComparison.OrdinalIgnoreCase))
+        {
+            return Denials.JobAuthenticationProblem();
+        }
+
+        var detail = path.StartsWithSegments(ApiRoutes.StaffManager, StringComparison.OrdinalIgnoreCase)
+            ? "The Platform could not authenticate the Staff Manager. Check the configured Staff Manager credential or ask a club administrator for help."
+            : "Sign in again to continue.";
+        return ProblemMapping.Problem(ProblemTypes.Unauthenticated, detail);
     }
 
     /// <summary>
@@ -46,7 +64,7 @@ public sealed class DenialResultHandler(AccessDenialRecorder recorder) : IAuthor
     /// </summary>
     private static async Task<IResult> ForbiddenAsync(HttpContext context)
     {
-        if (!context.Request.Path.StartsWithSegments(Routing.ApiRoutes.Management, StringComparison.Ordinal))
+        if (!context.Request.Path.StartsWithSegments(ApiRoutes.Management, StringComparison.Ordinal))
         {
             return ProblemMapping.Problem(ProblemTypes.Forbidden, "Your account doesn't have access to this. Ask one of the club's administrators.");
         }
@@ -63,14 +81,29 @@ public sealed class DenialResultHandler(AccessDenialRecorder recorder) : IAuthor
     }
 }
 
-/// <summary>Resource checks inside endpoints: deny with 404 when existence is sensitive, and record the denial.</summary>
+/// <summary>Denials from checks inside endpoints, with access-denial auditing.</summary>
 public static class Denials
 {
-    public static async Task<IResult> NotFoundAsync(HttpContext context)
+    public static IResult InactiveJobClaim() => new InactiveJobClaimResult();
+
+    internal static IResult JobAuthenticationProblem() => ProblemMapping.Problem(ProblemTypes.Unauthenticated,
+        "The Platform could not authorize this job request. Stop this attempt and let the Staff Manager obtain a new claim.");
+
+    public static IResult OutOfScope() => new OutOfScopeResult();
+
+    public static async Task<IResult> UnauthenticatedAsync(HttpContext context, string detail)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        await context.RequestServices.GetRequiredService<AccessDenialRecorder>().RecordAsync(context, DenialReason.Unauthenticated).ConfigureAwait(false);
+        return ProblemMapping.Problem(ProblemTypes.Unauthenticated, detail);
+    }
+
+    public static async Task<IResult> NotFoundAsync(HttpContext context,
+        string detail = "It doesn't exist, or you don't have access to it. Check the address, or ask one of the club's administrators for access.")
     {
         ArgumentNullException.ThrowIfNull(context);
         await context.RequestServices.GetRequiredService<AccessDenialRecorder>().RecordAsync(context, DenialReason.OutOfScope).ConfigureAwait(false);
-        return ProblemMapping.Problem(ProblemTypes.NotFound, "It doesn't exist, or you don't have access to it. Check the address, or ask one of the club's administrators for access.");
+        return ProblemMapping.Problem(ProblemTypes.NotFound, detail);
     }
 
     public static async Task<IResult> ForbiddenAsync(HttpContext context, string detail)
@@ -78,5 +111,25 @@ public static class Denials
         ArgumentNullException.ThrowIfNull(context);
         await context.RequestServices.GetRequiredService<AccessDenialRecorder>().RecordAsync(context, DenialReason.Forbidden).ConfigureAwait(false);
         return ProblemMapping.Problem(ProblemTypes.Forbidden, detail);
+    }
+
+    // Execute after the mutation's transaction has finished, including when an upload mutation is refused.
+    private sealed class OutOfScopeResult : IResult
+    {
+        public async Task ExecuteAsync(HttpContext httpContext)
+        {
+            var result = await NotFoundAsync(httpContext).ConfigureAwait(false);
+            await result.ExecuteAsync(httpContext).ConfigureAwait(false);
+        }
+    }
+
+    private sealed class InactiveJobClaimResult : IResult
+    {
+        public async Task ExecuteAsync(HttpContext httpContext)
+        {
+            await httpContext.RequestServices.GetRequiredService<AccessDenialRecorder>()
+                .RecordAsync(httpContext, DenialReason.Unauthenticated).ConfigureAwait(false);
+            await JobAuthenticationProblem().ExecuteAsync(httpContext).ConfigureAwait(false);
+        }
     }
 }

@@ -3,7 +3,7 @@ using Herberger.Platform.Persistence.Sql;
 
 namespace Herberger.Platform.Persistence.Analyses;
 
-/// <summary>Withdraws every unfinished analysis of one analysis, video, match or team: their open jobs are withdrawn and open attempts end, which invalidates their job credentials. Returns the withdrawn jobs, whose workflows must be woken.</summary>
+/// <summary>Withdraws unfinished analyses, invalidates their open claims, and queues workflow wakeups in the same transaction.</summary>
 public sealed record WithdrawAnalysisCommand(Guid? AnalysisId, Guid? VideoId, Guid? MatchId, Guid? TeamId, DateTimeOffset Now)
 {
     public static WithdrawAnalysisCommand ForAnalysis(Guid id, DateTimeOffset now) => new(id, null, null, null, now);
@@ -14,7 +14,7 @@ public sealed record WithdrawAnalysisCommand(Guid? AnalysisId, Guid? VideoId, Gu
 
     public static WithdrawAnalysisCommand ForTeam(Guid id, DateTimeOffset now) => new(null, null, null, id, now);
 
-    public async Task<IReadOnlyList<Guid>> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
+    public async Task ExecuteAsync(DbSession session, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
         if (new[] { AnalysisId, VideoId, MatchId, TeamId }.Count(id => id is not null) != 1)
@@ -22,11 +22,23 @@ public sealed record WithdrawAnalysisCommand(Guid? AnalysisId, Guid? VideoId, Gu
             throw new InvalidOperationException("Withdraw exactly one analysis, video, match or team.");
         }
 
-        var jobs = await session.Connection.QueryAsync<Guid>(new CommandDefinition(
-            SqlResource.For<WithdrawAnalysisCommand>(),
-            new { AnalysisId, VideoId, MatchId, TeamId, Now },
+        var parameters = new { AnalysisId, VideoId, MatchId, TeamId, Now };
+        var targetCount = await session.Connection.QuerySingleAsync<long>(new CommandDefinition(
+            SqlResource.For<WithdrawAnalysisCommand>("LockTargets"),
+            parameters,
             session.Transaction,
             cancellationToken: cancellationToken)).ConfigureAwait(false);
-        return jobs.AsList();
+        if (targetCount == 0)
+        {
+            return;
+        }
+
+        // The archive/delete locks prevent new analyses in scope. Use a fresh snapshot to see
+        // attempts committed while waiting for the analysis locks.
+        await session.Connection.ExecuteAsync(new CommandDefinition(
+            SqlResource.For<WithdrawAnalysisCommand>(),
+            parameters,
+            session.Transaction,
+            cancellationToken: cancellationToken)).ConfigureAwait(false);
     }
 }

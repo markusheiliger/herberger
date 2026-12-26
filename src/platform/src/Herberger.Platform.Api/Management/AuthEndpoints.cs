@@ -1,8 +1,9 @@
 using Herberger.Platform.Api.Authentication;
+using Herberger.Platform.Api.Authorization;
 using Herberger.Platform.Api.Problems;
 using Herberger.Platform.Domain.Members;
-using Herberger.Platform.Email;
 using Herberger.Platform.Email.Outbox;
+using Herberger.Platform.Persistence.Email;
 using Herberger.Platform.Persistence.Members;
 using Herberger.Platform.Persistence.Members.RefreshTokens;
 using Herberger.Platform.Persistence.Sql;
@@ -42,13 +43,13 @@ public static class AuthEndpoints
         var member = await users.FindByEmailAsync(request.Email.Trim()).ConfigureAwait(false);
         if (member is null || member.Status != MemberStatus.Active || await users.IsLockedOutAsync(member).ConfigureAwait(false))
         {
-            return ProblemMapping.Problem(ProblemTypes.Unauthenticated, SignInFailed);
+            return await Denials.UnauthenticatedAsync(http, SignInFailed).ConfigureAwait(false);
         }
 
         if (!await users.CheckPasswordAsync(member, request.Password).ConfigureAwait(false))
         {
             await users.AccessFailedAsync(member).ConfigureAwait(false);
-            return ProblemMapping.Problem(ProblemTypes.Unauthenticated, SignInFailed);
+            return await Denials.UnauthenticatedAsync(http, SignInFailed).ConfigureAwait(false);
         }
 
         if (member.AccessFailedCount > 0)
@@ -147,11 +148,8 @@ public static class AuthEndpoints
                     return false;
                 }
 
-                member.PasswordHash = users.PasswordHasher.HashPassword(member, request.Password!);
-                member.SecurityStamp = Member.NewSecurityStamp();
-                member.AccessFailedCount = 0;
-                member.LockoutEnd = null;
-                if (!await new SaveMemberAuthCommand(member).ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
+                var change = member.ChangePassword(users.PasswordHasher.HashPassword(member, request.Password!));
+                if (!change.IsSuccess || !await new SaveMemberAuthCommand(member).ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
                 {
                     return false;
                 }

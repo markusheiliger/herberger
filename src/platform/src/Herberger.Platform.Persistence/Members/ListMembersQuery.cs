@@ -5,14 +5,14 @@ using Herberger.Platform.Persistence.Sql;
 namespace Herberger.Platform.Persistence.Members;
 
 /// <summary>Lists every member, ordered by invitation, for administrators (FR-008).</summary>
-public sealed record ListMembersQuery(PageRequest Page)
+public sealed record ListMembersQuery(PageRequest Page, bool EligibleForCoaching)
 {
     public async Task<Page<MemberRow>> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
         var rows = await session.Connection.QueryAsync<MemberRow>(new CommandDefinition(
             SqlResource.For<ListMembersQuery>(),
-            new { Page.AfterCreatedAt, Page.AfterId, Limit = Page.FetchCount },
+            new { Page.AfterCreatedAt, Page.AfterId, Limit = Page.FetchCount, EligibleForCoaching },
             session.Transaction,
             cancellationToken: cancellationToken)).ConfigureAwait(false);
         return KeysetPage.Create(rows.AsList(), Page, r => new KeysetCursor(r.InvitedAt, r.Id));

@@ -29,14 +29,12 @@ public sealed class ClientAnalysesContractTests(PostgresFixture postgres, RustFs
         var analysisId = (await ManagementSession.JsonAsync(requested)).GetProperty("analysisId").GetGuid();
         Assert.Equal($"{ClientSession.Prefix}/analyses/{analysisId}", requested.Headers.Location?.OriginalString);
 
-        var pending = await MediaSeed.PendingVideoAsync(factory, club.MatchId, club.Coach.Id);
-        var notAccepted = await coach.SendAsync(HttpMethod.Post, $"/videos/{pending}/analyses");
-        await _contract.AssertMatchesAsync(notAccepted);
-        Assert.Equal(HttpStatusCode.Conflict, notAccepted.StatusCode);
-
         var waiting = await coach.GetAsync($"/analyses/{analysisId}");
         await _contract.AssertMatchesAsync(waiting);
-        Assert.Equal("waiting", (await ManagementSession.JsonAsync(waiting)).GetProperty("stage").GetString());
+        var waitingBody = await ManagementSession.JsonAsync(waiting);
+        Assert.Equal("waiting", waitingBody.GetProperty("stage").GetString());
+        Assert.Equal(PlatformFactory.Start, waitingBody.GetProperty("stageChangedAt").GetDateTimeOffset());
+        Assert.False(waitingBody.TryGetProperty("failureReason", out _));
 
         var (completedId, detectionsId, overlayId) = await CompletedAnalysisAsync(factory, club.VideoId, club.Coach.Id, club.Administrator.Id);
         var list = await coach.GetAsync($"/matches/{club.MatchId}/analyses");
@@ -61,6 +59,63 @@ public sealed class ClientAnalysesContractTests(PostgresFixture postgres, RustFs
         Assert.Equal(HttpStatusCode.PartialContent, partial.StatusCode);
         Assert.Equal("video/mp4", partial.Content.Headers.ContentType?.MediaType);
         Assert.Equal(_overlay[4..8], await partial.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+        var overlayPath = $"{ClientSession.Prefix}/artifacts/{overlayId}";
+        await MediaHeadContract.AssertReadableAsync(_contract, coach.Client, overlayPath, _overlay.LongLength);
+        var store = await MediaSeed.StoreAsync(factory);
+        await store.DeleteAsync($"artifacts/{overlayId:N}", TestContext.Current.CancellationToken);
+        await MediaHeadContract.AssertUnavailableAsync(_contract, coach.Client, overlayPath);
+    }
+
+    [Fact]
+    public async Task Analysis_conflict_guides_the_coach_based_on_inspection_state_without_exposing_it_to_outsiders()
+    {
+        await using var factory = await CreateAsync();
+        var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
+        using var coach = await ClientSession.SignInAsync(factory, club.Coach);
+        using var outsider = await ClientSession.SignInAsync(factory, club.Administrator);
+        var video = await MediaSeed.PendingVideoAsync(factory, club.MatchId, club.Coach.Id);
+        var path = $"/videos/{video}/analyses";
+
+        using var pending = await coach.SendAsync(HttpMethod.Post, path);
+        await _contract.AssertMatchesAsync(pending);
+        Assert.Equal(HttpStatusCode.Conflict, pending.StatusCode);
+        var pendingDetail = (await ManagementSession.JsonAsync(pending)).GetProperty("detail").GetString();
+        Assert.Contains("inspection status", pendingDetail, StringComparison.Ordinal);
+
+        await Seed.ExecuteAsync(factory, "UPDATE app.video SET inspection_state = 'rejected', rejection_reason = 'No footage' WHERE id = @video", new { video });
+        using var rejected = await coach.SendAsync(HttpMethod.Post, path);
+        await _contract.AssertMatchesAsync(rejected);
+        Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
+        var rejectedDetail = (await ManagementSession.JsonAsync(rejected)).GetProperty("detail").GetString();
+        Assert.Contains("rejection reason", rejectedDetail, StringComparison.Ordinal);
+        Assert.Contains("upload a corrected file", rejectedDetail, StringComparison.Ordinal);
+
+        using var denied = await outsider.SendAsync(HttpMethod.Post, path);
+        await _contract.AssertMatchesAsync(denied);
+        Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+    }
+
+    [Fact]
+    public async Task Failed_status_contains_the_last_stage_change_and_a_safe_reason()
+    {
+        await using var factory = await CreateAsync();
+        var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
+        using var coach = await ClientSession.SignInAsync(factory, club.Coach);
+        var (analysisId, _) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id);
+        var changedAt = PlatformFactory.Start.AddMinutes(1);
+        const string reason = "Detection did not finish. Contact a club administrator.";
+        await Seed.ExecuteAsync(
+            factory,
+            "UPDATE app.analysis SET stage = 'failed', stage_changed_at = @changedAt, failure_reason = @reason WHERE id = @analysisId",
+            new { analysisId, changedAt, reason });
+
+        using var response = await coach.GetAsync($"/analyses/{analysisId}");
+        await _contract.AssertMatchesAsync(response);
+        var body = await ManagementSession.JsonAsync(response);
+        Assert.Equal("failed", body.GetProperty("stage").GetString());
+        Assert.Equal(changedAt, body.GetProperty("stageChangedAt").GetDateTimeOffset());
+        Assert.Equal(reason, body.GetProperty("failureReason").GetString());
+        Assert.Empty(body.GetProperty("artifacts").EnumerateArray());
     }
 
     [Fact]
@@ -102,10 +157,7 @@ public sealed class ClientAnalysesContractTests(PostgresFixture postgres, RustFs
             {
                 var response = await caller.SendAsync(method, path);
                 Assert.True(expected == response.StatusCode, $"{method} {path}: expected {expected}, got {response.StatusCode}.");
-                if (method != HttpMethod.Head)
-                {
-                    await _contract.AssertMatchesAsync(response);
-                }
+                await _contract.AssertMatchesAsync(response);
             }
         }
 
@@ -113,7 +165,7 @@ public sealed class ClientAnalysesContractTests(PostgresFixture postgres, RustFs
     }
 
     /// <summary>A completed analysis of the video with stored detection results and overlay.</summary>
-    private static async Task<(Guid AnalysisId, Guid DetectionsId, Guid OverlayId)> CompletedAnalysisAsync(
+    internal static async Task<(Guid AnalysisId, Guid DetectionsId, Guid OverlayId)> CompletedAnalysisAsync(
         PlatformFactory factory, Guid videoId, Guid requestedBy, Guid administratorId)
     {
         var (analysisId, jobId) = await StaffSeed.JobAsync(factory, videoId, requestedBy);

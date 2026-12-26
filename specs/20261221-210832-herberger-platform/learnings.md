@@ -1,0 +1,107 @@
+# Learnings: Herberger Platform
+
+Kept by `/speckit-converge` (preset `learnings`). It records what converge rounds decided and the
+questions the spec leaves open. It is never a source of requirements: tasks trace to `spec.md`,
+`plan.md`, the contracts, the constitution or an original task, never to this file.
+
+## Settled themes
+
+### Private media intake diagnostics
+
+- **Rule**: Presigned source destinations and private object keys stay out of exported HTTP diagnostics, including traces; operators still receive safe retry diagnostics.
+- **Sources**: Constitution II, FR-022/037, plan: private media
+- **Tasks**: T366
+
+### Confirmation of multipart cleanup
+
+- **Rule**: Durable multipart cleanup finishes only after confirmed abort or confirmed absence of the upload; a bucket outage is not confirmation.
+- **Sources**: FR-019, interrupted-upload edge case, `contracts/http-conventions.md`: Multipart uploads
+- **Tasks**: T367
+
+### Private S3 SDK diagnostics
+
+- **Rule**: Ordinary SDK operations must keep private S3 object paths out of exported diagnostics, not just strip presigned query strings. Keep safe operation and failure context.
+- **Sources**: Constitution II, FR-022/037, plan: private media
+- **Tasks**: T368
+
+### Object-store failure messages
+
+- **Rule**: Diagnostics for object-store failures must use safe operation and failure context, not raw exceptions that can contain private keys or destinations. Keep durable retry and cancellation behavior.
+- **Sources**: Constitution II, FR-022/037, plan: private media
+- **Tasks**: T369, T371, T372, T373
+- **Occurrences**: `AbandonedUploadCleanup` (closed sessions and uncommitted upload creations, including fallback failures), `MediaCleanupService` (object deletion), `FinishIntakeStep` (rendition write), `MediaInspector` → `InspectVideoStep` (Matroska prefix, legacy QuickTime atom header and movie payload), `InitializeCommand` (private-bucket bootstrap result, logs and stderr), `UploadSessionService` (multipart creation, part write and completion reconciliation), `JobEndpoints.DescribeAsync` (fallback input metadata), `DependencyReadinessProbe` (HTTP request and `ReadinessWatcher`), and `ObjectStore.GetPresignedReadUrlAsync` (media forwarding, intake inspection and rendition preparation).
+
+### Media protocol errors
+
+- **Rule**: Failed media GET preconditions and unsatisfiable ranges use Platform-authored problem documents without changing the HTTP statuses or required headers. HEAD remains bodyless; upstream error bodies never leave the Platform.
+- **Sources**: `contracts/http-conventions.md` (Errors and Media reads), FR-017/023/041, SC-009
+- **Tasks**: T370
+
+### Actionable API error details
+
+- **Rule**: A user-facing API error must explain the failure and give a next step its caller can take, without weakening the existing denial or disclosure rules.
+- **Sources**: Constitution VIII, FR-017, `contracts/http-conventions.md`: Errors, T028
+- **Tasks**: T374
+- **Occurrences**: `DenialResultHandler` (Staff Manager and job challenges, write-time inactive job claim), `ManagerEndpoints` (missing job claim, unknown or foreign claim release), `JobEndpoints` (wrong artifact kind), `EmailDeliveriesEndpoints` (non-failed delivery retry), and `Member.Reinvite` → `MembersEndpoints` (member still has access).
+
+### Validation problem error maps
+
+- **Rule**: Every `400 validation-failed` problem includes a user-safe, nonempty `errors` map; unrelated problem types do not require that map.
+- **Sources**: `contracts/http-conventions.md`: Errors, FR-017/041, SC-009, T028
+- **Tasks**: T375
+- **Occurrences**: `ProblemMapping.Customize` (framework request binding through status-code pages; Client notification settings, Management team creation, Staff progress), `ProblemMapping.FromError` (domain-validation mapping), and the Client, Staff, and Management OpenAPI problem schemas.
+
+### Initial coach-assignment editor timing
+
+- **Rule**: Measure the initial Edit coaches action from activation to its own visible pending feedback and to usable choices, an explicit empty result, or an actionable error. Timings for retries, pagination and saves do not cover opening the editor.
+- **Sources**: Constitution IX, FR-016, US2/AC5, SC-006, plan: Responsiveness
+- **Tasks**: T376
+- **Occurrences**: Management UI `src/pages/Teams.tsx` (`CoachesDialog` initial assigned-coach read and `CoachesForm` first eligible-member page), and `e2e/performance.spec.ts` (timing gate).
+
+### Paged administration read timing
+
+- **Rule**: Time user-triggered paged reads from activation to their own visible pending state and to fresh results, an explicit empty state, or actionable failure. A fast result does not establish that pending feedback appeared, and an acknowledgement check alone does not establish the completion budget.
+- **Sources**: Constitution IX, FR-016, US2/AC5, SC-006, `contracts/management-api.md`: Responsiveness
+- **Tasks**: T377, T379
+- **Occurrences**: Management UI `e2e/performance.spec.ts` (job history opening, Processing stage changes, shared table continuation, and coach-picker continuation), `src/pages/StaffManagers.tsx` (`AttemptsDialog`), `src/pages/Analyses.tsx` (stage filter), `src/components/{DataTable,PageContinuation}.tsx` (shared pagination), and `src/pages/Teams.tsx` (eligible-member pagination).
+- **Additional occurrences**: The initial Processing list read initiated by in-page navigation from `src/pages/Media.tsx` and `src/pages/AnalysisDetails.tsx`; the main-navigation measurement does not exercise either origin.
+
+### Ordinary asynchronous submission timing
+
+- **Rule**: Measure an ordinary asynchronous submission's own visible pending feedback separately from its fresh final result. A fast result, a reconciliation check or an explicit resubmission does not establish that the original action acknowledged input on time.
+- **Sources**: Constitution IX, FR-016, US2/AC5, SC-006, `contracts/management-api.md`: Responsiveness, T060
+- **Tasks**: T378
+- **Occurrences**: Management UI `e2e/performance.spec.ts` (`management actions` timing matrix and `measure` result fallback); ordinary submissions in `src/pages/{SignIn,PasswordForm,Recovery,Members,Teams,StaffManagers,Media,Analyses,EmailDeliveries}.tsx` and `src/components/{SignOutButton,BackgroundOperations}.tsx`. The strict coverage for unconfirmed session actions, Settings saves, paged reads, reconciliation and resubmissions is separate.
+
+### Analysis-details read timing
+
+- **Rule**: Measure user-triggered analysis-details reads from activation to their own visible pending state and fresh result. The already-signed-in link and an initial-load retry do not cover the signed-out link, sign-in continuation, or retry of a failed refresh when details are already visible. Do not include credential entry in either timing sample.
+- **Sources**: Constitution IX, FR-016, US2/AC5, SC-006, `contracts/management-api.md`: Responsiveness
+- **Tasks**: T380
+- **Occurrences**: Management UI `src/routes.tsx` (session check and redirect when opening the email link while signed out), `src/pages/SignIn.tsx` (submit and return to the protected analysis), `src/pages/AnalysisDetails.tsx` (first read after sign-in and manual retry of a failed live refresh), and `e2e/performance.spec.ts` (timing gate).
+
+## Open spec decisions
+
+### OD1: Notification delivery after uncertain SMTP acceptance
+
+- **Quality word**: one email.
+- **Requirement**: FR-038a, US4/AC6–7, US5/AC2.
+- **Open question**: If relay acceptance cannot be confirmed or durably recorded, should the Platform retry with a risk of duplicate delivery, or withhold an automatic retry with a risk of missed delivery?
+- **Evidence**: `Herberger.Platform.Email/Dispatch/EmailDispatcher.cs` sends before committing the delivery status in PostgreSQL. `ClaimDueEmailsQuery.sql` makes an expired queued lease eligible again. Clean acceptance followed by a failed SMTP teardown is already handled; losing the acceptance response or the durable status update is a separate case.
+
+## Round log
+
+- 2026-12-26 · Phase 88 · gaps 2 · settled 0 · new open decisions 0
+- 2026-12-26 · Phase 89 · gaps 1 · settled 2 · new open decisions 0
+- 2026-12-26 · Phase 90 · gaps 1 · settled 3 · new open decisions 0
+- 2026-12-26 · Phase 91 · gaps 1 · settled 4 · new open decisions 0
+- 2026-12-26 · Phase 92 · gaps 1 · settled 5 · new open decisions 0
+- 2026-12-26 · Phase 93 · gaps 1 · settled 5 · new open decisions 0
+- 2026-12-26 · Phase 94 · gaps 1 · settled 5 · new open decisions 0
+- 2026-12-26 · Phase 95 · gaps 1 · settled 5 · new open decisions 1
+- 2026-12-26 · Phase 96 · gaps 1 · settled 6 · new open decisions 0
+- 2026-12-26 · Phase 97 · gaps 1 · settled 7 · new open decisions 0
+- 2026-12-26 · Phase 98 · gaps 1 · settled 8 · new open decisions 0
+- 2026-12-26 · Phase 99 · gaps 1 · settled 2 · new open decisions 0
+- 2026-12-26 · Phase 100 · gaps 1 · settled 2 · new open decisions 0
+- 2026-12-26 · Phase 101 · gaps 1 · settled 3 · new open decisions 0

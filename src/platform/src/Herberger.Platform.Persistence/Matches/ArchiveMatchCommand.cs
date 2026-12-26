@@ -1,18 +1,31 @@
 using Dapper;
+using Herberger.Platform.Persistence.Analyses;
 using Herberger.Platform.Persistence.Sql;
+using Herberger.Platform.Persistence.Teams;
 
 namespace Herberger.Platform.Persistence.Matches;
 
-/// <summary>Archives a match, which hides it and its media from coaches without deleting anything (FR-026). Returns the new version, or null when it was already archived.</summary>
-public sealed record ArchiveMatchCommand(Guid Id, DateTimeOffset Now)
+/// <summary>Archives a match and withdraws its analysis jobs (FR-026).</summary>
+public sealed record ArchiveMatchCommand(Guid Id, Guid MemberId, string SecurityStamp, DateTimeOffset Now)
 {
-    public Task<int?> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
+    public async Task<bool> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
-        return session.Connection.QuerySingleOrDefaultAsync<int?>(new CommandDefinition(
+        if (!await CoachWriteAccess.LockAsync(session, MemberId, SecurityStamp, null, Id, cancellationToken).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        var (authorized, changed) = await session.Connection.QuerySingleAsync<(bool Authorized, bool Changed)>(new CommandDefinition(
             SqlResource.For<ArchiveMatchCommand>(),
-            new { Id, Now },
+            new { Id, MemberId, Now },
             session.Transaction,
-            cancellationToken: cancellationToken));
+            cancellationToken: cancellationToken)).ConfigureAwait(false);
+        if (changed)
+        {
+            await WithdrawAnalysisCommand.ForMatch(Id, Now).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+        }
+
+        return authorized;
     }
 }

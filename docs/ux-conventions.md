@@ -62,10 +62,13 @@ When access is denied, say that the member lacks permission and whom to contact.
 ## Accessibility (WCAG 2.2 Level AA)
 
 - Every task can be completed with the keyboard alone, in a logical focus order, with a visible
-  focus indicator.
+  focus indicator. Sticky headers, notices and other overlays must not completely hide the
+  focused control.
 - A "Skip to main content" link is the first focusable element.
 - Every form field has a visible label; errors are tied to their field and announced.
 - Text contrast is at least 4.5:1 (3:1 for large text and interface components).
 - Targets are at least 24 × 24 CSS pixels.
+- Provide a single-pointer alternative to dragging and allow password managers and paste in
+  sign-in and recovery forms.
 - Information is never conveyed by color alone.
 - Pages have one `h1` and a meaningful title.
