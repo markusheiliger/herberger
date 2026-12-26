@@ -1,5 +1,9 @@
 using System.Net;
+using System.Text;
 using Herberger.Platform.ContractTests.Infrastructure;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Herberger.Platform.ContractTests.Staff;
 
@@ -37,6 +41,59 @@ public sealed class JobOutcomeContractTests(PostgresFixture postgres, RustFsFixt
         Assert.Equal(await first.Content.ReadAsStringAsync(ct), await repeated.Content.ReadAsStringAsync(ct));
         Assert.Equal(artifactId, await ArtifactIdAsync(factory, analysisId));
         Assert.Equal(renderJobId, await WaitForJobAsync(factory, analysisId, "render"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_report_already_reading_its_body_replays_the_winner_even_if_its_payload_is_invalid(bool invalidArtifact)
+    {
+        var body = invalidArtifact ? $$"""{"result":"succeeded","artifactUploadIds":["{{Guid.NewGuid()}}"]}""" : "{";
+        using var pausedBody = new PausedOutcomeBody(Encoding.UTF8.GetBytes(body));
+        await using var provisioned = await CreateAsync();
+        await using var factory = new PlatformFactory(provisioned.Dependencies,
+            configureServices: services => services.AddSingleton<IStartupFilter>(new OutcomeOverlapFilter(pausedBody)));
+        var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
+        using var coach = await ClientSession.SignInAsync(factory, club.Coach);
+        using var requested = await coach.SendAsync(HttpMethod.Post, $"/videos/{club.VideoId}/analyses");
+        Assert.Equal(HttpStatusCode.Accepted, requested.StatusCode);
+        var analysisId = (await ManagementSession.JsonAsync(requested)).GetProperty("analysisId").GetGuid();
+        var jobId = await WaitForJobAsync(factory, analysisId, "detection");
+        var registration = await StaffSeed.ManagerAsync(factory, club.Administrator.Id);
+        using var manager = StaffSession.For(factory, registration.Secret);
+        var (_, credential) = await manager.ClaimAsync(jobId);
+        using var job = StaffSession.For(factory, credential);
+        var uploadId = await job.UploadArtifactAsync("detection-results", "{}"u8.ToArray());
+
+        var ct = TestContext.Current.CancellationToken;
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{StaffSession.Prefix}/job/outcome?overlap=1")
+        {
+            Content = new StringContent(body, Encoding.UTF8, "application/json"),
+        };
+        var overlapping = job.Client.SendAsync(request, ct);
+        string winningBody;
+        try
+        {
+            await pausedBody.Reading.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            using var winner = await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded", artifactUploadIds = new[] { uploadId } });
+            Assert.Equal(HttpStatusCode.OK, winner.StatusCode);
+            winningBody = await winner.Content.ReadAsStringAsync(ct);
+        }
+        finally
+        {
+            pausedBody.Resume.TrySetResult();
+        }
+
+        using var replay = await overlapping;
+        await _contract.AssertMatchesAsync(replay);
+        Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+        Assert.Equal(winningBody, await replay.Content.ReadAsStringAsync(ct));
+        await WaitForJobAsync(factory, analysisId, "render");
+        Assert.Equal(1, await Seed.QueryAsync<int>(factory,
+            "SELECT count(*) FROM app.job WHERE analysis_id = @analysisId AND kind = 'render'", new { analysisId }));
+        Assert.Equal(1, await Seed.QueryAsync<int>(factory,
+            "SELECT count(*) FROM app.artifact WHERE analysis_id = @analysisId", new { analysisId }));
+        Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*) FROM app.access_denial"));
     }
 
     [Fact]
@@ -156,5 +213,35 @@ public sealed class JobOutcomeContractTests(PostgresFixture postgres, RustFsFixt
 
             await Task.Delay(100, timeout.Token);
         }
+    }
+
+    private sealed class PausedOutcomeBody(byte[] body) : MemoryStream(body)
+    {
+        public TaskCompletionSource Reading { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Reading.TrySetResult();
+            await Resume.Task.WaitAsync(cancellationToken);
+            return await base.ReadAsync(buffer, cancellationToken);
+        }
+    }
+
+    private sealed class OutcomeOverlapFilter(PausedOutcomeBody body) : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use(nextRequest => context =>
+            {
+                if (context.Request.Query.ContainsKey("overlap"))
+                {
+                    context.Request.Body = body;
+                }
+
+                return nextRequest(context);
+            });
+            next(app);
+        };
     }
 }

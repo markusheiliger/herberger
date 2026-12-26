@@ -220,17 +220,17 @@ public static class JobEndpoints
         var (request, problem) = await ReadOutcomeAsync(http.Request, cancellationToken).ConfigureAwait(false);
         if (problem is not null)
         {
-            return problem;
+            return await RejectAsync(problem).ConfigureAwait(false);
         }
 
         if (request is null)
         {
-            return Management.FieldErrors.ForField("body", "Send a JSON outcome report.");
+            return await RejectAsync(Management.FieldErrors.ForField("body", "Send a JSON outcome report.")).ConfigureAwait(false);
         }
 
         if (request.Result is not ("succeeded" or "failed"))
         {
-            return Management.FieldErrors.ForField("result", "Report succeeded or failed.");
+            return await RejectAsync(Management.FieldErrors.ForField("result", "Report succeeded or failed.")).ConfigureAwait(false);
         }
 
         var unmet = request.ResourceNeedsUnmet ?? false;
@@ -239,12 +239,14 @@ public static class JobEndpoints
         var artifactKind = Job.ArtifactKindOf(EnumText.Parse<JobKind>(attempt.JobKind));
         if (uploadIds.Count > 1)
         {
-            return ProblemMapping.Problem(ProblemTypes.Conflict, "Report at most one artifact upload for this attempt.");
+            return await RejectAsync(ProblemMapping.Problem(ProblemTypes.Conflict, "Report at most one artifact upload for this attempt."))
+                .ConfigureAwait(false);
         }
 
         if (result == AttemptResult.Succeeded && uploadIds.Count != 1)
         {
-            return ProblemMapping.Problem(ProblemTypes.Conflict, $"Complete and report exactly one {artifactKind} upload before reporting success.");
+            return await RejectAsync(ProblemMapping.Problem(ProblemTypes.Conflict, $"Complete and report exactly one {artifactKind} upload before reporting success."))
+                .ConfigureAwait(false);
         }
 
         var expectedContentType = Job.ArtifactContentTypeOf(artifactKind);
@@ -256,18 +258,21 @@ public static class JobEndpoints
                 || upload.Purpose != EnumText.ToText(UploadPurpose.Artifact)
                 || upload.OwnerJobAttemptId != attempt.Id)
             {
-                await denials.RecordAsync(http, DenialReason.OutOfScope).ConfigureAwait(false);
-                return ProblemMapping.Problem(ProblemTypes.Conflict, "An artifact upload doesn't belong to this job attempt. Report only uploads this attempt created.");
+                return await RejectAsync(
+                    ProblemMapping.Problem(ProblemTypes.Conflict, "An artifact upload doesn't belong to this job attempt. Report only uploads this attempt created."),
+                    outOfScope: true).ConfigureAwait(false);
             }
 
             if (!string.Equals(upload.ContentType, expectedContentType, StringComparison.OrdinalIgnoreCase))
             {
-                return ProblemMapping.Problem(ProblemTypes.Conflict, $"An artifact upload doesn't match this job. Report only {artifactKind} uploaded as {expectedContentType}.");
+                return await RejectAsync(ProblemMapping.Problem(ProblemTypes.Conflict, $"An artifact upload doesn't match this job. Report only {artifactKind} uploaded as {expectedContentType}."))
+                    .ConfigureAwait(false);
             }
 
             if (upload.Status != "completed")
             {
-                return ProblemMapping.Problem(ProblemTypes.Conflict, "An artifact upload isn't complete. Complete it before reporting the outcome.");
+                return await RejectAsync(ProblemMapping.Problem(ProblemTypes.Conflict, "An artifact upload isn't complete. Complete it before reporting the outcome."))
+                    .ConfigureAwait(false);
             }
         }
 
@@ -276,6 +281,22 @@ public static class JobEndpoints
             now => JsonSerializer.Serialize(new OutcomeResponse(EnumText.ToText(result), uploadIds, failureReason, unmet, now), _payloadJson), cancellationToken)
             .ConfigureAwait(false);
         return Stored(stored);
+
+        async Task<IResult> RejectAsync(IResult validationProblem, bool outOfScope = false)
+        {
+            var (canReport, storedOutcome) = await coordinator.CheckOutcomeReportAsync(attempt.Id, cancellationToken).ConfigureAwait(false);
+            if (!canReport)
+            {
+                return Stored(storedOutcome);
+            }
+
+            if (outOfScope)
+            {
+                await denials.RecordAsync(http, DenialReason.OutOfScope).ConfigureAwait(false);
+            }
+
+            return validationProblem;
+        }
     }
 
     private static async Task<(OutcomeRequest? Request, IResult? Problem)> ReadOutcomeAsync(HttpRequest request, CancellationToken cancellationToken)

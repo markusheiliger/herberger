@@ -130,6 +130,19 @@ public sealed partial class JobCoordinator(
         }, cancellationToken);
 
     /// <summary>
+    /// Resolves a validation failure against current claim state, serialized with outcome writes. An open claim
+    /// can receive the validation error; a settled claim instead returns its saved outcome, if any.
+    /// </summary>
+    public Task<(bool CanReport, string? Stored)> CheckOutcomeReportAsync(Guid attemptId, CancellationToken cancellationToken) =>
+        database.WriteAsync<(bool CanReport, string? Stored)>(async session =>
+        {
+            var current = await new LockActiveJobAttemptQuery(attemptId, LockAnalysis: true)
+                .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+            var canReport = current is { EndedAt: null } && !JobAttempt.IsExpired(current.ClaimedAt, current.LastProgressAt, time.GetUtcNow());
+            return (canReport, current?.OutcomePayload);
+        }, cancellationToken);
+
+    /// <summary>
     /// Stores the first outcome of an attempt and settles its job. A repeated report changes nothing and returns
     /// the stored outcome (FR-031). Returns null when the attempt ended without an outcome.
     /// </summary>
