@@ -327,6 +327,62 @@ test('first-page retries and unconfirmed session actions meet the acknowledgemen
   expectWithinBudget(timings);
 });
 
+test('unconfirmed reset-link requests and explicit resubmissions meet the feedback budgets', async ({ page }) => {
+  const first: Array<Timing & { action: string }> = [];
+  const retries: typeof first = [];
+  const pending = { selector: 'main button[aria-busy="true"]', text: 'Requesting…' };
+  const unconfirmed = {
+    selector: '.notices [role="alert"]',
+    text: 'We couldn’t confirm your reset link request. Check your inbox before requesting another link.',
+  };
+  const accepted = { selector: '[role="status"]', text: 'Reset link request accepted.' };
+  const accountNeutral = page.getByText(
+    'If an active account uses this address, a password reset email is queued. The link works for 1 hour.',
+    { exact: true },
+  );
+  const submitted: string[] = [];
+  const nextPaint = () =>
+    page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  await page.route('**/api/management/v1/auth/recovery', async (route) => {
+    expect(route.request().method()).toBe('POST');
+    submitted.push(route.request().postDataJSON().email);
+    const status = submitted.length % 2 === 1 ? 504 : 202;
+    await nextPaint();
+    await route.fulfill({ status });
+  });
+
+  for (let sample = 0; sample < timingSamples; sample++) {
+    const email = `recovery-timing-${sample}@e2e.example.org`;
+    await page.goto('/recovery');
+    await page.getByLabel('Email address').fill(email);
+    first.push({
+      action: 'unconfirmed reset-link request',
+      ...(await measure(page.getByRole('button', { name: 'Send reset link' }), unconfirmed, {
+        pending,
+        requirePending: true,
+      })),
+    });
+    await expect(accountNeutral).toBeHidden();
+    await nextPaint();
+    expect(submitted.slice(sample * 2)).toEqual([email]);
+
+    retries.push({
+      action: 'explicit reset-link resubmission',
+      ...(await measure(page.getByRole('button', { name: 'Request another reset link' }), accepted, {
+        pending,
+        requirePending: true,
+      })),
+    });
+    await expect(accountNeutral).toBeVisible();
+    await expect(page.getByText(unconfirmed.text, { exact: true })).toBeHidden();
+    await nextPaint();
+    expect(submitted.slice(sample * 2)).toEqual([email, email]);
+  }
+
+  expectWithinBudget(first);
+  expectWithinBudget(retries);
+});
+
 test('management actions acknowledge within 100 ms and 95% finish within 1 s', async ({ browser }) => {
   const timings: Array<Timing & { action: string }> = [];
   const status = '[role="status"]';
