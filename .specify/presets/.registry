@@ -1,0 +1,19 @@
+{
+  "schema_version": "1.0",
+  "presets": {
+    "learnings": {
+      "version": "1.0.0",
+      "source": "local",
+      "manifest_hash": "sha256:6a46cad2dfe44909b3e05f92a09aeea16da8f7b406a6bcefddbdcaddf7c1fe67",
+      "enabled": true,
+      "priority": 10,
+      "registered_commands": {},
+      "registered_skills": {
+        "copilot": [
+          "speckit-converge"
+        ]
+      },
+      "installed_at": "2026-12-26T10:36:54.266795+00:00"
+    }
+  }
+}
