@@ -60,11 +60,17 @@ public sealed partial class DependencyReadinessProbe(
     {
         TimeoutException => "probe timed out",
         SocketException socket => $"socket error {socket.SocketErrorCode}",
-        HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError or HttpRequestError.ConnectionError
-            or HttpRequestError.SecureConnectionError or HttpRequestError.ProxyTunnelError or HttpRequestError.ResponseEnded } http =>
+        HttpRequestException
+        {
+            HttpRequestError: HttpRequestError.NameResolutionError or HttpRequestError.ConnectionError
+            or HttpRequestError.SecureConnectionError or HttpRequestError.ProxyTunnelError or HttpRequestError.ResponseEnded
+        } http =>
             $"transport error {http.HttpRequestError}",
-        AmazonServiceException { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound
-            or HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests or (>= HttpStatusCode.InternalServerError and < (HttpStatusCode)600) } aws =>
+        AmazonServiceException
+        {
+            StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound
+            or HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests or (>= HttpStatusCode.InternalServerError and < (HttpStatusCode)600)
+        } aws =>
             $"HTTP {(int)aws.StatusCode}",
         AmazonServiceException { StatusCode: 0, InnerException: { } inner } => DescribeStorageOutage(inner),
         _ => null,
