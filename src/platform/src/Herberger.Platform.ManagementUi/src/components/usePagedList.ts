@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { boundedRequest } from '../api/boundedRequest';
-import { ApiError, pagePath, type Page } from '../api/client';
+import { ApiError, isAccessDenial, pagePath, type Page } from '../api/client';
 
 export interface PagedList<T> {
   items: T[];
@@ -68,23 +68,13 @@ function unique<T>(items: T[], key: (item: T) => string, seen: Set<string>): T[]
   });
 }
 
-function isAccessDenial(error: ApiError | null): boolean {
-  return error?.status === 401 || error?.status === 403;
-}
-
 function denied<T>(state: ListState<T>, error: ApiError): ListState<T> {
   return { ...initialList<T>(state.source, state.path), loading: false, error };
 }
 
-function applied<T>(
-  state: ListState<T>,
-  loaded: Loaded<T>,
-  append: boolean,
-  live: boolean,
-  key?: (item: T) => string,
-): ListState<T> {
+function applied<T>(state: ListState<T>, loaded: Loaded<T>, append: boolean, key?: (item: T) => string): ListState<T> {
   if ('error' in loaded) {
-    return live && isAccessDenial(loaded.error)
+    return isAccessDenial(loaded.error)
       ? denied(state, loaded.error)
       : { ...state, loading: false, error: loaded.error };
   }
@@ -161,7 +151,7 @@ export function usePagedList<T>(path: string, { key, live = false }: PagedListOp
         request.cursor = 'page' in loaded ? loaded.page.nextCursor : null;
         if ('page' in loaded) request.depth = 1;
         request.busy = false;
-        setState((current) => (current.source === source ? applied(current, loaded, false, live, key) : current));
+        setState((current) => (current.source === source ? applied(current, loaded, false, key) : current));
       }
     });
     return () => {
@@ -253,15 +243,15 @@ export function usePagedList<T>(path: string, { key, live = false }: PagedListOp
         if ('page' in loaded) {
           request.cursor = loaded.page.nextCursor;
           request.depth++;
-        } else if (live && isAccessDenial(loaded.error)) {
+        } else if (isAccessDenial(loaded.error)) {
           request.cursor = null;
           request.depth = 0;
         }
         request.busy = false;
-        setState((current) => (current.source === source ? applied(current, loaded, true, live, key) : current));
+        setState((current) => (current.source === source ? applied(current, loaded, true, key) : current));
       }
     });
-  }, [key, live, path, source, state.cursor]);
+  }, [key, path, source, state.cursor]);
 
   const restart = useCallback((retry: boolean) => {
     active.current = null;
@@ -275,7 +265,7 @@ export function usePagedList<T>(path: string, { key, live = false }: PagedListOp
     loading: state.loading,
     error: state.error,
     refreshError: state.refreshError,
-    accessDenied: live && isAccessDenial(state.error),
+    accessDenied: isAccessDenial(state.error),
     hasMore: state.cursor !== null,
     appended: state.appended,
     firstPageRetry: state.firstPageRetry,
@@ -289,7 +279,8 @@ export function usePagedList<T>(path: string, { key, live = false }: PagedListOp
       })),
     prepend: (item) =>
       setState((current) =>
-        key !== undefined && current.pages.some((page) => page.some((existing) => key(existing) === key(item)))
+        isAccessDenial(current.error) ||
+        (key !== undefined && current.pages.some((page) => page.some((existing) => key(existing) === key(item))))
           ? current
           : { ...current, pages: [[item, ...(current.pages[0] ?? [])], ...current.pages.slice(1)] },
       ),

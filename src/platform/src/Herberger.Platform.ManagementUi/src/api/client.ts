@@ -31,6 +31,10 @@ export class ApiError extends Error {
   }
 }
 
+export function isAccessDenial(error: unknown): error is ApiError & { readonly status: 401 | 403 } {
+  return error instanceof ApiError && (error.status === 401 || error.status === 403);
+}
+
 export class UnconfirmedMutation extends ApiError {
   constructor(detail = 'The Platform did not confirm the change. Check the current state before trying again.') {
     super({

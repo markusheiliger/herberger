@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type RefO
 import { api, ApiError, pagePath, UnconfirmedMutation, type ApiResponse, type Page } from '../api/client';
 import { withRequestDeadline } from '../api/requestDeadline';
 import type { Member, Team, TeamCoach } from '../api/types';
+import { AccessDeniedNotice } from '../components/AccessDeniedNotice';
 import { DataTable } from '../components/DataTable';
 import { Dialog } from '../components/Dialog';
 import { PageContinuation } from '../components/PageContinuation';
@@ -557,8 +558,17 @@ function CoachesForm({
   const firstNewMember = useRef<HTMLInputElement>(null);
   const picker = useRef<HTMLFieldSetElement>(null);
   const emptyPicker = useRef<HTMLParagraphElement>(null);
+  const accessNotice = useRef<HTMLParagraphElement>(null);
+  const focusedMember = useRef<HTMLInputElement>(null);
   const focusIndex = members.appended === null ? 0 : !members.hasMore ? members.items.length - members.appended : -1;
   const membersUnavailable = members.loading || members.error !== null;
+
+  useLayoutEffect(() => {
+    if (members.accessDenied && focusedMember.current !== null && !focusedMember.current.isConnected) {
+      focusedMember.current = null;
+      if (document.activeElement === document.body) accessNotice.current?.focus();
+    }
+  }, [members.accessDenied]);
 
   const toggle = (id: string, checked: boolean) =>
     setSelected((current) => {
@@ -611,6 +621,12 @@ function CoachesForm({
               type="checkbox"
               ref={index === focusIndex ? firstNewMember : undefined}
               checked={selected.has(m.id)}
+              onFocus={(event) => {
+                focusedMember.current = event.currentTarget;
+              }}
+              onBlur={(event) => {
+                if (event.relatedTarget !== null && event.relatedTarget !== document.body) focusedMember.current = null;
+              }}
               onChange={(e) => toggle(m.id, e.target.checked)}
             />
             <label htmlFor={`coach-${m.id}`}>
@@ -630,11 +646,16 @@ function CoachesForm({
         firstPageLoadedLabel="Eligible members loaded."
         firstPageEmptyLabel="No eligible members found."
         disabled={action.pending}
-        focusAfterLastPage={() => (firstNewMember.current ?? emptyPicker.current ?? picker.current)?.focus()}
+        focusAfterLastPage={() =>
+          (accessNotice.current ?? firstNewMember.current ?? emptyPicker.current ?? picker.current)?.focus()
+        }
       >
-        {members.error !== null ? (
-          <p role="alert">Eligible members could not be loaded. Try again to continue choosing coaches.</p>
-        ) : null}
+        {members.error !== null &&
+          (members.accessDenied ? (
+            <AccessDeniedNotice ref={accessNotice} error={members.error} resource="eligible members" />
+          ) : (
+            <p role="alert">Eligible members could not be loaded. Try again to continue choosing coaches.</p>
+          ))}
       </PageContinuation>
       {action.error?.fieldError('memberIds') === undefined ? null : (
         <p className="field-error">{action.error.fieldError('memberIds')}</p>

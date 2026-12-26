@@ -1,5 +1,5 @@
 import { Component, createRef, type ReactNode } from 'react';
-import { Link } from 'react-router';
+import { AccessDeniedNotice } from './AccessDeniedNotice';
 import { PageContinuation } from './PageContinuation';
 import type { PagedList } from './usePagedList';
 
@@ -27,7 +27,7 @@ export class DataTable<T> extends Component<DataTableProps<T>> {
 
   getSnapshotBeforeUpdate(): Element | null {
     const focused = document.activeElement;
-    if (!this.props.preserveRowFocus || focused === null) return null;
+    if ((!this.props.preserveRowFocus && !this.props.list.accessDenied) || focused === null) return null;
     return focused === this.tableCaption.current ||
       focused === this.emptyState.current ||
       this.body.current?.contains(focused)
@@ -100,24 +100,7 @@ export class DataTable<T> extends Component<DataTableProps<T>> {
           {list.refreshError ? <RefreshError /> : null}
           {list.error !== null &&
             (list.accessDenied ? (
-              <p ref={this.accessNotice} role="alert" tabIndex={-1}>
-                {list.error.status === 401 ? (
-                  <>
-                    Your session is no longer valid.{' '}
-                    <Link to="/sign-in" reloadDocument>
-                      Sign in again
-                    </Link>{' '}
-                    to view this list.
-                  </>
-                ) : (
-                  <>
-                    You don’t have permission to view this list.{' '}
-                    {list.error.problem.contact === undefined
-                      ? 'Ask one of the club’s administrators if you need access.'
-                      : `Ask ${list.error.problem.contact}, one of the club’s administrators, if you need access.`}
-                  </>
-                )}
-              </p>
+              <AccessDeniedNotice ref={this.accessNotice} error={list.error} resource="this list" />
             ) : (
               <p role="alert">{list.error.message}</p>
             ))}

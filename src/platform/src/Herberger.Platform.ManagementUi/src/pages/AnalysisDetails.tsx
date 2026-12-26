@@ -1,14 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { Link, useParams } from 'react-router';
 import { boundedRequest } from '../api/boundedRequest';
-import { ApiError } from '../api/client';
+import { ApiError, isAccessDenial } from '../api/client';
 import type { ManagedAnalysis } from '../api/types';
+import { AccessDeniedNotice } from '../components/AccessDeniedNotice';
 import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
 import { artifactKindLabel, formatBytes, formatDateTime, stageLabel } from '../format';
 
 type AnalysisState =
-  | { kind: 'loading' | 'retrying' | 'missing' | 'forbidden' | 'failed' }
+  | { kind: 'loading' | 'retrying' | 'missing' | 'failed' }
+  | { kind: 'denied'; error: ApiError }
   | { kind: 'loaded'; analysis: ManagedAnalysis; refresh?: 'failed' | 'retrying'; announcement?: string };
 
 const refreshInterval = 1500;
@@ -65,10 +67,12 @@ function AnalysisDetailsPage({ id }: { id: string }) {
         if (data.stage === 'waiting' || data.stage === 'detecting' || data.stage === 'rendering') schedule();
       } catch (error) {
         if (!active) return;
-        const status = error instanceof ApiError ? error.status : undefined;
-        if (status === 404 || status === 401 || status === 403) {
+        if (isAccessDenial(error)) {
           analysis = undefined;
-          finish({ kind: status === 404 ? 'missing' : 'forbidden' });
+          finish({ kind: 'denied', error });
+        } else if (error instanceof ApiError && error.status === 404) {
+          analysis = undefined;
+          finish({ kind: 'missing' });
         } else if (analysis === undefined) {
           finish({ kind: 'failed' });
         } else {
@@ -113,9 +117,7 @@ function AnalysisDetailsPage({ id }: { id: string }) {
       {state.kind === 'missing' && (
         <p role="alert">This analysis is no longer available. Check the link or look for it in Processing.</p>
       )}
-      {state.kind === 'forbidden' && (
-        <p role="alert">You do not have access to this analysis. Sign in with an administrator account.</p>
-      )}
+      {state.kind === 'denied' && <AccessDeniedNotice error={state.error} resource="this analysis" />}
       {state.kind === 'failed' && (
         <p role="alert">The analysis could not be loaded. Check your connection and try again.</p>
       )}

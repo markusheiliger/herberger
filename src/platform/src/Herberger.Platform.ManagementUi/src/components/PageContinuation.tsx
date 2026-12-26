@@ -28,18 +28,19 @@ export function PageContinuation<T>({
   children,
 }: Props<T>) {
   const focusedControl = useRef<'first' | 'more' | null>(null);
+  const showMore = !list.accessDenied && list.hasMore;
   const showFirstRetry =
     !list.accessDenied && !list.hasMore && (list.error !== null || (list.firstPageRetry && list.loading));
   const finalPage = list.appended !== null && !list.hasMore;
   useLayoutEffect(() => {
     const removed =
-      focusedControl.current === 'first' ? !showFirstRetry : focusedControl.current === 'more' && !list.hasMore;
+      focusedControl.current === 'first' ? !showFirstRetry : focusedControl.current === 'more' && !showMore;
     if (!removed) return;
     focusedControl.current = null;
     if (document.activeElement === document.body) {
       focusAfterLastPage();
     }
-  }, [focusAfterLastPage, list.hasMore, showFirstRetry]);
+  }, [focusAfterLastPage, showMore, showFirstRetry]);
 
   const clearFocus = (event: FocusEvent<HTMLButtonElement>) => {
     if (event.relatedTarget !== null && event.relatedTarget !== document.body) focusedControl.current = null;
@@ -74,7 +75,7 @@ export function PageContinuation<T>({
           {firstPageRetryLabel}
         </PendingButton>
       ) : null}
-      {list.hasMore ? (
+      {showMore ? (
         <button
           type="button"
           onFocus={() => {

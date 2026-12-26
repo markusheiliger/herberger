@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
 import { afterEach, expect, test, vi } from 'vitest';
 import { deferred, fakeApi, page, type FakeRoute } from '../test/fakeApi';
 import { DataTable } from './DataTable';
@@ -80,6 +81,37 @@ test('a failed next page announces the error and can be retried without losing t
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(screen.getByText('1 more item loaded. 2 shown. No more items.')).toHaveAttribute('aria-live', 'polite');
 });
+
+test.each([401, 403])(
+  'a denied next page (%i) clears the table and gives the keyboard a denial target',
+  async (status) => {
+    const pending = deferred();
+    const calls = fakeApi([
+      { path: '/items', body: page(['First'], 'next') },
+      { path: /cursor=next$/, status, body: { title: 'Denied', contact: 'Ada Admin' }, delay: pending.promise },
+    ]);
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <Table />
+      </MemoryRouter>,
+    );
+    await user.click(await screen.findByRole('button', { name: 'Load more' }));
+    expect(screen.getByRole('button', { name: 'Loading…' })).toHaveFocus();
+    await act(async () => pending.resolve());
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveFocus();
+    if (status === 401) {
+      expect(screen.getByRole('link', { name: 'Sign in again' })).toHaveAttribute('href', '/sign-in');
+    } else {
+      expect(alert).toHaveTextContent('Ask Ada Admin, one of the club’s administrators');
+    }
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /try again|retry|load more/i })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Request twice' }));
+    expect(calls.filter((call) => call.path.includes('cursor=next'))).toHaveLength(1);
+  },
+);
 
 test('keyboard paging announces progress and moves focus only after the final page', async () => {
   fakeApi([

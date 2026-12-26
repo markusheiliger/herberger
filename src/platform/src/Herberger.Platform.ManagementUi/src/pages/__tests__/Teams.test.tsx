@@ -553,6 +553,36 @@ test('coach picker retries a failed load and preserves choices across member pag
   expect(calls.find(({ method }) => method === 'PUT')?.body).toEqual({ memberIds: [coach.id, later.id] });
 });
 
+test.each([401, 403])('coach picker denial (%i) clears loaded choices and removes retry', async (status) => {
+  const pending = deferred();
+  const calls = fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team]) },
+    { path: `/teams/${team.id}`, body: team },
+    { path: `/teams/${team.id}/coaches`, body: page([]) },
+    { path: '/members', body: page([coach], 'next') },
+    { path: /\/members\?.*cursor=next$/, status, delay: pending.promise },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await user.click(await screen.findByRole('button', { name: 'Edit coaches of U17' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Coaches of U17', hidden: true }));
+  const choice = await dialog.findByLabelText(coach.displayName);
+  await user.click(choice);
+  await user.click(dialog.getByRole('button', { name: 'Load more members', hidden: true }));
+  if (status === 403) await user.tab({ shift: true });
+  expect(status === 403 ? choice : dialog.getByRole('button', { name: 'Loading…', hidden: true })).toHaveFocus();
+  await act(async () => pending.resolve());
+
+  const alert = dialog.getByText(/view eligible members/, { selector: '[role="alert"]' });
+  expect(alert).toHaveFocus();
+  expect(alert).toHaveTextContent(status === 401 ? 'Sign in again' : 'Ask one of the club’s administrators');
+  expect(dialog.queryByLabelText(coach.displayName)).not.toBeInTheDocument();
+  expect(dialog.queryByRole('button', { name: /retry members|load more members/i, hidden: true })).toBeNull();
+  expect(dialog.getByRole('button', { name: 'Save coaches', hidden: true })).toBeDisabled();
+  expect(calls.filter(({ path }) => path.includes('cursor=next'))).toHaveLength(1);
+});
+
 test('a stalled later assignment page is cancelled and retry saves the complete snapshot', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const stalled = deferred();

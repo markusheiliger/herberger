@@ -879,7 +879,7 @@ test('closing Staff Manager dialogs returns keyboard focus to the action that op
   await expect(showJobs).toBeFocused();
 });
 
-for (const outcome of ['loaded', 'moved away', 'missing', 'timed out'] as const) {
+for (const outcome of ['loaded', 'moved away', 'missing', 'timed out', 'signed out', 'forbidden'] as const) {
   test(`analysis details retry preserves keyboard continuation: ${outcome}`, async ({ page }) => {
     const analysis: ManagedAnalysis = {
       id: 'retry-analysis',
@@ -904,6 +904,8 @@ for (const outcome of ['loaded', 'moved away', 'missing', 'timed out'] as const)
       if (++attempts === 1) return route.fulfill({ status: 503 });
       await stalled;
       if (outcome === 'timed out') return route.abort();
+      if (outcome === 'signed out') return route.fulfill({ status: 401 });
+      if (outcome === 'forbidden') return route.fulfill({ status: 403 });
       return outcome === 'missing' ? route.fulfill({ status: 404 }) : route.fulfill({ json: analysis });
     });
 
@@ -937,6 +939,14 @@ for (const outcome of ['loaded', 'moved away', 'missing', 'timed out'] as const)
         await expect(main.getByRole('heading', { name: 'Analysis details' })).toBeFocused();
         await page.keyboard.press('Tab');
         await expect(back).toBeFocused();
+      } else if (outcome === 'signed out' || outcome === 'forbidden') {
+        await expect(alert).toHaveText(
+          outcome === 'signed out'
+            ? /Sign in again to view this analysis/
+            : /Ask one of the club’s administrators if you need access/,
+        );
+        await expect(retry).toHaveCount(0);
+        await expect(main.getByRole('heading', { name: 'Analysis details' })).toBeFocused();
       } else {
         await expect(status).toHaveText('Analysis loaded.');
         await expect(
