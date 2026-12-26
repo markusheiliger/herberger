@@ -56,13 +56,12 @@ function AnalysisDetailsPage({ id }: { id: string }) {
       try {
         const { data } = await boundedRequest<ManagedAnalysis>(path, request);
         if (!active) return;
-        const announcement = manuallyRetrying
-          ? analysis === undefined
-            ? 'Analysis loaded.'
-            : 'Analysis updated.'
-          : undefined;
+        const result: AnalysisState = { kind: 'loaded', analysis: data };
+        if (manuallyRetrying) {
+          result.announcement = analysis === undefined ? 'Analysis loaded.' : 'Analysis updated.';
+        }
         analysis = data;
-        finish({ kind: 'loaded', analysis, announcement });
+        finish(result);
         if (data.stage === 'waiting' || data.stage === 'detecting' || data.stage === 'rendering') schedule();
       } catch (error) {
         if (!active) return;
