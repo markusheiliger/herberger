@@ -54,7 +54,8 @@ public sealed class AppHostSmokeTests
         Assert.Equal("ready", body.RootElement.GetProperty("status").GetString());
 
         using var ui = app.CreateHttpClient("management-ui", "http");
-        Assert.Equal(Uri.UriSchemeHttps, ui.BaseAddress?.Scheme);
+        var uiAddress = Assert.IsType<Uri>(ui.BaseAddress);
+        Assert.Equal(Uri.UriSchemeHttps, uiAddress.Scheme);
         using var page = await ui.GetAsync(new Uri("/", UriKind.Relative), ct);
         Assert.Equal(HttpStatusCode.OK, page.StatusCode);
         Assert.Equal("text/html", page.Content.Headers.ContentType?.MediaType);
@@ -74,7 +75,7 @@ public sealed class AppHostSmokeTests
         using var cleartextPage = await probe.GetAsync(new Uri("/", UriKind.Relative), ct);
         Assert.Equal(HttpStatusCode.BadRequest, cleartextPage.StatusCode);
 
-        var cleartextUiAddress = new UriBuilder(Assert.NotNull(ui.BaseAddress)) { Scheme = Uri.UriSchemeHttp };
+        var cleartextUiAddress = new UriBuilder(uiAddress) { Scheme = Uri.UriSchemeHttp };
         using var cleartextUi = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
         var rejection = await Record.ExceptionAsync(async () =>
         {
