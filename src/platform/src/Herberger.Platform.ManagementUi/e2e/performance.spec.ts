@@ -110,6 +110,110 @@ async function measure(
   }
 }
 
+test('opening the coach-assignment editor meets the initial read budgets', async ({ page }) => {
+  const team = { id: 'timed-roster', name: 'Timed roster', archived: false, version: 1 };
+  const member = { id: 'assigned-coach', displayName: 'Assigned coach', status: 'active', isAdministrator: false };
+  const teamPath = `/api/management/v1/teams/${team.id}`;
+  const teamReads: number[] = [];
+  let assignmentReads = 0;
+  let memberReads = 0;
+  const timings: Array<Timing & { action: string }> = [];
+  const dialog = page.getByRole('dialog', { name: `Coaches of ${team.name}` });
+  const save = dialog.getByRole('button', { name: 'Save coaches' });
+  const pending = { selector: 'dialog[open] [role="status"]', text: 'Loading assigned coaches…' };
+  const loadingMembers = { selector: 'dialog[open] .list-status', text: 'Loading eligible members…' };
+  const alert = 'dialog[open] [role="alert"]';
+  const results = {
+    'roster changed': {
+      selector: alert,
+      text: 'The team changed while assignments were loading. Retry assignments to load the current roster.',
+    },
+    'eligible members unavailable': {
+      selector: alert,
+      text: 'Eligible members could not be loaded. Try again to continue choosing coaches.',
+    },
+    'choices loaded': {
+      selector:
+        'dialog[open] form:has(button[type="submit"]:enabled[aria-disabled="false"]) input:checked:enabled + label',
+      text: member.displayName,
+    },
+  };
+  let outcome: keyof typeof results;
+  const nextPaint = () =>
+    page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  const list = (items: unknown[]) => ({ json: { items, nextCursor: null } });
+
+  await page.route('**/api/management/v1/me', (route) =>
+    route.fulfill({ json: { ...member, id: 'timing-admin', isAdministrator: true } }),
+  );
+  await page.route('**/api/management/v1/teams?*', (route) => route.fulfill(list([team])));
+  await page.route(
+    (url) => url.pathname === teamPath,
+    async (route) => {
+      const version = outcome === 'roster changed' && assignmentReads > 0 ? team.version + 1 : team.version;
+      teamReads.push(version);
+      // Let the frame-based measurement see pending feedback before the mocked response arrives.
+      if (teamReads.length === 1) await nextPaint();
+      return route.fulfill({ json: { ...team, version } });
+    },
+  );
+  await page.route(
+    (url) => url.pathname === `${teamPath}/coaches`,
+    (route) => {
+      expect(teamReads).toEqual([team.version]);
+      assignmentReads++;
+      return route.fulfill(list([{ memberId: member.id, displayName: member.displayName }]));
+    },
+  );
+  await page.route(
+    (url) => url.pathname === '/api/management/v1/members',
+    async (route) => {
+      expect(teamReads).toEqual([team.version, team.version]);
+      expect(assignmentReads).toBe(1);
+      const query = new URL(route.request().url()).searchParams;
+      expect(query.get('eligibleForCoaching')).toBe('true');
+      expect(query.has('cursor')).toBe(false);
+      memberReads++;
+      await nextPaint();
+      return outcome === 'eligible members unavailable'
+        ? route.fulfill({ status: 503 })
+        : route.fulfill(list([member]));
+    },
+  );
+
+  for (let sample = 0; sample < timingSamples; sample++) {
+    for (outcome of ['roster changed', 'eligible members unavailable', 'choices loaded'] as const) {
+      teamReads.length = 0;
+      assignmentReads = 0;
+      memberReads = 0;
+      await page.goto('/teams');
+      const timing = await measure(
+        page.getByRole('button', { name: `Edit coaches of ${team.name}` }),
+        results[outcome],
+        {
+          pending,
+          requirePending: true,
+          transition: outcome === 'roster changed' ? undefined : loadingMembers,
+        },
+      );
+      timings.push({ action: `initial coach editor: ${outcome}`, ...timing });
+
+      expect(teamReads).toEqual([team.version, outcome === 'roster changed' ? team.version + 1 : team.version]);
+      expect(assignmentReads).toBe(1);
+      expect(memberReads).toBe(outcome === 'roster changed' ? 0 : 1);
+      if (outcome === 'choices loaded') {
+        await expect(dialog.getByRole('checkbox', { name: member.displayName })).toBeChecked();
+        await expect(save).toBeEnabled();
+      } else {
+        const retry = outcome === 'roster changed' ? 'Retry assignments' : 'Retry members';
+        await expect(dialog.getByRole('button', { name: retry })).toBeEnabled();
+        await expect(save).toBeDisabled();
+      }
+    }
+  }
+  expectWithinBudget(timings);
+});
+
 test('coach picker promptly acknowledges paging and moves keyboard focus after the final page', async ({ page }) => {
   const team = { id: 'picker-team', name: 'Picker team', archived: false, version: 1 };
   const first = { id: 'first-coach', displayName: 'First coach', status: 'active', isAdministrator: false };
