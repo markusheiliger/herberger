@@ -226,11 +226,9 @@ for (const focus of ['removed', 'surviving', 'filter', 'last row'] as const) {
     const leaving = analysis('leaving.mp4');
     const staying = analysis('staying.mp4');
     const initial = focus === 'last row' ? [leaving] : [leaving, staying];
-    let refreshed = false;
+    let items = initial;
     await page.route('**/api/management/v1/analyses?**', (route) =>
-      route.fulfill({
-        json: { items: refreshed ? initial.filter((row) => row !== leaving) : initial, nextCursor: null },
-      }),
+      route.fulfill({ json: { items, nextCursor: null } }),
     );
     await page.clock.install();
     await keyboardPress(page, page.getByRole('link', { name: 'Processing', exact: true }));
@@ -247,16 +245,35 @@ for (const focus of ['removed', 'surviving', 'filter', 'last row'] as const) {
       await expect(filter).toBeFocused();
     }
 
-    refreshed = true;
+    items = initial.filter((row) => row !== leaving);
     await page.clock.fastForward(1500);
     await expect(leavingAction).toHaveCount(0);
+    const caption = page.locator('caption').filter({ hasText: 'Processing requests of the club' });
+    const empty = page.getByText('Nothing is in this stage.');
     const expected = {
-      removed: page.locator('caption').filter({ hasText: 'Processing requests of the club' }),
+      removed: caption,
       surviving: stayingAction,
       filter,
-      'last row': page.getByText('Nothing is in this stage.'),
+      'last row': empty,
     };
     await expect(expected[focus]).toBeFocused();
+
+    if (focus === 'last row') {
+      items = [staying];
+      await page.clock.fastForward(1500);
+      await expect(stayingAction).toBeVisible();
+      await expect(caption).toBeFocused();
+
+      items = [];
+      await page.clock.fastForward(1500);
+      await expect(empty).toBeFocused();
+
+      await tabTo(page, filter);
+      items = [staying];
+      await page.clock.fastForward(1500);
+      await expect(stayingAction).toBeVisible();
+      await expect(filter).toBeFocused();
+    }
   });
 }
 

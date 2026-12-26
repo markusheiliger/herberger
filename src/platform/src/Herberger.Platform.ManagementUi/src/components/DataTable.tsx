@@ -25,7 +25,12 @@ export class DataTable<T> extends Component<DataTableProps<T>> {
 
   getSnapshotBeforeUpdate(): Element | null {
     const focused = document.activeElement;
-    return this.props.preserveRowFocus && this.body.current?.contains(focused) ? focused : null;
+    if (!this.props.preserveRowFocus || focused === null) return null;
+    return focused === this.tableCaption.current ||
+      focused === this.emptyState.current ||
+      this.body.current?.contains(focused)
+      ? focused
+      : null;
   }
 
   componentDidUpdate(_props: DataTableProps<T>, _state: unknown, focused: Element | null) {
