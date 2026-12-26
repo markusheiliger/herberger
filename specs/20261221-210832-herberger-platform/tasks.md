@@ -964,3 +964,7 @@ Each increment keeps the earlier stories' tests passing through `src/platform/ac
 ## Phase 79: Convergence
 
 - [X] T350 In `src/platform/src/Herberger.Platform.Api/Problems/DependencyFailureHandler.cs`, map terminal S3 request timeouts and throttling responses (HTTP 408 and 429) to the documented `503 dependency-unavailable` with `Retry-After`, consistent with `Readiness/ReadinessGate.cs`. Preserve caller cancellation and the `409` for a genuinely lost multipart upload. Add deterministic integration regressions for a multipart write and a Staff job-input metadata read, verifying that no upload result is published on failure and retry can recover, per FR-019, FR-039, the dependency-outage edge case, and T274/T277/T338/T348 (partial)
+
+## Phase 80: Convergence
+
+- [ ] T351 CRITICAL: In `src/platform/src/Herberger.Platform.Api/Uploads/UploadSessionService.cs`, revalidate current coaching access or the active Staff claim before returning closed-session conflicts from multipart part, completion, and cancellation operations. Return the existing standard audited denial on lost access without exposing the session state; preserve the authorized conflict messages, idempotent completion and cancellation, and the guard immediately before recording an open-session write. Extend `src/platform/tests/integration/Herberger.Platform.IntegrationTests/Media/UploadSessionTests.cs` with deterministic coverage for access changes before closed-session responses, per Constitution II, FR-003/005/029 and T142/T160/T264/T328/T349 (contradicts)
