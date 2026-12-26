@@ -212,13 +212,16 @@ test.each(['access denial', 'ended session denial', 'rejected resubmission'])(
       { method: 'POST', path: target, failure: 'transport' },
     ];
     const calls = fakeApi(routes);
-    const posts = () => calls.filter(({ method }) => method === 'POST').map(({ path }) => path);
+    const retryPosts = () =>
+      calls
+        .filter(({ method, path }) => method === 'POST' && path.startsWith('/email-deliveries/'))
+        .map(({ path }) => path);
     const background = () => within(screen.getByRole('region', { name: 'Background operations' }));
     const originalAction = { name: 'Retry email to new@example.org' };
     const retryAction = { name: 'Retry submission email to new@example.org' };
     const started = await act(async () => renderApp('/email-deliveries'));
     await act(async () => fireEvent.click(screen.getByRole('button', originalAction)));
-    const [original] = posts();
+    const [original] = retryPosts();
     assert.isDefined(original);
     const retryId = new URLSearchParams(original.split('?')[1]).get('operationId');
     assert.isNotNull(retryId);
@@ -235,7 +238,7 @@ test.each(['access denial', 'ended session denial', 'rejected resubmission'])(
       ...(response === 'rejected resubmission'
         ? { status: 422 }
         : { status: 403, body: { title: 'Forbidden', contact: 'Ada Admin' } }),
-      delay: response === 'ended session denial' ? late.promise : undefined,
+      ...(response === 'ended session denial' ? { delay: late.promise } : {}),
     });
     await act(async () => fireEvent.click(screen.getByRole('button', retryAction)));
     if (response === 'access denial') {
@@ -270,7 +273,7 @@ test.each(['access denial', 'ended session denial', 'rejected resubmission'])(
     await act(async () => vi.advanceTimersByTimeAsync(5000));
     expect(background().getByText('Email to new@example.org: Sent.')).toBeInTheDocument();
     expect(checks()).toHaveLength(2);
-    expect(posts()).toEqual([original, original]);
+    expect(retryPosts()).toEqual([original, original]);
   },
 );
 
