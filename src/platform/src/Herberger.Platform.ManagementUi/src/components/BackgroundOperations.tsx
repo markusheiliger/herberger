@@ -257,7 +257,8 @@ function OperationTracker({ children, storageKey }: { children: ReactNode; stora
           const result = await send();
           const tracked = findCurrentSubmission();
           if (tracked === undefined) return;
-          track({ ...confirm(result), denial: tracked.denial });
+          const confirmed = confirm(result);
+          track(tracked.denial === undefined ? confirmed : { ...confirmed, denial: tracked.denial });
           notifyAccepted(notify, operation);
         } catch (error) {
           const tracked = findCurrentSubmission();
