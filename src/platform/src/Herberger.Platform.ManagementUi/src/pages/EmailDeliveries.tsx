@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { api } from '../api/client';
 import type { EmailDelivery } from '../api/types';
-import { useBackgroundOperations } from '../components/BackgroundOperations';
+import { useBackgroundOperations, useOperationListDenial } from '../components/BackgroundOperations';
 import { DataTable } from '../components/DataTable';
 import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
@@ -13,7 +13,10 @@ import { deliveryStatusLabel, formatDateTime, templateLabel } from '../format';
 export function EmailDeliveries() {
   const filterId = useId();
   const [status, setStatus] = useState('failed');
-  const list = usePagedList<EmailDelivery>(status === '' ? '/email-deliveries' : `/email-deliveries?status=${status}`);
+  const onAccessDenied = useOperationListDenial('delivery');
+  const list = usePagedList<EmailDelivery>(status === '' ? '/email-deliveries' : `/email-deliveries?status=${status}`, {
+    onAccessDenied,
+  });
   const { reload } = list;
   const retry = useAction();
   const [busyId, setBusyId] = useState<string | null>(null);

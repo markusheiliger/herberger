@@ -42,6 +42,7 @@ interface Refresh<T> {
 interface PagedListOptions<T> {
   key?: (item: T) => string;
   live?: boolean;
+  onAccessDenied?: (error: ApiError) => void;
 }
 
 async function load<T>(path: string, cursor: string | null, controller: AbortController): Promise<Loaded<T>> {
@@ -120,7 +121,7 @@ function initialList<T>(source: string, path: string, firstPageRetry = false): L
 /** Loads a list page by page with "Load more" (docs/ux-conventions.md § Lists). */
 export function usePagedList<T>(
   path: string,
-  { key, live = false }: PagedListOptions<T> = {},
+  { key, live = false, onAccessDenied }: PagedListOptions<T> = {},
 ): PagedList<T> & { isDenied: () => boolean } {
   const [generation, setGeneration] = useState({ id: 0, retry: false });
   const source = `${path}#${generation.id}`;
@@ -155,7 +156,10 @@ export function usePagedList<T>(
       if (active.current === request) {
         request.cursor = 'page' in loaded ? loaded.page.nextCursor : null;
         if ('page' in loaded) request.depth = 1;
-        else request.denied = isAccessDenial(loaded.error);
+        else if (isAccessDenial(loaded.error)) {
+          request.denied = true;
+          onAccessDenied?.(loaded.error);
+        }
         request.busy = false;
         setState((current) => (current.source === source ? applied(current, loaded, false, key) : current));
       }
@@ -166,7 +170,7 @@ export function usePagedList<T>(
       }
       request.foreground.abort();
     };
-  }, [key, live, path, source]);
+  }, [key, live, onAccessDenied, path, source]);
 
   useEffect(() => {
     const request = active.current;
@@ -210,6 +214,7 @@ export function usePagedList<T>(
               request.cursor = null;
               request.depth = 0;
               const { error } = loaded;
+              onAccessDenied?.(error);
               setState((current) => (current.source === source ? denied(current, error) : current));
               return;
             }
@@ -226,7 +231,7 @@ export function usePagedList<T>(
       request.refresh?.controller.abort();
       request.refresh = null;
     };
-  }, [key, live, path, source]);
+  }, [key, live, onAccessDenied, path, source]);
 
   const loadMore = useCallback(() => {
     const request = active.current;
@@ -254,12 +259,13 @@ export function usePagedList<T>(
           request.denied = true;
           request.cursor = null;
           request.depth = 0;
+          onAccessDenied?.(loaded.error);
         }
         request.busy = false;
         setState((current) => (current.source === source ? applied(current, loaded, true, key) : current));
       }
     });
-  }, [key, path, source, state.cursor]);
+  }, [key, onAccessDenied, path, source, state.cursor]);
 
   const restart = useCallback((retry: boolean) => {
     if (active.current?.denied) return;

@@ -21,6 +21,7 @@ type Operation = {
   unconfirmed?: true;
   receiptMissing?: true;
   retryTarget?: RetryTarget;
+  source?: RetryTarget['kind'];
   targetUnavailable?: true;
 } & (
   | { kind: 'media'; progress?: MediaDeletion; missing?: true; resourceId?: string }
@@ -31,6 +32,7 @@ type RetryTarget = { kind: 'video' } | { kind: 'artifact'; analysisId: string } 
 
 interface Tracking {
   operations: Operation[];
+  denyList: (source: RetryTarget['kind'], error: ApiError) => void;
   submit: <T>(
     operation: Operation,
     send: () => Promise<T>,
@@ -46,6 +48,11 @@ export function useBackgroundOperations() {
   const tracking = useContext(TrackingContext);
   if (tracking === null) throw new Error('Background operation tracking requires a signed-in administrator.');
   return tracking;
+}
+
+export function useOperationListDenial(source: RetryTarget['kind']) {
+  const { denyList } = useBackgroundOperations();
+  return useCallback((error: ApiError) => denyList(source, error), [denyList, source]);
 }
 
 export function useMediaDeletions(reload: () => void) {
@@ -237,6 +244,17 @@ function OperationTracker({
     },
     [isCurrentSession, save],
   );
+  const denyList: Tracking['denyList'] = useCallback(
+    (source, error) => {
+      for (const operation of current.current) {
+        const origin = operation.source ?? operation.retryTarget?.kind;
+        if (origin === source || (origin === undefined && (operation.kind === 'email') === (source === 'delivery'))) {
+          track(pausedOnDenial(operation, error));
+        }
+      }
+    },
+    [track],
+  );
   const dismiss = (operation: Operation) => {
     save(current.current.filter((op) => operationKey(op) !== operationKey(operation)));
   };
@@ -274,7 +292,8 @@ function OperationTracker({
     ) {
       return Promise.resolve();
     }
-    const draft = { ...operation, confirmBy: Math.max(Date.now() + 30_000, (previous?.confirmBy ?? 0) + 1) };
+    const source = retryTarget.kind;
+    const draft = { ...operation, source, confirmBy: Math.max(Date.now() + 30_000, (previous?.confirmBy ?? 0) + 1) };
     const key = submissionKey(draft);
     track(draft);
     const findCurrentSubmission = () =>
@@ -294,7 +313,7 @@ function OperationTracker({
           const tracked = findCurrentSubmission();
           if (tracked === undefined) return;
           const confirmed = confirm(result);
-          track(tracked.denial === undefined ? confirmed : { ...confirmed, denial: tracked.denial });
+          track({ ...confirmed, source, ...(tracked.denial !== undefined && { denial: tracked.denial }) });
           if (tracked.denial === undefined) notifyAccepted(notify, operation);
         } catch (error) {
           const tracked = findCurrentSubmission();
@@ -344,7 +363,7 @@ function OperationTracker({
   };
 
   return (
-    <TrackingContext.Provider value={storageKey === null ? null : { operations: state.operations, submit }}>
+    <TrackingContext.Provider value={storageKey === null ? null : { operations: state.operations, submit, denyList }}>
       {children}
       <div className="visually-hidden" data-testid="background-progress" aria-live="polite">
         {storageKey !== null &&

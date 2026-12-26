@@ -117,6 +117,45 @@ test('email retry status recovers from an outage but pauses on denial without lo
   expect(calls.filter((call) => call.method === 'POST')).toEqual([post]);
 });
 
+test('a denied delivery list suppresses late email retry feedback until an authorized session recovers the receipt', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const listDenial = deferred();
+  const acceptance = deferred();
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/email-deliveries', body: page([failed], 'next') },
+    { path: /cursor=next/, status: 401, delay: listDenial.promise },
+    { method: 'POST', path: `/email-deliveries/${failed.id}/retry`, status: 202, delay: acceptance.promise },
+  ];
+  const calls = fakeApi(routes);
+  const background = () => within(screen.getByRole('region', { name: 'Background operations' }));
+  const started = await act(async () => renderApp('/email-deliveries'));
+  fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: `Retry email to ${failed.recipient}` })));
+  const post = calls.find((call) => call.method === 'POST');
+  assert.isDefined(post);
+  const retryId = new URLSearchParams(post.path.split('?')[1]).get('operationId');
+  assert.isNotNull(retryId);
+  const path = `/email-deliveries/${failed.id}/retries/${retryId}`;
+  await act(async () => listDenial.resolve());
+  expect(background().getByRole('alert')).toHaveTextContent('It is not known whether the Platform accepted');
+
+  await act(async () => acceptance.resolve());
+  expect(background().getByRole('alert')).toHaveTextContent('The Platform accepted the email retry');
+  expect(document.body).not.toHaveTextContent(failed.recipient);
+  expect(screen.getByTestId('background-progress')).toBeEmptyDOMElement();
+  await act(async () => vi.advanceTimersByTimeAsync(6000));
+  expect(calls.filter((call) => call.path === path)).toHaveLength(0);
+
+  started.unmount();
+  routes.push({ path: '/email-deliveries', body: page([]) }, { path, body: { status: 'sent' } });
+  await act(async () => renderApp('/email-deliveries'));
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(background().getByText(`Email to ${failed.recipient}: Sent.`)).toBeInTheDocument();
+  expect(calls.filter((call) => call.path === path)).toHaveLength(1);
+  expect(calls.filter((call) => call.method === 'POST')).toEqual([post]);
+});
+
 test('no failed deliveries means nothing to do', async () => {
   fakeApi([
     { path: '/me', body: administrator },

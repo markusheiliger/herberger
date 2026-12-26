@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { api } from '../api/client';
 import type { ManagedVideo, MediaDeletion } from '../api/types';
-import { useMediaDeletions } from '../components/BackgroundOperations';
+import { useMediaDeletions, useOperationListDenial } from '../components/BackgroundOperations';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog } from '../components/Dialog';
 import { PageTitle } from '../components/PageTitle';
@@ -12,7 +12,8 @@ import { formatBytes, formatDateTime, inspectionStateLabel } from '../format';
 
 /** Media administration (FR-026): see the club's videos and delete one with its stored files. */
 export function Media() {
-  const list = usePagedList<ManagedVideo>('/videos');
+  const onAccessDenied = useOperationListDenial('video');
+  const list = usePagedList<ManagedVideo>('/videos', { onAccessDenied });
   const [deleting, setDeleting] = useState<{ video: ManagedVideo; receiptId: string | undefined } | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const { submit, hidden, blocked, retryId } = useMediaDeletions(list.reload);

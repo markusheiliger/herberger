@@ -1,7 +1,7 @@
 import { useId, useRef, useState } from 'react';
 import { api } from '../api/client';
 import type { ManagedAnalysis, ManagedArtifact, MediaDeletion } from '../api/types';
-import { useMediaDeletions } from '../components/BackgroundOperations';
+import { useMediaDeletions, useOperationListDenial } from '../components/BackgroundOperations';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog } from '../components/Dialog';
 import { PageTitle } from '../components/PageTitle';
@@ -24,7 +24,12 @@ const analysisKey = (analysis: ManagedAnalysis) => analysis.id;
 export function Analyses() {
   const filterId = useId();
   const [stage, setStage] = useState('');
-  const list = usePagedList(stage === '' ? '/analyses' : `/analyses?stage=${stage}`, { key: analysisKey, live: true });
+  const onAccessDenied = useOperationListDenial('artifact');
+  const list = usePagedList(stage === '' ? '/analyses' : `/analyses?stage=${stage}`, {
+    key: analysisKey,
+    live: true,
+    onAccessDenied,
+  });
   const [deleting, setDeleting] = useState<Deleting | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const { submit, hidden, blocked, retryId } = useMediaDeletions(list.reload);

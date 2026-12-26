@@ -388,6 +388,45 @@ test.each(['in place', 'after reload'])('a late video deletion receipt is recove
   expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(1);
 });
 
+test('a denied video list suppresses late deletion feedback until an authorized session recovers the receipt', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const listDenial = deferred();
+  const acceptance = deferred();
+  const id = '00000000-0000-4000-8000-000000000003';
+  vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce(id);
+  const path = `/media-deletions/${id}`;
+  const receipt = { id, status: 'pending', totalObjects: 2, remainingObjects: 2 };
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/videos', body: page([video], 'next') },
+    { path: /cursor=next/, status: 403, delay: listDenial.promise },
+    { method: 'DELETE', path: `/videos/${video.id}`, status: 202, body: receipt, delay: acceptance.promise },
+  ];
+  const calls = fakeApi(routes);
+  const started = await act(async () => renderApp('/media'));
+  fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Delete video game.mkv of Home game' }));
+  const dialog = screen.getByRole('dialog', { name: 'Delete video', hidden: true });
+  await act(async () => fireEvent.click(within(dialog).getByRole('button', { name: 'Delete video', hidden: true })));
+  await act(async () => listDenial.resolve());
+  expect(background().getByRole('alert')).toHaveTextContent('It is not known whether the Platform accepted');
+
+  await act(async () => acceptance.resolve());
+  expect(background().getByRole('alert')).toHaveTextContent('The Platform accepted the deletion');
+  expect(screen.queryByText(/game\.mkv/i)).not.toBeInTheDocument();
+  expect(screen.getByTestId('background-progress')).toBeEmptyDOMElement();
+  await act(async () => vi.advanceTimersByTimeAsync(6000));
+  expect(calls.filter((call) => call.path === path)).toHaveLength(0);
+
+  started.unmount();
+  routes.push({ path: '/videos', body: page([]) }, { path, body: { ...receipt, status: 'completed' } });
+  await act(async () => renderApp('/media'));
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(background().getByText('game.mkv: Storage cleanup complete.')).toBeInTheDocument();
+  expect(calls.filter((call) => call.path === path)).toHaveLength(1);
+  expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(1);
+});
+
 test.each([200, 401, 503])('a video retry confirmation is retired when its receipt returns HTTP %i', async (status) => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   const id = '00000000-0000-4000-8000-000000000002';
