@@ -753,7 +753,12 @@ test('email delivery status filters acknowledge within 100 ms and 95% finish wit
       return route.fulfill({
         status: 503,
         contentType: 'application/problem+json',
-        json: { type: 'https://herberger.app/problems/dependency-unavailable', status: 503, detail: failure },
+        json: {
+          type: 'https://herberger.app/problems/dependency-unavailable',
+          title: 'A required service is unavailable.',
+          status: 503,
+          detail: failure,
+        },
       });
     }
     const items =
