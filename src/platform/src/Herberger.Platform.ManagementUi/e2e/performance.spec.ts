@@ -770,13 +770,67 @@ for (const { path, link } of processingOrigins) {
   });
 }
 
-test('opening the job failure email link meets the initial analysis read budgets', async ({ page }) => {
+function jobFailureEmailLink() {
   const renderedLink = process.env[failedAnalysisLinkVariable];
   if (!renderedLink) throw new Error(`Provide the rendered job failure email link via ${failedAnalysisLinkVariable}.`);
-  const link = new URL(renderedLink);
-  const filename = 'failed-analysis.mkv';
-  const unavailable = 'This analysis is no longer available. Check the link or look for it in Processing.';
-  const temporaryError = 'The analysis could not be loaded. Check your connection and try again.';
+  return new URL(renderedLink);
+}
+
+const analysisLoading = { selector: 'main [role="status"]', text: 'Loading the analysis…' };
+const analysisUnavailable = {
+  selector: 'main [role="alert"]',
+  text: 'This analysis is no longer available. Check the link or look for it in Processing.',
+};
+const analysisLoadFailed = {
+  selector: 'main:has(button[aria-disabled="false"]) [role="alert"]',
+  text: 'The analysis could not be loaded. Check your connection and try again.',
+};
+const failedAnalysisFile = 'failed-analysis.mkv';
+const failedAnalysisReason = { selector: 'main dd', text: 'The detection job failed.' };
+
+async function observeAnalysisLinkNavigation(page: Page, link: URL, pending: Signal, results: Signal[][]) {
+  await page.addInitScript(
+    ({ href, pending, results }) => {
+      if (location.href !== href) return;
+      const shown = ({ selector, text }: Signal) =>
+        Array.from(document.querySelectorAll(selector)).some((target) => {
+          const content = target.textContent?.trim() ?? '';
+          return (
+            (typeof text === 'string' ? content === text : text.test(content)) &&
+            target.getClientRects().length > 0 &&
+            getComputedStyle(target).visibility === 'visible'
+          );
+        });
+      const sample = () => {
+        if (performance.getEntriesByName('analysis-pending').length === 0 && shown(pending)) {
+          performance.mark('analysis-pending');
+        }
+        if (results.some((signals) => signals.every(shown))) {
+          performance.mark('analysis-result');
+        } else {
+          requestAnimationFrame(sample);
+        }
+      };
+      requestAnimationFrame(sample);
+    },
+    { href: link.href, pending, results },
+  );
+}
+
+async function measureAnalysisLinkNavigation(page: Page, link: URL): Promise<Timing> {
+  await page.goto(link.href);
+  await page.waitForFunction(() => performance.getEntriesByName('analysis-result').length > 0, null, {
+    timeout: 5000,
+  });
+  // Navigation timing starts when the email link is opened, before the app checks the existing session.
+  return page.evaluate(() => ({
+    acknowledgement: performance.getEntriesByName('analysis-pending')[0]?.startTime ?? Number.POSITIVE_INFINITY,
+    result: performance.getEntriesByName('analysis-result')[0].startTime,
+  }));
+}
+
+test('opening the job failure email link meets the initial analysis read budgets', async ({ page }) => {
+  const link = jobFailureEmailLink();
   const timings: Array<Timing & { action: string }> = [];
 
   await page.goto('/sign-in');
@@ -785,67 +839,32 @@ test('opening the job failure email link meets the initial analysis read budgets
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Members', exact: true })).toBeVisible();
 
-  await page.addInitScript(
-    ({ href, filename, unavailable, temporaryError }) => {
-      if (location.href !== href) return;
-      const shown = (selector: string, text: string) =>
-        Array.from(document.querySelectorAll(selector)).some(
-          (target) =>
-            target.textContent?.trim() === text &&
-            target.getClientRects().length > 0 &&
-            getComputedStyle(target).visibility === 'visible',
-        );
-      const sample = () => {
-        if (
-          performance.getEntriesByName('analysis-pending').length === 0 &&
-          shown('main [role="status"]', 'Loading the analysis…')
-        ) {
-          performance.mark('analysis-pending');
-        }
-        if (
-          (shown('main h2', filename) && shown('main dd', 'The detection job failed.')) ||
-          shown('main [role="alert"]', unavailable) ||
-          (shown('main [role="alert"]', temporaryError) && shown('main button', 'Try again'))
-        ) {
-          performance.mark('analysis-result');
-        } else {
-          requestAnimationFrame(sample);
-        }
-      };
-      requestAnimationFrame(sample);
-    },
-    { href: link.href, filename, unavailable, temporaryError },
-  );
+  await observeAnalysisLinkNavigation(page, link, analysisLoading, [
+    [{ selector: 'main h2', text: failedAnalysisFile }, failedAnalysisReason],
+    [analysisUnavailable],
+    [analysisLoadFailed],
+  ]);
 
   let status = 200;
   let reads = 0;
   await page.route(new URL(`/api/management/v1${link.pathname}`, link).href, async (route) => {
     reads++;
-    // Give even an immediate dependency response a chance to show the read's pending state.
-    await page.evaluate(
-      () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
-    );
+    await allowPendingPaint(page);
     return status === 200 ? route.continue() : route.fulfill({ status });
   });
 
   for (let sample = 0; sample < timingSamples; sample++) {
     for (status of [200, 404, 503]) {
       reads = 0;
-      await page.goto(link.href);
-      await page.waitForFunction(() => performance.getEntriesByName('analysis-result').length > 0, null, {
-        timeout: 5000,
-      });
-      // Navigation timing starts when the email link is opened, before the app checks the existing session.
-      const timing = await page.evaluate(() => ({
-        acknowledgement: performance.getEntriesByName('analysis-pending')[0]?.startTime ?? Number.POSITIVE_INFINITY,
-        result: performance.getEntriesByName('analysis-result')[0].startTime,
-      }));
+      const timing = await measureAnalysisLinkNavigation(page, link);
       timings.push({ action: `initial analysis details: ${status}`, ...timing });
       const main = page.getByRole('main');
       if (status === 200) {
-        await expect(main.getByRole('heading', { name: filename })).toBeVisible();
+        await expect(main.getByRole('heading', { name: failedAnalysisFile })).toBeVisible();
       } else {
-        await expect(main.getByRole('alert')).toHaveText(status === 404 ? unavailable : temporaryError);
+        await expect(main.getByRole('alert')).toHaveText(
+          status === 404 ? analysisUnavailable.text : analysisLoadFailed.text,
+        );
         if (status === 503) await expect(main.getByRole('button', { name: 'Try again' })).toBeEnabled();
       }
       expect(reads).toBe(1);
@@ -854,22 +873,118 @@ test('opening the job failure email link meets the initial analysis read budgets
   expectWithinBudget(timings);
 });
 
+const timingAnalysis: ManagedAnalysis = {
+  id: 'timed-analysis',
+  videoId: 'video',
+  videoFileName: 'Timed analysis.mkv',
+  matchId: 'match',
+  matchTitle: 'Timed match',
+  teamName: 'Timed team',
+  requestedByName: 'Coach',
+  stage: 'completed',
+  stageChangedAt: fixtureDate,
+  createdAt: fixtureDate,
+  artifacts: [],
+};
+
+test('opening the job failure email link signed out and signing in meet separate read budgets', async ({ page }) => {
+  const link = jobFailureEmailLink();
+  const linkTimings: Array<Timing & { action: string }> = [];
+  const signInTimings: typeof linkTimings = [];
+  const signIn = page.getByRole('button', { name: 'Sign in', exact: true });
+  const sessionUnavailable = {
+    selector: 'main:has(button[aria-disabled="false"]) [role="alert"]',
+    text: 'We couldn’t check your session. Check your connection and try again.',
+  };
+  const results = { 200: failedAnalysisReason, 404: analysisUnavailable, 503: analysisLoadFailed };
+  let sessionStatus: 401 | 503 = 401;
+  let status: keyof typeof results;
+  let sessionReads = 0;
+  let signIns = 0;
+  let detailReads = 0;
+
+  await observeAnalysisLinkNavigation(page, link, { selector: 'main p[aria-live="polite"]', text: 'Loading…' }, [
+    [{ selector: 'main form:has(input[type="email"]):has(input[type="password"]) button', text: 'Sign in' }],
+    [sessionUnavailable],
+  ]);
+  await page.route('**/api/management/v1/me', async (route) => {
+    sessionReads++;
+    if (signIns === 0) {
+      await allowPendingPaint(page);
+      return route.fulfill({ status: sessionStatus });
+    }
+    return route.fulfill({
+      json: { id: 'timing-admin', displayName: 'Timing administrator', status: 'active', isAdministrator: true },
+    });
+  });
+  await page.route('**/api/management/v1/auth/sign-in', async (route) => {
+    expect(route.request().method()).toBe('POST');
+    signIns++;
+    await allowPendingPaint(page);
+    return route.fulfill({ status: 204 });
+  });
+  await page.route(new URL(`/api/management/v1${link.pathname}`, link).href, async (route) => {
+    expect(signIns).toBe(1);
+    detailReads++;
+    await allowPendingPaint(page);
+    return status === 200
+      ? route.fulfill({
+          json: {
+            ...timingAnalysis,
+            id: link.pathname.split('/').at(-1),
+            videoFileName: failedAnalysisFile,
+            stage: 'failed',
+            failureReason: failedAnalysisReason.text,
+          },
+        })
+      : route.fulfill({ status });
+  });
+
+  for (let sample = 0; sample < timingSamples; sample++) {
+    for (status of [200, 404, 503] as const) {
+      sessionStatus = 401;
+      sessionReads = signIns = detailReads = 0;
+      linkTimings.push({
+        action: 'open signed-out email link: sign-in prompt',
+        ...(await measureAnalysisLinkNavigation(page, link)),
+      });
+      await expect(page).toHaveURL(new URL('/sign-in', link).href);
+      await expect(signIn).toBeEnabled();
+      expect([sessionReads, signIns, detailReads]).toEqual([1, 0, 0]);
+
+      await page.getByLabel('Email address').fill(administrator.email);
+      await page.getByLabel('Password').fill(administrator.password);
+      signInTimings.push({
+        action: `sign in from email link: ${status}`,
+        ...(await measure(signIn, results[status], {
+          pendingControlText: 'Signing in…',
+          requirePending: true,
+          transition: analysisLoading,
+        })),
+      });
+      await expect(page).toHaveURL(link.href);
+      if (status === 200) await expect(page.getByRole('heading', { name: failedAnalysisFile })).toBeVisible();
+      if (status === 503) await expect(page.getByRole('button', { name: 'Try again' })).toBeEnabled();
+      expect([sessionReads, signIns, detailReads]).toEqual([2, 1, 1]);
+    }
+
+    sessionStatus = 503;
+    sessionReads = signIns = detailReads = 0;
+    linkTimings.push({
+      action: 'open signed-out email link: session unavailable',
+      ...(await measureAnalysisLinkNavigation(page, link)),
+    });
+    await expect(page.getByRole('alert')).toHaveText(sessionUnavailable.text);
+    await expect(page.getByRole('button', { name: 'Try again' })).toBeEnabled();
+    expect([sessionReads, signIns, detailReads]).toEqual([1, 0, 0]);
+  }
+  expectWithinBudget(linkTimings);
+  expectWithinBudget(signInTimings);
+});
+
 test('analysis details retries meet the acknowledgement and completion budgets', async ({ page }) => {
   const timings: Array<Timing & { action: string }> = [];
-  const analysis: ManagedAnalysis = {
-    id: 'timed-analysis',
-    videoId: 'video',
-    videoFileName: 'Timed analysis.mkv',
-    matchId: 'match',
-    matchTitle: 'Timed match',
-    teamName: 'Timed team',
-    requestedByName: 'Coach',
-    stage: 'completed',
-    stageChangedAt: '2026-01-01T00:00:00Z',
-    createdAt: '2026-01-01T00:00:00Z',
-    artifacts: [],
-  };
-  const error = 'The analysis could not be loaded. Check your connection and try again.';
+  const analysis = timingAnalysis;
   let attempts = 0;
   let result = 200;
   await page.route('**/api/management/v1/me', (route) =>
@@ -877,9 +992,7 @@ test('analysis details retries meet the acknowledgement and completion budgets',
   );
   await page.route(`**/api/management/v1/analyses/${analysis.id}`, async (route) => {
     if (++attempts === 1) return route.fulfill({ status: 503 });
-    await page.evaluate(
-      () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
-    );
+    await allowPendingPaint(page);
     return result === 200 ? route.fulfill({ json: analysis }) : route.fulfill({ status: result });
   });
 
@@ -887,25 +1000,99 @@ test('analysis details retries meet the acknowledgement and completion budgets',
     for (result of [200, 404, 503]) {
       attempts = 0;
       await page.goto(`/analyses/${analysis.id}`);
-      await expect(page.getByRole('main').getByRole('alert')).toHaveText(error);
+      await expect(page.getByRole('main').getByRole('alert')).toHaveText(analysisLoadFailed.text);
       timings.push({
         action: `analysis details retry: ${result}`,
         ...(await measure(
           page.getByRole('button', { name: 'Try again' }),
           result === 200
             ? { selector: 'main [role="status"]', text: 'Analysis loaded.' }
-            : {
-                selector: 'main [role="alert"]',
-                text: result === 404 ? /^This analysis is no longer available/ : error,
-              },
+            : result === 404
+              ? analysisUnavailable
+              : analysisLoadFailed,
           {
-            pending: { selector: 'main [role="status"]', text: 'Loading the analysis…' },
+            pending: analysisLoading,
             requirePending: true,
             allowRepeatedResult: result === 503,
           },
         )),
       });
       expect(attempts).toBe(2);
+    }
+  }
+  expectWithinBudget(timings);
+});
+
+test('manually retrying a failed live analysis refresh meets the read budgets', async ({ page }) => {
+  const timings: Array<Timing & { action: string }> = [];
+  const path = `/analyses/${timingAnalysis.id}`;
+  const endpoint = new URL(`/api/management/v1${path}`, baseURL).href;
+  const main = page.getByRole('main');
+  const oldStage = main.getByText('Detecting', { exact: true });
+  const retry = main.getByRole('button', { name: 'Try again', exact: true });
+  const refreshFailed = {
+    ...analysisLoadFailed,
+    text: 'The analysis could not be refreshed. Check your connection and try again.',
+  };
+  const results = {
+    200: { selector: 'main [role="status"]', text: 'Analysis updated.' },
+    404: analysisUnavailable,
+    503: refreshFailed,
+  };
+  let status: keyof typeof results;
+  let reads = 0;
+
+  await mockPagedReadSession(page);
+  await page.route(endpoint, async (route) => {
+    switch (++reads) {
+      case 1:
+        return route.fulfill({ json: { ...timingAnalysis, stage: 'detecting' } });
+      case 2:
+        return route.fulfill({ status: 503 });
+      case 3:
+        await allowPendingPaint(page);
+        await expect(oldStage).toBeVisible();
+        return status === 200 ? route.fulfill({ json: timingAnalysis }) : route.fulfill({ status });
+      default:
+        throw new Error('Unexpected additional analysis refresh');
+    }
+  });
+
+  for (let sample = 0; sample < timingSamples; sample++) {
+    for (status of [200, 404, 503] as const) {
+      reads = 0;
+      await page.goto(path);
+      await expect(main.getByRole('alert')).toHaveText(refreshFailed.text);
+      await expect(oldStage).toBeVisible();
+      expect(reads).toBe(2);
+      await retry.evaluate((button) =>
+        button.addEventListener('click', () => performance.mark('manual-refresh'), { capture: true, once: true }),
+      );
+      timings.push({
+        action: `retry failed live refresh: ${status}`,
+        ...(await measure(retry, results[status], {
+          pending: { selector: 'main [role="status"]', text: 'Refreshing the analysis…' },
+          requirePending: true,
+          allowRepeatedResult: status === 503,
+        })),
+      });
+      if (status === 200) await expect(main.getByText('Completed', { exact: true })).toBeVisible();
+      if (status === 404) await expect(oldStage).toHaveCount(0);
+      if (status === 503) {
+        await expect(oldStage).toBeVisible();
+        await expect(retry).toBeEnabled();
+      }
+      expect(reads).toBe(3);
+      // A manual retry can join a poll already in flight; that poll must not count as the timed read.
+      const { clicked, requested } = await page.evaluate(
+        (url) => ({
+          clicked: performance.getEntriesByName('manual-refresh')[0]?.startTime,
+          requested: performance.getEntriesByName(url, 'resource').at(2)?.startTime,
+        }),
+        endpoint,
+      );
+      expect(clicked).toBeDefined();
+      expect(requested).toBeGreaterThanOrEqual(clicked ?? Number.POSITIVE_INFINITY);
     }
   }
   expectWithinBudget(timings);
