@@ -6,12 +6,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 
 ## Settled themes
 
-<!-- One entry per theme an appended task settled. Later findings the rule covers are not new
-work unless the code no longer follows it.
+<!-- One entry per rule an appended task settled. Later findings the rule covers are not new
+work unless the code no longer follows it; another occurrence of the same rule extends the theme.
 
 ### Focus during live updates
 - **Rule**: When the focused row disappears, focus moves to the next row, else to the list heading.
 - **Sources**: FR-015, SC-007
+- **Occurrences**: TeamsPage row list, MembersPage row list
 - **Tasks**: T157, T243
 -->
 

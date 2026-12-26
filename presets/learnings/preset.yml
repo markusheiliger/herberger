@@ -3,7 +3,7 @@ schema_version: "1.0"
 preset:
   id: "learnings"
   name: "Spec Learnings"
-  version: "1.0.0"
+  version: "1.1.0"
   description: "Converge keeps spec-scoped learnings in specs/<id>/learnings.md and appends tasks only for substantiated gaps"
   author: "markusheiliger"
   repository: "https://github.com/markusheiliger/herberger"
