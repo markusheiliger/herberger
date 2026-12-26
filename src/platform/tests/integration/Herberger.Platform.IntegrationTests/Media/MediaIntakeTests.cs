@@ -481,7 +481,10 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         var forwarder = proxy.Services.GetRequiredService<IHttpForwarder>();
         var destination = original.Dependencies.ObjectStoreEndpoint.GetLeftPart(UriPartial.Authority);
         var stalled = new StalledRangeTransformer();
-        proxy.Run(context => forwarder.SendAsync(context, destination, transport, ForwarderRequestConfig.Empty, stalled).AsTask());
+        proxy.Run(async context =>
+        {
+            await forwarder.SendAsync(context, destination, transport, ForwarderRequestConfig.Empty, stalled);
+        });
         await proxy.StartAsync(ct);
         await using var factory = new PlatformFactory(original.Dependencies with { ObjectStoreEndpoint = new Uri(Assert.Single(proxy.Urls)) });
         var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
