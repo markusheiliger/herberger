@@ -205,8 +205,8 @@ function ArchiveDialog({
           ifMatch: current.version,
         }));
       } catch (error) {
-        if (!(error instanceof UnconfirmedMutation) && !(error instanceof ApiError && error.status === 412))
-          throw error;
+        const staleVersion = error instanceof ApiError && (error.status === 409 || error.status === 412);
+        if (!(error instanceof UnconfirmedMutation) && !staleVersion) throw error;
         onCheckRequired(team.id, true);
         setStep('check');
         return check();

@@ -843,11 +843,31 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
     );
     await button('Cancel').click();
 
-    mock('POST', `${teamPath}/archive`, lost);
+    let archivePosts = 0;
+    mock('POST', `${teamPath}/archive`, () => {
+      archivePosts++;
+      return { status: 409 };
+    });
     mock('GET', teamPath, missing);
     await button('Archive team Checked Team').click();
-    await button('Archive team').click();
-    await expect(page.getByRole('dialog').getByRole('alert')).toContainText('The team could not be found.');
+    delayed.add(`POST ${teamPath}/archive`);
+    delayed.add(`GET ${teamPath}`);
+    try {
+      timings.push({
+        action: 'Archive team with stale version',
+        ...(await measure(
+          button('Archive team'),
+          { selector: 'dialog[open] .field-error', text: /The team could not be found.*Use Check current team/ },
+          {
+            requirePending: true,
+            transition: { selector: 'dialog[open] button[aria-busy="true"]', text: 'Checking team…' },
+          },
+        )),
+      });
+    } finally {
+      delayed.delete(`POST ${teamPath}/archive`);
+      delayed.delete(`GET ${teamPath}`);
+    }
     await check('Check archived team unavailable', checkTeam, teamPath, unavailable, {
       selector: 'dialog[open] [role="alert"]',
       text: /The current team could not be checked.*Use Check current team/,
@@ -859,6 +879,7 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
       { json: { ...team, name: 'Checked Team', archived: true, version: 3 } },
       { selector: status, text: 'Checked Team is archived.' },
     );
+    expect(archivePosts).toBe(1);
 
     await page.goto('/staff-managers');
     const registered = { ...manager, displayName: 'Timing Registration', contactEmail: 'new-manager@example.org' };
