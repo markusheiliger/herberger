@@ -14,7 +14,10 @@ runs:
     - name: Integration tests
       shell: bash
       working-directory: src/platform
-      run: dotnet test --project tests/integration/Herberger.Platform.IntegrationTests --no-build
+      run: |
+        export SSL_CERT_DIR="$HOME/.aspnet/dev-certs/trust:${SSL_CERT_DIR:-/usr/lib/ssl/certs}"
+        dotnet dev-certs https --trust
+        dotnet test --project tests/integration/Herberger.Platform.IntegrationTests --no-build
 
     - name: Contract tests
       shell: bash

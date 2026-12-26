@@ -15,6 +15,9 @@ deployment definitions belong in [`deploy`](../../deploy/README.md).
 
 - The .NET SDK selected by the repository's [`global.json`](../../../../global.json).
   Run `dotnet dev-certs https --trust` to set up the local HTTPS development certificate.
+  On Linux, first run
+  `export SSL_CERT_DIR="$HOME/.aspnet/dev-certs/trust:${SSL_CERT_DIR:-/usr/lib/ssl/certs}"`
+  in the shell that will run the AppHost or its integration tests.
 - Node.js LTS with npm. From the repository root, install the UI dependencies once with
   `npm ci --prefix src/platform/src/Herberger.Platform.ManagementUi`.
 - A running Docker-compatible container engine for PostgreSQL and RustFS.

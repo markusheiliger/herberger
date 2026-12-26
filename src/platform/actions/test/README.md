@@ -4,9 +4,12 @@ From a repository-root checkout on a GitHub-hosted Ubuntu runner with Docker, ca
 `uses: ./src/platform/actions/test` with no inputs. It invokes [build](../build/README.md)
 without publishing, so it can run without earlier actions or registry credentials.
 The integration suite includes local orchestration, restart recovery and Compose stamp smoke
-checks. The action stops on the first failed suite.
+checks. The action provisions the runner's user-scoped HTTPS development certificate for the
+Aspire smoke test and stops on the first failed suite.
 
-Run the same suites locally from the repository root:
+Before running the same suites locally, set up HTTPS using the
+[AppHost prerequisites](../../src/Herberger.Platform.AppHost/README.md#development-prerequisites).
+Run the suites from the repository root:
 
 ```bash
 dotnet test --project src/platform/tests/unit/Herberger.Platform.UnitTests --no-build
