@@ -29,8 +29,9 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
     private static readonly byte[] _detections = Encoding.UTF8.GetBytes("""{"players":[]}""");
 
     [Fact]
-    public async Task Large_archives_withdraw_immediately_and_drain_wakeups_after_restart()
+    public async Task Large_archives_withdraw_immediately_and_drain_wakeups_after_restart_without_ticks()
     {
+        const int syntheticJobs = 8 * WithdrawalWakeups.BatchSize;
         var ct = TestContext.Current.CancellationToken;
         PlatformDependencies dependencies;
         Guid analysisId;
@@ -40,35 +41,52 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
             dependencies = before.Dependencies;
             using var club = await AnalysisDriver.ClubAsync(before);
             analysisId = await club.RequestAsync();
-            await club.WaitForJobAsync(analysisId, "detection");
+            var workflowJob = await club.WaitForJobAsync(analysisId, "detection");
+            var workflowId = await Seed.QueryAsync<string>(before,
+                "SELECT workflow_instance_id FROM app.analysis WHERE id = @analysisId", new { analysisId });
+            var persistence = before.Services.GetRequiredService<IPersistenceProvider>();
+            await AnalysisDriver.WaitForAsync(async () => (await persistence.GetWorkflowInstance(workflowId, ct))
+                .ExecutionPointers.Any(pointer => pointer.EventName == JobCoordinator.AttemptEndedEvent &&
+                    pointer.EventKey == workflowJob.ToString("N") && !pointer.EventPublished));
             await Seed.ExecuteAsync(before,
                 """
                 WITH analyses AS (
                     INSERT INTO app.analysis (id, video_id, requested_by, stage, stage_changed_at, created_at)
                     SELECT gen_random_uuid(), @VideoId, @coachId, 'waiting', @now, @now
-                    FROM generate_series(1, 150)
+                    FROM generate_series(1, @syntheticJobs)
                     RETURNING id
                 )
                 INSERT INTO app.job (id, analysis_id, kind, required_cpu_cores, required_memory_mib, requires_gpu, state, created_at)
                 SELECT gen_random_uuid(), id, 'detection', 1, 512, false, 'available', @now FROM analyses;
-                """, new { club.VideoId, coachId = club.CoachMember.Id, now = PlatformFactory.Start });
+                """, new { club.VideoId, coachId = club.CoachMember.Id, now = PlatformFactory.Start, syntheticJobs });
 
             using var archived = await club.Coach.SendAsync(HttpMethod.Post, $"/matches/{club.MatchId}/archive");
             Assert.Equal(HttpStatusCode.NoContent, archived.StatusCode);
-            Assert.Equal(151L, await Seed.QueryAsync<long>(before, "SELECT count(*) FROM app.analysis WHERE stage = 'withdrawn'"));
-            Assert.Equal(151L, await Seed.QueryAsync<long>(before, "SELECT count(*) FROM app.job WHERE state = 'withdrawn'"));
-            Assert.Equal(151L, await Seed.QueryAsync<long>(before, "SELECT count(*) FROM app.withdrawal_wakeup"));
-            var batch = await before.Services.GetRequiredService<PlatformDatabase>().WriteAsync(
-                session => WithdrawalWakeups.TakeAsync(session, PlatformFactory.Start, ct), ct);
-            Assert.Equal(50, batch.Count);
+            Assert.Equal(syntheticJobs + 1L, await Seed.QueryAsync<long>(before, "SELECT count(*) FROM app.analysis WHERE stage = 'withdrawn'"));
+            Assert.Equal(syntheticJobs + 1L, await Seed.QueryAsync<long>(before, "SELECT count(*) FROM app.job WHERE state = 'withdrawn'"));
+            Assert.Equal(syntheticJobs + 1L, await Seed.QueryAsync<long>(before, "SELECT count(*) FROM app.withdrawal_wakeup"));
+            // Put the persisted workflow's wakeup in the final batch so settling it requires draining the backlog.
+            await Seed.ExecuteAsync(before, "UPDATE app.withdrawal_wakeup SET not_before = @earlier WHERE job_id <> @workflowJob",
+                new { earlier = PlatformFactory.Start.AddSeconds(-1), workflowJob });
+            Assert.Equal(WorkflowStatus.Runnable, await AnalysisDriver.WorkflowStatusAsync(before, analysisId));
         }
 
         await using var after = Restart(dependencies);
-        _ = after.Services;
+        using var client = after.CreateClient();
+        using var ready = await client.GetAsync("/health/ready", ct);
+        Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
+
+        // Leave the maintenance clock fixed. The wall-clock bound also excludes the old real-time timer.
+        var elapsed = Stopwatch.StartNew();
         await AnalysisDriver.WaitForAsync(async () =>
-            await Seed.QueryAsync<long>(after, "SELECT count(*) FROM app.withdrawal_wakeup") == 0);
+        {
+            var remaining = await Seed.QueryAsync<long>(after, "SELECT count(*) FROM app.withdrawal_wakeup");
+            Assert.True(elapsed.Elapsed < TimeSpan.FromSeconds(6), $"{remaining} withdrawal wakeups remain after the startup drain.");
+            return remaining == 0;
+        });
         await AnalysisDriver.WaitForAsync(async () =>
-            await AnalysisDriver.WorkflowStatusAsync(after, analysisId) == WorkflowCore.Models.WorkflowStatus.Complete);
+            await AnalysisDriver.WorkflowStatusAsync(after, analysisId) == WorkflowStatus.Complete);
+        Assert.Equal(PlatformFactory.Start, after.Time.GetUtcNow());
     }
 
     [Fact]

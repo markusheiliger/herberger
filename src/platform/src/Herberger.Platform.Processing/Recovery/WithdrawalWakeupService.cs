@@ -22,12 +22,16 @@ public sealed partial class WithdrawalWakeupService(
         }
 
         await readiness.WhenReadyAsync(stoppingToken).ConfigureAwait(false);
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
-        do
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1), time);
+        while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                await DispatchBatchAsync(stoppingToken).ConfigureAwait(false);
+                if (await DispatchBatchAsync(stoppingToken).ConfigureAwait(false) == WithdrawalWakeups.BatchSize)
+                {
+                    await Task.Yield();
+                    continue;
+                }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -39,11 +43,15 @@ public sealed partial class WithdrawalWakeupService(
             {
                 LogBatchFailed(logger, ex);
             }
+
+            if (!await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))
+            {
+                return;
+            }
         }
-        while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
     }
 
-    private Task DispatchBatchAsync(CancellationToken cancellationToken) =>
+    private Task<int> DispatchBatchAsync(CancellationToken cancellationToken) =>
         database.WriteAsync(async session =>
         {
             var jobs = await WithdrawalWakeups.TakeAsync(session, time.GetUtcNow(), cancellationToken).ConfigureAwait(false);
@@ -67,6 +75,8 @@ public sealed partial class WithdrawalWakeupService(
 
                 await WithdrawalWakeups.CompleteAsync(session, job, cancellationToken).ConfigureAwait(false);
             }
+
+            return jobs.Count;
         }, cancellationToken);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Waking the workflow of withdrawn job {JobId} failed; it will be retried.")]
