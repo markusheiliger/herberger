@@ -42,6 +42,35 @@ test('a lost reset link response suggests checking the inbox without replaying t
   expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
 });
 
+test('submitting a mismatched password reset from the password field focuses the confirmation', async () => {
+  const calls = fakeApi([
+    { path: '/me', status: 401 },
+    { method: 'POST', path: '/auth/recovery/abc', status: 204 },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/recovery/abc');
+  const password = await screen.findByLabelText(/^New password/);
+  const confirmation = screen.getByLabelText('Repeat the new password');
+  await user.type(password, 'a long enough password');
+  await user.type(confirmation, 'another password');
+  await user.tab({ shift: true });
+  expect(password).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(confirmation).toHaveFocus();
+  expect(confirmation).toHaveAccessibleDescription(
+    'The passwords are different. Type the same password in both fields.',
+  );
+  expect(password).toHaveValue('a long enough password');
+  expect(confirmation).toHaveValue('another password');
+  expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(0);
+
+  await user.clear(confirmation);
+  await user.type(confirmation, 'a long enough password');
+  await user.keyboard('{Enter}');
+  expect(await screen.findByText(/Your password is changed/)).toBeVisible();
+  expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
+});
+
 test.each([false, true])('a submitted password reset provides a sign-in continuation (lost: %s)', async (lost) => {
   const calls = fakeApi([
     { path: '/me', status: 401 },

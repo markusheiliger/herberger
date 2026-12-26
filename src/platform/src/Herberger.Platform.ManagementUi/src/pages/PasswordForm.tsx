@@ -31,6 +31,7 @@ export function PasswordForm({
   const [mismatch, setMismatch] = useState(false);
   const [outcome, setOutcome] = useState<'done' | 'unconfirmed' | null>(null);
   const form = useRef<HTMLFormElement>(null);
+  const confirmationField = useRef<HTMLInputElement>(null);
   const continuation = useRef<HTMLAnchorElement>(null);
   const moveFocus = useRef(false);
 
@@ -39,6 +40,10 @@ export function PasswordForm({
       continuation.current?.focus();
     }
   }, [outcome]);
+
+  useLayoutEffect(() => {
+    if (mismatch) confirmationField.current?.focus();
+  }, [mismatch]);
 
   const finish = (result: NonNullable<typeof outcome>) => {
     moveFocus.current = form.current?.contains(document.activeElement) ?? false;
@@ -52,6 +57,7 @@ export function PasswordForm({
     if (action.pending) return;
     const differs = password !== confirmation;
     setMismatch(differs);
+    if (differs && mismatch) confirmationField.current?.focus();
     if (!differs) {
       void action.run(async () => {
         try {
@@ -95,6 +101,7 @@ export function PasswordForm({
         required
       />
       <TextField
+        ref={confirmationField}
         label="Repeat the new password"
         type="password"
         autoComplete="new-password"

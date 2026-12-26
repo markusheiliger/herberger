@@ -60,15 +60,34 @@ test('confirmed activation leaves focus alone when the member moved outside the 
   expect(skip).toHaveFocus();
 });
 
-test('different passwords are caught before sending', async () => {
-  const calls = fakeApi([{ path: '/me', status: 401, body: { title: 'Sign in', status: 401 } }]);
+test('a keyboard submission focuses the mismatched confirmation before sending', async () => {
+  const calls = fakeApi([
+    { path: '/me', status: 401 },
+    { method: 'POST', path: '/auth/invitations/abc/activate', status: 204 },
+  ]);
   const user = userEvent.setup();
   renderApp('/invitations/abc');
-  await user.type(await screen.findByLabelText(/^New password/), 'a long enough password');
-  await user.type(screen.getByLabelText('Repeat the new password'), 'another password');
-  await user.click(screen.getByRole('button', { name: 'Activate account' }));
-  expect(await screen.findByText(/The passwords are different/)).toBeInTheDocument();
+  const password = await screen.findByLabelText(/^New password/);
+  const confirmation = screen.getByLabelText('Repeat the new password');
+  await user.type(password, 'a long enough password');
+  await user.type(confirmation, 'another password');
+  await user.tab();
+  expect(screen.getByRole('button', { name: 'Activate account' })).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(confirmation).toHaveFocus();
+  expect(confirmation).toHaveAccessibleDescription(
+    'The passwords are different. Type the same password in both fields.',
+  );
+  expect(password).toHaveValue('a long enough password');
+  expect(confirmation).toHaveValue('another password');
   expect(calls.some((c) => c.method === 'POST')).toBe(false);
+
+  await user.clear(confirmation);
+  await user.type(confirmation, 'a long enough password');
+  await user.tab();
+  await user.keyboard('{Enter}');
+  expect(await screen.findByText(/Your account is active/)).toBeVisible();
+  expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
 });
 
 test('a used invitation link explains what to do', async () => {
