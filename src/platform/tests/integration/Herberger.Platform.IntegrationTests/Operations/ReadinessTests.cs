@@ -43,6 +43,8 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
             Assert.Equal((HttpStatusCode.ServiceUnavailable, ("initializing", "migrations")), await GetReadyAsync(client));
             using var liveBefore = await client.GetAsync("/health/live", ct);
             Assert.Equal(HttpStatusCode.OK, liveBefore.StatusCode);
+            Assert.Equal("Healthy", await liveBefore.Content.ReadAsStringAsync(ct));
+            await AssertNotReadyProblemAsync(client, "/health/ready", HttpMethod.Post);
             foreach (var path in nonProbes)
             {
                 await AssertNotReadyProblemAsync(client, path);
@@ -162,10 +164,11 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
         }
     }
 
-    private static async Task AssertNotReadyProblemAsync(HttpClient client, string path)
+    private static async Task AssertNotReadyProblemAsync(HttpClient client, string path, HttpMethod? method = null)
     {
         var ct = TestContext.Current.CancellationToken;
-        using var response = await client.GetAsync(path, ct);
+        using var request = new HttpRequestMessage(method ?? HttpMethod.Get, path);
+        using var response = await client.SendAsync(request, ct);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
         Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
         Assert.NotNull(response.Headers.RetryAfter);

@@ -41,7 +41,11 @@ public static class Extensions
     public static WebApplication MapDefaultEndpoints(this WebApplication app)
     {
         ArgumentNullException.ThrowIfNull(app);
-        app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = r => r.Tags.Contains(LiveTag) });
+        app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = r => r.Tags.Contains(LiveTag) })
+            .WithMetadata(new HealthProbeMetadata());
         return app;
     }
 }
+
+/// <summary>Marks an endpoint that serves a health probe independently of initialization.</summary>
+public sealed class HealthProbeMetadata;
