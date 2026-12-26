@@ -271,16 +271,18 @@ export function StaffManagers() {
       {inspecting === null ? null : (
         <AttemptsDialog manager={inspecting} onClose={() => setInspecting(null)} focusFallback={listHeading} />
       )}
-      <ConfirmDialog
-        open={revoking !== null}
-        focusFallback={listHeading}
-        title="Revoke Staff Manager"
-        message={`Revoke ${revoking?.displayName ?? ''}? Its secret and job credentials stop working at once. Open job attempts will be closed in the background, and a revocation email will be queued for ${revoking?.contactEmail ?? ''}. This can't be undone; register it again to continue.`}
-        confirmLabel="Revoke"
-        pendingLabel="Revoking…"
-        onConfirm={confirmRevoke}
-        onCancel={() => setRevoking(null)}
-      />
+      {revoking !== null && (
+        <ConfirmDialog
+          open
+          focusFallback={listHeading}
+          title="Revoke Staff Manager"
+          message={`Revoke ${revoking.displayName}? Its secret and job credentials stop working at once. Open job attempts will be closed in the background, and a revocation email will be queued for ${revoking.contactEmail}. This can't be undone; register it again to continue.`}
+          confirmLabel="Revoke"
+          pendingLabel="Revoking…"
+          onConfirm={confirmRevoke}
+          onCancel={() => setRevoking(null)}
+        />
+      )}
     </>
   );
 }
