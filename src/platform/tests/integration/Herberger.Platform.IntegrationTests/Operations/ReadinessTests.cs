@@ -12,7 +12,10 @@ using Herberger.Platform.Persistence.Club;
 using Herberger.Platform.Persistence.Migrations;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Storage;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging;
@@ -118,6 +121,56 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
         Assert.Equal((HttpStatusCode.OK, ("ready", (string?)null)), await GetReadyAsync(client));
         using var served = await client.GetAsync("/api/client/v1/no-such-endpoint", TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.NotFound, served.StatusCode);
+    }
+
+    [Theory]
+    [InlineData(true, "permission denied")]
+    [InlineData(false, "I/O error")]
+    public async Task Bootstrap_status_read_failure_gates_requests_and_logs_only_safe_context(bool denied, string reason)
+    {
+        const string path = "/private/bootstrap/status";
+        const string currentStatus = "current-attempt:succeeded";
+        var ct = TestContext.Current.CancellationToken;
+        var logger = new ProbeLogger<ReadinessGate>();
+        Func<string, string> read = file => throw new FileNotFoundException(file);
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(_ => new ReadinessGate(new PostgresProbe(() => { }), logger,
+            () => InitializationStatusFile.Read(logger, path, "current-attempt", read)));
+        await using var app = builder.Build();
+        app.UseRouting();
+        app.UseMiddleware<ReadinessMiddleware>();
+        app.MapReadiness();
+        app.MapGet("/", () => Results.Ok());
+        await app.StartAsync(ct);
+        using var client = app.GetTestClient();
+
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, ("initializing", "bootstrap")), await GetReadyAsync(client));
+        await AssertNotReadyProblemAsync(client, "/");
+        Assert.Empty(logger.Entries);
+
+        read = _ => currentStatus;
+        Assert.Equal((HttpStatusCode.OK, ("ready", (string?)null)), await GetReadyAsync(client));
+        using var initiallyServed = await client.GetAsync("/", ct);
+        Assert.Equal(HttpStatusCode.OK, initiallyServed.StatusCode);
+
+        read = file => throw denied
+            ? new UnauthorizedAccessException($"{file}: {currentStatus}")
+            : new IOException($"{file}: {currentStatus}");
+        await AssertNotReadyProblemAsync(client, "/");
+        var diagnostic = ($"The bootstrap status file could not be read: {reason}", (Exception?)null);
+        Assert.Equal(diagnostic, Assert.Single(logger.Entries));
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, ("dependency-unavailable", "bootstrap")), await GetReadyAsync(client));
+        Assert.Equal(new[] { diagnostic, diagnostic }, logger.Entries);
+
+        read = _ => "previous-attempt:succeeded";
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, ("initializing", "bootstrap")), await GetReadyAsync(client));
+        await AssertNotReadyProblemAsync(client, "/");
+
+        read = _ => currentStatus;
+        Assert.Equal((HttpStatusCode.OK, ("ready", (string?)null)), await GetReadyAsync(client));
+        using var recovered = await client.GetAsync("/", ct);
+        Assert.Equal(HttpStatusCode.OK, recovered.StatusCode);
     }
 
     [Fact]

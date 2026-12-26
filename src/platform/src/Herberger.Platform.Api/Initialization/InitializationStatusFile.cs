@@ -2,7 +2,7 @@ using Herberger.Platform.Api.Readiness;
 
 namespace Herberger.Platform.Api.Initialization;
 
-internal static class InitializationStatusFile
+internal static partial class InitializationStatusFile
 {
     private const string Running = "running";
     private const string Succeeded = "succeeded";
@@ -40,18 +40,16 @@ internal static class InitializationStatusFile
         }
     }
 
-    public static ReadinessReport? Read()
-    {
-        if (Path is not { Length: > 0 } path)
-        {
-            return null;
-        }
+    public static ReadinessReport? Read(ILogger logger) =>
+        Path is { Length: > 0 } path ? Read(logger, path, _platformAttempt, File.ReadAllText) : null;
 
+    internal static ReadinessReport? Read(ILogger logger, string path, string? attempt, Func<string, string> readStatus)
+    {
         try
         {
-            var status = File.ReadAllText(path);
+            var status = readStatus(path);
             var separator = status.IndexOf(':', StringComparison.Ordinal);
-            if (separator < 0 || _platformAttempt is null || status[..separator] != _platformAttempt)
+            if (separator < 0 || attempt is null || status[..separator] != attempt)
             {
                 return new ReadinessReport(ReadinessReport.Initializing, "bootstrap");
             }
@@ -72,13 +70,18 @@ internal static class InitializationStatusFile
         }
         catch (IOException)
         {
+            LogReadFailure(logger, "I/O error");
             return new ReadinessReport(ReadinessReport.DependencyUnavailable, "bootstrap");
         }
         catch (UnauthorizedAccessException)
         {
+            LogReadFailure(logger, "permission denied");
             return new ReadinessReport(ReadinessReport.DependencyUnavailable, "bootstrap");
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The bootstrap status file could not be read: {Reason}")]
+    private static partial void LogReadFailure(ILogger logger, string reason);
 
     private static void Write(string path, string state)
     {

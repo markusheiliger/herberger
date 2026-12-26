@@ -84,18 +84,33 @@ public sealed partial class DependencyReadinessProbe(
 /// Decides whether the Platform may serve requests: the database must be at exactly the migration version this
 /// build ships, and PostgreSQL and the object store must be reachable (FR-035, FR-039).
 /// </summary>
-public sealed partial class ReadinessGate(IReadinessProbe probe, ILogger<ReadinessGate> logger) : IDisposable
+public sealed partial class ReadinessGate : IDisposable
 {
     private static readonly TimeSpan _recheckInterval = TimeSpan.FromSeconds(1);
+    private readonly IReadinessProbe _probe;
+    private readonly ILogger<ReadinessGate> _logger;
+    private readonly Func<ReadinessReport?> _readInitializationStatus;
     private readonly SemaphoreSlim _checking = new(1, 1);
     private volatile bool _initialized;
     private long _lastCheckTicks = Environment.TickCount64 - (long)_recheckInterval.TotalMilliseconds;
     private ReadinessReport _last = new(ReadinessReport.Initializing, null);
 
+    public ReadinessGate(IReadinessProbe probe, ILogger<ReadinessGate> logger)
+        : this(probe, logger, () => InitializationStatusFile.Read(logger))
+    {
+    }
+
+    internal ReadinessGate(IReadinessProbe probe, ILogger<ReadinessGate> logger, Func<ReadinessReport?> readInitializationStatus)
+    {
+        _probe = probe;
+        _logger = logger;
+        _readInitializationStatus = readInitializationStatus;
+    }
+
     /// <summary>Runs every check now.</summary>
     public async Task<ReadinessReport> CheckAsync(CancellationToken cancellationToken)
     {
-        if (InitializationStatusFile.Read() is { } process)
+        if (_readInitializationStatus() is { } process)
         {
             _initialized = false;
             return Remember(process);
@@ -104,7 +119,7 @@ public sealed partial class ReadinessGate(IReadinessProbe probe, ILogger<Readine
         long? initializedVersion;
         try
         {
-            var version = await probe.GetAppliedVersionAsync(cancellationToken).ConfigureAwait(false);
+            var version = await _probe.GetAppliedVersionAsync(cancellationToken).ConfigureAwait(false);
             if (version is null)
             {
                 _initialized = false;
@@ -117,7 +132,7 @@ public sealed partial class ReadinessGate(IReadinessProbe probe, ILogger<Readine
                 return Remember(new ReadinessReport(ReadinessReport.InitializationFailed, "migrations"));
             }
 
-            var bootstrap = await probe.GetBootstrapStateAsync(cancellationToken).ConfigureAwait(false);
+            var bootstrap = await _probe.GetBootstrapStateAsync(cancellationToken).ConfigureAwait(false);
             initializedVersion = bootstrap?.Version;
             if (initializedVersion != version)
             {
@@ -131,11 +146,11 @@ public sealed partial class ReadinessGate(IReadinessProbe probe, ILogger<Readine
         catch (Exception ex) when (PostgresOutage.Describe(ex) is { } reason)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            LogPostgresUnavailable(logger, reason);
+            LogPostgresUnavailable(_logger, reason);
             return Remember(new ReadinessReport(ReadinessReport.DependencyUnavailable, "postgres"));
         }
 
-        if (!await probe.IsObjectStoreAvailableAsync(cancellationToken).ConfigureAwait(false))
+        if (!await _probe.IsObjectStoreAvailableAsync(cancellationToken).ConfigureAwait(false))
         {
             return Remember(new ReadinessReport(ReadinessReport.DependencyUnavailable, "object-store"));
         }
@@ -145,7 +160,7 @@ public sealed partial class ReadinessGate(IReadinessProbe probe, ILogger<Readine
             return Remember(new ReadinessReport(ReadinessReport.Initializing, "bootstrap"));
         }
 
-        var report = InitializationStatusFile.Read() ?? new ReadinessReport(ReadinessReport.Ready, null);
+        var report = _readInitializationStatus() ?? new ReadinessReport(ReadinessReport.Ready, null);
         _initialized = report.IsReady;
         return Remember(report);
     }
@@ -153,14 +168,16 @@ public sealed partial class ReadinessGate(IReadinessProbe probe, ILogger<Readine
     /// <summary>Once initialized, operations handle dependency failures; until then ordinary requests wait.</summary>
     public async Task<bool> AllowsRequestsAsync(CancellationToken cancellationToken)
     {
-        if (_initialized && InitializationStatusFile.Read() is null)
-        {
-            return true;
-        }
-
         if (_initialized)
         {
+            if (_readInitializationStatus() is not { } report)
+            {
+                return true;
+            }
+
             _initialized = false;
+            Remember(report);
+            return false;
         }
 
         if (Environment.TickCount64 - Interlocked.Read(ref _lastCheckTicks) < _recheckInterval.TotalMilliseconds)
