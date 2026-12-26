@@ -73,6 +73,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T378
 - **Occurrences**: Management UI `e2e/performance.spec.ts` (`management actions` timing matrix and `measure` result fallback); ordinary submissions in `src/pages/{SignIn,PasswordForm,Recovery,Members,Teams,StaffManagers,Media,Analyses,EmailDeliveries}.tsx` and `src/components/{SignOutButton,BackgroundOperations}.tsx`. The strict coverage for unconfirmed session actions, Settings saves, paged reads, reconciliation and resubmissions is separate.
 
+### Analysis-details read timing
+
+- **Rule**: Measure user-triggered analysis-details reads from activation to their own visible pending state and fresh result. The already-signed-in link and an initial-load retry do not cover the signed-out link, sign-in continuation, or retry of a failed refresh when details are already visible. Do not include credential entry in either timing sample.
+- **Sources**: Constitution IX, FR-016, US2/AC5, SC-006, `contracts/management-api.md`: Responsiveness
+- **Tasks**: T380
+- **Occurrences**: Management UI `src/routes.tsx` (session check and redirect when opening the email link while signed out), `src/pages/SignIn.tsx` (submit and return to the protected analysis), `src/pages/AnalysisDetails.tsx` (first read after sign-in and manual retry of a failed live refresh), and `e2e/performance.spec.ts` (timing gate).
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -97,3 +104,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-26 · Phase 98 · gaps 1 · settled 8 · new open decisions 0
 - 2026-12-26 · Phase 99 · gaps 1 · settled 2 · new open decisions 0
 - 2026-12-26 · Phase 100 · gaps 1 · settled 2 · new open decisions 0
+- 2026-12-26 · Phase 101 · gaps 1 · settled 3 · new open decisions 0
