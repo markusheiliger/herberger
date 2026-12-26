@@ -26,14 +26,12 @@ public sealed partial class StartupReconciler(
     PlatformReadiness readiness,
     PlatformDatabase database,
     AnalysisRequests analyses,
+    TimeProvider time,
     IConfiguration configuration,
     ILogger<StartupReconciler> logger) : BackgroundService
 {
     private const int BatchSize = 50;
     private static readonly TimeSpan _retryInterval = TimeSpan.FromSeconds(5);
-    private Guid _afterAnalysis;
-    private Guid _afterJob;
-
     private bool Enabled => !string.Equals(configuration["Herberger:Workflows:Enabled"], "false", StringComparison.OrdinalIgnoreCase);
 
     public override Task StartAsync(CancellationToken cancellationToken)
@@ -93,8 +91,7 @@ public sealed partial class StartupReconciler(
 
     private async Task ReconcileUntilStoppedAsync(CancellationToken stoppingToken)
     {
-        using var timer = new PeriodicTimer(_retryInterval);
-        do
+        while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
@@ -114,37 +111,76 @@ public sealed partial class StartupReconciler(
             {
                 LogReconcileFailed(logger, ex);
             }
+
+            await Task.Delay(_retryInterval, time, stoppingToken).ConfigureAwait(false);
         }
-        while (!stoppingToken.IsCancellationRequested && await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
     }
 
-    /// <summary>Starts missing workflows and announces unconsumed job ends. Returns how many of each.</summary>
+    /// <summary>Scans both backlogs in bounded pages, without revisiting records until the next sweep.</summary>
     internal async Task<(int Started, int Announced)> ReconcileAsync(CancellationToken cancellationToken)
     {
-        var unstarted = await database.ReadAsync(s => ListUnstartedAnalysesQuery.ExecuteAsync(s, _afterAnalysis, BatchSize, cancellationToken), cancellationToken)
+        Guid? afterAnalysis = Guid.Empty;
+        Guid? afterJob = Guid.Empty;
+        var started = 0;
+        var announced = 0;
+        while (afterAnalysis.HasValue || afterJob.HasValue)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (afterAnalysis is { } analysisCursor)
+            {
+                var (count, next) = await StartAnalysisPageAsync(analysisCursor, cancellationToken).ConfigureAwait(false);
+                started += count;
+                afterAnalysis = next;
+            }
+
+            if (afterJob is { } jobCursor)
+            {
+                var (count, next) = await AnnounceJobPageAsync(jobCursor, cancellationToken).ConfigureAwait(false);
+                announced += count;
+                afterJob = next;
+            }
+
+            if (afterAnalysis.HasValue || afterJob.HasValue)
+            {
+                await Task.Yield();
+            }
+        }
+
+        return (started, announced);
+    }
+
+    private async Task<(int Count, Guid? Next)> StartAnalysisPageAsync(Guid after, CancellationToken cancellationToken)
+    {
+        var unstarted = await database.ReadAsync(s => ListUnstartedAnalysesQuery.ExecuteAsync(s, after, BatchSize, cancellationToken), cancellationToken)
             .ConfigureAwait(false);
         var started = 0;
         foreach (var analysisId in unstarted)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (await analyses.TryStartAsync(analysisId, cancellationToken).ConfigureAwait(false))
             {
                 started++;
             }
         }
 
-        _afterAnalysis = unstarted.Count == BatchSize ? unstarted[^1] : Guid.Empty;
-        var ended = await database.ReadAsync(s => ListUnconsumedJobEndsQuery.ExecuteAsync(s, _afterJob, BatchSize, cancellationToken), cancellationToken)
+        return (started, unstarted.Count == BatchSize ? unstarted[^1] : null);
+    }
+
+    private async Task<(int Count, Guid? Next)> AnnounceJobPageAsync(Guid after, CancellationToken cancellationToken)
+    {
+        var ended = await database.ReadAsync(s => ListUnconsumedJobEndsQuery.ExecuteAsync(s, after, BatchSize, cancellationToken), cancellationToken)
             .ConfigureAwait(false);
         var announced = 0;
         foreach (var jobId in ended)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             try
             {
                 await host.PublishEvent(JobCoordinator.AttemptEndedEvent, jobId.ToString("N"), new AttemptEndedData(Guid.Empty, "reconciled"))
                     .ConfigureAwait(false);
                 announced++;
             }
-#pragma warning disable CA1031 // Retry the unconsumed event on the next pass without blocking the rest of this batch.
+#pragma warning disable CA1031 // Retry on the next sweep without blocking later jobs.
             catch (Exception ex) when (ex is not OperationCanceledException)
 #pragma warning restore CA1031
             {
@@ -152,8 +188,7 @@ public sealed partial class StartupReconciler(
             }
         }
 
-        _afterJob = ended.Count == BatchSize ? ended[^1] : Guid.Empty;
-        return (started, announced);
+        return (announced, ended.Count == BatchSize ? ended[^1] : null);
     }
 
     internal static IWorkflowHost CreateWorkflowHost(IServiceProvider services)

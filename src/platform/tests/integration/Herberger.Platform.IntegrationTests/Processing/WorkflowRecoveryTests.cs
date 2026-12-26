@@ -82,6 +82,8 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
         Assert.Null(await Seed.QueryAsync<string?>(factory, "SELECT workflow_instance_id FROM app.analysis WHERE id = @analysisId", new { analysisId }));
         await Seed.ExecuteAsync(factory, """ALTER TABLE wfc."Workflow" DROP CONSTRAINT test_stop_submission""");
 
+        await AdvanceReconciliationUntilAsync(factory, async () => await Seed.QueryAsync<string?>(factory,
+            "SELECT workflow_instance_id FROM app.analysis WHERE id = @analysisId", new { analysisId }) is not null);
         var detection = await club.WaitForJobAsync(analysisId, "detection");
         Assert.Equal(1L, await Seed.QueryAsync<long>(factory, """
                 SELECT count(*) FROM wfc."Workflow" WHERE "Reference" = @reference
@@ -93,7 +95,7 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
         Assert.Equal(0L, await RenderJobsAsync(factory, analysisId));
 
         await AllowOutcomeEventsAsync(factory);
-        await club.WaitForJobAsync(analysisId, "render");
+        await AdvanceReconciliationUntilAsync(factory, async () => await RenderJobsAsync(factory, analysisId) == 1);
         Assert.Equal(1L, await RenderJobsAsync(factory, analysisId));
     }
 
@@ -524,6 +526,92 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
         Assert.Equal(1L, await Seed.QueryAsync<long>(after,
             "SELECT count(*) FROM app.job WHERE state = 'failed' AND attempt_count = 3"));
     }
+
+    [Fact]
+    public async Task Startup_drains_both_reconciliation_backlogs_before_retrying_failed_items()
+    {
+        const int backlog = 102;
+        var ct = TestContext.Current.CancellationToken;
+        var noWorkflows = new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false" };
+        PlatformDependencies dependencies;
+        Guid videoId, coachId, managerId;
+        await using (var before = await AnalysisWorkflowTests.CreateAsync(postgres, objectStore))
+        {
+            dependencies = before.Dependencies;
+            var club = await StaffSeed.ClubAsync(before, [0, 0, 0, 24, 102, 116, 121, 112]);
+            (videoId, coachId) = (club.VideoId, club.Coach.Id);
+            (managerId, _, _) = await StaffSeed.ManagerAsync(before, club.Administrator.Id);
+            var requests = before.Services.GetRequiredService<AnalysisRequests>();
+            for (var i = 0; i < backlog; i++)
+            {
+                var (analysisId, _) = await requests.RequestAsync(videoId, coachId, ct);
+                Assert.NotNull(analysisId);
+            }
+
+            await AnalysisDriver.WaitForAsync(async () => await Seed.QueryAsync<long>(before, """
+                SELECT count(*) FROM wfc."Workflow" WHERE "WorkflowDefinitionId" = 'analysis'
+                  AND ("Data"::jsonb->>'JobId')::uuid <> '00000000-0000-0000-0000-000000000000'
+                """) == backlog);
+        }
+
+        await using (var offline = new PlatformFactory(dependencies, noWorkflows))
+        {
+            // Commit the outcomes without publishing them, and persist another backlog without submitting it.
+            await Seed.ExecuteAsync(offline, """
+                UPDATE app.job SET state = 'failed', attempt_count = 3, version = version + 1;
+                INSERT INTO app.job_attempt (id, job_id, attempt_number, manager_id, credential_hash, claimed_at, ended_at, result)
+                SELECT gen_random_uuid(), id, 3, @managerId, uuid_send(id), @now, @now, 'failed' FROM app.job;
+                INSERT INTO app.analysis (id, video_id, requested_by, stage, stage_changed_at, created_at)
+                SELECT ('00000000-0000-0000-0000-' || lpad(n::text, 12, '0'))::uuid, @videoId, @coachId, 'waiting', @now, @now
+                FROM generate_series(1, @backlog) n;
+                ALTER TABLE wfc."Workflow" ADD CONSTRAINT test_block_first_analysis
+                    CHECK ("Reference" <> '00000000000000000000000000000001') NOT VALID;
+                """, new { videoId, coachId, managerId, backlog, now = PlatformFactory.Start });
+            var firstJob = await Seed.QueryAsync<Guid>(offline, "SELECT id FROM app.job ORDER BY id LIMIT 1");
+            await Seed.ExecuteAsync(offline, $"""
+                ALTER TABLE wfc."Event" ADD CONSTRAINT test_block_first_outcome
+                    CHECK ("EventName" <> 'job-attempt-ended' OR "EventKey" <> '{firstJob:N}') NOT VALID;
+                """);
+        }
+
+        await using var after = new PlatformFactory(dependencies);
+        using var client = after.CreateClient();
+        using var ready = await client.GetAsync("/health/ready", ct);
+        Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
+
+        // The clock stays fixed: both scans must move past their first failed item and drain all later pages.
+        await AnalysisDriver.WaitForAsync(async () => await UnstartedAsync() == 1 && await FailedAsync() == backlog - 1);
+        await Seed.ExecuteAsync(after, """
+            ALTER TABLE wfc."Workflow" DROP CONSTRAINT test_block_first_analysis;
+            ALTER TABLE wfc."Event" DROP CONSTRAINT test_block_first_outcome;
+            """);
+        await AdvanceReconciliationUntilAsync(after, async () => await UnstartedAsync() == 0 && await FailedAsync() == backlog);
+        await AnalysisDriver.WaitForAsync(async () => await Seed.QueryAsync<long>(after, """
+            SELECT count(*) FROM app.job WHERE kind = 'detection' AND state = 'available'
+            """) == backlog);
+        Assert.Equal(2L * backlog, await Seed.QueryAsync<long>(after, """
+            SELECT count(*) FROM wfc."Workflow" WHERE "WorkflowDefinitionId" = 'analysis'
+            """));
+        Assert.Equal(backlog, await Seed.QueryAsync<long>(after, """
+            SELECT count(*) FROM app.email_delivery WHERE template = 'analysis-failed'
+            """));
+
+        Task<long> UnstartedAsync() => Seed.QueryAsync<long>(after, "SELECT count(*) FROM app.analysis WHERE workflow_instance_id IS NULL");
+
+        Task<long> FailedAsync() => Seed.QueryAsync<long>(after, "SELECT count(*) FROM app.analysis WHERE stage = 'failed'");
+    }
+
+    private static Task AdvanceReconciliationUntilAsync(PlatformFactory factory, Func<Task<bool>> condition) =>
+        AnalysisDriver.WaitForAsync(async () =>
+        {
+            if (await condition())
+            {
+                return true;
+            }
+
+            factory.Time.Advance(TimeSpan.FromSeconds(5));
+            return false;
+        });
 
     private static PlatformFactory Restart(PlatformDependencies dependencies) =>
         new(dependencies, new Dictionary<string, string?> { ["Herberger:Jobs:ExpirySweepEnabled"] = "true" });
