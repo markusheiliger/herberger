@@ -21,16 +21,21 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
     private static readonly ResponseSchemaValidator _contract = ResponseSchemaValidator.Staff;
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Job_descriptor_can_be_retried_on_the_same_claim_after_storage_recovers(bool stalled)
+    [InlineData(false, null)]
+    [InlineData(true, null)]
+    [InlineData(false, HttpStatusCode.RequestTimeout)]
+    [InlineData(false, HttpStatusCode.TooManyRequests)]
+    public async Task Job_descriptor_can_be_retried_on_the_same_claim_after_storage_recovers(bool stalled, HttpStatusCode? storageError)
     {
         var ct = TestContext.Current.CancellationToken;
         await using var original = await CreateAsync();
-        var fault = new StorageRequestPause(request =>
-            request.Method == HttpMethod.Head && request.RequestUri?.AbsolutePath.EndsWith("/playback.mp4", StringComparison.Ordinal) == true,
-            afterResponse: true);
-        await using var factory = new PlatformFactory(original.Dependencies, configureServices: services => services.AddSingleton<HttpClientFactory>(fault));
+        static bool IsPlaybackMetadata(HttpRequestMessage request) =>
+            request.Method == HttpMethod.Head && request.RequestUri?.AbsolutePath.EndsWith("/playback.mp4", StringComparison.Ordinal) == true;
+        var pause = new StorageRequestPause(IsPlaybackMetadata, afterResponse: true);
+        var failure = storageError is { } status ? new StorageRequestFailure(IsPlaybackMetadata, status) : null;
+        var missing = !stalled && failure is null;
+        await using var factory = new PlatformFactory(original.Dependencies,
+            configureServices: services => services.AddSingleton<HttpClientFactory>(failure is null ? pause : failure));
         byte[] content = [1, 2, 3, 4];
         var club = await StaffSeed.ClubAsync(factory, content);
         var (_, jobId) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id);
@@ -41,7 +46,7 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
 
         var store = await MediaSeed.StoreAsync(factory);
         var playbackKey = await Seed.QueryAsync<string>(factory, "SELECT playback_key FROM app.video WHERE id = @VideoId", new { club.VideoId });
-        if (!stalled)
+        if (missing)
         {
             await store.DeleteAsync(playbackKey, ct);
         }
@@ -53,13 +58,14 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
 
         if (stalled)
         {
-            fault.Arm();
+            pause.Arm();
         }
 
+        failure?.FailRequests();
         var request = job.GetAsync("/job");
         if (stalled)
         {
-            await fault.Paused.WaitAsync(TimeSpan.FromSeconds(15), ct);
+            await pause.Paused.WaitAsync(TimeSpan.FromSeconds(15), ct);
             factory.Time.Advance(TimeSpan.FromSeconds(5));
         }
 
@@ -70,7 +76,8 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
         Assert.True(unavailable.Headers.RetryAfter?.Delta > TimeSpan.Zero);
         Assert.DoesNotContain(playbackKey, await unavailable.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
 
-        if (!stalled)
+        failure?.RestoreRequests();
+        if (missing)
         {
             using var restored = new MemoryStream(content);
             await store.PutAsync(playbackKey, restored, "video/mp4", ct);

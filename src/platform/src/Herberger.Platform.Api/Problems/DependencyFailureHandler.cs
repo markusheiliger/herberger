@@ -1,3 +1,5 @@
+using System.Net;
+using Amazon.Runtime;
 using Microsoft.AspNetCore.Diagnostics;
 
 namespace Herberger.Platform.Api.Problems;
@@ -29,7 +31,9 @@ public sealed partial class DependencyFailureHandler(ILogger<DependencyFailureHa
     private static string? DescribeDependencyFailure(Exception exception) => exception switch
     {
         Npgsql.NpgsqlException or TimeoutException or System.Net.Sockets.SocketException => PostgresOutage.Describe(exception),
-        Amazon.Runtime.AmazonServiceException { StatusCode: >= System.Net.HttpStatusCode.InternalServerError } => "object-store server error",
+        AmazonServiceException { StatusCode: HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests } storage =>
+            $"object-store HTTP {(int)storage.StatusCode}",
+        AmazonServiceException { StatusCode: >= HttpStatusCode.InternalServerError } => "object-store server error",
         HttpRequestException => "HTTP transport error",
         OperationCanceledException => null,
         _ => exception.InnerException is { } inner ? DescribeDependencyFailure(inner) : null,

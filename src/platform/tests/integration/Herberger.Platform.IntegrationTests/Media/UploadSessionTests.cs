@@ -277,6 +277,41 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
     }
 
     [Theory]
+    [InlineData(HttpStatusCode.RequestTimeout)]
+    [InlineData(HttpStatusCode.TooManyRequests)]
+    public async Task Terminal_storage_response_leaves_part_unrecorded_and_upload_retryable(HttpStatusCode status)
+    {
+        await using var provisioned = await CreateAsync();
+        var failure = new StorageRequestFailure(request =>
+            request.Method == HttpMethod.Put && request.RequestUri?.Query.Contains("partNumber=", StringComparison.Ordinal) == true, status);
+        await using var factory = new PlatformFactory(provisioned.Dependencies,
+            new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false" },
+            services => services.AddSingleton<HttpClientFactory>(failure));
+        using var upload = new UploadDriver(await CoachWithMatchAsync(factory));
+        using var created = await upload.CreateAsync("retry");
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var uploadId = (await ManagementSession.JsonAsync(created)).GetProperty("uploadId").GetGuid();
+        var content = "{}"u8.ToArray();
+
+        failure.FailRequests();
+        using var unavailable = await upload.PutPartAsync(uploadId, content);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
+        Assert.Equal(TimeSpan.FromSeconds(5), unavailable.Headers.RetryAfter?.Delta);
+        Assert.Equal("https://herberger.app/problems/dependency-unavailable", await ManagementSession.ProblemTypeAsync(unavailable));
+        Assert.False(await Seed.QueryAsync<bool>(factory,
+            "SELECT EXISTS (SELECT 1 FROM app.upload_part WHERE upload_session_id = @uploadId)", new { uploadId }));
+        Assert.False(await Seed.QueryAsync<bool>(factory, "SELECT EXISTS (SELECT 1 FROM app.video)"));
+
+        failure.RestoreRequests();
+        using var retried = await upload.PutPartAsync(uploadId, content);
+        Assert.Equal(HttpStatusCode.NoContent, retried.StatusCode);
+        using var completed = await upload.SendAsync(HttpMethod.Post, $"/{uploadId}/complete");
+        Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
+        var key = await Seed.QueryAsync<string>(factory, "SELECT source_key FROM app.video");
+        Assert.Equal(content, await ReadObjectAsync(factory, key));
+    }
+
+    [Theory]
     [InlineData(false, "initiate")]
     [InlineData(true, "initiate")]
     [InlineData(false, "list")]

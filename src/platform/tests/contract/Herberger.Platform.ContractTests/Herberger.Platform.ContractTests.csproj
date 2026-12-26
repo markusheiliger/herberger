@@ -9,6 +9,7 @@
     <Compile Include="..\..\integration\Herberger.Platform.IntegrationTests\Infrastructure\PostgresFixture.cs" Link="Infrastructure\PostgresFixture.cs" />
     <Compile Include="..\..\integration\Herberger.Platform.IntegrationTests\Infrastructure\RustFsFixture.cs" Link="Infrastructure\RustFsFixture.cs" />
     <Compile Include="..\..\integration\Herberger.Platform.IntegrationTests\Infrastructure\SmtpCaptureServer.cs" Link="Infrastructure\SmtpCaptureServer.cs" />
+    <Compile Include="..\..\integration\Herberger.Platform.IntegrationTests\Infrastructure\StorageRequestFailure.cs" Link="Infrastructure\StorageRequestFailure.cs" />
     <Compile Include="..\..\integration\Herberger.Platform.IntegrationTests\Infrastructure\StorageRequestPause.cs" Link="Infrastructure\StorageRequestPause.cs" />
   </ItemGroup>
   <ItemGroup>
