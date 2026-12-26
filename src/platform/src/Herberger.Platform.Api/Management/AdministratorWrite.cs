@@ -11,7 +11,8 @@ internal static class AdministratorWrite
 {
     internal static async Task<IResult> ExecuteAsync<T>(
         HttpContext http, PlatformDatabase database, Func<DbSession, Task<T>> write, Func<T, IResult> respond,
-        CancellationToken cancellationToken, bool lockAdministrators = false, bool lockCoachRoster = false)
+        CancellationToken cancellationToken, bool lockAdministrators = false, bool lockCoachRoster = false,
+        bool updatesMember = false)
     {
         var member = http.GetCurrentMember();
         var (denial, value) = await database.WriteAsync<(DenialReason? Denial, T? Value)>(
@@ -28,7 +29,7 @@ internal static class AdministratorWrite
                     await LockCoachRosterCommand.ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
                 }
 
-                var reason = await new LockAdministratorAccessQuery(member.Id, member.SecurityStamp)
+                var reason = await new LockAdministratorAccessQuery(member.Id, member.SecurityStamp, ForUpdate: updatesMember)
                     .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
                 return reason is not null ? (reason, default) : (null, await write(session).ConfigureAwait(false));
             },

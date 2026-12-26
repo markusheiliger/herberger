@@ -187,7 +187,7 @@ public static class MembersEndpoints
                 ETags.Set(http.Response, member!.Version);
                 return TypedResults.Ok(MemberResponse.From(member));
             },
-            cancellationToken, lockAdministrators, lockCoachRoster).ConfigureAwait(false);
+            cancellationToken, lockAdministrators, lockCoachRoster, updatesMember: true).ConfigureAwait(false);
     }
 
     private static async Task QueueInvitationAsync(DbSession session, Member member, MemberTokenService tokens, EmailOutbox outbox, CancellationToken cancellationToken)
