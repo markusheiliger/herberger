@@ -168,10 +168,20 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
         Assert.Equal((HttpStatusCode.ServiceUnavailable, ("dependency-unavailable", "bootstrap")), await GetReadyAsync(client));
         Assert.Equal(new[] { diagnostic, diagnostic }, logger.Entries);
 
-        read = _ => previousAttempt + ":succeeded";
-        Assert.Equal((HttpStatusCode.ServiceUnavailable, ("initializing", "bootstrap")), await GetReadyAsync(client));
-        await AssertNotReadyProblemAsync(client, "/");
+        foreach (var staleState in new[] { "succeeded", "process-exit" })
+        {
+            read = _ => $"{previousAttempt}:{staleState}";
+            Assert.Equal((HttpStatusCode.ServiceUnavailable, ("initializing", "bootstrap")), await GetReadyAsync(client));
+            await AssertNotReadyProblemAsync(client, "/");
+        }
+
         Assert.Equal(new[] { diagnostic, diagnostic }, logger.Entries);
+
+        logger.Entries.Clear();
+        read = _ => attempt + ":process-exit";
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, ("initialization-failed", "process-exit")), await GetReadyAsync(client));
+        await AssertNotReadyProblemAsync(client, "/");
+        Assert.Empty(logger.Entries);
 
         var malformedDiagnostic = ("The bootstrap status file contains a malformed status.", (Exception?)null);
         foreach (var malformed in new[] { "private contents", "invalid-attempt:succeeded", attempt + ":private state", previousAttempt + ":" })

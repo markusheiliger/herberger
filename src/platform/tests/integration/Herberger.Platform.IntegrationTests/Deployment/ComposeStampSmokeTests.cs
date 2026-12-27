@@ -126,9 +126,31 @@ public sealed class ComposeStampSmokeTests
                 services:
                   init:
                     environment:
-                      PGOPTIONS: "-c default_transaction_read_only=on"
+                      DOTNET_STARTUP_HOOKS: /test-missing-initialization-hook.dll
                 """);
             AssertSucceeded(await ComposeAsync(stamp.FullName, cancellation, "up", "--no-build", "-d", "init"));
+            await WaitForLiveAsync(stamp.FullName, cancellation);
+            await WaitUntilAsync(async ct =>
+            {
+                var ready = await ReadinessAsync(stamp.FullName, ct);
+                AssertSucceeded(ready);
+                return ready.Output.Contains("\"process-exit\"", StringComparison.Ordinal);
+            }, cancellation);
+            await AssertNotReadyAsync(stamp.FullName, "initialization-failed", "process-exit", cancellation);
+            var uncategorized = await ComposeAsync(stamp.FullName, cancellation, "logs", "--no-color", "init");
+            AssertSucceeded(uncategorized);
+            Assert.Contains("Initialization exited with code ", uncategorized.Output + uncategorized.Error, StringComparison.Ordinal);
+            var platformLogs = await ComposeAsync(stamp.FullName, cancellation, "logs", "--no-color", "platform");
+            AssertSucceeded(platformLogs);
+            Assert.DoesNotContain("malformed status", platformLogs.Output + platformLogs.Error, StringComparison.Ordinal);
+
+            File.WriteAllText(fault, """
+                services:
+                  init:
+                    environment:
+                      PGOPTIONS: "-c default_transaction_read_only=on"
+                """);
+            AssertSucceeded(await ComposeAsync(stamp.FullName, cancellation, "up", "--no-build", "--force-recreate", "--no-deps", "-d", "init"));
             await WaitUntilAsync(async ct =>
             {
                 var logs = await ComposeAsync(stamp.FullName, ct, "logs", "--no-color", "init");

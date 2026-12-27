@@ -92,7 +92,9 @@ Every Platform start, including an automatic Docker restart, requests a fresh on
 initialization. On an up-to-date stamp it leaves existing data unchanged. The Platform
 stays reachable for diagnostics but does not serve requests on a previous start's result.
 The one-shot process exits non-zero on failure and logs the failed step: `configuration`,
-`migrations`, `object-store` or `club`. After correcting the cause, retry with
+`migrations`, `object-store` or `club`. If the process exits before it can record a failed step,
+readiness reports `initialization-failed` with check `process-exit`; the init supervisor logs
+the exit code. After correcting the cause, retry with
 `docker compose --env-file operator.env restart init`.
 
 ### Behind your own reverse proxy

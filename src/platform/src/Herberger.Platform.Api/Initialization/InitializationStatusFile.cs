@@ -6,6 +6,7 @@ internal static partial class InitializationStatusFile
 {
     private const string Running = "running";
     private const string Succeeded = "succeeded";
+    private const string ProcessExit = "process-exit";
     private static string? _platformAttempt;
 
     private static string? Path => Environment.GetEnvironmentVariable("HERBERGER_INITIALIZATION_STATUS_FILE");
@@ -55,7 +56,7 @@ internal static partial class InitializationStatusFile
             }
 
             var state = status[(separator + 1)..];
-            if (state is not (Succeeded or Running or InitializeCommand.ConfigurationStep or
+            if (state is not (Succeeded or Running or ProcessExit or InitializeCommand.ConfigurationStep or
                 InitializeCommand.MigrationsStep or InitializeCommand.ObjectStoreStep or InitializeCommand.ClubStep))
             {
                 return MalformedStatus(logger);
