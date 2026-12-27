@@ -33,12 +33,22 @@ public sealed class JobOutcomeContractTests(PostgresFixture postgres, RustFsFixt
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
         var renderJobId = await WaitForJobAsync(factory, analysisId, "render");
         var artifactId = await ArtifactIdAsync(factory, analysisId);
+        const string jobSnapshot = "SELECT row_to_json(job)::text FROM app.job AS job WHERE id = @jobId";
+        var settledJob = await Seed.QueryAsync<string>(factory, jobSnapshot, new { jobId });
 
-        using var repeated = await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "failed", resourceNeedsUnmet = true });
-        await _contract.AssertMatchesAsync(repeated);
-        Assert.Equal(HttpStatusCode.OK, repeated.StatusCode);
         var ct = TestContext.Current.CancellationToken;
-        Assert.Equal(await first.Content.ReadAsStringAsync(ct), await repeated.Content.ReadAsStringAsync(ct));
+        var original = await first.Content.ReadAsStringAsync(ct);
+        foreach (var path in new[] { "/job/outcome", "/Job/OutCome" })
+        {
+            using var repeated = await job.SendAsync(HttpMethod.Post, path, new { result = "failed", resourceNeedsUnmet = true });
+            Assert.Equal(HttpStatusCode.OK, repeated.StatusCode);
+            Assert.Equal(original, await repeated.Content.ReadAsStringAsync(ct));
+        }
+
+        using var descriptor = await job.GetAsync("/job");
+        Assert.Equal(HttpStatusCode.Unauthorized, descriptor.StatusCode);
+        await _contract.AssertMatchesAsync(descriptor);
+        Assert.Equal(settledJob, await Seed.QueryAsync<string>(factory, jobSnapshot, new { jobId }));
         Assert.Equal(artifactId, await ArtifactIdAsync(factory, analysisId));
         Assert.Equal(renderJobId, await WaitForJobAsync(factory, analysisId, "render"));
     }

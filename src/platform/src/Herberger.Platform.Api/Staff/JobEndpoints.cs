@@ -38,6 +38,8 @@ public sealed record OutcomeRequest(string? Result, IReadOnlyList<Guid>? Artifac
 /// <summary>The stored outcome of an attempt; a repeated report returns it unchanged (FR-031).</summary>
 public sealed record OutcomeResponse(string Result, IReadOnlyList<Guid> ArtifactUploadIds, string? FailureReason, bool ResourceNeedsUnmet, DateTimeOffset ReportedAt);
 
+internal sealed class JobOutcomeReplayMetadata;
+
 /// <summary>
 /// The Staff SDK's endpoints for one job attempt (contracts/staff-api.md § Job endpoints). The job is identified by
 /// the credential alone; paths never name a job, so a container can't reach another job's data (User Story 5
@@ -70,7 +72,10 @@ public static partial class JobEndpoints
         group.MapGet(Uploads + "/{uploadId:guid}", GetUploadAsync).Produces<UploadProgressResponse>();
         group.MapPost(Uploads + "/{uploadId:guid}/complete", CompleteUploadAsync).Produces<UploadProgressResponse>();
         group.MapDelete(Uploads + "/{uploadId:guid}", CancelUploadAsync).Produces(StatusCodes.Status204NoContent);
-        group.MapPost("/outcome", ReportOutcomeAsync).Accepts<OutcomeRequest>("application/json").Produces<OutcomeResponse>();
+        group.MapPost("/outcome", ReportOutcomeAsync)
+            .WithMetadata(new JobOutcomeReplayMetadata())
+            .Accepts<OutcomeRequest>("application/json")
+            .Produces<OutcomeResponse>();
         return group;
     }
 

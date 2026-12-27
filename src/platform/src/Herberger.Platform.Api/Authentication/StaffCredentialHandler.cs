@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Encodings.Web;
+using Herberger.Platform.Api.Staff;
 using Herberger.Platform.Domain.Processing;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Staff;
@@ -72,8 +73,7 @@ public sealed class StaffCredentialHandler(
         }
 
         return attempt.OutcomePayload is not null
-            && HttpMethods.IsPost(Request.Method)
-            && Request.Path.Equals(Routing.ApiRoutes.StaffJob + "/outcome", StringComparison.Ordinal);
+            && Context.GetEndpoint()?.Metadata.GetMetadata<JobOutcomeReplayMetadata>() is not null;
     }
 
     private AuthenticateResult Success(Guid id, string kind)
