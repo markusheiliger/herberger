@@ -268,6 +268,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T423
 - **Occurrences**: Management UI `src/pages/Analyses.tsx` (stage) and `src/pages/EmailDeliveries.tsx` (delivery status) keep focus on the filter. `src/components/usePagedList.ts` resets first-page state on a path change, and `src/components/{DataTable,PageContinuation}.tsx` renders fresh rows or empty guidance but clears the live message on success unless this was a first-page retry or continuation. Filter cases in `e2e/performance.spec.ts` check rows and empty text for visibility, not announcement.
 
+### First-page retry feedback during live polling
+
+- **Rule**: Announce the outcome of the explicit first-page retry once. A successful background poll can update rows and focus targets, but it must not rewrite or replay the earlier retry result.
+- **Sources**: Constitution VIII; FR-015/016; US2/AC5–6; SC-007; T007/T068; `docs/ux-conventions.md`: Feedback and Accessibility.
+- **Tasks**: T424
+- **Occurrences**: Management UI `src/components/usePagedList.ts` retains `firstPageRetry` during automatic refreshes; `src/components/PageContinuation.tsx` infers the retry result from the current rows. Chromium reproduced the live-region change from `No items found.` to `List loaded.` with no new action on Processing (`src/pages/Analyses.tsx`) and Staff Manager job history (`src/pages/StaffManagers.tsx`).
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -324,3 +331,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 130 · gaps 1 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 131 · gaps 1 · settled 3 · new open decisions 0
 - 2026-12-27 · Phase 132 · gaps 1 · settled 3 · new open decisions 0
+- 2026-12-27 · Phase 133 · gaps 1 · settled 3 · new open decisions 0
