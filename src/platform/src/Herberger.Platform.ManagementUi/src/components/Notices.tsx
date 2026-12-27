@@ -91,8 +91,8 @@ function ModalNotices({ notices }: { notices: PublishedNotice[] }) {
   const updates = notices.filter(({ id, pageOnly }) => !pageOnly && !previous.has(id));
   return (
     <div className="notices">
-      <NoticeRegion kind="success" notices={updates.filter(({ kind }) => kind === 'success')} />
-      <NoticeRegion kind="error" notices={updates.filter(({ kind }) => kind === 'error')} />
+      <NoticeRegion kind="success" notices={updates.filter(({ kind }) => kind === 'success')} mirrored />
+      <NoticeRegion kind="error" notices={updates.filter(({ kind }) => kind === 'error')} mirrored />
     </div>
   );
 }
@@ -105,11 +105,21 @@ export function FeedbackRegion({ error, children }: { error?: boolean; children:
   );
 }
 
-function NoticeRegion({ kind, notices }: { kind: NoticeKind; notices: PublishedNotice[] }) {
+function NoticeRegion({
+  kind,
+  notices,
+  mirrored = false,
+}: {
+  kind: NoticeKind;
+  notices: PublishedNotice[];
+  mirrored?: boolean;
+}) {
   const success = kind === 'success';
+  // A mirror announces updates without adding competing roles to the dialog's own feedback.
+  const role = mirrored ? undefined : success ? 'status' : 'alert';
   return (
     <p
-      role={success ? 'status' : 'alert'}
+      role={role}
       aria-live={success ? 'polite' : 'assertive'}
       className={notices.length ? `notice notice-${kind}` : 'notice'}
     >
