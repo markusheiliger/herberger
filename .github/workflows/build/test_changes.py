@@ -61,6 +61,15 @@ class ChangesTests(unittest.TestCase):
         self.assertEqual(["git", "diff", "--name-only", "origin/main...origin/specs/example"],
                          run.call_args_list[1].args[0])
 
+    def test_target_commit_is_compared_instead_of_the_branch_tip(self):
+        sha = "a" * 40
+        result = subprocess.CompletedProcess([], 0, "src/client/app.ts\n")
+        with patch.object(changes.subprocess, "run", side_effect=[None, result]) as run:
+            self.assertEqual(["src/client/app.ts"], changes.git_changed("workflow_call", {}, "main", "specs/example", sha))
+        self.assertEqual(["git", "diff", "--name-only", f"origin/main...{sha}"], run.call_args_list[1].args[0])
+        with self.assertRaises(ValueError):
+            changes.git_changed("workflow_call", {}, "main", "specs/example", "HEAD~1")
+
     def test_rejects_non_spec_target_branch(self):
         with self.assertRaises(ValueError):
             changes.git_changed("workflow_call", {}, "main", "main")

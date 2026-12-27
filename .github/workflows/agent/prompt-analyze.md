@@ -12,7 +12,11 @@ Every task in `specs/{{spec}}/tasks.md` is done, but Build failed in workflow ru
 Find out why each job failed and decide whether the code or the environment is at fault.
 
 **APPEND-ONLY, NEVER REWRITE**: your only write is appending one new `## Phase N: Test fixes`
-section to the end of `specs/{{spec}}/tasks.md`. You MUST NOT:
+section to the end of `specs/{{spec}}/tasks.md`. The implement workflow works one phase per run, so
+this section is the phase that one implement run fixes: put every fix task in it, under that one
+heading, and nothing before or after it. The workflow refuses a commit that adds tasks without the
+heading, adds a second heading, numbers the phase other than the highest existing phase + 1, or
+appends checked or reused task IDs. You MUST NOT:
 
 - modify `spec.md`, `plan.md` or any other file in `specs/{{spec}}/`;
 - rewrite, renumber, reorder, check or delete any existing task, including tasks of an earlier

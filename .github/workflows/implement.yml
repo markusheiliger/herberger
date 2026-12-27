@@ -64,6 +64,7 @@ jobs:
       pull_request: ${{ steps.decide.outputs.pull_request }}
       open: ${{ steps.decide.outputs.open }}
       phase: ${{ steps.decide.outputs.phase }}
+      sha: ${{ steps.decide.outputs.sha }}
       reason: ${{ steps.decide.outputs.reason }}
     steps:
       - name: Create the Spec Kit app token
@@ -157,7 +158,8 @@ jobs:
     secrets: inherit
 
   # build's platform job publishes its image on main pushes only, but a caller must still
-  # grant every permission a called job requests.
+  # grant every permission a called job requests. Tests the blocks the spec branch changed since it
+  # branched off the default branch, at the commit decide resolved.
   test:
     needs: decide
     if: needs.decide.outputs.action == 'test'
@@ -166,8 +168,9 @@ jobs:
       packages: write
     uses: ./.github/workflows/build.yml
     with:
-      blocks: '*'
+      blocks: '?'
       target_branch: ${{ inputs.branch }}
+      target_sha: ${{ needs.decide.outputs.sha }}
 
   # Reads the failed test jobs' logs and appends fix tasks for code failures, or reports that the
   # environment failed so the next run repeats the tests. Skipped once the fix rounds are used up.
@@ -247,6 +250,7 @@ jobs:
             || needs.decide.outputs.action == 'converge' && needs.converge.outputs.push_commit_sha
             || needs.decide.outputs.action == 'merge' && needs.merge.outputs.push_commit_sha || '' }}
           TEST_RESULT: ${{ needs.test.result }}
+          TESTED_SHA: ${{ needs.decide.outputs.sha }}
           ANALYZE_RESULT: ${{ needs.analyze.result }}
           ANALYZE_OUTCOME: ${{ needs.analyze.outputs.outcome }}
           ANALYZE_REASON: ${{ needs.analyze.outputs.reason }}
