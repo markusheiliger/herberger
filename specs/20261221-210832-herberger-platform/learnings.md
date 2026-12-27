@@ -146,8 +146,9 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 
 - **Rule**: Announce new failures assertively; keep routine progress and success polite, and do not re-announce an unchanged polling failure.
 - **Sources**: Constitution VIII; FR-015/016; US2/AC5-6; SC-007; T007; `docs/ux-conventions.md`: Feedback.
-- **Tasks**: T392
+- **Tasks**: T392, T409
 - **Occurrences**: Management UI `src/pages/StaffManagers.tsx` (`SecretDialog` rejected and unconfirmed copy; `AttemptSettlement` retrying, timeout and unavailable states) and `src/components/DataTable.tsx` (`RefreshError` on Processing and Staff Manager job history).
+- **Additional occurrences (T409)**: `src/pages/PasswordForm.tsx` shows a local mismatch description and focuses the confirmation field without publishing an assertive update. A repeated rejected submission from that field changes neither focus nor text. Both invitation activation (`src/pages/ActivateInvitation.tsx`) and password reset (`src/pages/Recovery.tsx`) use this form.
 
 ### Confirmation before revoking administrator access
 
@@ -258,3 +259,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 115 · gaps 3 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 116 · gaps 2 · settled 3 · new open decisions 0
 - 2026-12-27 · Phase 117 · gaps 1 · settled 2 · new open decisions 0
+- 2026-12-27 · Phase 118 · gaps 1 · settled 2 · new open decisions 0
