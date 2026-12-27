@@ -2404,6 +2404,44 @@ test('every page has no WCAG 2.2 AA violations', async ({ page }) => {
   await expectAccessible(page);
 });
 
+for (const [session, status] of [
+  ['signed out', 401],
+  ['administrator', 200],
+  ['non-administrator', 403],
+  ['session unavailable', 503],
+] as const) {
+  test(`the unknown-address page has no WCAG 2.2 AA violations (${session})`, async ({ page }) => {
+    await page.route('**/api/management/v1/me', (route) =>
+      status === 200
+        ? route.fulfill({ json: redirectAdmin })
+        : route.fulfill(status === 403 ? { status, json: { contact: 'Ada Admin' } } : { status }),
+    );
+    await page.goto('/unknown-management-page');
+    const main = page.getByRole('main');
+    await expect(main.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible();
+    switch (status) {
+      case 401:
+        await expect(main.getByRole('link', { name: 'Sign in', exact: true })).toBeVisible();
+        break;
+      case 200:
+        await expect(main.getByText('Use the menu to go to a section of club administration.')).toBeVisible();
+        await expect(
+          page.getByRole('navigation', { name: 'Administration' }).getByRole('link', { name: 'Members' }),
+        ).toBeVisible();
+        break;
+      case 403:
+        await expect(
+          main.getByText('Ask Ada Admin, one of the club’s administrators, if you need access.'),
+        ).toBeVisible();
+        break;
+      case 503:
+        await expect(main.getByRole('button', { name: 'Try again' })).toBeEnabled();
+        break;
+    }
+    await expectAccessible(page);
+  });
+}
+
 test('there are no coaching screens, and a coach is told whom to ask', async ({ page }) => {
   await signIn(page, administrator.email, administrator.password);
   const navigation = page.getByRole('navigation', { name: 'Administration' });
