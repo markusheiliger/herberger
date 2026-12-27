@@ -133,7 +133,8 @@ test.describe('reflow at 320 CSS pixels', () => {
     await page.goto('/settings');
     const header = page.getByRole('banner');
     const signOut = header.getByRole('button', { name: 'Sign out' });
-    await expectReadable(header.locator('p').filter({ has: signOut }), `Signed in as ${name} Sign out`);
+    const identityLine = header.locator('p').filter({ has: page.getByRole('button', { name: 'Sign out' }) });
+    await expectReadable(identityLine, `Signed in as ${name} Sign out`);
     await tabTo(page, signOut);
     await expect(signOut).toBeInViewport({ ratio: 1 });
     const main = page.getByRole('main');
@@ -279,6 +280,7 @@ test.describe('reflow at 320 CSS pixels', () => {
     const member = { id: randomUUID(), displayName: name, email, status: 'active', isAdministrator: true, version: 1 };
     const collection = '**/api/management/v1/teams';
     await page.route(`${collection}?*`, (route) => route.fulfill({ json: { items: [team], nextCursor: null } }));
+    await page.route(`${collection}/${team.id}`, (route) => route.fulfill({ json: team }));
     await page.route(`${collection}/${team.id}/coaches?*`, (route) =>
       route.fulfill({ json: { items: [], nextCursor: null } }),
     );
