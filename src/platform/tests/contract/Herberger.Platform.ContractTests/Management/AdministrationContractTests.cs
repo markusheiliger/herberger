@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
+using Herberger.Platform.Api.Authentication;
 using Herberger.Platform.ContractTests.Client;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.Persistence.Recovery;
@@ -54,6 +56,7 @@ public sealed class AdministrationContractTests(PostgresFixture postgres, RustFs
         await SendAsync(admin, HttpMethod.Post, "/teams", HttpStatusCode.Conflict, new { name = "Different team", creationId });
         var teamPath = $"/teams/{teamId}";
         await SendAsync(admin, HttpMethod.Patch, teamPath, HttpStatusCode.Conflict, new { name = "Under 13" }, Version(team) + 1);
+        await AssertAntiforgeryDenialsAsync(factory, admin, HttpMethod.Patch, teamPath, new { name = "Under 13" }, Version(team));
         team = await SendAsync(admin, HttpMethod.Patch, teamPath, HttpStatusCode.OK, new { name = "Under 13" }, Version(team), etag: true);
         team = await SendAsync(admin, HttpMethod.Put, teamPath + "/coaches", HttpStatusCode.OK,
             new { memberIds = new[] { memberId } }, Version(team), etag: true);
@@ -61,8 +64,10 @@ public sealed class AdministrationContractTests(PostgresFixture postgres, RustFs
         Assert.Equal(memberId, Assert.Single(coaches.GetProperty("items").EnumerateArray()).GetProperty("memberId").GetGuid());
         var teams = await SendAsync(admin, HttpMethod.Get, "/teams", HttpStatusCode.OK);
         Assert.Equal(teamId, Assert.Single(teams.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+        await AssertAntiforgeryDenialsAsync(factory, admin, HttpMethod.Post, teamPath + "/archive", version: Version(team));
         await SendAsync(admin, HttpMethod.Post, teamPath + "/archive", HttpStatusCode.OK, version: Version(team), etag: true);
 
+        await AssertAntiforgeryDenialsAsync(factory, admin, HttpMethod.Post, path + "/revoke", version: Version(member));
         member = await SendAsync(admin, HttpMethod.Post, path + "/revoke", HttpStatusCode.OK, version: Version(member), etag: true);
         await SendAsync(admin, HttpMethod.Post, path + "/reinvite", HttpStatusCode.OK, version: Version(member), etag: true);
         using var anonymous = ManagementSession.Anonymous(factory);
@@ -171,6 +176,8 @@ public sealed class AdministrationContractTests(PostgresFixture postgres, RustFs
         var operationId = Guid.NewGuid();
         var receipt = $"/email-deliveries/{failedId}/retries/{operationId}";
         await SendAsync(admin, HttpMethod.Get, receipt, HttpStatusCode.NotFound);
+        await AssertAntiforgeryDenialsAsync(factory, admin, HttpMethod.Post, $"{retry}?operationId={operationId}");
+        await SendAsync(admin, HttpMethod.Get, receipt, HttpStatusCode.NotFound);
         await SendAsync(admin, HttpMethod.Post, $"{retry}?operationId={operationId}", HttpStatusCode.Accepted);
         Assert.Equal("queued", (await SendAsync(admin, HttpMethod.Get, receipt, HttpStatusCode.OK)).GetProperty("status").GetString());
         var tracked = await SendAsync(admin, HttpMethod.Get, $"/email-deliveries?deliveryId={failedId}&limit=1", HttpStatusCode.OK);
@@ -207,6 +214,7 @@ public sealed class AdministrationContractTests(PostgresFixture postgres, RustFs
         Assert.False(manager.TryGetProperty("secret", out _));
         await SendAsync(admin, HttpMethod.Get, $"/staff-managers/{id}/attempts", HttpStatusCode.OK);
         await SendAsync(admin, HttpMethod.Get, $"/staff-managers/{Guid.Empty}/attempts", HttpStatusCode.NotFound);
+        await AssertAntiforgeryDenialsAsync(factory, admin, HttpMethod.Post, $"/staff-managers/{id}/revoke");
         var revoked = await SendAsync(admin, HttpMethod.Post, $"/staff-managers/{id}/revoke", HttpStatusCode.OK);
         Assert.Equal("completed", revoked.GetProperty("settlementStatus").GetString());
         var status = await SendAsync(admin, HttpMethod.Get, $"/staff-managers/{id}", HttpStatusCode.OK);
@@ -264,6 +272,9 @@ public sealed class AdministrationContractTests(PostgresFixture postgres, RustFs
             await SendAsync(admin, HttpMethod.Delete, path, HttpStatusCode.Conflict, version: version + 1);
             var requestedOperation = Guid.NewGuid();
             await SendAsync(admin, HttpMethod.Get, $"/media-deletions/{requestedOperation}", HttpStatusCode.NotFound);
+            await AssertAntiforgeryDenialsAsync(factory, admin, HttpMethod.Delete,
+                $"{path}?operationId={requestedOperation}", version: version);
+            await SendAsync(admin, HttpMethod.Get, $"/media-deletions/{requestedOperation}", HttpStatusCode.NotFound);
             using var deleted = await admin.SendAsync(HttpMethod.Delete, $"{path}?operationId={requestedOperation}", ifMatch: version);
             Assert.Equal(HttpStatusCode.Accepted, deleted.StatusCode);
             await ResponseSchemaValidator.Management.AssertMatchesAsync(deleted);
@@ -302,6 +313,49 @@ public sealed class AdministrationContractTests(PostgresFixture postgres, RustFs
         }
 
         await SendAsync(admin, HttpMethod.Get, $"/media-deletions/{Guid.Empty}", HttpStatusCode.NotFound);
+    }
+
+    private static async Task AssertAntiforgeryDenialsAsync(
+        PlatformFactory factory, ManagementSession admin, HttpMethod method, string path, object? json = null, int? version = null)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var address = new Uri("https://localhost");
+        using var client = factory.CreateDefaultClient(address);
+        var cookieHeader = admin.Cookies.GetCookieHeader(address);
+        var token = Assert.IsType<Cookie>(admin.Cookies.GetCookies(address)[ManagementCookieSetup.AntiforgeryCookie]);
+        const string countDenials = "SELECT count(*) FROM app.access_denial";
+        var denials = await Seed.QueryAsync<int>(factory, countDenials);
+
+        foreach (var (header, form) in new[] { (false, false), (true, false), (false, true) })
+        {
+            if (form && json is not null)
+            {
+                continue;
+            }
+
+            using var request = new HttpRequestMessage(method, ManagementSession.Prefix + path);
+            request.Headers.Add("Cookie", cookieHeader);
+            if (header)
+            {
+                request.Headers.Add(ManagementCookieSetup.AntiforgeryHeader, "invalid");
+            }
+
+            if (version is { } value)
+            {
+                request.Headers.Add("If-Match", $"\"{value.ToString(CultureInfo.InvariantCulture)}\"");
+            }
+
+            request.Content = form
+                ? new FormUrlEncodedContent([new("__RequestVerificationToken", token.Value)])
+                : json is null ? null : JsonContent.Create(json);
+            using var response = await client.SendAsync(request, ct);
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+            await ResponseSchemaValidator.Management.AssertMatchesAsync(response);
+            var problem = await ManagementSession.JsonAsync(response);
+            Assert.Equal("https://herberger.app/problems/forbidden", problem.GetProperty("type").GetString());
+            Assert.Equal("The request could not be verified. Reload the page and try again.", problem.GetProperty("detail").GetString());
+            Assert.Equal(++denials, await Seed.QueryAsync<int>(factory, countDenials));
+        }
     }
 
     private static Task CompleteKnownFilesAsync(PlatformDatabase database, DateTimeOffset now, CancellationToken ct) =>

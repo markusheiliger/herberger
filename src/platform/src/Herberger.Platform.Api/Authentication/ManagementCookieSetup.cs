@@ -20,6 +20,7 @@ public static class ManagementCookieSetup
         builder.Services.AddAntiforgery(o =>
         {
             o.HeaderName = AntiforgeryHeader;
+            o.SuppressReadingTokenFromFormBody = true;
             o.Cookie.Name = "__Host-herberger-af";
             o.Cookie.SecurePolicy = CookieSecurePolicy.Always;
             o.Cookie.SameSite = SameSiteMode.Strict;
