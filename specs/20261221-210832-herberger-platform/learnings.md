@@ -75,6 +75,7 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T378
 - **Occurrences**: Management UI `e2e/performance.spec.ts` (`management actions` timing matrix and `measure` result fallback); ordinary submissions in `src/pages/{SignIn,PasswordForm,Recovery,Members,Teams,StaffManagers,Media,Analyses,EmailDeliveries}.tsx` and `src/components/{SignOutButton,BackgroundOperations}.tsx`. The strict coverage for unconfirmed session actions, Settings saves, paged reads, reconciliation and resubmissions is separate.
 - **Additional task and occurrences**: T386 covers untimed initial unconfirmed submissions. `e2e/performance.spec.ts` triggers invitation, team creation and Staff Manager registration through `src/components/useCreation.ts`, member access changes, team changes, list-row Manager revocation and Settings saves, and video/artifact deletion and email retry to set up timed checks or retries, without measuring the original unconfirmed result. `src/pages/PasswordForm.tsx` also has an unconfirmed branch for invitation activation and password reset; the timing matrix measures confirmed success.
+- **Additional task and occurrences**: T413 covers the rejected and stalled clipboard write in `src/pages/StaffManagers.tsx` (`SecretDialog`), the Management UI's only clipboard write. `e2e/performance.spec.ts` measures a successful copy; `src/pages/__tests__/StaffManagers.test.tsx` checks the rejection and timeout messages without measuring browser feedback.
 
 ### Session-check entry timing
 
@@ -272,3 +273,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 119 · gaps 1 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 120 · gaps 1 · settled 3 · new open decisions 0
 - 2026-12-27 · Phase 121 · gaps 1 · settled 2 · new open decisions 0
+- 2026-12-27 · Phase 122 · gaps 1 · settled 2 · new open decisions 0
