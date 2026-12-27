@@ -182,7 +182,7 @@ public sealed class ComposeStampSmokeTests
                 Assert.True(ports.ValueKind == JsonValueKind.Null || ports.EnumerateObject().All(p => p.Value.ValueKind == JsonValueKind.Null));
             }
 
-            private static async Task VerifyInitializationExitAsync(string directory, string fault, CancellationToken cancellation)
+            static async Task VerifyInitializationExitAsync(string directory, string fault, CancellationToken cancellation)
             {
                 var wrapper = Path.Combine(directory, "test-bin");
                 Directory.CreateDirectory(wrapper);
@@ -304,7 +304,7 @@ public sealed class ComposeStampSmokeTests
                     && ready.Output.Contains("initializing", StringComparison.Ordinal);
             }, cancellation);
             await AssertNotReadyAsync(directory, "initializing", "bootstrap", cancellation);
-            // Startup reconciliation republishes ended attempts, not job-state changes alone.
+            // Model a terminal attempt committed without publishing its outcome.
             Assert.Equal(job.ToString(), await SqlAsync(directory, $"""
                 WITH manager AS (
                     INSERT INTO app.staff_manager (id, display_name, contact_email, secret_hash, status, registered_by, registered_at)
