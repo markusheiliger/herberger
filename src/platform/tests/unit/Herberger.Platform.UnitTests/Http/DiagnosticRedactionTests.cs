@@ -170,17 +170,17 @@ public sealed class DiagnosticRedactionTests
             Diagnostic = record.Attributes?.FirstOrDefault(pair => pair.Key == "Diagnostic").Value;
             Exception = record.Exception;
         }
+    }
 
-        private sealed class TraceCapture : BaseProcessor<Activity>
+    private sealed class TraceCapture : BaseProcessor<Activity>
+    {
+        public string? Name { get; private set; }
+        public Dictionary<string, object?> Tags { get; private set; } = [];
+
+        public override void OnEnd(Activity activity)
         {
-            public string? Name { get; private set; }
-            public Dictionary<string, object?> Tags { get; private set; } = [];
-
-            public override void OnEnd(Activity activity)
-            {
-                Name = activity.DisplayName;
-                Tags = activity.TagObjects.ToDictionary(StringComparer.Ordinal);
-            }
+            Name = activity.DisplayName;
+            Tags = activity.TagObjects.ToDictionary(StringComparer.Ordinal);
         }
     }
 }
