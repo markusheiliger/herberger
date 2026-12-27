@@ -192,6 +192,21 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Sources**: Constitution VII/VIII; FR-015; US2/AC6; SC-007; T059; `contracts/management-api.md`: Accessibility.
 - **Tasks**: T402
 - **Occurrences**: Management UI `e2e/administration.spec.ts` checks the unknown-address heading but never calls `expectAccessible` on that route. The distinct sign-in, menu, contact and retry states are in `src/routes.tsx` (`NotFound`).
+- **Additional occurrences (T403)**: The signed-in route loop in `e2e/administration.spec.ts` waits for headings and titles, which are rendered before the first list response on Members, Teams, Media, Processing, Staff Managers, Email deliveries and Access denials.
+
+### Named contact on Management permission denials
+
+- **Rule**: A known member denied access to a Management endpoint gets the same administrator-contact guidance for equivalent routes; non-Management denials do not gain contact data.
+- **Sources**: FR-005/017/041; US2/AC4; T069; `contracts/management-api.md`.
+- **Tasks**: T404
+- **Occurrences**: `Herberger.Platform.Api/Authorization/DenialResultHandler.cs` uses a case-sensitive Management prefix in `ForbiddenAsync`, independently of ASP.NET Core route matching.
+
+### Stored outcome replay for the mapped Staff operation
+
+- **Rule**: A duplicate report routed to the Staff outcome operation returns the stored result unchanged. Ended credentials remain unusable on other operations.
+- **Sources**: FR-029/031; US5/AC6; US6/AC4; T090/T097; `contracts/staff-api.md`.
+- **Tasks**: T405
+- **Occurrences**: `Herberger.Platform.Api/Authentication/StaffCredentialHandler.cs` uses a case-sensitive path check in `IsUsable` instead of the outcome POST mapped in `Staff/JobEndpoints.cs`.
 
 ## Open spec decisions
 
@@ -231,3 +246,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 112 · gaps 2 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 113 · gaps 3 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 114 · gaps 2 · settled 2 · new open decisions 0
+- 2026-12-27 · Phase 115 · gaps 3 · settled 2 · new open decisions 0
