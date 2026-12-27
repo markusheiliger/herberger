@@ -171,6 +171,7 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Additional occurrences (T397)**: `src/components/PageContinuation.tsx` renders pagination progress and success only in the page; `src/components/DataTable.tsx` mirrors errors but not those polite statuses. The page lists in `src/pages/{Members,Teams,Media,Analyses,StaffManagers}.tsx` stay mounted when their row dialogs open.
 - **Additional occurrences (T399)**: `src/components/PageContinuation.tsx` and `src/components/DataTable.tsx` mirror retained list results, `src/components/BackgroundOperations.tsx` mirrors finished deletion and email-retry operations, and `src/pages/StaffManagers.tsx` mirrors already completed attempt settlements. Keep previously presented results on their original surface; opening or reopening an unrelated dialog is not a new result. Ongoing progress and results that arrive while the modal is open still need feedback.
 - **Additional task and occurrences (T406)**: `src/components/AccessDeniedNotice.tsx` mirrors a retained denial as a new alert when an unrelated dialog opens, and mirrors fresh 401 guidance as text without the sign-in link that is now behind the modal. It is shared by background-operation status, creation and list controls, and the Analysis details, Members, Settings, Staff Managers and Teams pages; the Staff Manager attempt-settlement and background-operation polls can finish while an unrelated dialog is open.
+- **Additional task and occurrences (T416)**: Retained live-list refresh errors in `src/components/DataTable.tsx` (Processing and Staff Manager job history), settlement retry and status-check errors in `src/pages/StaffManagers.tsx`, and storage warnings and ongoing receipt-check, cleanup and email-retry errors in `src/components/BackgroundOperations.tsx` enter the modal's assertive region as children rather than filtered results. They are inserted on each modal opening even when unchanged; fresh failures still need an assertive update.
 
 ### Guidance in empty administrative lists
 
@@ -278,3 +279,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 122 · gaps 1 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 123 · gaps 1 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 124 · gaps 1 · settled 1 · new open decisions 0
+- 2026-12-27 · Phase 125 · gaps 1 · settled 3 · new open decisions 0
