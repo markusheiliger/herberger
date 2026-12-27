@@ -283,6 +283,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T426
 - **Occurrences**: Management UI `src/components/usePagedList.ts` (`reload` invalidates the active request and resets its explicit paging and retry state) and `src/components/PageContinuation.tsx` (an ordinary first-page reload has no success notice). In Chromium, releasing a deletion receipt in `src/pages/{Media,Analyses}.tsx` via `src/components/BackgroundOperations.tsx` or a delivery retry status update in `src/pages/EmailDeliveries.tsx` cleared `Loading…` without a result for both **Load more** and first-page **Try again** on each list.
 
+### Live list recovery after an interrupted page load
+
+- **Rule**: A transient error rebuilding pages after an operation reload must not stop a live list from updating. Resume bounded reads from fresh cursors without turning a background refresh into a successful explicit paging action.
+- **Sources**: Constitution VIII; FR-011/015/016/033; US2/AC5–6; T068/T115; `docs/ux-conventions.md`: Feedback and Accessibility.
+- **Tasks**: T427
+- **Occurrences**: Management UI `src/components/usePagedList.ts` sets `needsRebase` on failure and skips every subsequent poll while that flag is set. In `src/pages/Analyses.tsx`, both `useMediaDeletions(list.reload)` (tracked artifact deletion receipt) and `confirmDelete`'s unsuccessful-submission reconciliation can trigger that rebuild while **Load more** is pending. A controlled Chromium receipt scenario returned one 503 during the rebuild; no list read followed in six poll intervals, so stale rows remained despite the server being ready to answer.
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -342,3 +349,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 133 · gaps 1 · settled 3 · new open decisions 0
 - 2026-12-27 · Phase 134 · gaps 1 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 135 · gaps 1 · settled 2 · new open decisions 0
+- 2026-12-27 · Phase 136 · gaps 1 · settled 1 · new open decisions 0
