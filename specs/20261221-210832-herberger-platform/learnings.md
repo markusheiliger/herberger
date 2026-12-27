@@ -154,6 +154,20 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T393
 - **Occurrences**: Management UI `src/pages/Members.tsx` (Remove administrator access on a member row calls the administrator-access PATCH directly; Revoke access on the same row already confirms). `src/pages/__tests__/Members.test.tsx` and `e2e/performance.spec.ts` currently exercise direct removal.
 
+### Progress and results during modal dialogs
+
+- **Rule**: Progress and final feedback for ongoing actions must remain visible and announced while a native modal makes the page behind it inert. Deliver each update once without moving keyboard focus.
+- **Sources**: Constitution VIII; FR-015/016; US2/AC5-6; SC-007; T007/T068; `docs/ux-conventions.md`: Feedback.
+- **Tasks**: T394
+- **Occurrences**: Management UI `src/components/Dialog.tsx` calls `showModal()`; `src/components/Notices.tsx` and `src/components/BackgroundOperations.tsx` announce outside the modal for video deletion, artifact deletion and email retry. The Staff Manager attempt settlement updates in `src/pages/StaffManagers.tsx` are also outside dialogs.
+
+### Guidance in empty administrative lists
+
+- **Rule**: An empty list identifies what is missing and, where applicable, explains how the entries can be found or generated. An empty failure or audit list need not invite a user to create failures.
+- **Sources**: Constitution VIII; FR-013/015; T007/T068; `docs/ux-conventions.md`: Lists.
+- **Tasks**: T395
+- **Occurrences**: Management UI `src/pages/Analyses.tsx` (stage filter), `src/pages/EmailDeliveries.tsx` (queued, sent and all filters), and `src/pages/StaffManagers.tsx` (job history).
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -188,3 +202,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 108 · gaps 2 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 109 · gaps 2 · settled 4 · new open decisions 0
 - 2026-12-27 · Phase 110 · gaps 1 · settled 2 · new open decisions 0
+- 2026-12-27 · Phase 111 · gaps 2 · settled 3 · new open decisions 0
