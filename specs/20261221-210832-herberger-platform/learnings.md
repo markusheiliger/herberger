@@ -119,6 +119,20 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T388
 - **Occurrences**: Management UI `src/components/PendingButton.tsx` (changes the visible caption without changing the supplied `aria-label`), `src/pages/Members.tsx` (administrator access, reinvitation and member check), `src/pages/StaffManagers.tsx` (registration check), and `src/pages/EmailDeliveries.tsx` (retry).
 
+### Management UI pointer target size
+
+- **Rule**: The shared UX conventions require Management UI pointer targets of at least 24 by 24 CSS pixels. Check the activatable area, not just a visible glyph or the presence of an associated label.
+- **Sources**: Constitution VIII; FR-015; US2/AC6; SC-007; T007; T068; `docs/ux-conventions.md`: Accessibility.
+- **Tasks**: T389
+- **Occurrences**: Management UI `src/styles.css` (`.checkbox input`) and `src/pages/{Members,Settings,Teams}.tsx` (invitation access, notification preference and coach selection). Standalone recovery and return links are in the target-size sweep.
+
+### Actionable background tracking storage errors
+
+- **Rule**: If browser storage cannot save or restore background-operation tracking, announce the failure and give the administrator a safe status-checking next step without implying that the operation failed or should be repeated.
+- **Sources**: Constitution VIII; FR-015/016/017; US2/AC5-6; T007; T068.
+- **Tasks**: T390
+- **Occurrences**: Management UI `src/components/BackgroundOperations.tsx` (read and validation of saved entries, writes and the shared warning), used by `src/pages/{Media,Analyses,EmailDeliveries}.tsx`.
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -150,3 +164,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 106 · gaps 1 · settled 3 · new open decisions 0
 - 2026-12-27 · Phase 105 · gaps 2 · settled 4 · new open decisions 0
 - 2026-12-27 · Phase 107 · gaps 1 · settled 1 · new open decisions 0
+- 2026-12-27 · Phase 108 · gaps 2 · settled 2 · new open decisions 0
