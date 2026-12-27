@@ -714,6 +714,94 @@ test.each([{ status: undefined }, { status: 409 }])(
   },
 );
 
+test.each([
+  { check: 'automatic reconciliation', retry: false },
+  { check: 'explicit retry', retry: true },
+])('archive $check leaves only Close when the exact team read returns not found', async ({ retry }) => {
+  const archivePath = `${teamPath}/archive`;
+  const laterPage = deferred();
+  const laterPath = '/teams?limit=50&cursor=later';
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team], 'later') },
+    {
+      path: laterPath,
+      delay: laterPage.promise,
+      body: page([team, { ...team, id: 'another-team', name: 'U19' }]),
+    },
+    { path: archivePath, method: 'POST', failure: 'transport' },
+    retry ? { path: teamPath, status: 503 } : missingTeam,
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  const opener = await screen.findByRole('button', { name: 'Archive team U17' });
+  await user.click(screen.getByRole('button', { name: 'Load more' }));
+  expect(calls.some(({ path }) => path === laterPath)).toBe(true);
+  opener.focus();
+  await user.keyboard('{Enter}');
+  const modal = screen.getByRole('dialog', { name: 'Archive team' });
+  const dialog = within(modal);
+  await user.tab();
+  expect(dialog.getByRole('button', { name: 'Archive team' })).toHaveFocus();
+  await user.keyboard('{Enter}');
+  if (retry) {
+    expect(await dialog.findByText(/The current team could not be checked/)).toBeVisible();
+    expect(dialog.getByRole('button', { name: 'Check current team' })).toHaveFocus();
+    routes.push(missingTeam);
+    await user.keyboard('{Enter}');
+  }
+
+  await closeUnavailableTeam(modal, user, false);
+  laterPage.resolve();
+  expect(await screen.findByRole('cell', { name: 'U19' })).toBeVisible();
+  expect(screen.queryByRole('cell', { name: 'U17' })).not.toBeInTheDocument();
+  expect(calls.filter(({ path }) => path.startsWith(teamPath)).map(({ method }) => method)).toEqual(
+    retry ? ['POST', 'GET', 'GET'] : ['POST', 'GET'],
+  );
+});
+
+test.each([
+  { method: 'POST', suffix: '/archive', opener: 'Archive team U17', title: 'Archive team', submit: 'Archive team' },
+  { method: 'PATCH', suffix: '', opener: 'Rename U17', title: 'Rename U17', submit: 'Save name' },
+  { method: 'PUT', suffix: '/coaches', opener: 'Edit coaches of U17', title: 'Coaches of U17', submit: 'Save coaches' },
+])('a team-not-found response to $method leaves only Close and does not check again', async (operation) => {
+  const path = `${teamPath}${operation.suffix}`;
+  const calls = fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team]) },
+    { path: teamPath, body: team },
+    { path: `${teamPath}/coaches`, body: page([]) },
+    { path: '/members', body: page([coach]) },
+    {
+      method: operation.method,
+      path,
+      status: 404,
+      body: {
+        type: 'https://herberger.app/problems/not-found',
+        title: 'Not found.',
+        detail: "This team doesn't exist. Reload the list to see the current state.",
+      },
+    },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  const opener = await screen.findByRole('button', { name: operation.opener });
+  opener.focus();
+  await user.keyboard('{Enter}');
+  const modal = screen.getByRole('dialog', { name: operation.title });
+  const dialog = within(modal);
+  if (operation.method === 'PUT') expect(await dialog.findByLabelText(coach.displayName)).toBeVisible();
+  const submit = dialog.getByRole('button', { name: operation.submit });
+  for (let tab = 0; tab < 5 && document.activeElement !== submit; tab++) await user.tab();
+  expect(submit).toHaveFocus();
+  const before = calls.length;
+  await user.keyboard('{Enter}');
+
+  await closeUnavailableTeam(modal, user, false);
+  expect(calls.slice(before)).toEqual([expect.objectContaining({ method: operation.method, path })]);
+});
+
 test.each([504, 409])(
   'an unavailable archive check after %s blocks another submission until the active team is reviewed',
   async (status) => {

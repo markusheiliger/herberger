@@ -35,6 +35,15 @@ import { usePagedList } from '../components/usePagedList';
 
 const teamKey = (team: Team) => team.id;
 const checkingTeam = 'Checking team…';
+const missingTeamMessage = 'This team could not be found. Close this dialog to return to the list.';
+
+function isTeamNotFound(error: unknown) {
+  return (
+    error instanceof ApiError &&
+    error.status === 404 &&
+    error.problem.type === 'https://herberger.app/problems/not-found'
+  );
+}
 
 export function Teams() {
   const list = usePagedList('/teams', { key: teamKey });
@@ -57,7 +66,7 @@ export function Teams() {
     setEditor((current) => (current === editor ? null : current));
   };
   const updateTeam = (team: Team) => list.replace(team, teamKey);
-  // A page requested before the edit check can still contain an obsolete active row.
+  // A page requested before the team was confirmed unavailable can still contain an obsolete active row.
   const items = list.items.flatMap((team) => {
     if (!unavailableTeams.has(team.id)) return [team];
     const latest = unavailableTeams.get(team.id);
@@ -140,6 +149,7 @@ export function Teams() {
           isDenied={list.isDenied}
           focusFallback={listHeading}
           onCurrent={updateTeam}
+          onUnavailable={markUnavailable}
           onDone={() => setArchiving(null)}
           needsCheck={archiving.needsCheck}
           onCheckRequired={(id, required) => {
@@ -217,9 +227,6 @@ interface TeamDialogActions {
   focusFallback: RefObject<HTMLHeadingElement | null>;
   onDone: (team?: Team) => void;
   onCurrent: (team: Team) => void;
-}
-
-interface TeamEditProps extends TeamDialogActions {
   onUnavailable: (id: string, latest: Team | undefined) => void;
 }
 
@@ -228,17 +235,24 @@ function ArchiveDialog({
   isDenied,
   focusFallback,
   onCurrent,
+  onUnavailable,
   onDone,
   needsCheck,
   onCheckRequired,
 }: TeamDialogActions & { needsCheck: boolean; onCheckRequired: (id: string, required: boolean) => void }) {
   const action = useAction({ inlineErrors: true, isDenied });
   const [current, setCurrent] = useState(team);
-  const [step, setStep] = useState<'confirm' | 'check' | 'review'>(needsCheck ? 'check' : 'confirm');
+  const [step, setStep] = useState<'confirm' | 'check' | 'review' | 'missing'>(needsCheck ? 'check' : 'confirm');
   const denial = (step === 'check' ? isAccessDenial(action.error) : isMutationAccessDenial(action.error))
     ? action.error
     : null;
   const pendingLabel = step === 'check' ? checkingTeam : 'Archiving…';
+
+  const confirmMissing = () => {
+    onCheckRequired(team.id, false);
+    onUnavailable(team.id, undefined);
+    setStep('missing');
+  };
 
   const finish = (archived: Team) => {
     onCurrent(archived);
@@ -254,7 +268,8 @@ function ArchiveDialog({
     });
     if (isDenied()) return;
     if (latest === undefined) {
-      throw new UnconfirmedMutation('The team could not be found. Use Check current team to try again.');
+      confirmMissing();
+      return;
     }
     onCheckRequired(team.id, false);
     if (latest.archived) return finish(latest);
@@ -264,7 +279,7 @@ function ArchiveDialog({
   };
 
   const submit = () => {
-    if (isDenied() || action.pending || denial !== null) return;
+    if (isDenied() || action.pending || denial !== null || step === 'missing') return;
     void action.run(async () => {
       if (step === 'check') return check();
       let archived: Team;
@@ -275,6 +290,10 @@ function ArchiveDialog({
         }));
       } catch (error) {
         if (isDenied()) return;
+        if (isTeamNotFound(error)) {
+          confirmMissing();
+          return;
+        }
         const staleVersion = error instanceof ApiError && (error.status === 409 || error.status === 412);
         if (!(error instanceof UnconfirmedMutation) && !staleVersion) throw error;
         onCheckRequired(team.id, true);
@@ -296,6 +315,7 @@ function ArchiveDialog({
       deniedTitle="Archive team"
       denial={denial}
       denialContext={step === 'check' ? 'The archive could not be confirmed.' : undefined}
+      unavailable={step === 'missing' ? missingTeamMessage : null}
       onClose={cancel}
       focusFallback={focusFallback}
     >
@@ -346,13 +366,13 @@ function TeamDialog({
   deniedTitle: string;
   denial: ApiError | null;
   denialContext?: string | undefined;
-  unavailable?: string | null;
+  unavailable: string | null;
   onClose: () => void;
-  focusFallback: TeamEditProps['focusFallback'];
+  focusFallback: TeamDialogActions['focusFallback'];
   children: ReactNode;
 }) {
   const close = useRef<HTMLButtonElement>(null);
-  const closeOnly = denial !== null || unavailable != null;
+  const closeOnly = denial !== null || unavailable !== null;
   useLayoutEffect(() => {
     if (!closeOnly) return;
     const focused = document.activeElement;
@@ -360,11 +380,9 @@ function TeamDialog({
   }, [closeOnly]);
   return (
     <Dialog title={denial === null ? title : deniedTitle} open onClose={onClose} focusFallback={focusFallback}>
-      {unavailable !== undefined && (
-        <div aria-live="assertive">
-          {denial === null && unavailable !== null && <p className="field-error">{unavailable}</p>}
-        </div>
-      )}
+      <div aria-live="assertive">
+        {denial === null && unavailable !== null && <p className="field-error">{unavailable}</p>}
+      </div>
       {!closeOnly ? (
         children
       ) : (
@@ -438,7 +456,10 @@ function readTeamState(
   );
 }
 
-function useTeamEdit({ team, isDenied, onCurrent, onUnavailable, onDone }: TeamEditProps, edit: 'name' | 'coaches') {
+function useTeamEdit(
+  { team, isDenied, onCurrent, onUnavailable, onDone }: TeamDialogActions,
+  edit: 'name' | 'coaches',
+) {
   const action = useAction({ inlineErrors: true, isDenied });
   const check = useAction({ inlineErrors: true, isDenied });
   const locked = useRef(false);
@@ -453,7 +474,7 @@ function useTeamEdit({ team, isDenied, onCurrent, onUnavailable, onDone }: TeamE
     (isMutationAccessDenial(action.error) ? action.error : null);
   const unavailable =
     current === undefined
-      ? 'This team could not be found. Close this dialog to return to the list.'
+      ? missingTeamMessage
       : current.archived
         ? 'This team is archived. Close this dialog to return to the list.'
         : null;
@@ -522,6 +543,10 @@ function useTeamEdit({ team, isDenied, onCurrent, onUnavailable, onDone }: TeamE
             updated = await work();
           } catch (error) {
             if (isDenied()) return;
+            if (isTeamNotFound(error)) {
+              confirmUnavailable(undefined);
+              return;
+            }
             if (!(error instanceof UnconfirmedMutation)) throw error;
             setReconcilingSave(true);
             const result = await loadCurrent().catch((caught) => {
@@ -609,7 +634,7 @@ function TeamSaveFeedback({ edit }: { edit: ReturnType<typeof useTeamEdit> }) {
   );
 }
 
-function RenameDialog(props: TeamEditProps) {
+function RenameDialog(props: TeamDialogActions) {
   const { team } = props;
   const edit = useTeamEdit(props, 'name');
   const { action, current } = edit;
@@ -670,7 +695,7 @@ function RenameDialog(props: TeamEditProps) {
   );
 }
 
-function CoachesDialog(props: TeamEditProps) {
+function CoachesDialog(props: TeamDialogActions) {
   const { team, isDenied } = props;
   const edit = useTeamEdit(props, 'coaches');
   const { confirmUnavailable, setCurrent } = edit;
