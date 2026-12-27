@@ -80,6 +80,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T380
 - **Occurrences**: Management UI `src/routes.tsx` (session check and redirect when opening the email link while signed out), `src/pages/SignIn.tsx` (submit and return to the protected analysis), `src/pages/AnalysisDetails.tsx` (first read after sign-in and manual retry of a failed live refresh), and `e2e/performance.spec.ts` (timing gate).
 
+### Compose memory under concurrent media and Staff load
+
+- **Rule**: Verify the 1 GiB Platform memory budget on a Compose stamp while two Platform media-tool processes and ten registered Staff Managers are active concurrently. A peak from a lighter workload does not establish this budget.
+- **Sources**: Constitution IX, plan: Performance Goals and Constraints, research R16, T123
+- **Tasks**: T381
+- **Occurrences**: `src/platform/actions/test/performance.sh` (cgroup memory, OOM and restart gate); `src/platform/tests/integration/Herberger.Platform.IntegrationTests/performance/{management-ui,media-range}.js` (separate Management and media scenarios; one intake in media setup and no Staff Manager traffic).
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -105,3 +112,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-26 · Phase 99 · gaps 1 · settled 2 · new open decisions 0
 - 2026-12-26 · Phase 100 · gaps 1 · settled 2 · new open decisions 0
 - 2026-12-26 · Phase 101 · gaps 1 · settled 3 · new open decisions 0
+- 2026-12-27 · Phase 102 · gaps 1 · settled 3 · new open decisions 0
