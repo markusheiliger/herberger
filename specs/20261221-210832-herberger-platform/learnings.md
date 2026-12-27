@@ -77,6 +77,7 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Additional task and occurrences**: T386 covers untimed initial unconfirmed submissions. `e2e/performance.spec.ts` triggers invitation, team creation and Staff Manager registration through `src/components/useCreation.ts`, member access changes, team changes, list-row Manager revocation and Settings saves, and video/artifact deletion and email retry to set up timed checks or retries, without measuring the original unconfirmed result. `src/pages/PasswordForm.tsx` also has an unconfirmed branch for invitation activation and password reset; the timing matrix measures confirmed success.
 - **Additional task and occurrences**: T413 covers the rejected and stalled clipboard write in `src/pages/StaffManagers.tsx` (`SecretDialog`), the Management UI's only clipboard write. `e2e/performance.spec.ts` measures a successful copy; `src/pages/__tests__/StaffManagers.test.tsx` checks the rejection and timeout messages without measuring browser feedback.
 - **Additional task and occurrences**: T414 covers an absent Clipboard API and a synchronous `writeText` failure in the same `SecretDialog`. The pending and failure updates then run in the same React event batch; a second identical failure can leave the existing alert unchanged. The delayed rejection in `e2e/performance.spec.ts` lets pending feedback render before throwing and does not exercise either occurrence.
+- **Additional task and occurrences**: T415 covers immediate success in the same `SecretDialog`. With an already-resolved clipboard promise, Chromium observed only `Copied.` from the first animation frame on all three attempts; the success branch bypasses the paint wait used on rejection. The real-clipboard timing case in `e2e/performance.spec.ts` artificially delays `writeText`, so it does not verify this path.
 
 ### Session-check entry timing
 
@@ -276,3 +277,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 121 · gaps 1 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 122 · gaps 1 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 123 · gaps 1 · settled 2 · new open decisions 0
+- 2026-12-27 · Phase 124 · gaps 1 · settled 1 · new open decisions 0
