@@ -2406,7 +2406,7 @@ for (const picker of [false, true]) {
             await expect(alert).toBeVisible();
             await expect(retry).toHaveAttribute('aria-disabled', 'false');
           } else if (result === 'empty') {
-            await expect(status).toHaveText(picker ? 'No eligible members found.' : 'No items found.');
+            await expect(status).toHaveText(picker ? 'No eligible members found.' : 'The retry found no items.');
             target = surface.getByText(picker ? /^There are no members to choose from/ : /^There are no teams yet/);
           } else {
             await expect(status).toHaveText(picker ? 'Eligible members loaded.' : 'List loaded.');
@@ -2761,19 +2761,32 @@ test.describe('retry feedback on live lists', () => {
         const list = page.getByRole('region', { name: scenario.caption });
         const status = list.locator('.list-status[aria-live="polite"]');
         const empty = list.getByText(scenario.emptyText, { exact: true });
+        const retryResult = 'The retry found no items.';
         await expect(list.getByRole('alert')).toHaveText(error);
         await keyboardPress(page, list.getByRole('button', { name: 'Try again' }));
         await expect(empty).toBeFocused();
-        await expect(status).toHaveText('No items found.');
+        await expect(status).toHaveText(retryResult);
         if (moveAway) await tabTo(page, elsewhere);
 
+        const announcement = await status.evaluateHandle((element) => {
+          const changes: MutationRecord[] = [];
+          const observer = new MutationObserver((records) => changes.push(...records));
+          observer.observe(element, { childList: true, characterData: true, subtree: true });
+          return { element, changes, observer };
+        });
         items = [scenario.first.row];
         nextCursor = 'next';
         await page.clock.runFor(1500);
         await expect(list.getByRole('cell', { name: scenario.first.cell, exact: true })).toBeVisible();
         await expect(empty).toHaveCount(0);
         await expect(moveAway ? elsewhere : list.locator('caption')).toBeFocused();
-        await expect(status).toHaveText('No items found.');
+        await expect(status).toHaveText(retryResult);
+        expect(
+          await announcement.evaluate(({ element, changes, observer }) => {
+            observer.disconnect();
+            return { connected: element.isConnected, mutations: changes.length };
+          }),
+        ).toEqual({ connected: true, mutations: 0 });
 
         await keyboardPress(page, list.getByRole('button', { name: 'Load more' }));
         const nextCell = list.getByRole('cell', { name: scenario.next.cell, exact: true });

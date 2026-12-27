@@ -26,7 +26,7 @@ export function PageContinuation<T>({
   retryLabel = 'Retry loading more',
   firstPageRetryLabel = 'Try again',
   firstPageLoadedLabel = 'List loaded.',
-  firstPageEmptyLabel = 'No items found.',
+  firstPageEmptyLabel = 'The retry found no items.',
   disabled = false,
   children,
 }: Props<T>) {
