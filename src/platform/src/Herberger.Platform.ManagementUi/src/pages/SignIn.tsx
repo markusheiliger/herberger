@@ -16,6 +16,7 @@ export function SignIn() {
   const action = useAction({ audience: 'public', validationFields: signInFields });
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [requestedSession, setRequestedSession] = useState(false);
   const validation = action.error?.status === 400 ? action.error : undefined;
   const returnTo = (location.state as { returnTo?: string } | null)?.returnTo ?? '/members';
 
@@ -31,15 +32,24 @@ export function SignIn() {
     return <p role="status">Checking session…</p>;
   }
   if (state.kind === 'signed-in' || state.kind === 'no-permission') {
-    return <Navigate to={returnTo} replace />;
+    return <Navigate to={returnTo} replace state={{ focusHeading: requestedSession }} />;
   }
   if (state.kind === 'unavailable') {
-    return <SessionCheckUnavailable pending={action.pending} onRetry={() => void action.run(check)} />;
+    return (
+      <SessionCheckUnavailable
+        pending={action.pending}
+        onRetry={() => {
+          setRequestedSession(true);
+          void action.run(check);
+        }}
+      />
+    );
   }
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (action.pending) return;
+    setRequestedSession(true);
     void action.run(async () => {
       try {
         await api('/auth/sign-in', { method: 'POST', body: { email, password } });

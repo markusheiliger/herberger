@@ -956,6 +956,61 @@ test('in-app recovery navigation focuses the destination heading', async ({ page
   await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeFocused();
 });
 
+const redirectAdmin = { id: 'redirect-admin', displayName: 'Admin', isAdministrator: true };
+for (const [path, session, destination, title] of [
+  ['/', 200, '/members', 'Members'],
+  ['/', 401, '/sign-in', 'Sign in'],
+  ['/members', 401, '/sign-in', 'Sign in'],
+  ['/teams', 401, '/sign-in', 'Sign in'],
+  ['/media', 401, '/sign-in', 'Sign in'],
+  ['/analyses', 401, '/sign-in', 'Sign in'],
+  ['/analyses/direct-analysis', 401, '/sign-in', 'Sign in'],
+  ['/staff-managers', 401, '/sign-in', 'Sign in'],
+  ['/email-deliveries', 401, '/sign-in', 'Sign in'],
+  ['/access-denials', 401, '/sign-in', 'Sign in'],
+  ['/settings', 401, '/sign-in', 'Sign in'],
+  ['/sign-in', 200, '/members', 'Members'],
+  ['/sign-in', 403, '/members', 'No permission'],
+] as const) {
+  test(`initial redirect from ${path} (session ${session}) keeps the skip link first`, async ({ page }) => {
+    await page.route('**/api/management/v1/me', (route) =>
+      session === 200 ? route.fulfill({ json: redirectAdmin }) : route.fulfill({ status: session }),
+    );
+    await page.route('**/api/management/v1/members?*', (route) => route.fulfill({ json: { items: [] } }));
+    await page.goto(path);
+    await expect(page).toHaveURL(new URL(destination, baseURL).href);
+    await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('link', { name: 'Skip to main content' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('main')).toBeFocused();
+  });
+}
+
+test('signing in from a redirected deep link and signing out focus the destination headings', async ({ page }) => {
+  let signedIn = false;
+  await page.route('**/api/management/v1/me', (route) =>
+    signedIn ? route.fulfill({ json: redirectAdmin }) : route.fulfill({ status: 401 }),
+  );
+  await page.route('**/api/management/v1/auth/sign-in', (route) => {
+    signedIn = true;
+    return route.fulfill({ status: 204 });
+  });
+  await page.route('**/api/management/v1/auth/sign-out', (route) => {
+    signedIn = false;
+    return route.fulfill({ status: 204 });
+  });
+  await page.route('**/api/management/v1/analyses/receipt-analysis', (route) =>
+    route.fulfill({ json: receiptAnalysis }),
+  );
+  await page.goto('/analyses/receipt-analysis');
+  await submitSignIn(page, administrator.email, administrator.password);
+  await expect(page).toHaveURL(new URL('/analyses/receipt-analysis', baseURL).href);
+  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+  await keyboardPress(page, page.getByRole('button', { name: 'Sign out' }));
+  await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeFocused();
+});
+
 test('an administrator signs in, invites, assigns, revokes and archives using only the keyboard', async ({ page }) => {
   const suffix = randomUUID().slice(0, 8);
   const memberEmail = `erin.${suffix}@e2e.example.org`;

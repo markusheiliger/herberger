@@ -42,7 +42,7 @@ export function AppRoutes() {
   }, [signedOut, stillSignedIn, pathname, notify, acknowledgeSignOut]);
 
   if (signedOut && pathname !== '/sign-in') {
-    return <Navigate to="/sign-in" replace />;
+    return <Navigate to="/sign-in" replace state={{ focusHeading: true }} />;
   }
 
   return (

@@ -1,5 +1,5 @@
 import { Component, useEffect, useRef, type ReactNode } from 'react';
-import { NavLink, useLocation } from 'react-router';
+import { NavLink, useLocation, useNavigationType } from 'react-router';
 import { appName } from './components/PageTitle';
 import { SignOutButton } from './components/SignOutButton';
 import { useSession, type SessionState } from './session';
@@ -51,14 +51,21 @@ class SessionFocus extends Component<SessionFocusProps> {
  */
 export function AppShell({ children }: { children: ReactNode }) {
   const { state } = useSession();
-  const { pathname } = useLocation();
+  const { pathname, key, state: navigationState } = useLocation();
+  const navigationType = useNavigationType();
+  const previousKey = useRef(key);
   const previousPathname = useRef(pathname);
+  const entryChain = useRef(true);
 
   useEffect(() => {
-    if (previousPathname.current === pathname) return;
+    if (previousKey.current === key) return;
+    previousKey.current = key;
+    const changedPage = previousPathname.current !== pathname;
     previousPathname.current = pathname;
-    document.getElementById('page-title')?.focus();
-  }, [pathname]);
+    // Route guards replace history during document entry. User-triggered session transitions opt out.
+    if (navigationType !== 'REPLACE' || navigationState?.focusHeading === true) entryChain.current = false;
+    if (!entryChain.current && changedPage) document.getElementById('page-title')?.focus();
+  }, [key, navigationState, navigationType, pathname]);
 
   return (
     <SessionFocus pathname={pathname} view={state.kind}>
