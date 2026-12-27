@@ -31,6 +31,14 @@ interface Signal {
   text: string | RegExp;
 }
 
+function filterCompletion(statusSelector: string, empty = false): Signal {
+  return {
+    // Match the notice itself, not a container whose text could be clipped in a hidden child.
+    selector: `${statusSelector}:not(:has(*))`,
+    text: empty ? 'Filter applied. No items matched on load.' : 'Filter applied.',
+  };
+}
+
 async function measure(
   control: Locator,
   result: Signal,
@@ -534,14 +542,8 @@ test('switching Processing stages meets the paged read budgets', async ({ page }
   const table = 'main .table-wrap';
   const pending = { selector: `${table} .list-status`, text: 'Loading…' };
   const cases = [
-    { value: 'completed', result: { selector: `${table} tbody td`, text: completedFile } },
-    {
-      value: 'waiting',
-      result: {
-        selector: `${table} .empty`,
-        text: 'Nothing is in this stage. Choose Everything under Show to view all stages.',
-      },
-    },
+    { value: 'completed', result: filterCompletion(pending.selector) },
+    { value: 'waiting', result: filterCompletion(pending.selector, true) },
     { value: 'failed', result: { selector: `${table} button:enabled`, text: 'Try again' } },
   ];
   await mockPagedReadSession(page);
@@ -564,12 +566,18 @@ test('switching Processing stages meets the paged read budgets', async ({ page }
     for (const { value, result } of cases) {
       timings.push({
         action: `switch Processing to ${value}`,
-        ...(await measure(filter, result, { value, pending, requirePending: true })),
+        ...(await measure(filter, result, { value, pending, transition: pending, requirePending: true })),
       });
       await expect(page.getByRole('cell', { name: baseAnalysis.videoFileName })).toHaveCount(0);
       if (value === 'failed') {
         await expect(page.locator(table).getByRole('alert')).toHaveText(pagedReadFailure);
         await expect(page.locator(table).getByRole('button', { name: 'Try again' })).toBeEnabled();
+      } else if (value === 'waiting') {
+        await expect(page.locator(`${table} .empty`)).toHaveText(
+          'Nothing is in this stage. Choose Everything under Show to view all stages.',
+        );
+      } else {
+        await expect(page.getByRole('cell', { name: completedFile, exact: true })).toBeVisible();
       }
       await expect(filter).toBeFocused();
     }
@@ -2306,7 +2314,6 @@ test('email delivery status filters acknowledge within 100 ms and 95% finish wit
   const filter = page.getByLabel('Show', { exact: true });
   const table = page.locator('main .table-wrap');
   const pending = { selector: 'main .table-wrap .list-status', text: 'Loading…' };
-  const rowSelector = 'main .table-wrap tbody td:first-child';
   const failure = 'Email deliveries could not be loaded. Wait a moment and try again.';
   const failed = 'failed-filter@example.org';
   const sent = 'sent-filter@example.org';
@@ -2351,24 +2358,34 @@ test('email delivery status filters acknowledge within 100 ms and 95% finish wit
   await expect(table.getByRole('cell', { name: failed, exact: true })).toBeVisible();
   expect(requested).toEqual(['failed']);
   const cases = [
-    { value: 'sent', result: { selector: rowSelector, text: sent } },
+    { value: 'sent', result: filterCompletion(pending.selector), recipient: sent },
     {
       value: 'queued',
-      result: {
-        selector: 'main .table-wrap .empty',
-        text: 'No queued email deliveries. Choose All deliveries under Show to view other statuses.',
-      },
+      result: filterCompletion(pending.selector, true),
     },
     { value: '', result: { selector: 'main .table-wrap [role="alert"]', text: failure } },
-    { value: 'failed', result: { selector: rowSelector, text: failed } },
+    { value: 'failed', result: filterCompletion(pending.selector), recipient: failed },
   ];
   for (let sample = 0; sample < timingSamples; sample++) {
-    for (const { value, result } of cases) {
+    for (const { value, result, recipient } of cases) {
       timings.push({
         action: `filter email deliveries to ${value || 'all'}`,
-        ...(await measure(filter, result, { value, pending, transition: pending, requirePending: true })),
+        ...(await measure(filter, result, {
+          value,
+          pending,
+          transition: pending,
+          requirePending: true,
+          allowRepeatedResult: value === 'sent',
+        })),
       });
       if (value === '') await expect(table.getByRole('button', { name: 'Try again' })).toBeVisible();
+      else if (value === 'queued') {
+        await expect(table.locator('.empty')).toHaveText(
+          'No queued email deliveries. Choose All deliveries under Show to view other statuses.',
+        );
+      } else {
+        await expect(table.getByRole('cell', { name: recipient, exact: true })).toBeVisible();
+      }
     }
     expect(requested.slice(1 + sample * cases.length)).toEqual(['sent', 'queued', null, 'failed']);
   }

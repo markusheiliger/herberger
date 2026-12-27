@@ -35,13 +35,6 @@ export function PageContinuation<T>({
   const retrying = list.firstPageRetry === 'pending';
   const showFirstRetry = !list.accessDenied && !list.hasMore && (list.error !== null || retrying);
   const finalPage = list.appended !== null && !list.hasMore;
-  const filterResult = list.filterResult;
-  const filterMessage =
-    filterResult == null
-      ? ''
-      : filterResult.count === 0 && !filterResult.hasMore
-        ? 'No matching items.'
-        : `${filterResult.count} matching ${filterResult.count === 1 ? 'item' : 'items'} loaded.${filterResult.hasMore ? ' More available.' : ''}`;
   const message = list.loading
     ? loadingLabel
     : list.appended !== null
@@ -50,7 +43,11 @@ export function PageContinuation<T>({
         ? firstPageLoadedLabel
         : list.firstPageRetry === 'empty'
           ? firstPageEmptyLabel
-          : filterMessage;
+          : list.filterResult === 'loaded'
+            ? 'Filter applied.'
+            : list.filterResult === 'empty'
+              ? 'Filter applied. No items matched on load.'
+              : '';
   const userPaging = showMore || retrying;
   const feedback = feedbackCaption !== undefined && message ? `${feedbackCaption}: ${message}` : '';
   useLayoutEffect(() => {
@@ -70,7 +67,7 @@ export function PageContinuation<T>({
   return (
     <>
       <p aria-live="polite" className="list-status">
-        {filterMessage ? <span className="visually-hidden">{message}</span> : message}
+        {message}
       </p>
       {feedbackCaption !== undefined && (
         <ModalFeedback>

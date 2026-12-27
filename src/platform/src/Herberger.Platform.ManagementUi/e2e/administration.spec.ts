@@ -546,7 +546,7 @@ for (const scenario of [
     live: false,
   },
 ]) {
-  test(`keyboard filter on ${scenario.page} announces matching and empty results without moving focus`, async ({
+  test(`keyboard filter on ${scenario.page} displays and announces matching and empty results without moving focus`, async ({
     page,
   }) => {
     const management = '**/api/management/v1';
@@ -579,6 +579,14 @@ for (const scenario of [
     const filter = page.getByRole('combobox', { name: 'Show' });
     const feedback = page.locator('main .list-status[aria-live="polite"]');
     const cell = page.getByRole('cell', { name: scenario.cell, exact: true });
+    const applied = 'Filter applied.';
+    const empty = 'Filter applied. No items matched on load.';
+    const expectVisibleResult = async (message: string) => {
+      await expect(feedback).toHaveText(message);
+      const text = page.locator('main').getByText(message, { exact: true });
+      await expect(text).toBeVisible();
+      await expect(text).toHaveCSS('clip-path', 'none');
+    };
 
     try {
       await expect(feedback).toBeEmpty();
@@ -588,21 +596,30 @@ for (const scenario of [
       await expect(feedback).toHaveText('Loading…');
       matchingResponse.resolve();
       await expect(cell).toBeVisible();
-      await expect(feedback).toHaveText('1 matching item loaded.');
+      await expectVisibleResult(applied);
       await expect(filter).toBeFocused();
 
       if (scenario.live) {
+        const changes = await feedback.evaluateHandle((element) => {
+          const changes: MutationRecord[] = [];
+          const observer = new MutationObserver((records) => changes.push(...records));
+          observer.observe(element, { childList: true, characterData: true, subtree: true });
+          return changes;
+        });
         refreshed = true;
         await page.clock.fastForward(1500);
         await expect(cell).toHaveCount(0);
-        await expect(feedback).toHaveText('1 matching item loaded.');
+        await expect(page.getByText(scenario.emptyGuidance, { exact: true })).toBeVisible();
+        await expectVisibleResult(applied);
+        expect(await changes.evaluate((records) => records.length)).toBe(0);
+        await changes.dispose();
         await expect(filter).toBeFocused();
       }
 
       await page.keyboard.press('ArrowDown');
       await expect(filter).toHaveValue(scenario.empty);
       await expect(page.getByText(scenario.emptyGuidance, { exact: true })).toBeVisible();
-      await expect(feedback).toHaveText('No matching items.');
+      await expectVisibleResult(empty);
       await expect(filter).toBeFocused();
 
       supersede = true;
@@ -613,10 +630,10 @@ for (const scenario of [
       await requested;
       await expect(feedback).toHaveText('Loading…');
       await page.keyboard.press('ArrowDown');
-      await expect(feedback).toHaveText('No matching items.');
+      await expectVisibleResult(empty);
       supersededResponse.resolve();
       await supersededSettled.promise;
-      await expect(feedback).toHaveText('No matching items.');
+      await expectVisibleResult(empty);
       await expect(cell).toHaveCount(0);
       await expect(filter).toBeFocused();
     } finally {

@@ -2,11 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { boundedRequest } from '../api/boundedRequest';
 import { ApiError, isAccessDenial, pagePath, type Page } from '../api/client';
 
-interface FilterResult {
-  count: number;
-  hasMore: boolean;
-}
-
+type FilterResult = 'loaded' | 'empty';
 type FirstPageRetry = 'pending' | 'loaded' | 'empty' | null;
 
 export interface PagedList<T> {
@@ -120,7 +116,9 @@ function applied<T>(state: ListState<T>, loaded: Loaded<T>, append: boolean, key
     // Snapshot the explicit filter result so background refreshes do not change its announcement.
     filterResult:
       !append && state.filterResult === 'pending'
-        ? { count: items.length, hasMore: loaded.page.nextCursor !== null }
+        ? items.length > 0 || loaded.page.nextCursor !== null
+          ? 'loaded'
+          : 'empty'
         : null,
   };
 }
