@@ -13,12 +13,13 @@ import { createPortal } from 'react-dom';
 import { useSession } from '../session';
 
 type NoticeKind = 'success' | 'error';
-type Notify = (kind: NoticeKind, message: string) => void;
+type DismissNotice = () => void;
+type Notify = (kind: NoticeKind, message: string) => DismissNotice | undefined;
 type Notice = { kind: NoticeKind; message: string; scope: AbortSignal | undefined; pageOnly: boolean };
 type PublishedNotice = Notice & { id: number };
 type ModalTargets = { updates: HTMLElement; errors: HTMLElement };
 
-const NoticeContext = createContext<(notice: Notice | null) => void>(() => undefined);
+const NoticeContext = createContext<(notice: Notice | null) => DismissNotice | undefined>(() => undefined);
 const ModalContext = createContext<{
   target: ModalTargets | undefined;
   register: (target: ModalTargets) => () => void;
@@ -75,6 +76,9 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
       const unpresented = current.filter(({ id }) => id > cutoff);
       return notice === null ? unpresented : [...unpresented, notice];
     });
+    if (notice !== null) {
+      return () => setNotices((current) => current.filter(({ id }) => id !== notice.id));
+    }
   }, []);
   const visible = notices.filter(({ scope }) => scope === undefined || scope === noticeScope);
   if (visible.length !== notices.length) setNotices(visible);
@@ -182,7 +186,7 @@ export function useNoticeActions(audience: NoticeAudience = 'administrator', pag
   const notify = useCallback<Notify>(
     (kind, message) => {
       if (scope === null || scope?.aborted) return;
-      publish({ kind, message, scope, pageOnly });
+      return publish({ kind, message, scope, pageOnly });
     },
     [publish, scope, pageOnly],
   );

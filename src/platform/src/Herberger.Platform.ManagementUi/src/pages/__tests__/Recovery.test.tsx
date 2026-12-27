@@ -109,8 +109,14 @@ test('each rejected password reset announces the mismatch and focuses confirmati
   expect(confirmation).toHaveValue('another password');
   expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(0);
 
-  await user.clear(confirmation);
-  await user.type(confirmation, 'a long enough password');
+  await user.clear(password);
+  await user.type(password, 'another password');
+  expect(password).toHaveFocus();
+  expect(confirmation).not.toHaveAttribute('aria-describedby');
+  expect(confirmation).toHaveAttribute('aria-invalid', 'false');
+  expect(screen.queryAllByText(correction)).toHaveLength(0);
+  expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(0);
+
   await user.keyboard('{Enter}');
   expect(await screen.findByText(/Your password is changed/)).toBeVisible();
   expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
@@ -142,6 +148,12 @@ test.each([
   expect(password).toHaveAccessibleDescription(expect.stringContaining(correction));
   expect(password).toHaveValue('short');
   expect(confirmation).toHaveValue('short');
+
+  await user.type(confirmation, 'er{Enter}');
+  expect(confirmation).toHaveAttribute('aria-invalid', 'true');
+  await user.keyboard('{Backspace}{Backspace}');
+  expect(confirmation).toHaveAttribute('aria-invalid', 'false');
+  expect(password).toHaveAccessibleDescription(expect.stringContaining(correction));
 });
 
 test.each([false, true])('a submitted password reset provides a sign-in continuation (lost: %s)', async (lost) => {

@@ -92,7 +92,14 @@ test('each rejected activation announces the password mismatch and focuses confi
   expect(calls.some((c) => c.method === 'POST')).toBe(false);
 
   await user.clear(confirmation);
+  expect(confirmation).toHaveAccessibleDescription(correction);
   await user.type(confirmation, 'a long enough password');
+  expect(confirmation).toHaveFocus();
+  expect(confirmation).not.toHaveAttribute('aria-describedby');
+  expect(confirmation).toHaveAttribute('aria-invalid', 'false');
+  expect(screen.queryAllByText(correction)).toHaveLength(0);
+  expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(0);
+
   await user.tab();
   await user.keyboard('{Enter}');
   expect(await screen.findByText(/Your account is active/)).toBeVisible();

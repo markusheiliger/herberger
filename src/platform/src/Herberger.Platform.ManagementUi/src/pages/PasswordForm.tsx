@@ -34,6 +34,7 @@ export function PasswordForm({
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [mismatch, setMismatch] = useState(false);
+  const dismissMismatch = useRef<ReturnType<typeof notify>>(undefined);
   const [outcome, setOutcome] = useState<'done' | 'unconfirmed' | null>(null);
   const form = useRef<HTMLFormElement>(null);
   const confirmationField = useRef<HTMLInputElement>(null);
@@ -50,6 +51,12 @@ export function PasswordForm({
     if (mismatch) confirmationField.current?.focus();
   }, [mismatch]);
 
+  const clearMismatch = () => {
+    setMismatch(false);
+    dismissMismatch.current?.();
+    dismissMismatch.current = undefined;
+  };
+
   const finish = (result: NonNullable<typeof outcome>) => {
     moveFocus.current = form.current?.contains(document.activeElement) ?? false;
     setPassword('');
@@ -61,9 +68,9 @@ export function PasswordForm({
     event.preventDefault();
     if (action.pending) return;
     const differs = password !== confirmation;
-    setMismatch(differs);
     if (differs) {
-      notify('error', mismatchMessage);
+      setMismatch(true);
+      dismissMismatch.current = notify('error', mismatchMessage);
       if (mismatch) confirmationField.current?.focus();
       return;
     }
@@ -103,7 +110,11 @@ export function PasswordForm({
         autoComplete="new-password"
         hint="Use at least 12 characters. A few unrelated words work well."
         value={password}
-        onChange={(e) => setPassword(e.target.value)}
+        onChange={(e) => {
+          const value = e.target.value;
+          setPassword(value);
+          if (mismatch && value === confirmation) clearMismatch();
+        }}
         error={action.error?.fieldError('password')}
         required
       />
@@ -113,7 +124,11 @@ export function PasswordForm({
         type="password"
         autoComplete="new-password"
         value={confirmation}
-        onChange={(e) => setConfirmation(e.target.value)}
+        onChange={(e) => {
+          const value = e.target.value;
+          setConfirmation(value);
+          if (mismatch && value === password) clearMismatch();
+        }}
         error={mismatch ? mismatchMessage : undefined}
         required
       />
