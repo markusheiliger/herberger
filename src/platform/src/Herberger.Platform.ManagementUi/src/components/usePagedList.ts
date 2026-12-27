@@ -7,6 +7,8 @@ interface FilterResult {
   hasMore: boolean;
 }
 
+type FirstPageRetry = 'pending' | 'loaded' | 'empty' | null;
+
 export interface PagedList<T> {
   items: T[];
   loading: boolean;
@@ -15,7 +17,7 @@ export interface PagedList<T> {
   accessDenied?: boolean;
   hasMore: boolean;
   appended: number | null;
-  firstPageRetry: boolean;
+  firstPageRetry: FirstPageRetry;
   filterResult?: FilterResult | null;
   loadMore: () => void;
   reload: () => void;
@@ -34,7 +36,7 @@ interface ListState<T> {
   error: ApiError | null;
   appended: number | null;
   refreshError: boolean;
-  firstPageRetry: boolean;
+  firstPageRetry: FirstPageRetry;
   filterResult: FilterResult | 'pending' | null;
 }
 
@@ -85,7 +87,7 @@ function applied<T>(state: ListState<T>, loaded: Loaded<T>, append: boolean, key
   if ('error' in loaded) {
     return isAccessDenial(loaded.error)
       ? denied(state, loaded.error)
-      : { ...state, loading: false, error: loaded.error, filterResult: null };
+      : { ...state, loading: false, error: loaded.error, firstPageRetry: null, filterResult: null };
   }
   let pages = append ? state.pages : [];
   let items = loaded.page.items;
@@ -109,6 +111,12 @@ function applied<T>(state: ListState<T>, loaded: Loaded<T>, append: boolean, key
     loading: false,
     error: null,
     appended: append ? items.length : null,
+    firstPageRetry:
+      !append && state.firstPageRetry === 'pending'
+        ? loaded.page.items.length > 0 || loaded.page.nextCursor !== null
+          ? 'loaded'
+          : 'empty'
+        : null,
     // Snapshot the explicit filter result so background refreshes do not change its announcement.
     filterResult:
       !append && state.filterResult === 'pending'
@@ -127,7 +135,7 @@ function initialList<T>(source: string, path: string, firstPageRetry = false): L
     error: null,
     appended: null,
     refreshError: false,
-    firstPageRetry,
+    firstPageRetry: firstPageRetry ? 'pending' : null,
     filterResult: null,
   };
 }
@@ -267,7 +275,14 @@ export function usePagedList<T>(
     request.foreground = new AbortController();
     request.refresh?.controller.abort();
     request.refresh = null;
-    setState((current) => ({ ...current, loading: true, error: null, appended: null, filterResult: null }));
+    setState((current) => ({
+      ...current,
+      loading: true,
+      error: null,
+      appended: null,
+      firstPageRetry: null,
+      filterResult: null,
+    }));
     void load<T>(path, cursor, request.foreground).then((loaded) => {
       if (active.current === request) {
         if ('page' in loaded) {

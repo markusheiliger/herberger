@@ -32,8 +32,8 @@ export function PageContinuation<T>({
 }: Props<T>) {
   const focusedControl = useRef<'first' | 'more' | null>(null);
   const showMore = !list.accessDenied && list.hasMore;
-  const showFirstRetry =
-    !list.accessDenied && !list.hasMore && (list.error !== null || (list.firstPageRetry && list.loading));
+  const retrying = list.firstPageRetry === 'pending';
+  const showFirstRetry = !list.accessDenied && !list.hasMore && (list.error !== null || retrying);
   const finalPage = list.appended !== null && !list.hasMore;
   const filterResult = list.filterResult;
   const filterMessage =
@@ -46,12 +46,12 @@ export function PageContinuation<T>({
     ? loadingLabel
     : list.appended !== null
       ? `${list.appended} more ${list.appended === 1 ? 'item' : 'items'} loaded. ${list.items.length} shown.${finalPage ? ' No more items.' : ''}`
-      : list.firstPageRetry && list.error === null
-        ? list.items.length > 0 || list.hasMore
-          ? firstPageLoadedLabel
-          : firstPageEmptyLabel
-        : filterMessage;
-  const userPaging = showMore || list.firstPageRetry;
+      : list.firstPageRetry === 'loaded'
+        ? firstPageLoadedLabel
+        : list.firstPageRetry === 'empty'
+          ? firstPageEmptyLabel
+          : filterMessage;
+  const userPaging = showMore || retrying;
   const feedback = feedbackCaption !== undefined && message ? `${feedbackCaption}: ${message}` : '';
   useLayoutEffect(() => {
     const removed =

@@ -2234,59 +2234,110 @@ test('closing Staff Manager dialogs returns keyboard focus to the action that op
   await expect(showJobs).toBeFocused();
 });
 
-for (const moveAway of [false, true]) {
-  test(`the first live Staff Manager job respects keyboard focus after retry (moved away: ${moveAway})`, async ({
-    page,
-  }) => {
-    const collection = '**/api/management/v1/staff-managers';
-    const manager = {
-      id: randomUUID(),
-      displayName: 'Live runner',
-      contactEmail: 'runner@e2e.example.org',
-      status: 'active',
-      registeredAt: '2026-01-01T10:00:00Z',
-    };
-    const attempt = {
-      id: randomUUID(),
-      jobId: randomUUID(),
-      jobKind: 'detection',
-      attemptNumber: 1,
-      claimedAt: '2026-01-01T11:00:00Z',
-      progressPercent: 40,
-    };
-    let requests = 0;
-    await page.route('**/api/management/v1/me', (route) =>
-      route.fulfill({ json: { id: 'admin', displayName: 'Admin', isAdministrator: true } }),
-    );
-    await page.route(`${collection}?*`, (route) => route.fulfill({ json: { items: [manager], nextCursor: null } }));
-    await page.route(`${collection}/${manager.id}/attempts?*`, (route) => {
-      if (++requests === 1) return route.fulfill({ status: 503 });
-      return route.fulfill({ json: { items: requests === 2 ? [] : [attempt], nextCursor: null } });
-    });
-    const now = new Date('2026-01-01T00:00:00Z');
-    await page.clock.install({ time: now });
-    await page.clock.pauseAt(new Date(now.getTime() + 1000));
+test.describe('retry feedback on live lists', () => {
+  const collection = '**/api/management/v1/staff-managers';
+  const manager = {
+    id: 'live-runner',
+    displayName: 'Live runner',
+    contactEmail: 'runner@e2e.example.org',
+    status: 'active',
+    registeredAt: receiptCreatedAt,
+  };
+  const attempt = {
+    id: 'first-attempt',
+    jobId: 'first-job',
+    jobKind: 'detection',
+    attemptNumber: 1,
+    claimedAt: receiptCreatedAt,
+    progressPercent: 40,
+  };
+  for (const scenario of [
+    {
+      name: 'Processing',
+      path: '/analyses',
+      endpoint: '**/api/management/v1/analyses?*',
+      caption: 'Processing requests of the club',
+      emptyText: 'Nothing has been processed yet. Coaches request processing in the Client.',
+      first: { row: receiptAnalysis, cell: receiptAnalysis.videoFileName },
+      next: { row: { ...receiptAnalysis, id: 'next-analysis', videoFileName: 'Next.mkv' }, cell: 'Next.mkv' },
+      updated: { row: { ...receiptAnalysis, matchTitle: 'Updated fixture' }, cell: 'Updated fixture' },
+    },
+    {
+      name: 'Staff Manager job history',
+      path: '/staff-managers',
+      endpoint: `${collection}/${manager.id}/attempts?*`,
+      caption: `Jobs claimed by ${manager.displayName}`,
+      emptyText: "This Staff Manager hasn't claimed any jobs yet. Jobs appear here after it claims work.",
+      first: { row: attempt, cell: '40 %' },
+      next: { row: { ...attempt, id: 'next-attempt', jobId: 'next-job', progressPercent: 25 }, cell: '25 %' },
+      updated: { row: { ...attempt, progressPercent: 80 }, cell: '80 %' },
+    },
+  ]) {
+    for (const moveAway of [false, true]) {
+      test(`${scenario.name} keeps explicit retry feedback when polling (moved away: ${moveAway})`, async ({
+        page,
+      }) => {
+        const error = 'The list could not be loaded. Try again.';
+        let firstRead = true;
+        let items: (typeof scenario.first.row)[] = [];
+        let nextCursor: string | null = null;
+        await page.route('**/api/management/v1/me', (route) =>
+          route.fulfill({ json: { id: 'admin', displayName: 'Admin', isAdministrator: true } }),
+        );
+        await page.route(`${collection}?*`, (route) => route.fulfill({ json: { items: [manager], nextCursor: null } }));
+        await page.route(scenario.endpoint, (route) => {
+          if (firstRead) {
+            firstRead = false;
+            return route.fulfill({ status: 503, json: { title: error } });
+          }
+          return route.fulfill({
+            json: new URL(route.request().url()).searchParams.has('cursor')
+              ? { items: [scenario.next.row], nextCursor: null }
+              : { items, nextCursor },
+          });
+        });
+        const now = new Date('2026-01-01T00:00:00Z');
+        await page.clock.install({ time: now });
+        await page.clock.pauseAt(new Date(now.getTime() + 1000));
 
-    await page.goto('/staff-managers');
-    await keyboardPress(page, page.getByRole('button', { name: `Show jobs of ${manager.displayName}` }));
-    const dialog = page.getByRole('dialog', { name: `Jobs of ${manager.displayName}` });
-    const close = dialog.getByRole('button', { name: 'Close' });
-    const retry = dialog.getByRole('button', { name: 'Try again' });
-    await expect(retry).toBeVisible();
-    await keyboardPress(page, retry);
-    const empty = dialog.getByText(
-      "This Staff Manager hasn't claimed any jobs yet. Jobs appear here after it claims work.",
-    );
-    await expect(empty).toBeFocused();
-    if (moveAway) await tabTo(page, close);
+        await page.goto(scenario.path);
+        let elsewhere = page.getByRole('combobox', { name: 'Show' });
+        if (scenario.path === '/staff-managers') {
+          await keyboardPress(page, page.getByRole('button', { name: `Show jobs of ${manager.displayName}` }));
+          elsewhere = page.getByRole('dialog').getByRole('button', { name: 'Close' });
+        }
+        const list = page.getByRole('region', { name: scenario.caption });
+        const status = list.locator('.list-status[aria-live="polite"]');
+        const empty = list.getByText(scenario.emptyText, { exact: true });
+        await expect(list.getByRole('alert')).toHaveText(error);
+        await keyboardPress(page, list.getByRole('button', { name: 'Try again' }));
+        await expect(empty).toBeFocused();
+        await expect(status).toHaveText('No items found.');
+        if (moveAway) await tabTo(page, elsewhere);
 
-    await page.clock.runFor(1500);
-    const table = dialog.getByRole('table', { name: `Jobs claimed by ${manager.displayName}` });
-    await expect(table.getByRole('cell', { name: '40 %', exact: true })).toBeVisible();
-    await expect(empty).toHaveCount(0);
-    await expect(moveAway ? close : table.locator('caption')).toBeFocused();
-  });
-}
+        items = [scenario.first.row];
+        nextCursor = 'next';
+        await page.clock.runFor(1500);
+        await expect(list.getByRole('cell', { name: scenario.first.cell, exact: true })).toBeVisible();
+        await expect(empty).toHaveCount(0);
+        await expect(moveAway ? elsewhere : list.locator('caption')).toBeFocused();
+        await expect(status).toHaveText('No items found.');
+
+        await keyboardPress(page, list.getByRole('button', { name: 'Load more' }));
+        const nextCell = list.getByRole('cell', { name: scenario.next.cell, exact: true });
+        await expect(nextCell).toBeVisible();
+        await expect(status).toHaveText('1 more item loaded. 2 shown. No more items.');
+
+        items = [scenario.updated.row, scenario.next.row];
+        nextCursor = null;
+        await page.clock.runFor(1500);
+        await expect(list.getByRole('cell', { name: scenario.updated.cell, exact: true })).toBeVisible();
+        await expect(nextCell).toBeVisible();
+        await expect(status).toBeEmpty();
+      });
+    }
+  }
+});
 
 for (const outcome of ['loaded', 'moved away', 'missing', 'timed out', 'signed out', 'forbidden'] as const) {
   test(`analysis details retry preserves keyboard continuation: ${outcome}`, async ({ page }) => {

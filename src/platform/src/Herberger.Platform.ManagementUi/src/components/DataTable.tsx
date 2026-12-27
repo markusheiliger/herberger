@@ -92,7 +92,7 @@ export class DataTable<T> extends Component<DataTableProps<T>, DataTableState> {
 
     return (
       <div className="table-wrap" role="region" aria-label={caption} tabIndex={regionTabIndex} ref={this.tableRegion}>
-        {firstPageFailed || (list.firstPageRetry && list.loading && !list.hasMore) ? null : isEmpty ? (
+        {firstPageFailed || list.firstPageRetry === 'pending' ? null : isEmpty ? (
           <p className="empty" ref={this.emptyState} tabIndex={-1}>
             {empty}
           </p>
