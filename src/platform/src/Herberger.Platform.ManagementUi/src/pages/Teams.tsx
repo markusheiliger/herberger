@@ -547,22 +547,35 @@ function useTeamEdit(
               confirmUnavailable(undefined);
               return;
             }
-            if (!(error instanceof UnconfirmedMutation)) throw error;
+            const conflict =
+              error instanceof ApiError &&
+              error.status === 409 &&
+              error.problem.type === 'https://herberger.app/problems/conflict';
+            if (!conflict && !(error instanceof UnconfirmedMutation)) throw error;
             setReconcilingSave(true);
-            const result = await loadCurrent().catch((caught) => {
+            // Archived teams, duplicate names and stale versions share the same conflict type.
+            const read = conflict ? readTeamState(team.id, false, isDenied) : loadCurrent();
+            const result = await read.catch((caught) => {
               if (isDenied()) return;
               if (isAccessDenial(caught)) {
                 setSaveCheckDenial(caught);
                 throw caught;
               }
               throw new UnconfirmedMutation(
-                caught instanceof RosterChanged
-                  ? 'The save could not be confirmed because the team changed during the check. Check current team before saving again.'
-                  : 'The save could not be confirmed. Check current team before saving again.',
+                conflict
+                  ? 'The save was rejected, and the current team could not be checked. Use Check current team to try again.'
+                  : caught instanceof RosterChanged
+                    ? 'The save could not be confirmed because the team changed during the check. Check current team before saving again.'
+                    : 'The save could not be confirmed. Check current team before saving again.',
               );
             });
             if (result === undefined || isDenied()) return;
             const { latest, coaches } = result;
+            if (conflict) {
+              if (latest !== undefined && !latest.archived) throw error;
+              confirmUnavailable(latest);
+              return;
+            }
             if (!matches(latest, coaches)) {
               throw new UnconfirmedMutation('The save could not be confirmed. Review the current team and your draft.');
             }

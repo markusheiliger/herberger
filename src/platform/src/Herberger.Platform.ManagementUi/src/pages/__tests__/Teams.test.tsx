@@ -31,6 +31,15 @@ const team = {
 const archivedTeam = { ...team, archived: true, version: 3 };
 const teamPath = `/teams/${team.id}`;
 const missingTeam = { path: teamPath, status: 404, body: { title: 'Not found' } };
+const teamConflict = {
+  type: 'https://herberger.app/problems/conflict',
+  title: 'This change conflicts with the current state.',
+  status: 409,
+};
+const archivedConflict = {
+  ...teamConflict,
+  detail: "This team is archived and can't be changed. Create a new team if you need one.",
+};
 
 async function closeUnavailableTeam(dialog: HTMLElement, user: ReturnType<typeof userEvent.setup>, archived: boolean) {
   const form = within(dialog);
@@ -457,15 +466,20 @@ test('assigning a coach sends the selection with If-Match', async () => {
   expect(put?.headers['If-Match']).toBe('"2"');
 });
 
-test('a stale rename keeps the draft and can be retried with the checked version', async () => {
+test.each([
+  ['stale version', 'Someone else changed this record. Reload it and try again.'],
+  ['duplicate name', 'An active team already has this name. Choose a different name.'],
+])('a rename rejected for %s keeps the draft for an active team', async (_, detail) => {
+  const current = { ...team, name: 'U19', version: 3 };
   const routes: FakeRoute[] = [
     { path: '/me', body: administrator },
     { path: '/teams', body: page([team]) },
+    { path: teamPath, body: current },
     {
       method: 'PATCH',
-      path: `/teams/${team.id}`,
+      path: teamPath,
       status: 409,
-      body: { title: 'Conflict', status: 409, detail: 'Someone else changed this record. Reload it and try again.' },
+      body: { ...teamConflict, detail },
     },
   ];
   const calls = fakeApi(routes);
@@ -478,11 +492,10 @@ test('a stale rename keeps the draft and can be retried with the checked version
   await user.clear(name);
   await user.type(name, 'U18');
   await user.click(save);
-  expect((await dialog.findByText(/Someone else changed/)).closest('[role="alert"]')).not.toBeNull();
+  expect((await dialog.findByText(detail)).closest('[role="alert"]')).not.toBeNull();
   expect(save).toHaveFocus();
   expect(name).toHaveValue('U18');
 
-  routes.push({ path: `/teams/${team.id}`, body: { ...team, name: 'U19', version: 3 } });
   await user.click(dialog.getByRole('button', { name: 'Check current team', hidden: true }));
   expect(await dialog.findByText(/Current team name: U19/)).toHaveAttribute('role', 'status');
   expect(name).toHaveValue('U18');
@@ -492,6 +505,68 @@ test('a stale rename keeps the draft and can be retried with the checked version
   expect(calls.filter(({ method }) => method === 'PATCH').map(({ headers }) => headers['If-Match'])).toEqual([
     '"2"',
     '"3"',
+  ]);
+});
+
+test.each([
+  { method: 'PATCH', opener: 'Rename U17', title: 'Rename U17', save: 'Save name', retry: false },
+  { method: 'PUT', opener: 'Edit coaches of U17', title: 'Coaches of U17', save: 'Save coaches', retry: false },
+  { method: 'PATCH', opener: 'Rename U17', title: 'Rename U17', save: 'Save name', retry: true },
+])('an archived $method conflict offers only Close after confirmation (retry: $retry)', async (operation) => {
+  const coaches = operation.method === 'PUT';
+  const roster = `${teamPath}/coaches`;
+  const path = coaches ? roster : teamPath;
+  const pending = deferred();
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team]) },
+    { path: teamPath, body: team },
+    { path: '/members', body: page([coach]) },
+    { path: roster, body: page([]) },
+    { method: operation.method, path, status: 409, body: archivedConflict },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  const opener = await screen.findByRole('button', { name: operation.opener });
+  expect(within(screen.getByRole('row', { name: /U17/ })).getByRole('cell', { name: 'Active' })).toBeInTheDocument();
+  opener.focus();
+  await user.keyboard('{Enter}');
+  const dialog = screen.getByRole('dialog', { name: operation.title });
+  const form = within(dialog);
+  if (coaches) {
+    (await form.findByRole('checkbox', { name: coach.displayName })).focus();
+    await user.keyboard(' ');
+  } else {
+    form.getByLabelText('New team name').focus();
+    await user.keyboard(' renamed');
+  }
+  routes.push(
+    operation.retry
+      ? { path: teamPath, status: 503, delay: pending.promise }
+      : { path: teamPath, body: archivedTeam, delay: pending.promise },
+  );
+  const beforeSave = calls.length;
+  const save = form.getByRole('button', { name: operation.save });
+  save.focus();
+  await user.keyboard('{Enter}');
+  expect(await form.findByRole('button', { name: 'Checking team…' })).toHaveFocus();
+  pending.resolve();
+
+  if (operation.retry) {
+    const check = await form.findByRole('button', { name: 'Check current team' });
+    expect(save).toHaveAttribute('aria-disabled', 'true');
+    await user.keyboard('{Enter}');
+    routes.push({ path: teamPath, body: archivedTeam });
+    check.focus();
+    await user.keyboard('{Enter}');
+  }
+
+  await closeUnavailableTeam(dialog, user, true);
+  expect(calls.slice(beforeSave).map(({ method, path }) => [method, path])).toEqual([
+    [operation.method, path],
+    ['GET', teamPath],
+    ...(operation.retry ? [['GET', teamPath]] : []),
   ]);
 });
 
@@ -1139,7 +1214,7 @@ test.each([
     routes.push(
       { path: teamPath, status },
       rename
-        ? { path: teamPath, method: 'PATCH', status: 409 }
+        ? { path: teamPath, method: 'PATCH', status: 409, body: archivedConflict }
         : { path: archive ? `${teamPath}/archive` : coachPath, method: archive ? 'POST' : 'PUT', failure: 'transport' },
     );
     await user.click(
@@ -1148,7 +1223,6 @@ test.each([
         hidden: true,
       }),
     );
-    if (rename) await user.click(await dialog.findByRole('button', { name: 'Check current team', hidden: true }));
   }
 
   const notice = await dialog.findByText(
