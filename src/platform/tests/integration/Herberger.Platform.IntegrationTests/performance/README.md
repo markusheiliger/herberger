@@ -8,6 +8,7 @@ of `dotnet test`.
 |--------|--------|
 | `management-ui.js` | 95% of Management API reads complete within 1 s; Playwright measures the full UI actions (SC-006) |
 | `media-range.js` | Video range reads return their first byte within 500 ms; Chromium starts authenticated playback and seeks within 2 s each (SC-005) |
+| `memory-workload.js` | Two real uploads complete intake while ten distinct registered Staff Managers poll for jobs. The Compose gate requires a successful batch from all ten between observations of the same two live FFmpeg or ffprobe processes. |
 
 ## Run
 
@@ -31,6 +32,7 @@ Remove-Item $env:HERBERGER_VIDEO_FILE
 Optional: `VUS` (default 5), `DURATION` (default `2m`), and `HERBERGER_INSECURE_TLS=true` for a
 self-signed test certificate. k6 exits non-zero when a threshold or setup fails.
 
-While they run, watch the Platform container's memory with `docker stats`; it should stay under
-1 GiB (research R16). Record the results in the pull request. These are planning baselines for
-the tested stamp, not support claims.
+To verify the combined memory budget, run `bash src/platform/actions/test/performance.sh` with
+the locally built `herberger-platform:ci` image. This runs all three scenarios, checks the
+overlap evidence and enforces the 1 GiB cgroup v2 peak memory budget with no OOMs or restarts
+(research R16). These are planning baselines for the tested stamp, not support claims.

@@ -30,9 +30,10 @@ and the rendered job-failure URL in `HERBERGER_E2E_FAILED_ANALYSIS_LINK`.
 
 The performance step starts a disposable Compose stamp using `herberger-platform:ci`, generated
 secrets and an isolated Mailpit relay for the bootstrap invitation. It waits for `/health/ready`,
-runs both [k6 checks](../../tests/integration/Herberger.Platform.IntegrationTests/performance/README.md)
-and samples the Platform's cgroup v2 peak memory. A failed k6 threshold, memory above 1 GiB,
-an OOM event or a Platform restart fails the step. The stamp, its volumes and generated files
+runs the [k6 checks](../../tests/integration/Herberger.Platform.IntegrationTests/performance/README.md)
+and samples the Platform's cgroup v2 peak memory. A failed latency threshold, missing overlap
+between two media processes and ten authenticated Staff Managers, memory above 1 GiB, an OOM
+event or a Platform restart fails the step. The stamp, its volumes and generated files
 are removed on exit, including on failure. Run on Linux with Docker (cgroup v2), k6, FFmpeg,
 OpenSSL, curl and jq.
 

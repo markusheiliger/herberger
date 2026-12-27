@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+scenarios=src/platform/tests/integration/Herberger.Platform.IntegrationTests/performance
+bash "$scenarios/overlap-test.sh"
+
 stamp=$(mktemp -d "${RUNNER_TEMP:-/tmp}/herberger-perf-XXXXXXXX")
 project=$(basename "$stamp" | tr '[:upper:]' '[:lower:]')
 compose=(docker compose --project-name "$project" --env-file "$stamp/operator.env"
@@ -72,6 +75,7 @@ chmod 0644 "$stamp/secrets/"*
 
 "${compose[@]}" up --no-build --wait --wait-timeout 120 postgres rustfs
 "${compose[@]}" up --no-build -d platform
+container=$("${compose[@]}" ps --all --quiet platform)
 platform_address=$("${compose[@]}" port platform 8443)
 mail_address=$("${compose[@]}" port mailpit 8025)
 export HERBERGER_URL="https://$platform_address"
@@ -133,24 +137,48 @@ export HERBERGER_VIDEO_FILE="$stamp/fixture.mp4"
 ffmpeg -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=640x360:rate=30' \
   -t 15 -c:v libx264 -b:v 2M -pix_fmt yuv420p -movflags +faststart "$HERBERGER_VIDEO_FILE"
 
-container=$("${compose[@]}" ps --quiet platform)
 peak=0
 sample_memory() {
-  local sample bytes oom restarts
-  sample=$(docker exec "$container" sh -ec 'cat /sys/fs/cgroup/memory.peak; awk '\''$1 == "oom" {print $2}'\'' /sys/fs/cgroup/memory.events')
-  readarray -t readings <<< "$sample"
-  bytes=${readings[0]}
-  oom=${readings[1]:-}
-  restarts=$(docker inspect --format '{{.RestartCount}}' "$container")
-  if [[ ! $bytes =~ ^[0-9]+$ || ! $oom =~ ^[0-9]+$ ]]; then
+  local sample bytes oom oom_kill state
+  local counters=$'^([0-9]+)\noom ([0-9]+)\noom_kill ([0-9]+)$'
+  state=$(docker inspect --format '{{.RestartCount}} {{.State.OOMKilled}} {{.State.Status}}' "$container")
+  if [[ $state != '0 false running' ]]; then
+    echo "Platform did not remain running (restart count, OOM-killed, state): $state." >&2
+    return 1
+  fi
+  sample=$(docker exec "$container" sh -ec 'cat /sys/fs/cgroup/memory.peak; grep -E "^oom(_kill)? " /sys/fs/cgroup/memory.events')
+  if [[ $sample =~ $counters ]]; then
+    bytes=${BASH_REMATCH[1]}
+    oom=${BASH_REMATCH[2]}
+    oom_kill=${BASH_REMATCH[3]}
+  else
     echo 'Could not read cgroup v2 memory counters for the Platform.' >&2
     return 1
   fi
   if (( bytes > peak )); then peak=$bytes; fi
-  if (( bytes > 1073741824 || oom > 0 || restarts > 0 )); then
-    echo "Platform exceeded its memory budget or restarted: peak=$bytes bytes, OOM events=$oom, restarts=$restarts." >&2
+  if (( bytes > 1073741824 || oom > 0 || oom_kill > 0 )); then
+    echo "Platform exceeded its memory budget or OOMed: peak=$bytes bytes, OOM events=$oom, OOM kills=$oom_kill." >&2
     return 1
   fi
+}
+
+sample_media_processes() {
+  docker exec "$container" sh -ec '
+    before=$(date +%s%3N)
+    processes=
+    for stat in /proc/[0-9]*/stat; do
+      # Processes may exit before their stat file can be opened.
+      if ! { IFS= read -r line < "$stat"; } 2>/dev/null; then continue; fi
+      set -f
+      set -- $line
+      set +f
+      case "$2:$3" in
+        "(ffmpeg):Z"|"(ffprobe):Z"|"(ffmpeg):X"|"(ffprobe):X") ;;
+        "(ffmpeg):"*|"(ffprobe):"*) processes="$processes $1:${22}" ;;
+      esac
+    done
+    printf "media %s %s%s\n" "$before" "$(date +%s%3N)" "$processes"
+  ' >> "$stamp/media-processes.log"
 }
 
 sample_memory
@@ -165,7 +193,7 @@ if [[ ${RUNNER_ENVIRONMENT:-} == github-hosted ]]; then
   export K6_BROWSER_ARGS="${K6_BROWSER_ARGS-no-sandbox}"
 fi
 for script in management-ui media-range; do
-  k6 run "src/platform/tests/integration/Herberger.Platform.IntegrationTests/performance/$script.js" &
+  k6 run "$scenarios/$script.js" &
   k6_pid=$!
   while kill -0 "$k6_pid" 2>/dev/null; do
     sample_memory
@@ -175,4 +203,28 @@ for script in management-ui media-range; do
   k6_pid=
   sample_memory
 done
+
+# A high-bitrate clip gives the real stream-copy processes time to overlap.
+export HERBERGER_INTAKE_FILE="$stamp/intake.mp4"
+ffmpeg -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=1280x720:rate=30' \
+  -t 60 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -b:v 16M -minrate 16M -maxrate 16M \
+  -bufsize 16M -x264-params nal-hrd=cbr -movflags +faststart "$HERBERGER_INTAKE_FILE"
+
+sample_memory
+sample_media_processes
+k6 run --log-format raw --console-output "$stamp/manager-batches.log" "$scenarios/memory-workload.js" &
+k6_pid=$!
+last_memory_sample=$SECONDS
+while kill -0 "$k6_pid" 2>/dev/null; do
+  sample_media_processes
+  if (( SECONDS > last_memory_sample )); then
+    sample_memory
+    last_memory_sample=$SECONDS
+  fi
+  sleep 0.025
+done
+wait "$k6_pid"
+k6_pid=
+sample_memory
+awk -f "$scenarios/overlap.awk" "$stamp/media-processes.log" "$stamp/manager-batches.log"
 echo "Platform peak memory: $peak bytes (limit: 1073741824)."

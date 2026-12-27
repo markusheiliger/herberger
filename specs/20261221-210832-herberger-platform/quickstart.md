@@ -123,7 +123,9 @@ To run only k6 against an existing test stamp, follow the
 - Management HTTP reads: 95% complete within 1 second (k6).
 - Media range reads: first byte within 500 ms (k6, SC-005).
 - Authenticated media playback and seek: each within 2 s on the local stamp (k6 browser, SC-005).
-- The Platform container stays under 1 GiB of memory (research R16).
+- The Platform container stays within 1 GiB with no OOMs or restarts, and the run observes two
+  live FFmpeg or ffprobe processes overlapping an authenticated batch from ten distinct Staff
+  Managers (research R16).
 
 ## 7. Manual acceptance checks
 
