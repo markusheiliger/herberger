@@ -379,7 +379,7 @@ test('a stale rename keeps the draft and can be retried with the checked version
 
   routes.push({ path: `/teams/${team.id}`, body: { ...team, name: 'U19', version: 3 } });
   await user.click(dialog.getByRole('button', { name: 'Check current team', hidden: true }));
-  expect(await dialog.findByText(/Current team name: U19/)).toBeInTheDocument();
+  expect(await dialog.findByText(/Current team name: U19/)).toHaveAttribute('role', 'status');
   expect(name).toHaveValue('U18');
   routes.push({ method: 'PATCH', path: `/teams/${team.id}`, body: { ...team, name: 'U18', version: 4 } });
   await user.click(save);
@@ -388,6 +388,28 @@ test('a stale rename keeps the draft and can be retried with the checked version
     '"2"',
     '"3"',
   ]);
+});
+
+test('checking an archived team alerts that the edit can no longer be saved', async () => {
+  const path = `/teams/${team.id}`;
+  fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team]) },
+    { method: 'PATCH', path, status: 409, body: { title: 'Team changed. Check the current team.' } },
+    { path, body: { ...team, archived: true } },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await user.click(await screen.findByRole('button', { name: 'Rename U17' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Rename U17' });
+  const alert = dialog.querySelector('[aria-live="assertive"]');
+  expect(alert).toBeEmptyDOMElement();
+  const form = within(dialog);
+  await user.click(form.getByRole('button', { name: 'Save name' }));
+  await user.click(await form.findByRole('button', { name: 'Check current team' }));
+  await vi.waitFor(() =>
+    expect(alert).toHaveTextContent('This team is no longer editable. Close this dialog to return to the list.'),
+  );
 });
 
 test('a rejected coach save is announced in the dialog without losing the selection or focus', async () => {

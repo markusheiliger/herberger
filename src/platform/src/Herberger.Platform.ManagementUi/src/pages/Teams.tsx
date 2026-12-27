@@ -526,6 +526,7 @@ function useTeamEdit({ team, isDenied, onCurrent, onDone }: TeamEditProps, edit:
 function TeamSaveFeedback({ edit, fields }: { edit: ReturnType<typeof useTeamEdit>; fields: readonly string[] }) {
   const error = edit.action.error;
   const checkFailed = edit.canCheck && edit.check.error !== null;
+  const noLongerEditable = edit.current === undefined || edit.current.archived;
   return (
     <>
       <div role="alert">
@@ -538,6 +539,7 @@ function TeamSaveFeedback({ edit, fields }: { edit: ReturnType<typeof useTeamEdi
           <p className="field-error">The current team could not be checked. Try checking again before saving.</p>
         ) : null}
       </div>
+      <div aria-live="assertive">{edit.canCheck && noLongerEditable && edit.review}</div>
       {edit.canCheck ? (
         <>
           <PendingButton
@@ -549,7 +551,7 @@ function TeamSaveFeedback({ edit, fields }: { edit: ReturnType<typeof useTeamEdi
           >
             Check current team
           </PendingButton>
-          <p role="status">{edit.review}</p>
+          <p role="status">{noLongerEditable ? '' : edit.review}</p>
         </>
       ) : null}
     </>

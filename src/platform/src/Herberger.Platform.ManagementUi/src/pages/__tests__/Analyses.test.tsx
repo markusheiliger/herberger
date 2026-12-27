@@ -112,6 +112,48 @@ test('processing refreshes loaded pages in place and keeps the filter and keyboa
   expect(calls.at(-1)?.path).toContain('stage=detecting');
 });
 
+test('Processing announces a refresh failure assertively while keeping its loaded rows', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/analyses', body: page([failed]) },
+  ];
+  const calls = fakeApi(routes);
+  await act(async () => renderApp('/analyses'));
+  const region = screen.getByRole('region', { name: 'Processing requests of the club' });
+  const alert = region.querySelector('[aria-live="assertive"]');
+  expect(alert).toBeEmptyDOMElement();
+  routes.push({ path: '/analyses', status: 503 });
+  const tick = () => act(async () => vi.advanceTimersByTimeAsync(1500));
+  await tick();
+  expect(alert).toHaveTextContent('Could not refresh this list. It will be checked again automatically.');
+  expect(within(region).getByRole('cell', { name: 'derby.mp4' })).toBeInTheDocument();
+  routes.push({ path: '/analyses', body: page([completed]) });
+  await tick();
+  expect(alert).toBeEmptyDOMElement();
+  expect(within(region).getByRole('cell', { name: 'final.mp4' })).toBeInTheDocument();
+  expect(calls.filter(({ path }) => path.startsWith('/analyses?'))).toHaveLength(3);
+});
+
+test('analysis details announces a newly failed stage assertively and routine stages politely', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const path = `/analyses/${failed.id}`;
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path, body: { ...failed, stage: 'detecting', failureReason: null } },
+  ];
+  fakeApi(routes);
+  await act(async () => renderApp(path));
+  const progress = screen.getByText('Detecting');
+  expect(progress).toHaveAttribute('aria-live', 'polite');
+  const alert = progress.parentElement?.querySelector('[aria-live="assertive"]');
+  expect(alert).toBeEmptyDOMElement();
+  routes.push({ path, body: failed });
+  await act(async () => vi.advanceTimersByTimeAsync(1500));
+  expect(alert).toHaveTextContent('Failed');
+  expect(progress).toBeEmptyDOMElement();
+});
+
 test.each([401, 403])('processing stops live refresh and clears all loaded pages after HTTP %i', async (status) => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const routes: FakeRoute[] = [

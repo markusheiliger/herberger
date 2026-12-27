@@ -138,7 +138,9 @@ export class DataTable<T> extends Component<DataTableProps<T>, DataTableState> {
             )?.focus()
           }
         >
-          {list.refreshError ? <RefreshError /> : null}
+          <div aria-live="assertive">
+            {list.refreshError && <p>Could not refresh this list. It will be checked again automatically.</p>}
+          </div>
           {list.error !== null &&
             (list.accessDenied ? (
               <AccessDeniedNotice ref={this.accessNotice} error={list.error} resource="this list" />
@@ -149,8 +151,4 @@ export class DataTable<T> extends Component<DataTableProps<T>, DataTableState> {
       </div>
     );
   }
-}
-
-function RefreshError() {
-  return <p aria-live="polite">Could not refresh this list. It will be checked again automatically.</p>;
 }

@@ -158,7 +158,10 @@ function AnalysisSummary({ analysis, headingRef }: { analysis: ManagedAnalysis; 
         <dt>Requested by</dt>
         <dd>{analysis.requestedByName}</dd>
         <dt>Stage</dt>
-        <dd aria-live="polite">{stageLabel(analysis.stage)}</dd>
+        <dd>
+          <span aria-live="polite">{analysis.stage !== 'failed' && stageLabel(analysis.stage)}</span>
+          <span aria-live="assertive">{analysis.stage === 'failed' && stageLabel(analysis.stage)}</span>
+        </dd>
         <dt>Last change</dt>
         <dd>{formatDateTime(analysis.stageChangedAt)}</dd>
         {analysis.failureReason && (

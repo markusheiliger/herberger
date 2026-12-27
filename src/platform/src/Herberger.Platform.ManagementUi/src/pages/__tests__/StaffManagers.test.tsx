@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, assert, expect, test, vi } from 'vitest';
 import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
@@ -138,6 +138,8 @@ test.each([
 
   const button = within(dialog).getByRole('button', { name: 'Copy secret', hidden: true });
   const status = within(dialog).getByRole('status', { hidden: true });
+  const alert = within(dialog).getByRole('alert', { hidden: true });
+  expect(alert).toBeEmptyDOMElement();
   await user.click(button);
   expect(button).toHaveAttribute('aria-busy', 'true');
   expect(button).toHaveAttribute('aria-disabled', 'true');
@@ -147,8 +149,9 @@ test.each([
   expect(writeText).toHaveBeenCalledTimes(1);
   expect(writeText).toHaveBeenCalledWith('hm_secret-value');
   clipboard.resolve();
-  expect(await within(dialog).findByText(message)).toBe(status);
+  expect(await within(dialog).findByText(message)).toBe(result === 'success' ? status : alert);
   expect(status).not.toHaveTextContent('hm_secret-value');
+  expect(alert).not.toHaveTextContent('hm_secret-value');
   expect(button).toHaveAttribute('aria-busy', 'false');
 
   await user.click(within(dialog).getByRole('button', { name: 'I have stored the secret', hidden: true }));
@@ -179,12 +182,16 @@ test.each(['success', 'failure'])('a stalled secret copy offers manual copying a
   const dialog = within(screen.getByRole('dialog', { name: `Secret for ${rig.displayName}`, hidden: true }));
   const copy = dialog.getByRole('button', { name: 'Copy secret', hidden: true });
   const status = dialog.getByRole('status', { hidden: true });
+  const alert = dialog.getByRole('alert', { hidden: true });
+  expect(alert).toBeEmptyDOMElement();
   fireEvent.click(copy);
   expect(status).toHaveTextContent('Copying secret.');
   await act(async () => vi.advanceTimersByTimeAsync(5000));
 
   const guidance = 'Copying could not be confirmed. Select the secret and copy it manually.';
-  expect(status).toHaveTextContent(guidance);
+  expect(alert).toHaveTextContent(guidance);
+  expect(alert).not.toHaveTextContent(secret);
+  expect(status).toBeEmptyDOMElement();
   expect(copy).toHaveAttribute('aria-busy', 'false');
   expect(copy).toHaveAttribute('aria-disabled', 'true');
   expect(dialog.getByDisplayValue(secret)).toBeInTheDocument();
@@ -192,7 +199,7 @@ test.each(['success', 'failure'])('a stalled secret copy offers manual copying a
   expect(writeText).toHaveBeenCalledExactlyOnceWith(secret);
 
   await act(async () => clipboard.resolve());
-  expect(status.textContent).toBe(guidance);
+  expect(alert.textContent).toBe(guidance);
   expect(copy).toHaveAttribute('aria-disabled', 'false');
 });
 
@@ -338,7 +345,10 @@ test('revoking needs confirmation that names the consequences', async () => {
   expect(screen.getByText('Closing open attempts.')).toBeInTheDocument();
   const path = `/staff-managers/${rig.id}`;
   routes.push({ path, body: { ...revoked, settlementStatus: 'retrying' } });
-  expect(await screen.findByText(/The Platform will retry automatically/, {}, { timeout: 3000 })).toBeInTheDocument();
+  expect(await screen.findByText(/The Platform will retry automatically/, {}, { timeout: 3000 })).toHaveAttribute(
+    'aria-live',
+    'assertive',
+  );
   routes.push({ path, body: { ...revoked, settlementStatus: 'completed' } });
   expect(await screen.findByText('All open attempts closed.', {}, { timeout: 3000 })).toBeInTheDocument();
   expect(screen.getByRole('status')).toHaveTextContent('The revocation email is queued.');
@@ -380,11 +390,11 @@ test('a stalled settlement check is cancelled before polling continues to comple
   expect(aborted).not.toHaveBeenCalled();
   await act(async () => vi.advanceTimersByTimeAsync(1));
   expect(aborted).toHaveBeenCalledTimes(1);
-  expect(screen.getByText(/timed out.*Checking again automatically/)).toBeInTheDocument();
+  expect(screen.getByText(/timed out.*Checking again automatically/)).toHaveAttribute('aria-live', 'assertive');
   expect(polls).toBe(1);
 
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  expect(screen.getByText('All open attempts closed.')).toBeInTheDocument();
+  expect(screen.getByText('All open attempts closed.')).toHaveAttribute('aria-live', 'polite');
   expect(screen.queryByText(/timed out/)).not.toBeInTheDocument();
   await act(async () => vi.advanceTimersByTimeAsync(10000));
   expect(calls.filter((call) => call.path === path)).toHaveLength(1);
@@ -402,8 +412,20 @@ test.each([401, 403])('settlement recovers from an outage but stops checking aft
   const calls = fakeApi(routes);
   await act(async () => renderApp('/staff-managers'));
   const tick = () => act(async () => vi.advanceTimersByTimeAsync(1000));
+  const pending = screen.getByText('Closing open attempts.');
+  expect(pending).toHaveAttribute('aria-live', 'polite');
+  const alerts = Array.from(pending.closest('td')?.querySelectorAll('[aria-live="assertive"]') ?? []);
+  expect(alerts).toHaveLength(2);
   await tick();
-  expect(screen.getByText(/Could not refresh settlement status/)).toHaveTextContent('Checking again automatically.');
+  const alert = screen.getByText(/Could not refresh settlement status/);
+  expect(alerts).toContain(alert);
+  expect(alert).toHaveTextContent('Checking again automatically.');
+  const announce = vi.fn();
+  const observer = new MutationObserver(announce);
+  observer.observe(alert, { childList: true, characterData: true, subtree: true });
+  await tick();
+  observer.disconnect();
+  expect(announce).not.toHaveBeenCalled();
   routes.push({ path, body: revoked });
   await tick();
   expect(screen.getByText('Closing open attempts.')).toBeInTheDocument();
@@ -415,6 +437,36 @@ test.each([401, 403])('settlement recovers from an outage but stops checking aft
   );
   expect(screen.queryByText(/Closing open attempts|checking again automatically/i)).not.toBeInTheDocument();
   await act(async () => vi.advanceTimersByTimeAsync(15_000));
+  expect(calls.filter((call) => call.path === path)).toHaveLength(4);
+});
+
+test('entry into settlement retrying alerts once without interrupting polling', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const revoked = { ...rig, status: 'revoked', settlementStatus: 'pending' };
+  const path = `/staff-managers/${rig.id}`;
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/staff-managers', body: page([revoked]) },
+    { path, body: { ...revoked, settlementStatus: 'retrying' } },
+  ];
+  const calls = fakeApi(routes);
+  await act(async () => renderApp('/staff-managers'));
+  const tick = () => act(async () => vi.advanceTimersByTimeAsync(1000));
+  const cell = screen.getByRole('cell', { name: 'Closing open attempts.' });
+  const alerts = Array.from(cell.querySelectorAll('[aria-live="assertive"]'));
+  await tick();
+  const alert = within(cell).getByText(/Closing attempts failed/);
+  expect(alerts).toContain(alert);
+  const announce = vi.fn();
+  const observer = new MutationObserver(announce);
+  observer.observe(alert, { childList: true, characterData: true, subtree: true });
+  await tick();
+  observer.disconnect();
+  expect(announce).not.toHaveBeenCalled();
+  routes.push({ path, body: { ...revoked, settlementStatus: 'completed' } });
+  await tick();
+  expect(alert).toBeEmptyDOMElement();
+  expect(within(cell).getByText('All open attempts closed.')).toHaveAttribute('aria-live', 'polite');
   expect(calls.filter((call) => call.path === path)).toHaveLength(3);
 });
 
@@ -541,6 +593,37 @@ test('a registration lists the jobs it claimed', async () => {
   expect(await within(dialog).findByRole('cell', { name: 'Detection, attempt 2', hidden: true })).toBeInTheDocument();
   expect(within(dialog).getByRole('cell', { name: 'Expired', hidden: true })).toBeInTheDocument();
   expect(within(dialog).getByRole('cell', { name: 'no progress for 5 minutes', hidden: true })).toBeInTheDocument();
+});
+
+test('job history announces a polling failure in the open dialog and recovers automatically', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const path = `/staff-managers/${rig.id}/attempts`;
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/staff-managers', body: page([rig]) },
+    { path, body: page([]) },
+  ];
+  const calls = fakeApi(routes);
+  await act(async () => renderApp('/staff-managers'));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Show jobs of Garage rig' })));
+  const dialog = screen.getByRole('dialog', { name: 'Jobs of Garage rig' });
+  const alert = dialog.querySelector('[aria-live="assertive"]');
+  assert(alert);
+  expect(alert).toBeEmptyDOMElement();
+  routes.push({ path, status: 503 });
+  const tick = () => act(async () => vi.advanceTimersByTimeAsync(1500));
+  await tick();
+  expect(alert).toHaveTextContent('Could not refresh this list. It will be checked again automatically.');
+  const announce = vi.fn();
+  const observer = new MutationObserver(announce);
+  observer.observe(alert, { childList: true, characterData: true, subtree: true });
+  await tick();
+  observer.disconnect();
+  expect(announce).not.toHaveBeenCalled();
+  routes.push({ path, body: page([]) });
+  await tick();
+  expect(alert).toBeEmptyDOMElement();
+  expect(calls.filter((call) => call.path.startsWith(path))).toHaveLength(4);
 });
 
 test('a denied revocation check stops recovery and does not report the Staff Manager revoked', async () => {

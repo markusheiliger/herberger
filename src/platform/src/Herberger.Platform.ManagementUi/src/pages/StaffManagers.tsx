@@ -330,23 +330,23 @@ function AttemptSettlement({ manager }: { manager: StaffManager }) {
 
   if (denial !== undefined) return <AccessDeniedNotice error={denial} resource="attempt settlement status" />;
 
-  const label =
-    status === 'pending'
-      ? 'Closing open attempts.'
-      : status === 'retrying'
-        ? 'Closing attempts failed. The Platform will retry automatically.'
-        : status === 'completed'
-          ? 'All open attempts closed.'
-          : '—';
   return (
-    <span aria-live="polite">
-      {label}
-      {refreshError === 'timeout'
-        ? ' The settlement status check timed out. Access remains revoked. Checking again automatically.'
-        : refreshError === 'unavailable'
-          ? ' Could not refresh settlement status. Checking again automatically.'
-          : null}
-    </span>
+    <>
+      <span aria-live="polite">
+        {status === 'pending' ? 'Closing open attempts.' : status === 'completed' ? 'All open attempts closed.' : ''}
+      </span>
+      {status === undefined || status === null ? '—' : null}
+      <span aria-live="assertive">
+        {status === 'retrying' && 'Closing attempts failed. The Platform will retry automatically.'}
+      </span>{' '}
+      <span aria-live="assertive">
+        {refreshError === 'timeout'
+          ? 'The settlement status check timed out. Access remains revoked. Checking again automatically.'
+          : refreshError === 'unavailable'
+            ? 'Could not refresh settlement status. Checking again automatically.'
+            : null}
+      </span>
+    </>
   );
 }
 
@@ -483,15 +483,14 @@ function SecretDialog({
       </p>
       <TextField label="Secret" value={registered.secret} readOnly onFocus={(e) => e.target.select()} />
       <p role="status" className="hint">
-        {copied === 'copied'
-          ? 'Copied.'
-          : copied === 'unconfirmed'
-            ? 'Copying could not be confirmed. Select the secret and copy it manually.'
-            : copied === 'failed'
-              ? "Copying didn't work. Select the secret and copy it."
-              : copied === 'copying'
-                ? 'Copying secret.'
-                : ''}
+        {copied === 'copied' ? 'Copied.' : copied === 'copying' ? 'Copying secret.' : ''}
+      </p>
+      <p role="alert" className="hint">
+        {copied === 'unconfirmed'
+          ? 'Copying could not be confirmed. Select the secret and copy it manually.'
+          : copied === 'failed'
+            ? "Copying didn't work. Select the secret and copy it."
+            : ''}
       </p>
       <div className="dialog-actions">
         <PendingButton
