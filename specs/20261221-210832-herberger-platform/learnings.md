@@ -112,6 +112,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T387
 - **Occurrences**: `AppShell.tsx` and `pages/Settings.tsx` render unbroken account names; `pages/AnalysisDetails.tsx` renders unbroken filenames and match/team names; media deletion in `pages/Media.tsx` and job history in `pages/StaffManagers.tsx` can exceed the viewport through shared dialog sizing in `styles.css`.
 
+### Visible captions in Management UI accessible names
+
+- **Rule**: A button's accessible name includes its visible caption in each state, including when a pending caption replaces the idle one (WCAG 2.2 SC 2.5.3). A live progress announcement does not repair the button name.
+- **Sources**: Constitution VIII; FR-015; US2/AC6; SC-007; T068.
+- **Tasks**: T388
+- **Occurrences**: Management UI `src/components/PendingButton.tsx` (changes the visible caption without changing the supplied `aria-label`), `src/pages/Members.tsx` (administrator access, reinvitation and member check), `src/pages/StaffManagers.tsx` (registration check), and `src/pages/EmailDeliveries.tsx` (retry).
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -142,3 +149,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 104 · gaps 1 · settled 3 · new open decisions 0
 - 2026-12-27 · Phase 106 · gaps 1 · settled 3 · new open decisions 0
 - 2026-12-27 · Phase 105 · gaps 2 · settled 4 · new open decisions 0
+- 2026-12-27 · Phase 107 · gaps 1 · settled 1 · new open decisions 0
