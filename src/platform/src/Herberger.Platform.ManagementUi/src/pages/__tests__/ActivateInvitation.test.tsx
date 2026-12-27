@@ -1,4 +1,4 @@
-import { act, screen } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import { deferred, fakeApi } from '../../test/fakeApi';
@@ -60,7 +60,7 @@ test('confirmed activation leaves focus alone when the member moved outside the 
   expect(skip).toHaveFocus();
 });
 
-test('a keyboard submission focuses the mismatched confirmation before sending', async () => {
+test('each rejected activation announces the password mismatch and focuses confirmation', async () => {
   const calls = fakeApi([
     { path: '/me', status: 401 },
     { method: 'POST', path: '/auth/invitations/abc/activate', status: 204 },
@@ -73,11 +73,20 @@ test('a keyboard submission focuses the mismatched confirmation before sending',
   await user.type(confirmation, 'another password');
   await user.tab();
   expect(screen.getByRole('button', { name: 'Activate account' })).toHaveFocus();
+  const correction = 'The passwords are different. Type the same password in both fields.';
   await user.keyboard('{Enter}');
+  const alert = screen.getByRole('alert');
+  expect(alert).toHaveAttribute('aria-live', 'assertive');
+  const firstNotice = within(alert).getByText(correction);
   expect(confirmation).toHaveFocus();
-  expect(confirmation).toHaveAccessibleDescription(
-    'The passwords are different. Type the same password in both fields.',
-  );
+  expect(confirmation).toHaveAccessibleDescription(correction);
+  expect(calls.some((c) => c.method === 'POST')).toBe(false);
+
+  await user.keyboard('{Enter}');
+  expect(firstNotice).not.toBeInTheDocument();
+  expect(within(alert).getByText(correction)).toBeVisible();
+  expect(confirmation).toHaveFocus();
+  expect(confirmation).toHaveAccessibleDescription(correction);
   expect(password).toHaveValue('a long enough password');
   expect(confirmation).toHaveValue('another password');
   expect(calls.some((c) => c.method === 'POST')).toBe(false);

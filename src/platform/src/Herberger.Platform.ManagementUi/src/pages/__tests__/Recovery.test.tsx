@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import { deferred, fakeApi } from '../../test/fakeApi';
@@ -78,7 +78,7 @@ test('a lost reset link response suggests checking the inbox without replaying t
   expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
 });
 
-test('submitting a mismatched password reset from the password field focuses the confirmation', async () => {
+test('each rejected password reset announces the mismatch and focuses confirmation', async () => {
   const calls = fakeApi([
     { path: '/me', status: 401 },
     { method: 'POST', path: '/auth/recovery/abc', status: 204 },
@@ -91,11 +91,20 @@ test('submitting a mismatched password reset from the password field focuses the
   await user.type(confirmation, 'another password');
   await user.tab({ shift: true });
   expect(password).toHaveFocus();
+  const correction = 'The passwords are different. Type the same password in both fields.';
   await user.keyboard('{Enter}');
+  const alert = screen.getByRole('alert');
+  expect(alert).toHaveAttribute('aria-live', 'assertive');
+  const firstNotice = within(alert).getByText(correction);
   expect(confirmation).toHaveFocus();
-  expect(confirmation).toHaveAccessibleDescription(
-    'The passwords are different. Type the same password in both fields.',
-  );
+  expect(confirmation).toHaveAccessibleDescription(correction);
+  expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(0);
+
+  await user.keyboard('{Enter}');
+  expect(firstNotice).not.toBeInTheDocument();
+  expect(within(alert).getByText(correction)).toBeVisible();
+  expect(confirmation).toHaveFocus();
+  expect(confirmation).toHaveAccessibleDescription(correction);
   expect(password).toHaveValue('a long enough password');
   expect(confirmation).toHaveValue('another password');
   expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(0);

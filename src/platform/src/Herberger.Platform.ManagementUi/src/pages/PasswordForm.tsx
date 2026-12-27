@@ -1,11 +1,13 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { api, UnconfirmedMutation } from '../api/client';
+import { useNotify } from '../components/Notices';
 import { PendingButton } from '../components/PendingButton';
 import { TextField } from '../components/TextField';
 import { useAction } from '../components/useAction';
 
 const passwordFields = ['password'];
+const mismatchMessage = 'The passwords are different. Type the same password in both fields.';
 
 interface PasswordFormProps {
   submitLabel: string;
@@ -28,6 +30,7 @@ export function PasswordForm({
   instructions,
 }: PasswordFormProps) {
   const action = useAction({ audience: 'public', validationFields: passwordFields });
+  const notify = useNotify('public');
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [mismatch, setMismatch] = useState(false);
@@ -59,20 +62,22 @@ export function PasswordForm({
     if (action.pending) return;
     const differs = password !== confirmation;
     setMismatch(differs);
-    if (differs && mismatch) confirmationField.current?.focus();
-    if (!differs) {
-      void action.run(async () => {
-        try {
-          await api(endpoint, { method: 'POST', body: { password } });
-        } catch (error) {
-          if (!(error instanceof UnconfirmedMutation)) throw error;
-          finish('unconfirmed');
-          throw new UnconfirmedMutation(`${unconfirmedMessage} Try signing in before requesting another link.`);
-        }
-        finish('done');
-        return successMessage;
-      });
+    if (differs) {
+      notify('error', mismatchMessage);
+      if (mismatch) confirmationField.current?.focus();
+      return;
     }
+    void action.run(async () => {
+      try {
+        await api(endpoint, { method: 'POST', body: { password } });
+      } catch (error) {
+        if (!(error instanceof UnconfirmedMutation)) throw error;
+        finish('unconfirmed');
+        throw new UnconfirmedMutation(`${unconfirmedMessage} Try signing in before requesting another link.`);
+      }
+      finish('done');
+      return successMessage;
+    });
   };
 
   if (outcome !== null) {
@@ -109,7 +114,7 @@ export function PasswordForm({
         autoComplete="new-password"
         value={confirmation}
         onChange={(e) => setConfirmation(e.target.value)}
-        error={mismatch ? 'The passwords are different. Type the same password in both fields.' : undefined}
+        error={mismatch ? mismatchMessage : undefined}
         required
       />
       <PendingButton
