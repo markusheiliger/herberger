@@ -1,6 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
-import type { ManagedAnalysis, ManagerAttempt, StaffManager, Team } from '../src/api/types';
+import type {
+  AccessDenial,
+  EmailDelivery,
+  ManagedAnalysis,
+  ManagedVideo,
+  ManagerAttempt,
+  Member,
+  StaffManager,
+  Team,
+} from '../src/api/types';
 import {
   accountTimingLinksVariable,
   administrator,
@@ -494,7 +503,6 @@ test('first-page retries and unconfirmed session actions meet the acknowledgemen
   const signingOut = { selector: 'button[aria-busy="true"]', text: 'Signing out…' };
   const checking = { selector: 'main button[aria-busy="true"]', text: 'Checking session…' };
   const unavailable = (text: string) => ({ selector: 'main [role="alert"]', text });
-  const membersHeading = { selector: 'main h1', text: 'Members' };
   const signOutFinal = (status: number) =>
     status === 401
       ? { selector: '[role="status"]', text: 'You are signed out.' }
@@ -595,7 +603,7 @@ test('first-page retries and unconfirmed session actions meet the acknowledgemen
         `unconfirmed sign-in: ${initialResult === 503 ? 'unavailable' : 'signed in'}`,
         button('Sign in'),
         signingIn,
-        initialResult === 503 ? unavailable(signInUnavailable) : membersHeading,
+        initialResult === 503 ? unavailable(signInUnavailable) : firstPageEmpty,
       );
       if (initialResult === 503) {
         await expect(page).toHaveURL(/\/sign-in$/);
@@ -606,7 +614,7 @@ test('first-page retries and unconfirmed session actions meet the acknowledgemen
           unavailable(signInUnavailable),
           true,
         );
-        await record('sign-in session retry: signed in', button('Try again'), checking, membersHeading);
+        await record('sign-in session retry: signed in', button('Try again'), checking, firstPageEmpty);
       }
       expect(sessionChecks).toBe(session.results.length + 1);
       expect(signInPosts).toBe(1);
@@ -650,14 +658,181 @@ test('first-page retries and unconfirmed session actions meet the acknowledgemen
 });
 
 const navigationLists = [
-  { name: 'Members', resource: 'members' },
-  { name: 'Teams', resource: 'teams' },
-  { name: 'Media', resource: 'videos' },
-  { name: 'Processing', resource: 'analyses' },
-  { name: 'Staff Managers', resource: 'staff-managers' },
-  { name: 'Email deliveries', resource: 'email-deliveries' },
-  { name: 'Access denials', resource: 'access-denials' },
-];
+  { name: 'Members', path: '/members', resource: 'members' },
+  { name: 'Teams', path: '/teams', resource: 'teams' },
+  { name: 'Media', path: '/media', resource: 'videos' },
+  { name: 'Processing', path: '/analyses', resource: 'analyses' },
+  { name: 'Staff Managers', path: '/staff-managers', resource: 'staff-managers' },
+  { name: 'Email deliveries', path: '/email-deliveries', resource: 'email-deliveries' },
+  { name: 'Access denials', path: '/access-denials', resource: 'access-denials' },
+] as const;
+
+const firstPageTable = 'main .table-wrap';
+const firstPagePending = { selector: `${firstPageTable} .list-status`, text: 'Loading…' };
+const firstPageRow = (text: string): Signal => ({ selector: `${firstPageTable} tbody td`, text });
+const firstPageEmpty: Signal = { selector: `${firstPageTable} .empty`, text: /\S/ };
+const firstPageFailure = { selector: `${firstPageTable}:has([role="alert"]) button:enabled`, text: 'Try again' };
+
+function signInFirstPageRows(id: string, text: string) {
+  const email = `${id}@example.org`;
+  return {
+    members: {
+      id,
+      displayName: text,
+      email,
+      status: 'active',
+      isAdministrator: false,
+      invitedAt: fixtureDate,
+      version: 1,
+    } satisfies Member,
+    teams: {
+      id,
+      name: text,
+      archived: false,
+      createdAt: fixtureDate,
+      version: 1,
+      coachAssignmentVersion: 1,
+    } satisfies Team,
+    videos: {
+      id,
+      originalFileName: text,
+      matchId: 'match',
+      matchTitle: 'Match',
+      teamName: 'Team',
+      inspectionState: 'ready',
+      sizeBytes: 1024,
+      createdAt: fixtureDate,
+      version: 1,
+    } satisfies ManagedVideo,
+    analyses: {
+      id,
+      videoId: 'video',
+      videoFileName: text,
+      matchId: 'match',
+      matchTitle: 'Match',
+      teamName: 'Team',
+      requestedByName: 'Coach',
+      stage: 'completed',
+      stageChangedAt: fixtureDate,
+      createdAt: fixtureDate,
+      artifacts: [],
+    } satisfies ManagedAnalysis,
+    'staff-managers': {
+      id,
+      displayName: text,
+      contactEmail: email,
+      status: 'active',
+      registeredAt: fixtureDate,
+    } satisfies StaffManager,
+    'email-deliveries': {
+      id,
+      recipient: text,
+      template: 'invitation',
+      status: 'sent',
+      attemptCount: 1,
+      createdAt: fixtureDate,
+    } satisfies EmailDelivery,
+    'access-denials': {
+      id,
+      operation: text,
+      callerKind: 'member',
+      reason: 'forbidden',
+      occurredAt: fixtureDate,
+    } satisfies AccessDenial,
+  };
+}
+
+for (const { name, entry, path, resource } of [
+  { ...navigationLists[0], name: 'default Members landing', entry: '/sign-in' },
+  ...navigationLists.map((destination) => ({ ...destination, entry: destination.path })),
+]) {
+  test(`sign-in continuations to ${name} meet the initial list read budgets`, async ({ page }) => {
+    const signIn = page.getByRole('button', { name: 'Sign in', exact: true });
+    const retry = page.getByRole('button', { name: 'Try again', exact: true });
+    const signedIn = {
+      id: 'timing-admin',
+      displayName: 'Timing administrator',
+      email: administrator.email,
+      isAdministrator: true,
+      notificationEmailsEnabled: true,
+    };
+    const flows = ['ordinary sign-in', 'unconfirmed sign-in', 'manual session check'] as const;
+    const outcomes = ['loaded', 'empty', 'unavailable'] as const;
+    const timings = Object.fromEntries(flows.map((flow) => [flow, [] as Array<Timing & { action: string }>]));
+    let flow: (typeof flows)[number];
+    let outcome: (typeof outcomes)[number];
+    let rowId = '';
+    let rowText = '';
+    let signInPosts = 0;
+    let sessionChecks = 0;
+    let reads = 0;
+
+    await page.route('**/api/management/v1/auth/sign-in', async (route) => {
+      expect(route.request().method()).toBe('POST');
+      signInPosts++;
+      await allowPendingPaint(page);
+      return route.fulfill({ status: flow === 'ordinary sign-in' ? 204 : 502 });
+    });
+    await page.route('**/api/management/v1/me', async (route) => {
+      const check = ++sessionChecks;
+      if (check === 1) return route.fulfill({ status: 401 });
+      await allowPendingPaint(page);
+      return flow === 'manual session check' && check === 2
+        ? route.fulfill({ status: 503 })
+        : route.fulfill({ json: signedIn });
+    });
+    await page.route(
+      (url) => url.pathname === `/api/management/v1/${resource}`,
+      async (route) => {
+        expect(route.request().method()).toBe('GET');
+        expect(new URL(route.request().url()).searchParams.has('cursor')).toBe(false);
+        expect([signInPosts, sessionChecks, ++reads]).toEqual([1, flow === 'manual session check' ? 3 : 2, 1]);
+        await allowPendingPaint(page);
+        if (outcome === 'unavailable') return unavailableList(route);
+        const items = outcome === 'loaded' ? [signInFirstPageRows(rowId, rowText)[resource]] : [];
+        return route.fulfill({ json: { items, nextCursor: null } });
+      },
+    );
+
+    for (let sample = 0; sample < timingSamples; sample++) {
+      for (flow of flows) {
+        for (outcome of outcomes) {
+          rowId = `first-page-${sample}-${flows.indexOf(flow)}`;
+          rowText = `${rowId}@example.org`;
+          signInPosts = sessionChecks = reads = 0;
+          await page.goto(entry);
+          await expect(page).toHaveURL('/sign-in');
+          await page.getByLabel('Email address').fill(administrator.email);
+          await page.getByLabel('Password').fill(administrator.password);
+          if (flow === 'manual session check') {
+            await signIn.click();
+            await expect(page.getByRole('heading', { name: 'Session unavailable' })).toBeVisible();
+            await expect(retry).toBeEnabled();
+            expect([signInPosts, sessionChecks, reads]).toEqual([1, 2, 0]);
+          }
+
+          const manual = flow === 'manual session check';
+          const result =
+            outcome === 'loaded' ? firstPageRow(rowText) : outcome === 'empty' ? firstPageEmpty : firstPageFailure;
+          timings[flow].push({
+            action: `${flow} to ${name}: ${outcome}`,
+            ...(await measure(manual ? retry : signIn, result, {
+              pendingControlText: manual ? 'Checking session…' : 'Signing in…',
+              requirePending: true,
+              transition: firstPagePending,
+            })),
+          });
+          await expect(page).toHaveURL(path);
+          expect([signInPosts, sessionChecks, reads]).toEqual([1, manual ? 3 : 2, 1]);
+          if (outcome === 'unavailable') {
+            await expect(page.locator(firstPageTable).getByRole('alert')).toHaveText(pagedReadFailure);
+          }
+        }
+      }
+    }
+    for (const flow of flows) expectWithinBudget(timings[flow]);
+  });
+}
 
 async function checkInitialListNavigation(
   page: Page,
@@ -667,12 +842,12 @@ async function checkInitialListNavigation(
   fixture?: { row: (sample: number) => ManagedAnalysis; empty: string },
 ) {
   const timings: Array<Timing & { action: string }> = [];
-  const table = 'main .table-wrap';
-  const pending = { selector: `${table} .list-status`, text: 'Loading…' };
+  const table = firstPageTable;
+  const pending = firstPagePending;
   const results: Record<'loaded' | 'empty' | 'unavailable', Signal> = {
     loaded: { selector: `${table} :is(tbody tr, .empty)`, text: /\S/ },
-    empty: { selector: `${table} .empty`, text: fixture?.empty ?? /\S/ },
-    unavailable: { selector: `${table}:has([role="alert"]) button:enabled`, text: 'Try again' },
+    empty: fixture ? { ...firstPageEmpty, text: fixture.empty } : firstPageEmpty,
+    unavailable: firstPageFailure,
   };
   await page.goto('/sign-in');
   await page.getByLabel('Email address').fill(administrator.email);
@@ -1212,16 +1387,29 @@ test('management actions acknowledge within 100 ms and 95% finish within 1 s', a
         };
       });
 
+      await page.route(
+        '**/api/management/v1/members?*',
+        async (route) => {
+          await allowPendingPaint(page);
+          await route.fallback();
+        },
+        { times: 1 },
+      );
       await page.goto('/sign-in');
       await page.getByLabel('Email address').fill(administrator.email);
       await page.getByLabel('Password').fill(administrator.password);
-      await submit(
-        'sign in',
-        page.getByRole('button', { name: 'Sign in', exact: true }),
-        'Signing in…',
-        'h1',
-        'Members',
-      );
+      timings.push({
+        action: 'sign in and load the first Members page',
+        ...(await measure(
+          page.getByRole('button', { name: 'Sign in', exact: true }),
+          firstPageRow(administrator.email),
+          {
+            pendingControlText: 'Signing in…',
+            requirePending: true,
+            transition: firstPagePending,
+          },
+        )),
+      });
 
       await page.getByLabel('Email address').fill(email);
       await page.getByLabel('Name', { exact: true }).fill(memberName);
