@@ -271,10 +271,11 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 
 ### First-page retry feedback during live polling
 
-- **Rule**: Announce the outcome of the explicit first-page retry once. A successful background poll can update rows and focus targets, but it must not rewrite or replay the earlier retry result.
+- **Rule**: Announce the outcome of the explicit first-page retry once and label it as that read's result, not the current contents. A successful background poll can update rows and focus targets, but it must not rewrite or replay the earlier retry result.
 - **Sources**: Constitution VIII; FR-015/016; US2/AC5–6; SC-007; T007/T068; `docs/ux-conventions.md`: Feedback and Accessibility.
-- **Tasks**: T424
+- **Tasks**: T424, T429
 - **Occurrences**: Management UI `src/components/usePagedList.ts` retains `firstPageRetry` during automatic refreshes; `src/components/PageContinuation.tsx` infers the retry result from the current rows. Chromium reproduced the live-region change from `No items found.` to `List loaded.` with no new action on Processing (`src/pages/Analyses.tsx`) and Staff Manager job history (`src/pages/StaffManagers.tsx`).
+- **Additional occurrences (T429)**: The snapshot now stays stable, but the default empty notice in `src/components/PageContinuation.tsx` does not identify it as the retry result. The controlled-clock cases in `e2e/administration.spec.ts` confirm that both live lists still display `No items found.` alongside the first row added by polling. The separate coach picker uses a custom label and does not poll.
 
 ### Explicit Management list reads during operation reloads
 
@@ -352,3 +353,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 135 · gaps 1 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 136 · gaps 1 · settled 1 · new open decisions 0
 - 2026-12-27 · Phase 137 · gaps 1 · settled 2 · new open decisions 0
+- 2026-12-27 · Phase 138 · gaps 1 · settled 2 · new open decisions 0
