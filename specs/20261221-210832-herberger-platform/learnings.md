@@ -231,6 +231,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T412
 - **Occurrences**: Management UI `src/components/useAction.ts` suppresses request-level feedback for a field rejection even when the set of applicable corrections is empty. Editable submissions are sign-in (`src/pages/SignIn.tsx`), member invitation (`src/pages/Members.tsx`), team creation (`src/pages/Teams.tsx`), and invitation activation and password reset (shared `src/pages/PasswordForm.tsx`). `src/components/useCreation.ts` also checks or retries earlier invitation and team submissions against the current draft.
 
+### Terminal results in Management team editors
+
+- **Rule**: Once an exact team read confirms that a team is archived or missing, the editor must give the administrator an actionable way back to the updated list, not invite another edit or retry of the same check. Transient read failures stay retryable.
+- **Sources**: Constitution VIII; FR-008/009/015/017; US2/AC5–6; `contracts/management-api.md`: Administration; `docs/ux-conventions.md`: Error messages.
+- **Tasks**: T417
+- **Occurrences**: Management UI `src/pages/Teams.tsx` (`CoachesDialog` offers Retry assignments and keeps a stale row after an archived or missing result; `useTeamEdit` and `TeamSaveFeedback` leave Check current team and earlier review guidance visible after a terminal result while checking or reconciling a rename or coach-assignment save).
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -280,3 +287,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 123 · gaps 1 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 124 · gaps 1 · settled 1 · new open decisions 0
 - 2026-12-27 · Phase 125 · gaps 1 · settled 3 · new open decisions 0
+- 2026-12-27 · Phase 126 · gaps 1 · settled 1 · new open decisions 0
