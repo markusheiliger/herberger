@@ -74,6 +74,14 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Sources**: Constitution IX, FR-016, US2/AC5, SC-006, `contracts/management-api.md`: Responsiveness, T060
 - **Tasks**: T378
 - **Occurrences**: Management UI `e2e/performance.spec.ts` (`management actions` timing matrix and `measure` result fallback); ordinary submissions in `src/pages/{SignIn,PasswordForm,Recovery,Members,Teams,StaffManagers,Media,Analyses,EmailDeliveries}.tsx` and `src/components/{SignOutButton,BackgroundOperations}.tsx`. The strict coverage for unconfirmed session actions, Settings saves, paged reads, reconciliation and resubmissions is separate.
+- **Additional task and occurrences**: T386 covers untimed initial unconfirmed submissions. `e2e/performance.spec.ts` triggers invitation, team creation and Staff Manager registration through `src/components/useCreation.ts`, member access changes, team changes, list-row Manager revocation and Settings saves, and video/artifact deletion and email retry to set up timed checks or retries, without measuring the original unconfirmed result. `src/pages/PasswordForm.tsx` also has an unconfirmed branch for invitation activation and password reset; the timing matrix measures confirmed success.
+
+### Session-check entry timing
+
+- **Rule**: A user-triggered session check must show its own pending feedback and be measured through the usable prompt, actionable denial or failure, or fresh protected result it produces. Do not count an early credential form, a heading or time spent entering credentials.
+- **Sources**: Constitution VIII/IX, FR-016, US2/AC5, SC-006, `contracts/management-api.md`: Responsiveness
+- **Tasks**: T385
+- **Occurrences**: The shared `src/components/AccessDeniedNotice.tsx` link reloads `/sign-in`, where `src/pages/SignIn.tsx` shows the form while `src/session.tsx` checks the session. `src/routes.tsx` can also return successful sign-in and session-check retries to `src/pages/Settings.tsx`, which uses the preference from the session response. `e2e/performance.spec.ts` times these sign-in paths to lists and analysis details, and different recovery paths to Settings, but not these entries.
 
 ### Analysis-details read timing
 
@@ -125,3 +133,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 102 · gaps 1 · settled 3 · new open decisions 0
 - 2026-12-27 · Phase 103 · gaps 2 · settled 3 · new open decisions 0
 - 2026-12-27 · Phase 104 · gaps 1 · settled 3 · new open decisions 0
+- 2026-12-27 · Phase 105 · gaps 2 · settled 4 · new open decisions 0
