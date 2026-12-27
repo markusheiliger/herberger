@@ -324,6 +324,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Open question**: Should sign-out remain a session-independent cookie-clearing operation, or should it require a member session and antiforgery validation? If a session is required, clarify how members without administrator access and stale sessions should sign out.
 - **Evidence**: The Management contract prose omits sign-out from the session exceptions and the shared HTTP conventions require an antiforgery header on unsafe Management methods. The Management account-flow table and committed OpenAPI list sign-out as requiring no session, `Management/AuthEndpoints.cs` implements it that way, and `NoPermission.tsx` offers sign-out to a signed-in non-administrator.
 
+### OD4: Notification preference update concurrency
+
+- **Quality word**: versioned updates.
+- **Requirement**: FR-038b, FR-007, `contracts/http-conventions.md`: Concurrency, `contracts/client-api.md`: Session, `contracts/management-api.md`: Settings.
+- **Open question**: Should notification preferences be an explicit last-write-wins exception to the shared concurrency rule, or should both APIs require a matching version in a compatible contract revision? Requiring `If-Match` in v1 would reject requests that the published v1 operations currently accept.
+- **Evidence**: The shared HTTP conventions require `ETag` on editable records and `If-Match` on updates. Neither `client.v1.openapi.yaml` nor `management.v1.openapi.yaml` advertises an `ETag` for `GET /me` or an `If-Match` parameter or `428` response for `PATCH /me/notification-settings`. Both `MeEndpoints.cs` implementations call `SetNotificationSettingCommand.sql`, which rechecks access and increments the member's version without checking the version the caller read.
+
 ## Round log
 
 - 2026-12-26 · Phase 88 · gaps 2 · settled 0 · new open decisions 0
@@ -381,3 +388,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 140 · gaps 1 · settled 38 · new open decisions 0
 - 2026-12-27 · no tasks · gaps 0 · settled 2 · new open decisions 1
 - 2026-12-27 · Phase 141 · gaps 1 · settled 4 · new open decisions 1
+- 2026-12-27 · no tasks · gaps 0 · settled 3 · new open decisions 1
