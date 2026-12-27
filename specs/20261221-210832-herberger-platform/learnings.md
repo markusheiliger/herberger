@@ -133,6 +133,20 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T390
 - **Occurrences**: Management UI `src/components/BackgroundOperations.tsx` (read and validation of saved entries, writes and the shared warning), used by `src/pages/{Media,Analyses,EmailDeliveries}.tsx`.
 
+### Management UI field validation feedback
+
+- **Rule**: Tie validation errors to the invalid control or group and make the specific correction discoverable when the result arrives. A generic summary alone does not identify the correction.
+- **Sources**: Constitution VIII; FR-015/017; US2/AC6; SC-007; T007; `docs/ux-conventions.md`: Accessibility and Feedback.
+- **Tasks**: T391
+- **Occurrences**: Management UI `src/components/TextField.tsx` and `src/pages/{SignIn,Members,StaffManagers,Teams,PasswordForm}.tsx`: sign-in email and password, member invitation, Staff Manager registration, team creation and rename, coach group selection, invitation activation and password reset.
+
+### Assertive Management UI failure announcements
+
+- **Rule**: Announce new failures assertively; keep routine progress and success polite, and do not re-announce an unchanged polling failure.
+- **Sources**: Constitution VIII; FR-015/016; US2/AC5-6; SC-007; T007; `docs/ux-conventions.md`: Feedback.
+- **Tasks**: T392
+- **Occurrences**: Management UI `src/pages/StaffManagers.tsx` (`SecretDialog` rejected and unconfirmed copy; `AttemptSettlement` retrying, timeout and unavailable states) and `src/components/DataTable.tsx` (`RefreshError` on Processing and Staff Manager job history).
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -165,3 +179,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 105 · gaps 2 · settled 4 · new open decisions 0
 - 2026-12-27 · Phase 107 · gaps 1 · settled 1 · new open decisions 0
 - 2026-12-27 · Phase 108 · gaps 2 · settled 2 · new open decisions 0
+- 2026-12-27 · Phase 109 · gaps 2 · settled 4 · new open decisions 0
