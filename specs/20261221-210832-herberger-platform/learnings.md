@@ -65,6 +65,7 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T377, T379
 - **Occurrences**: Management UI `e2e/performance.spec.ts` (job history opening, Processing stage changes, shared table continuation, and coach-picker continuation), `src/pages/StaffManagers.tsx` (`AttemptsDialog`), `src/pages/Analyses.tsx` (stage filter), `src/components/{DataTable,PageContinuation}.tsx` (shared pagination), and `src/pages/Teams.tsx` (eligible-member pagination).
 - **Additional occurrences**: The initial Processing list read initiated by in-page navigation from `src/pages/Media.tsx` and `src/pages/AnalysisDetails.tsx`; the main-navigation measurement does not exercise either origin.
+- **Additional task and occurrences**: T383 covers the first list read reached from `src/pages/SignIn.tsx` after ordinary sign-in, unconfirmed sign-in resolution or manual session-check retry. `src/routes.tsx` sends the administrator to Members by default or returns to the originally requested Members, Teams, Media, Processing, Staff Managers, Email deliveries or Access denials list. `e2e/performance.spec.ts` measured the heading in sign-in cases and exercised these lists separately from already-authenticated navigation.
 
 ### Ordinary asynchronous submission timing
 
@@ -86,6 +87,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Sources**: Constitution IX, plan: Performance Goals and Constraints, research R16, T123
 - **Tasks**: T381
 - **Occurrences**: `src/platform/actions/test/performance.sh` (cgroup memory, OOM and restart gate); `src/platform/tests/integration/Herberger.Platform.IntegrationTests/performance/{management-ui,media-range}.js` (separate Management and media scenarios; one intake in media setup and no Staff Manager traffic).
+
+### Account-link credentials in request diagnostics
+
+- **Rule**: Invitation and password-recovery credentials embedded in URLs must not appear in Platform request logs or exported spans. Retain method, route and status without the credential.
+- **Sources**: Constitution II, FR-037, plan: Secrets, research R9, T033
+- **Tasks**: T382
+- **Occurrences**: Browser opens of `/invitations/{token}` and `/recovery/{token}` in Management UI `src/routes.tsx`; browser submissions to `/api/management/v1/auth/invitations/{token}/activate` and `/api/management/v1/auth/recovery/{token}` in API `Management/AuthEndpoints.cs`. Diagnostic sinks are API `Configuration/{LogRedaction,TelemetryRedaction}.cs` and the ASP.NET Core tracing registration in `Herberger.Platform.ServiceDefaults/Extensions.cs`.
 
 ## Open spec decisions
 
@@ -113,3 +121,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-26 · Phase 100 · gaps 1 · settled 2 · new open decisions 0
 - 2026-12-26 · Phase 101 · gaps 1 · settled 3 · new open decisions 0
 - 2026-12-27 · Phase 102 · gaps 1 · settled 3 · new open decisions 0
+- 2026-12-27 · Phase 103 · gaps 2 · settled 3 · new open decisions 0
