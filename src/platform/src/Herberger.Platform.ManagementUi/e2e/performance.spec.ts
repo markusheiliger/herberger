@@ -1077,11 +1077,12 @@ for (const destination of recoveryDestinations) {
   const defaultLanding = 'entry' in destination;
   const entry = defaultLanding ? destination.entry : path;
   const resource = list ?? (detail ? path.slice(1) : undefined);
-  const flows = defaultLanding
-    ? (['initial check'] as const)
-    : detail
-      ? (['initial check', 'after sign-out', 'after sign-in', 'manual after sign-in'] as const)
-      : (['initial check', 'after sign-out'] as const);
+  const flows: ReadonlyArray<'initial check' | 'after sign-out' | 'after sign-in' | 'manual after sign-in'> =
+    defaultLanding
+      ? (['initial check'] as const)
+      : detail
+        ? (['initial check', 'after sign-out', 'after sign-in', 'manual after sign-in'] as const)
+        : (['initial check', 'after sign-out'] as const);
   const outcomes = list
     ? (['loaded', 'empty', 'unavailable'] as const)
     : detail
