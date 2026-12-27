@@ -44,6 +44,7 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T374
 - **Occurrences**: `DenialResultHandler` (Staff Manager and job challenges, write-time inactive job claim), `ManagerEndpoints` (missing job claim, unknown or foreign claim release), `JobEndpoints` (wrong artifact kind), `EmailDeliveriesEndpoints` (non-failed delivery retry), and `Member.Reinvite` → `MembersEndpoints` (member still has access).
 - **Additional task and occurrences (T432)**: `Herberger.Platform.Domain/Media/MediaAcceptance.cs` rounds the configured duration to one decimal in hours, and `Herberger.Platform.Api/Uploads/UploadSessionService.cs` rounds the effective upload limit to one decimal in GiB; 90 seconds becomes 0 hours and 1000 bytes becomes 0 GiB. The shared upload message also tells Staff to split its artifact, although the Staff outcome contract requires exactly one. Report the actual bound and a next step applicable to the caller.
+- **Additional task and occurrences (T442)**: Management `api/client.ts` drops the safe `ProblemMapping` title when the detail contains only a next step. Generic form and field feedback (`useAction.ts`), list and dialog errors (`DataTable.tsx`, `Teams.tsx`), operation results (`BackgroundOperations.tsx`) and direct member errors (`Members.tsx`) must retain both parts when needed, without repeating self-contained copy or exposing diagnostics.
 
 ### Validation problem error maps
 
@@ -351,6 +352,41 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T440
 - **Occurrences**: Workload `compose.yaml` writes the fallback `bootstrap` state after a nonzero exit; `InitializationStatusFile.cs` rejects it as an unrecognized state before checking the attempt.
 
+### Initialization success after process exit
+
+- **Rule**: A Compose attempt cannot open readiness until its one-shot initializer exits successfully. The supervisor's confirmed exit, not a child's pre-exit success marker, finalizes the attempt.
+- **Sources**: Constitution III; FR-035; US1/AC1–2; SC-001; `contracts/operations.md`: `initialize` and Readiness.
+- **Tasks**: T441
+- **Occurrences**: `InitializeCommand.RunAsync` publishes success inside asynchronous teardown; `InitializationStatusFile`/`ReadinessGate` accept it; the shared workload `compose.yaml` supervisor observes the actual exit later and its result is inherited by the HTTPS overrides and installer.
+
+### Durable job checkpoint in Compose restart tests
+
+- **Rule**: An automated restart test must establish the specific persisted job and checkpoint and verify its injected state change before judging workflow recovery.
+- **Sources**: Constitution VII; US6/AC2; SC-004; T116/T127.
+- **Tasks**: T443
+- **Occurrences**: `ComposeStampSmokeTests.VerifyAutomaticRestartAsync` admits a default empty `JobId` and does not assert the outcome update touched a row. The image-backed authenticated SMTP variant regained readiness but never observed the analysis fail.
+
+### Machine-readable Management antiforgery contract
+
+- **Rule**: Each protected Management mutation must declare the enforced `X-XSRF-TOKEN` request header in OpenAPI and have drift coverage for that declaration. Public account operations keep their documented exceptions.
+- **Sources**: FR-041; SC-009; research R4; `contracts/http-conventions.md`: Transport and authentication.
+- **Tasks**: T444
+- **Occurrences**: `management.v1.openapi.yaml` places the requirement only in cookie scheme prose for all protected writes; `OpenApiSetup.CheckParameters` checks only path/query bindings. `ManagementCookieSetup` already enforces the runtime header.
+
+### Direct streaming of multipart request parts
+
+- **Rule**: Stream each incoming part directly into its corresponding private S3 multipart part without staging it in full. Preserve resumability and exact-size enforcement.
+- **Sources**: FR-019; original T081; research R5.
+- **Tasks**: T445
+- **Occurrences**: Client video and Staff artifact part requests both go through `UploadSessionService` to `ObjectStore.UploadPartAsync`, which spools non-seekable request bodies to a temporary file before starting the S3 request.
+
+### Optional SMTP secret for unauthenticated relays
+
+- **Rule**: A stamp configured for unauthenticated SMTP can omit the password file; authenticated relays still require a readable runtime key-per-file secret.
+- **Sources**: `contracts/operations.md`: Secrets; original T054.
+- **Tasks**: T446
+- **Occurrences**: Workload `compose.yaml`, `compose.caddy.yaml` and `compose.reverse-proxy.yaml` always mount `smtp_password`; `install.sh` always copies it; the runbook and `actions/test/performance.sh` use an empty placeholder. `Program.cs` already requires it conditionally.
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -394,6 +430,27 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Requirement**: FR-029, FR-031, FR-033; `contracts/staff-api.md`: Job endpoints.
 - **Open question**: Are the request fields `message` and `failureReason` accepted for compatibility only, or should the Staff contract promise a bounded, safe use of caller-supplied context? Untrusted diagnostic text must not become a raw user-facing reason.
 - **Evidence**: The Staff contract and `src/shared/platform-api/staff.v1.openapi.yaml` accept both fields without saying how they affect the stored report. In `Herberger.Platform.Api/Staff/JobEndpoints.cs`, `ProgressAsync` forwards only the progress percentage, and `ReportOutcomeAsync` derives a Platform-authored reason with `JobAttempt.FailureReasonOf` without using the supplied text. Claim renewal, failure status and idempotent outcome replay do not depend on that text.
+
+### OD7: Version precondition for Client match archive
+
+- **Quality word**: versioned update versus idempotent archive.
+- **Requirement**: FR-007; `contracts/http-conventions.md`: Concurrency; `contracts/client-api.md`: Matches.
+- **Open question**: Is match archive an intentional exception to the general `If-Match` requirement, or should a compatible future contract require a version precondition while preserving existing v1 callers?
+- **Evidence**: `TeamsMatchesEndpoints.ArchiveMatchAsync` and the committed Client v1 OpenAPI accept an archive without `If-Match` and return `204` on repeats for an authorized coach. The general convention requires `If-Match` for updates to versioned records; the match update explicitly declares it but the archive operation does not.
+
+### OD8: Club-network media latency evidence
+
+- **Quality word**: on the club's local network.
+- **Requirement**: SC-005; plan: Media performance goals.
+- **Open question**: Is the disposable same-host Compose benchmark sufficient to accept media latency for this revision, or must the target club network provide a recorded result?
+- **Evidence**: The Compose k6 browser benchmark passed on this runner, with playback at 158.6 ms, seek at 135.1 ms and range first byte at 34.69 ms. The runner does not have access to the club network or a deployed club stamp.
+
+### OD9: Release qualification evidence
+
+- **Quality word**: exact combinations tested for each release.
+- **Requirement**: FR-045; Constitution IV.
+- **Open question**: Which release record will provide the tested deployment combinations and separate GPU, workload and unattended Docker qualification for this revision?
+- **Evidence**: `docs/platform-release-checklist.md` specifies the reporting rule, and the Platform documents make no unsupported claims. No release-specific test matrix is available in the feature artifacts or through authenticated GitHub access on the runner.
 
 ## Round log
 
@@ -456,3 +513,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 142 · gaps 2 · settled 1 · new open decisions 1
 - 2026-12-27 · Phase 143 · gaps 1 · settled 2 · new open decisions 1
 - 2026-12-27 · Phase 144 · gaps 5 · settled 2 · new open decisions 0
+- 2026-12-27 · Phase 145 · gaps 6 · settled 6 · new open decisions 3
