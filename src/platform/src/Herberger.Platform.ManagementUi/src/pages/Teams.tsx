@@ -571,11 +571,11 @@ function useTeamEdit(
             });
             if (result === undefined || isDenied()) return;
             const { latest, coaches } = result;
-            if (conflict) {
-              if (latest !== undefined && !latest.archived) throw error;
+            if (latest === undefined || latest.archived) {
               confirmUnavailable(latest);
               return;
             }
+            if (conflict) throw error;
             if (!matches(latest, coaches)) {
               throw new UnconfirmedMutation('The save could not be confirmed. Review the current team and your draft.');
             }
