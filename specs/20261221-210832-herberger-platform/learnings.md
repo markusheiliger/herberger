@@ -66,6 +66,7 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Occurrences**: Management UI `e2e/performance.spec.ts` (job history opening, Processing stage changes, shared table continuation, and coach-picker continuation), `src/pages/StaffManagers.tsx` (`AttemptsDialog`), `src/pages/Analyses.tsx` (stage filter), `src/components/{DataTable,PageContinuation}.tsx` (shared pagination), and `src/pages/Teams.tsx` (eligible-member pagination).
 - **Additional occurrences**: The initial Processing list read initiated by in-page navigation from `src/pages/Media.tsx` and `src/pages/AnalysisDetails.tsx`; the main-navigation measurement does not exercise either origin.
 - **Additional task and occurrences**: T383 covers the first list read reached from `src/pages/SignIn.tsx` after ordinary sign-in, unconfirmed sign-in resolution or manual session-check retry. `src/routes.tsx` sends the administrator to Members by default or returns to the originally requested Members, Teams, Media, Processing, Staff Managers, Email deliveries or Access denials list. `e2e/performance.spec.ts` measured the heading in sign-in cases and exercised these lists separately from already-authenticated navigation.
+- **Additional task and occurrences**: T384 covers resumed reads after an initially unavailable session check on a protected route or `/sign-in`, and after a retry of an unavailable check following unconfirmed sign-out (`src/routes.tsx`, `src/pages/SignIn.tsx`, `src/session.tsx`). The sign-in timing matrix starts signed out; the sign-out recovery timings stop at authorization or session notices without restoring an administrator's list. The same session recovery paths can restore Settings from the session response without a separate read.
 
 ### Ordinary asynchronous submission timing
 
@@ -80,6 +81,7 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Sources**: Constitution IX, FR-016, US2/AC5, SC-006, `contracts/management-api.md`: Responsiveness
 - **Tasks**: T380
 - **Occurrences**: Management UI `src/routes.tsx` (session check and redirect when opening the email link while signed out), `src/pages/SignIn.tsx` (submit and return to the protected analysis), `src/pages/AnalysisDetails.tsx` (first read after sign-in and manual retry of a failed live refresh), and `e2e/performance.spec.ts` (timing gate).
+- **Additional task and occurrences**: T384 also covers the first analysis-details read after recovery through `src/routes.tsx` or through an unconfirmed sign-in in `src/pages/SignIn.tsx`. The email-link timings exercise ordinary sign-in and the initial unavailable prompt, but not the continuation from either recovery path.
 
 ### Compose memory under concurrent media and Staff load
 
@@ -122,3 +124,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-26 · Phase 101 · gaps 1 · settled 3 · new open decisions 0
 - 2026-12-27 · Phase 102 · gaps 1 · settled 3 · new open decisions 0
 - 2026-12-27 · Phase 103 · gaps 2 · settled 3 · new open decisions 0
+- 2026-12-27 · Phase 104 · gaps 1 · settled 3 · new open decisions 0
