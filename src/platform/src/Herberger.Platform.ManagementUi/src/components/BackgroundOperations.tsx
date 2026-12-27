@@ -380,11 +380,14 @@ function OperationTracker({
             if (!tracked.unconfirmed) track({ ...tracked, unconfirmed: true });
             if (awaiting)
               reject(
-                new ApiError({
-                  type: 'about:blank',
-                  status: 0,
-                  title: 'The Platform did not confirm the request. Check Background operations before trying again.',
-                }),
+                error instanceof ApiError && error.status !== 0
+                  ? error
+                  : new ApiError({
+                      type: 'about:blank',
+                      status: 0,
+                      title:
+                        'The Platform did not confirm the request. Check Background operations before trying again.',
+                    }),
               );
           }
         }
