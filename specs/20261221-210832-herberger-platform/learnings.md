@@ -220,6 +220,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T407
 - **Occurrences**: `Herberger.Platform.Api/Routing/ApiRoutes.cs` (`MapApiFallbacks` and `Unmatched` for Management, Client and Staff). Literal route segments match `V1`, but the shared fallback tests the version against `v1` using an ordinal case-sensitive comparison.
 
+### Final feedback for a rejected earlier draft
+
+- **Rule**: A confirmed rejection still needs a visible, actionable final result after the draft changes. If none of the field corrections still applies, announce that the earlier submission was rejected without describing the current draft as invalid.
+- **Sources**: Constitution VIII; FR-015/016/017; US2/AC5–6; SC-006; T007/T068; `contracts/management-api.md`: Responsiveness.
+- **Tasks**: T412
+- **Occurrences**: Management UI `src/components/useAction.ts` suppresses request-level feedback for a field rejection even when the set of applicable corrections is empty. Editable submissions are sign-in (`src/pages/SignIn.tsx`), member invitation (`src/pages/Members.tsx`), team creation (`src/pages/Teams.tsx`), and invitation activation and password reset (shared `src/pages/PasswordForm.tsx`). `src/components/useCreation.ts` also checks or retries earlier invitation and team submissions against the current draft.
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -264,3 +271,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 118 · gaps 1 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 119 · gaps 1 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 120 · gaps 1 · settled 3 · new open decisions 0
+- 2026-12-27 · Phase 121 · gaps 1 · settled 2 · new open decisions 0
