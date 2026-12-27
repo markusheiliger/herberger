@@ -1,4 +1,7 @@
+using System.Globalization;
 using System.Net;
+using System.Xml;
+using System.Xml.Linq;
 using Amazon.Runtime;
 using Amazon.Runtime.Internal;
 using Amazon.S3;
@@ -33,6 +36,7 @@ public sealed class ObjectStore : IDisposable
     private static readonly TimeSpan _readinessBudget = TimeSpan.FromSeconds(3);
 
     private readonly AmazonS3Client _client;
+    private readonly HttpClient _partClient;
     private readonly Func<IAmazonS3, GetPreSignedUrlRequest, Task<string>> _presign;
     private readonly ObjectStoreOptions _options;
     private readonly TimeProvider _time;
@@ -65,6 +69,7 @@ public sealed class ObjectStore : IDisposable
         };
         _unsignedPayloads = endpoint.Scheme == Uri.UriSchemeHttps;
         _client = new PrivateS3Client(new BasicAWSCredentials(_options.AccessKey, _options.SecretKey), config);
+        _partClient = httpClientFactory?.CreateHttpClient(config) ?? new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false });
     }
 
     public string Bucket => _options.Bucket;
@@ -129,31 +134,83 @@ public sealed class ObjectStore : IDisposable
     }
 
     /// <summary>
-    /// Stores one part without buffering it in memory (research R5). The SDK needs a seekable stream to size and
-    /// sign the part, so a non-seekable request body is first spooled to a temporary file of at most one part.
-    /// The storage deadline starts only after the part is ready to send.
+    /// Streams an incoming part into a private S3 request without staging or replaying the caller's body.
     /// </summary>
-    public async Task<UploadedPart> UploadPartAsync(
+    public Task<UploadedPart> StreamPartAsync(
         string key, string uploadId, int partNumber, Stream content, long length, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(content);
-        if (content.CanSeek)
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(length);
+        return StorageDeadline.RunAsync(async ct =>
         {
-            return await UploadSeekablePartAsync(key, uploadId, partNumber, content, length, cancellationToken).ConfigureAwait(false);
-        }
-
-        var spool = new FileStream(
-            Path.GetTempFileName(), FileMode.Create, FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
-        await using (spool.ConfigureAwait(false))
-        {
-            await content.CopyToAsync(spool, cancellationToken).ConfigureAwait(false);
-            if (spool.Length != length)
+            // Sign the exact multipart operation, not the forward-only payload. The signed URL never leaves the Platform.
+            var signing = new GetPreSignedUrlRequest
             {
-                throw new InvalidDataException($"Part {partNumber} has {spool.Length} bytes instead of {length}.");
+                BucketName = Bucket,
+                Key = key,
+                Verb = HttpVerb.PUT,
+                Expires = DateTime.UtcNow.Add(_writeAttemptBudget + PresignedReadLifetime),
+                Protocol = _unsignedPayloads ? Protocol.HTTPS : Protocol.HTTP,
+            };
+            signing.Parameters.Add("uploadId", uploadId);
+            signing.Parameters.Add("partNumber", partNumber.ToString(CultureInfo.InvariantCulture));
+            var signedUrl = await _client.GetPreSignedURLAsync(signing).ConfigureAwait(false);
+
+            using var request = new HttpRequestMessage(HttpMethod.Put, new Uri(signedUrl))
+            {
+                Content = new PartContent(content, length),
+            };
+            using var suppression = SuppressInstrumentationScope.Begin();
+            using var response = await _partClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                throw await PartFailureAsync(response, ct).ConfigureAwait(false);
             }
 
-            spool.Position = 0;
-            return await UploadSeekablePartAsync(key, uploadId, partNumber, spool, length, cancellationToken).ConfigureAwait(false);
+            var etag = response.Headers.ETag?.ToString()
+                ?? throw new InvalidDataException("The object store did not return an ETag for the uploaded part.");
+            return new UploadedPart(partNumber, etag);
+        }, _writeAttemptBudget, _time, cancellationToken);
+    }
+
+    private static async Task<AmazonS3Exception> PartFailureAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        var failure = new AmazonS3Exception("The object store rejected a multipart part.") { StatusCode = response.StatusCode };
+        await using var body = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            using var reader = XmlReader.Create(body, new XmlReaderSettings { Async = true, MaxCharactersInDocument = 16_384 });
+            var error = await XDocument.LoadAsync(reader, LoadOptions.None, cancellationToken).ConfigureAwait(false);
+            failure.ErrorCode = error.Root?.Element("Code")?.Value;
+            return failure;
+        }
+        catch (XmlException ex)
+        {
+            return new AmazonS3Exception("The object store returned a non-S3 multipart error response.", ex) { StatusCode = response.StatusCode };
+        }
+    }
+
+    private sealed class PartContent(Stream source, long length) : HttpContent
+    {
+        private int _started;
+
+        protected override bool TryComputeLength(out long computedLength)
+        {
+            computedLength = length;
+            return true;
+        }
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            SerializeToStreamAsync(stream, context, CancellationToken.None);
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken cancellationToken)
+        {
+            if (Interlocked.Exchange(ref _started, 1) != 0)
+            {
+                throw new InvalidOperationException("The incoming multipart body cannot be replayed.");
+            }
+
+            return source.CopyToAsync(stream, cancellationToken);
         }
     }
 
@@ -347,7 +404,7 @@ public sealed class ObjectStore : IDisposable
             for (var offset = 0L; offset < length; offset += RenditionPartSize)
             {
                 content.Position = offset;
-                parts.Add(await UploadPartAsync(key, upload, parts.Count + 1, content, Math.Min(RenditionPartSize, length - offset),
+                parts.Add(await UploadSeekablePartAsync(key, upload, parts.Count + 1, content, Math.Min(RenditionPartSize, length - offset),
                     cancellationToken).ConfigureAwait(false));
             }
 
@@ -374,7 +431,11 @@ public sealed class ObjectStore : IDisposable
     public Task DeleteAsync(string key, CancellationToken cancellationToken) =>
         _client.DeleteObjectAsync(new DeleteObjectRequest { BucketName = Bucket, Key = key }, cancellationToken);
 
-    public void Dispose() => _client.Dispose();
+    public void Dispose()
+    {
+        _partClient.Dispose();
+        _client.Dispose();
+    }
 
     private sealed class PrivateS3Client(AWSCredentials credentials, AmazonS3Config config) : AmazonS3Client(credentials, config)
     {

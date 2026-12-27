@@ -199,7 +199,7 @@ public sealed class MediaReadTests(PostgresFixture postgres, RustFsFixture objec
         using var content = new MemoryStream(bytes);
 
         var upload = await store.CreateMultipartUploadAsync(key, "video/mp4", ct);
-        var part = await store.UploadPartAsync(key, upload, 1, content, content.Length, ct);
+        var part = await store.StreamPartAsync(key, upload, 1, content, content.Length, ct);
         var listed = await store.ListMultipartPartEtagsAsync(key, upload, ct);
         Assert.Equal(part.ETag, listed[1]);
         await store.CompleteMultipartUploadAsync(key, upload, [part], ct);
@@ -360,7 +360,7 @@ public sealed class MediaReadTests(PostgresFixture postgres, RustFsFixture objec
         {
             var length = Math.Min(partSize, size - offset);
             await using var part = new PatternStream(length);
-            parts.Add(await store.UploadPartAsync(video.PlaybackKey, uploadId, number, part, length, cancellationToken));
+            parts.Add(await store.StreamPartAsync(video.PlaybackKey, uploadId, number, part, length, cancellationToken));
         }
 
         await store.CompleteMultipartUploadAsync(video.PlaybackKey, uploadId, parts, cancellationToken);

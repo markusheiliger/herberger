@@ -177,7 +177,7 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
             {
                 try
                 {
-                    stored = await objectStore.UploadPartAsync(session.TargetKey, session.S3UploadId, partNumber, request.Body, expected, cancellationToken)
+                    stored = await objectStore.StreamPartAsync(session.TargetKey, session.S3UploadId, partNumber, request.Body, expected, cancellationToken)
                         .ConfigureAwait(false);
                 }
                 catch (AmazonS3Exception ex) when (ex.ErrorCode == "NoSuchUpload")

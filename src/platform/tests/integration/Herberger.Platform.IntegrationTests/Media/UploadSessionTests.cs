@@ -1,5 +1,8 @@
+using System.IO.Pipelines;
 using System.Net;
+using System.Net.Http.Headers;
 using Amazon.Runtime;
+using Amazon.Runtime.Internal.Util;
 using Amazon.S3;
 using Amazon.S3.Model;
 using Herberger.Platform.Api.Problems;
@@ -30,6 +33,70 @@ namespace Herberger.Platform.IntegrationTests.Media;
 public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture objectStore)
 {
     private const long PartSize = UploadSessionService.MinPartSize;
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Parts_reach_storage_before_the_caller_finishes_and_can_be_retried(bool staff)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var provisioned = await CreateAsync();
+        var transport = new PartWriteObserver();
+        await using var factory = new PlatformFactory(provisioned.Dependencies,
+            new Dictionary<string, string?> { ["Herberger:Workflows:Enabled"] = "false" },
+            services => services.AddSingleton<HttpClientFactory>(transport));
+        var (coach, matchId) = await CoachAndMatchAsync(factory);
+        var client = await ClientSession.SignInAsync(factory, coach);
+        using var driver = new UploadDriver((client, matchId));
+        HttpClient caller = client.Client;
+        var path = $"{ClientSession.Prefix}/matches/{matchId}/videos/uploads";
+        if (staff)
+        {
+            var administrator = await Seed.MemberAsync(factory, "Ada Admin", true);
+            var video = await MediaSeed.AcceptedVideoAsync(factory, matchId, coach.Id, [1, 2, 3]);
+            var (_, job) = await StaffSeed.JobAsync(factory, video.Id, coach.Id);
+            using var manager = StaffSession.For(factory, (await StaffSeed.ManagerAsync(factory, administrator.Id)).Secret);
+            var (_, credential) = await manager.ClaimAsync(job);
+            var session = StaffSession.For(factory, credential);
+            driver.UseStaff(session);
+            caller = session.Client;
+            path = $"{StaffSession.Prefix}/job/artifacts/uploads";
+        }
+
+        using var created = await driver.CreateAsync("streamed");
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var uploadId = (await ManagementSession.JsonAsync(created)).GetProperty("uploadId").GetGuid();
+        var body = new Pipe();
+        using var interrupted = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var request = new HttpRequestMessage(HttpMethod.Put, $"{path}/{uploadId}/parts/1")
+        {
+            Content = new StreamContent(body.Reader.AsStream()),
+        };
+        request.Content.Headers.ContentLength = 2;
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        var sending = caller.SendAsync(request, interrupted.Token);
+        try
+        {
+            await body.Writer.WriteAsync("{"u8.ToArray(), ct);
+            await transport.FirstByte.WaitAsync(TimeSpan.FromSeconds(15), ct);
+            Assert.False(sending.IsCompleted);
+            await interrupted.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sending);
+        }
+        finally
+        {
+            await interrupted.CancelAsync();
+            await body.Writer.CompleteAsync();
+        }
+
+        Assert.False(await Seed.QueryAsync<bool>(factory, "SELECT EXISTS (SELECT 1 FROM app.upload_part WHERE upload_session_id = @uploadId)", new { uploadId }));
+        using var retried = await driver.PutPartAsync(uploadId, "[]"u8.ToArray());
+        Assert.Equal(HttpStatusCode.NoContent, retried.StatusCode);
+        using var completed = await driver.SendAsync(HttpMethod.Post, $"/{uploadId}/complete");
+        Assert.Equal(staff ? HttpStatusCode.OK : HttpStatusCode.Accepted, completed.StatusCode);
+        var key = await Seed.QueryAsync<string>(factory, "SELECT target_key FROM app.upload_session WHERE id = @uploadId", new { uploadId });
+        Assert.Equal("[]"u8.ToArray(), await ReadObjectAsync(factory, key));
+    }
 
     [Fact]
     public async Task Interrupted_upload_resumes_replaced_parts_win_and_completion_is_idempotent()
@@ -1387,6 +1454,65 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
             using var part = await PutPartAsync(id, "{}"u8.ToArray());
             Assert.Equal(HttpStatusCode.NoContent, part.StatusCode);
             return id;
+        }
+
+        private sealed class PartWriteObserver : HttpClientFactory
+        {
+            private readonly TaskCompletionSource _firstByte = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public Task FirstByte => _firstByte.Task;
+
+            public override HttpClient CreateHttpClient(IClientConfig clientConfig) => new(new Handler(_firstByte));
+
+            private sealed class Handler(TaskCompletionSource firstByte) : DelegatingHandler(new SocketsHttpHandler())
+            {
+                protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+                {
+                    if (request.Method == HttpMethod.Put && request.RequestUri?.Query.Contains("partNumber=", StringComparison.Ordinal) == true &&
+                        request.Content is { } part)
+                    {
+                        using var observed = new ObservedContent(part, firstByte);
+                        request.Content = observed;
+                        try
+                        {
+                            return await base.SendAsync(request, cancellationToken);
+                        }
+                        finally
+                        {
+                            request.Content = part;
+                        }
+                    }
+
+                    return await base.SendAsync(request, cancellationToken);
+                }
+            }
+
+            private sealed class ObservedContent(HttpContent part, TaskCompletionSource firstByte) : HttpContent
+            {
+                protected override bool TryComputeLength(out long length)
+                {
+                    length = part.Headers.ContentLength.GetValueOrDefault();
+                    return part.Headers.ContentLength.HasValue;
+                }
+
+                protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+                    SerializeToStreamAsync(stream, context, CancellationToken.None);
+
+                protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken cancellationToken) =>
+                    part.CopyToAsync(new ObservedStream(stream, firstByte), context, cancellationToken);
+            }
+
+            private sealed class ObservedStream(Stream stream, TaskCompletionSource firstByte) : WrapperStream(stream)
+            {
+                public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+                {
+                    await stream.WriteAsync(buffer, cancellationToken);
+                    if (!buffer.IsEmpty)
+                    {
+                        firstByte.TrySetResult();
+                    }
+                }
+            }
         }
 
         public void Dispose()
