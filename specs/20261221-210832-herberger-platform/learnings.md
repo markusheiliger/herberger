@@ -161,6 +161,7 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T394, T397
 - **Occurrences**: Management UI `src/components/Dialog.tsx` calls `showModal()`; `src/components/Notices.tsx` and `src/components/BackgroundOperations.tsx` announce outside the modal for video deletion, artifact deletion and email retry. The Staff Manager attempt settlement updates in `src/pages/StaffManagers.tsx` are also outside dialogs.
 - **Additional occurrences (T397)**: `src/components/PageContinuation.tsx` renders pagination progress and success only in the page; `src/components/DataTable.tsx` mirrors errors but not those polite statuses. The page lists in `src/pages/{Members,Teams,Media,Analyses,StaffManagers}.tsx` stay mounted when their row dialogs open.
+- **Additional occurrences (T399)**: `src/components/PageContinuation.tsx` and `src/components/DataTable.tsx` mirror retained list results, `src/components/BackgroundOperations.tsx` mirrors finished deletion and email-retry operations, and `src/pages/StaffManagers.tsx` mirrors already completed attempt settlements. Keep previously presented results on their original surface; opening or reopening an unrelated dialog is not a new result. Ongoing progress and results that arrive while the modal is open still need feedback.
 
 ### Guidance in empty administrative lists
 
@@ -175,6 +176,14 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Sources**: Constitution VIII; FR-015; US2/AC6; SC-007; T068; `docs/ux-conventions.md`: Accessibility.
 - **Tasks**: T396
 - **Occurrences**: Management UI `src/AppShell.tsx` focuses the heading on mount when it already exists, including the direct invitation, recovery request, password reset and fallback routes in `src/routes.tsx`.
+- **Additional occurrences (T398)**: `src/AppShell.tsx` treats the initial redirects in `src/routes.tsx` (`/` and signed-out protected routes) and `src/pages/SignIn.tsx` (existing member session) as in-app navigation. In Chromium, direct signed-out entry to `/`, `/teams` and an analysis link, and signed-in entry to `/sign-in`, focused the destination heading before the first Tab.
+
+### Available recovery guidance on unknown Management routes
+
+- **Rule**: An error's next step must be usable in the visitor's current session state. Do not point to administration navigation when it is not rendered.
+- **Sources**: Constitution VIII; FR-015/017; T007/T068; `docs/ux-conventions.md`: Error messages.
+- **Tasks**: T400
+- **Occurrences**: Management UI `src/routes.tsx` (`NotFound` directs everyone to the menu), while `src/AppShell.tsx` renders the menu only for signed-in administrators. The signed-out page in Chromium offered no recovery link.
 
 ## Open spec decisions
 
@@ -212,3 +221,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 110 · gaps 1 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 111 · gaps 2 · settled 3 · new open decisions 0
 - 2026-12-27 · Phase 112 · gaps 2 · settled 2 · new open decisions 0
+- 2026-12-27 · Phase 113 · gaps 3 · settled 2 · new open decisions 0
