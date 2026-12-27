@@ -105,6 +105,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T382
 - **Occurrences**: Browser opens of `/invitations/{token}` and `/recovery/{token}` in Management UI `src/routes.tsx`; browser submissions to `/api/management/v1/auth/invitations/{token}/activate` and `/api/management/v1/auth/recovery/{token}` in API `Management/AuthEndpoints.cs`. Diagnostic sinks are API `Configuration/{LogRedaction,TelemetryRedaction}.cs` and the ASP.NET Core tracing registration in `Herberger.Platform.ServiceDefaults/Extensions.cs`.
 
+### Management UI reflow at narrow widths
+
+- **Rule**: At 320 CSS pixels, Management UI content and controls must remain available without horizontal scrolling outside genuine data tables (WCAG 2.2 SC 1.4.10).
+- **Sources**: Constitution VIII; FR-015; US2/AC6; SC-007; T059.
+- **Tasks**: T387
+- **Occurrences**: `AppShell.tsx` and `pages/Settings.tsx` render unbroken account names; `pages/AnalysisDetails.tsx` renders unbroken filenames and match/team names; media deletion in `pages/Media.tsx` and job history in `pages/StaffManagers.tsx` can exceed the viewport through shared dialog sizing in `styles.css`.
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -133,4 +140,5 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 102 · gaps 1 · settled 3 · new open decisions 0
 - 2026-12-27 · Phase 103 · gaps 2 · settled 3 · new open decisions 0
 - 2026-12-27 · Phase 104 · gaps 1 · settled 3 · new open decisions 0
+- 2026-12-27 · Phase 106 · gaps 1 · settled 3 · new open decisions 0
 - 2026-12-27 · Phase 105 · gaps 2 · settled 4 · new open decisions 0
