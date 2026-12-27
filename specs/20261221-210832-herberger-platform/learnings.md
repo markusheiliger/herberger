@@ -82,6 +82,7 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Sources**: Constitution VIII/IX, FR-016, US2/AC5, SC-006, `contracts/management-api.md`: Responsiveness
 - **Tasks**: T385
 - **Occurrences**: The shared `src/components/AccessDeniedNotice.tsx` link reloads `/sign-in`, where `src/pages/SignIn.tsx` shows the form while `src/session.tsx` checks the session. `src/routes.tsx` can also return successful sign-in and session-check retries to `src/pages/Settings.tsx`, which uses the preference from the session response. `e2e/performance.spec.ts` times these sign-in paths to lists and analysis details, and different recovery paths to Settings, but not these entries.
+- **Additional task and occurrences**: T401 covers `src/routes.tsx` (`NotFound` through `SessionUnavailable`, on initial failure or following unconfirmed sign-out). `src/App.test.tsx` confirms that focus returns to the unchanged heading when sign-in guidance appears; the changed guidance is not announced. `e2e/performance.spec.ts` covers protected routes and sign-in recovery, not this retry.
 
 ### Analysis-details read timing
 
@@ -185,6 +186,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T400
 - **Occurrences**: Management UI `src/routes.tsx` (`NotFound` directs everyone to the menu), while `src/AppShell.tsx` renders the menu only for signed-in administrators. The signed-out page in Chromium offered no recovery link.
 
+### Automated accessibility scans for every Management page
+
+- **Rule**: Exercise each Management page with the automated axe gate after its actionable content has rendered; checking a heading alone does not scan the page.
+- **Sources**: Constitution VII/VIII; FR-015; US2/AC6; SC-007; T059; `contracts/management-api.md`: Accessibility.
+- **Tasks**: T402
+- **Occurrences**: Management UI `e2e/administration.spec.ts` checks the unknown-address heading but never calls `expectAccessible` on that route. The distinct sign-in, menu, contact and retry states are in `src/routes.tsx` (`NotFound`).
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -222,3 +230,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 111 · gaps 2 · settled 3 · new open decisions 0
 - 2026-12-27 · Phase 112 · gaps 2 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 113 · gaps 3 · settled 2 · new open decisions 0
+- 2026-12-27 · Phase 114 · gaps 2 · settled 2 · new open decisions 0
