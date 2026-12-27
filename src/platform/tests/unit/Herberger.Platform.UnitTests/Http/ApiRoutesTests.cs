@@ -1,5 +1,4 @@
 using Herberger.Platform.Api.Routing;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 
 namespace Herberger.Platform.UnitTests.Http;
