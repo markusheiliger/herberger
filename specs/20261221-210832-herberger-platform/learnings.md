@@ -298,8 +298,16 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 
 - **Rule**: Keyboard regression scenarios must establish their intended session and complete draft values before exercising the behavior under test. Incidental authentication or keyboard-entry races must not make the full automated suite flaky; retain separate real authentication and keyboard-only coverage.
 - **Sources**: Constitution VII; plan: testing and quality tooling (research R15); T059/T127.
-- **Tasks**: T431
+- **Tasks**: T431, T433
 - **Occurrences**: Management UI `e2e/administration.spec.ts` shared `signIn`, `keyboardFill`, `keyboardPress` and `tabTo` setup. The background-result dismissal regression timed out during sign-in with no signed-in session; the Staff Manager dialog-return regression submitted only `R` from its intended `Runner <UUID>` name and waited for the wrong secret dialog. Each passed in the other full run, and the six initial browser failures passed together in isolation. The serial full suite still failed on the Staff Manager case; the investigation must distinguish test setup from a demonstrated application focus/input race.
+- **Additional occurrences (T433)**: In `e2e/administration.spec.ts`, the full suite timed out before the 320-CSS-pixel Media reflow test could reach the seeded video's Delete button via `keyboardPress`. Its stubbed session and video list are part of setup, not the behavior under test. Three isolated runs passed, so the failure does not yet identify an application reflow or focus defect.
+
+### Access-denial auditing for rejected account links
+
+- **Rule**: Rejected single-use invitation and password-reset link credentials must produce an administrator-visible denial audit without disclosing the credential, account or rejection reason, and without changing the account-neutral response.
+- **Sources**: FR-005; T029; `contracts/http-conventions.md`: Errors; `research.md`: R13.
+- **Tasks**: T434
+- **Occurrences**: `Herberger.Platform.Api/Management/AuthEndpoints.cs` returns the standard 404 directly in `ActivateAsync` and `ResetPasswordAsync` after rejecting the link, bypassing the existing `AccessDenialRecorder` path.
 
 ## Open spec decisions
 
@@ -330,6 +338,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Requirement**: FR-038b, FR-007, `contracts/http-conventions.md`: Concurrency, `contracts/client-api.md`: Session, `contracts/management-api.md`: Settings.
 - **Open question**: Should notification preferences be an explicit last-write-wins exception to the shared concurrency rule, or should both APIs require a matching version in a compatible contract revision? Requiring `If-Match` in v1 would reject requests that the published v1 operations currently accept.
 - **Evidence**: The shared HTTP conventions require `ETag` on editable records and `If-Match` on updates. Neither `client.v1.openapi.yaml` nor `management.v1.openapi.yaml` advertises an `ETag` for `GET /me` or an `If-Match` parameter or `428` response for `PATCH /me/notification-settings`. Both `MeEndpoints.cs` implementations call `SetNotificationSettingCommand.sql`, which rechecks access and increments the member's version without checking the version the caller read.
+
+### OD5: Human verification evidence for Platform acceptance
+
+- **Quality word**: clean-machine, accessible, unassisted and independently reviewed.
+- **Requirement**: SC-002/007/008, FR-015, US2/AC6, Constitution VI–VIII, `quickstart.md`: §7.
+- **Open question**: What evidence from a first-time operator, club administrator, accessibility reviewer and independent reviewer will establish the human acceptance criteria for this revision?
+- **Evidence**: The quickstart defines the manual checks and supplies blank result tables. The runner can exercise automated startup, keyboard and axe checks but cannot supply a first-time operator or administrator, a full manual WCAG and assistive-technology review, or independent review evidence.
 
 ## Round log
 
@@ -389,3 +404,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · no tasks · gaps 0 · settled 2 · new open decisions 1
 - 2026-12-27 · Phase 141 · gaps 1 · settled 4 · new open decisions 1
 - 2026-12-27 · no tasks · gaps 0 · settled 3 · new open decisions 1
+- 2026-12-27 · Phase 142 · gaps 2 · settled 1 · new open decisions 1
