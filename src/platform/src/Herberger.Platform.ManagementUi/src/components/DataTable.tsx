@@ -56,7 +56,12 @@ export class DataTable<T> extends Component<DataTableProps<T>, DataTableState> {
   componentDidUpdate(_props: DataTableProps<T>, _state: DataTableState, focused: Element | null) {
     this.observeRegion();
     if (focused !== null && !focused.isConnected && document.activeElement === document.body) {
-      (this.tableCaption.current ?? this.emptyState.current ?? this.accessNotice.current)?.focus();
+      (
+        this.tableCaption.current ??
+        this.emptyState.current ??
+        this.accessNotice.current ??
+        this.tableRegion.current
+      )?.focus();
     }
   }
 
@@ -87,7 +92,7 @@ export class DataTable<T> extends Component<DataTableProps<T>, DataTableState> {
     const finalPage = list.appended !== null && !list.hasMore;
     const firstPageFailed = list.error !== null && !list.hasMore;
     const isEmpty = !list.loading && list.items.length === 0 && !list.hasMore;
-    const regionTabIndex = this.state.scrollable ? 0 : undefined;
+    const regionTabIndex = this.state.scrollable ? 0 : this.props.preserveRowFocus ? -1 : undefined;
     const refreshFailure = 'Could not refresh this list. It will be checked again automatically.';
 
     return (

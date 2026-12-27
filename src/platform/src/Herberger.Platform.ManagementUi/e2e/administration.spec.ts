@@ -1244,6 +1244,121 @@ test.describe('explicit list reads overlapping operation reloads', () => {
 });
 
 for (const trigger of ['tracked receipt', 'rejected deletion'] as const) {
+  test(`Processing resumes polling after an ordinary reload fails: ${trigger}`, async ({ page }) => {
+    const tracked = trigger === 'tracked receipt';
+    const prefix = '/api/management/v1';
+    const operationId = 'ordinary-artifact-deletion';
+    const reloadError = 'Processing requests could not be loaded. Try again.';
+    const rejection = 'Someone else changed this record. Reload it and try again.';
+    const first = { ...receiptAnalysis, stage: 'rendering' };
+    const second = {
+      ...first,
+      id: 'other-analysis',
+      videoFileName: 'Other.mkv',
+      artifacts: [{ ...receiptArtifact, id: 'other-artifact' }],
+    };
+    const latest = { ...second, id: 'new-rendering', videoFileName: 'Newly rendering.mkv', artifacts: [] };
+    const reads: { stage: string | null; cursor: string | null }[] = [];
+    let receiptChecks = 0;
+    let deletions = 0;
+
+    const now = new Date('2026-01-01T00:00:00Z');
+    await page.clock.install({ time: now });
+    await page.clock.pauseAt(new Date(now.getTime() + 1000));
+    if (tracked) {
+      await page.addInitScript(
+        ({ id, resourceId, confirmBy }) =>
+          sessionStorage.setItem(
+            'herberger.management.operations.reload-admin',
+            JSON.stringify([{ kind: 'media', id, resourceId, label: 'Tracked artifact deletion', confirmBy }]),
+          ),
+        { id: operationId, resourceId: receiptArtifact.id, confirmBy: now.getTime() + 10_000 },
+      );
+    }
+    await page.route(`**${prefix}/**`, (route) => {
+      const url = new URL(route.request().url());
+      const path = url.pathname.slice(prefix.length);
+      if (path === '/me') {
+        return route.fulfill({ json: { id: 'reload-admin', displayName: 'Admin', isAdministrator: true } });
+      }
+      if (path === `/media-deletions/${operationId}` && tracked) {
+        receiptChecks++;
+        return route.fulfill({ json: { id: operationId, status: 'completed', totalObjects: 1, remainingObjects: 0 } });
+      }
+      if (path === `/artifacts/${receiptArtifact.id}` && route.request().method() === 'DELETE' && !tracked) {
+        deletions++;
+        return route.fulfill({
+          status: 409,
+          contentType: 'application/problem+json',
+          json: {
+            type: 'https://herberger.app/problems/conflict',
+            title: 'This change conflicts with the current state.',
+            status: 409,
+            detail: rejection,
+          },
+        });
+      }
+      if (path !== '/analyses') throw new Error(`Unexpected Processing request: ${path}`);
+      reads.push({ stage: url.searchParams.get('stage'), cursor: url.searchParams.get('cursor') });
+      switch (reads.length) {
+        case 1:
+          return route.fulfill({ json: { items: [], nextCursor: null } });
+        case 2:
+          return route.fulfill({ json: { items: [first, second], nextCursor: 'old-cursor' } });
+        case 3:
+          return route.fulfill({ status: 503, json: { title: reloadError } });
+        case 4:
+          return route.fulfill({ json: { items: [latest], nextCursor: tracked ? 'fresh-cursor' : null } });
+        default:
+          throw new Error(`Unexpected page read: ${url.search}`);
+      }
+    });
+
+    await page.goto('/analyses');
+    const list = page.getByRole('region', { name: 'Processing requests of the club' });
+    const filter = page.getByRole('combobox', { name: 'Show' });
+    await expect(list.getByText(/Nothing has been processed yet/)).toBeVisible();
+    await tabTo(page, filter);
+    await page.keyboard.press('r');
+    await expect(list.getByRole('cell', { name: first.videoFileName, exact: true })).toBeVisible();
+    const more = list.getByRole('button', { name: 'Load more' });
+    await expect(more).toBeVisible();
+
+    if (tracked) {
+      await tabTo(page, list.getByRole('button', { name: 'Delete overlay video of Other.mkv' }));
+      await page.clock.runFor(1000);
+    } else {
+      await keyboardPress(page, list.getByRole('button', { name: 'Delete overlay video of Receipt.mkv' }));
+      const dialog = page.getByRole('dialog', { name: 'Delete results' });
+      await keyboardPress(page, dialog.getByRole('button', { name: 'Delete results' }));
+      await expect(dialog).toBeHidden();
+      await expect(page.getByText(rejection, { exact: true })).toBeVisible();
+    }
+    const error = list.getByRole('alert');
+    const retry = list.getByRole('button', { name: 'Try again' });
+    await expect(error).toHaveText(reloadError);
+    await expect(tracked ? list : page.getByRole('heading', { name: 'Processing status' })).toBeFocused();
+    await expect(retry).toBeEnabled();
+    await tabTo(page, retry);
+
+    await page.clock.runFor(1500);
+    const newRow = list.getByRole('row').filter({ hasText: latest.videoFileName });
+    await expect(newRow.getByRole('cell', { name: 'Rendering', exact: true })).toBeVisible();
+    await expect(list.getByRole('cell', { name: first.videoFileName, exact: true })).toHaveCount(0);
+    await expect(error).toHaveCount(0);
+    await expect(retry).toHaveCount(0);
+    await expect(list.locator('caption')).toBeFocused();
+    await expect(list.locator('.list-status[aria-live="polite"]')).toBeEmpty();
+    await expect(filter).toHaveValue('rendering');
+    await expect(more).toHaveCount(tracked ? 1 : 0);
+    expect(reads).toEqual([
+      { stage: null, cursor: null },
+      ...Array.from({ length: 3 }, () => ({ stage: 'rendering', cursor: null })),
+    ]);
+    expect(receiptChecks).toBe(tracked ? 1 : 0);
+    expect(deletions).toBe(tracked ? 0 : 1);
+  });
+
   test(`Processing resumes polling after a paging rebuild fails: ${trigger}`, async ({ page }) => {
     const tracked = trigger === 'tracked receipt';
     const prefix = '/api/management/v1';
