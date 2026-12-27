@@ -1602,6 +1602,54 @@ test('unconfirmed reset-link requests and explicit resubmissions meet the feedba
   expectWithinBudget(retries);
 });
 
+for (const scenario of [
+  {
+    action: 'Activate account',
+    entry: '/invitations/timing-token',
+    endpoint: '/auth/invitations/timing-token/activate',
+    guidance: 'ask a club administrator for a new invitation.',
+  },
+  {
+    action: 'Change password',
+    entry: '/recovery/timing-token',
+    endpoint: '/auth/recovery/timing-token',
+    guidance: 'request a new password reset link.',
+  },
+]) {
+  test(`initial unconfirmed ${scenario.action.toLowerCase()} meets the feedback budgets`, async ({ page }) => {
+    const timings: Array<Timing & { action: string }> = [];
+    const password = 'new club account password';
+    let submissions = 0;
+    await page.route('**/api/management/v1/me', (route) => route.fulfill({ status: 401 }));
+    await page.route(`**/api/management/v1${scenario.endpoint}`, async (route) => {
+      expect(route.request().method()).toBe('POST');
+      expect(route.request().postDataJSON()).toEqual({ password });
+      submissions++;
+      await allowPendingPaint(page);
+      await route.fulfill({ status: 502 });
+    });
+    for (let sample = 0; sample < timingSamples; sample++) {
+      await page.goto(scenario.entry);
+      await page.getByLabel('New password', { exact: true }).fill(password);
+      await page.getByLabel('Repeat the new password').fill(password);
+      timings.push({
+        action: scenario.action,
+        ...(await measure(
+          page.getByRole('button', { name: scenario.action }),
+          { selector: 'main p:has(a[href="/sign-in"])', text: /couldn’t confirm.*Try signing in/ },
+          { requirePending: true, pendingControlText: 'Saving…' },
+        )),
+      });
+      await expect(page.getByRole('link', { name: 'Try signing in' })).toHaveAttribute('href', '/sign-in');
+      await expect(page.locator('main p').filter({ hasText: scenario.guidance })).toBeVisible();
+      await expect(page.getByLabel('New password', { exact: true })).toHaveCount(0);
+      await allowPendingPaint(page);
+      expect(submissions).toBe(sample + 1);
+    }
+    expectWithinBudget(timings);
+  });
+}
+
 test('management actions acknowledge within 100 ms and 95% finish within 1 s', async ({ browser }) => {
   const timings: Array<Timing & { action: string }> = [];
   const status = '[role="status"]';
@@ -2020,6 +2068,7 @@ test('email delivery status filters acknowledge within 100 ms and 95% finish wit
 
 test('reconciliation checks and retries acknowledge within 100 ms and 95% finish within 1 s', async ({ page }) => {
   const timings: Array<Timing & { action: string }> = [];
+  const initialTimings = new Map<string, typeof timings>();
   const retryTimings: typeof timings = [];
   const assignmentTimings: typeof timings = [];
   const recoveredRegistrationTimings: typeof timings = [];
@@ -2047,7 +2096,7 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
     version: 1,
     invitedAt: '2026-01-01T10:00:00Z',
   };
-  const team = { id: 'later-team', name: 'Later Team', archived: false, version: 1 };
+  const team = { id: 'later-team', name: 'Later Team', archived: false, version: 1, coachAssignmentVersion: 1 };
   const manager = {
     id: 'later-manager',
     displayName: 'Later Manager',
@@ -2057,27 +2106,47 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
   };
   const list = (items: unknown[]) => ({ json: { items, nextCursor: null } });
   type Reply = { status?: number; json?: object };
-  const replies = new Map<string, (body: Record<string, string>) => Reply>();
-  const mock = (method: string, path: string, reply: Reply | ((body: Record<string, string>) => Reply)) => {
+  type ReplyFactory = (body: Record<string, string>) => Reply | Promise<Reply>;
+  const replies = new Map<string, ReplyFactory>();
+  const mock = (method: string, path: string, reply: Reply | ReplyFactory) => {
     replies.set(`${method} ${path}`, typeof reply === 'function' ? reply : () => reply);
   };
   const delayed = new Set<string>();
+  const writes = new Map<string, number>();
   await page.route(`**${prefix}/**`, async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname.slice(prefix.length);
     const method = request.method();
-    const reply = replies.get(`${method} ${path}`);
+    const key = `${method} ${path}`;
+    const reply = replies.get(key);
     if (reply === undefined) throw new Error(`Unexpected reconciliation fixture request: ${method} ${path}`);
-    if (delayed.has(`${method} ${path}`)) {
-      // Give the measurement a frame to observe the pending UI before allowing a fast mocked response.
-      await page.evaluate(
-        () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
-      );
-    }
-    await route.fulfill(reply(request.postDataJSON() as Record<string, string>));
+    if (method !== 'GET') writes.set(key, (writes.get(key) ?? 0) + 1);
+    if (delayed.has(key)) await allowPendingPaint(page);
+    await route.fulfill(await reply(request.postDataJSON() as Record<string, string>));
   });
 
   const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const initial = async (
+    action: string,
+    control: Locator,
+    mutation: string,
+    pendingControlText: string,
+    result: Signal,
+    transition?: Signal,
+  ) => {
+    const before = writes.get(mutation) ?? 0;
+    delayed.add(mutation);
+    try {
+      const timing = await measure(control, result, { requirePending: true, pendingControlText, transition });
+      const samples = initialTimings.get(action) ?? [];
+      samples.push({ action, ...timing });
+      initialTimings.set(action, samples);
+      await allowPendingPaint(page);
+      expect(writes.get(mutation), `${action} must not replay the mutation`).toBe(before + 1);
+    } finally {
+      delayed.delete(mutation);
+    }
+  };
   const check = async (
     action: string,
     control: Locator,
@@ -2098,7 +2167,8 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
     collection: string,
     postPath: string,
     checkName: string,
-    begin: () => Promise<void>,
+    fill: () => Promise<void>,
+    submit: { name: string; pending: string },
     record: object,
     failure: Signal['text'],
     result: Signal,
@@ -2108,15 +2178,30 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
     let path = '';
     let original: Record<string, string>;
     const beginUnconfirmed = async () => {
+      let checks = 0;
       mock('POST', postPath, (body) => {
         if (!body[idField]) throw new Error(`Missing ${idField} in ${postPath}`);
         original = body;
         path = `${collection}/${body[idField]}`;
-        mock('GET', path, missing);
+        mock('GET', path, async () => {
+          checks++;
+          await allowPendingPaint(page);
+          return missing;
+        });
         return lost;
       });
-      await begin();
-      await expect(page.getByRole('alert')).toContainText('The submission was not found yet.');
+      await fill();
+      await initial(
+        submit.name,
+        button(submit.name),
+        `POST ${postPath}`,
+        submit.pending,
+        { selector: alert, text: 'The submission was not found yet. Check again or retry the original submission.' },
+        { selector: 'button[aria-busy="true"]', text: retry.checking },
+      );
+      expect(checks).toBe(1);
+      await expect(button(checkName)).toBeEnabled();
+      await expect(button(retry.name)).toBeEnabled();
     };
     const created = () => ({ ...record, id: path.split('/').at(-1) });
     await beginUnconfirmed();
@@ -2172,8 +2257,8 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
       async () => {
         await page.getByLabel('Email address').fill(invited.email);
         await page.getByLabel('Name', { exact: true }).fill(invited.displayName);
-        await button('Send invitation').click();
       },
+      { name: 'Send invitation', pending: 'Queueing…' },
       invited,
       /The check is unavailable.*try checking again/,
       { selector: status, text: `Invitation email queued for ${invited.email}.` },
@@ -2183,8 +2268,16 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
     const memberPath = `/members/${member.id}`;
     mock('PATCH', memberPath, lost);
     mock('GET', memberPath, unavailable);
-    await button(`Grant administrator access for ${member.displayName}`).click();
-    await expect(page.getByRole('alert')).toContainText('Use Check current member to try again');
+    await initial(
+      'Grant administrator access',
+      button(`Grant administrator access for ${member.displayName}`),
+      `PATCH ${memberPath}`,
+      'Saving…',
+      {
+        selector: alert,
+        text: `The change for ${member.displayName} could not be confirmed. Use Check current member to try again.`,
+      },
+    );
     await check(
       'Check current member',
       button(`Check current member: ${member.displayName}`),
@@ -2192,6 +2285,41 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
       { json: { ...member, isAdministrator: true, version: 2 } },
       { selector: status, text: `${member.displayName} now has administrator access.` },
     );
+    for (const change of [
+      {
+        action: 'Remove administrator access',
+        control: `Remove administrator access for ${member.displayName}`,
+        mutation: `PATCH ${memberPath}`,
+        pending: 'Saving…',
+        current: { ...member, version: 3 },
+        result: `${member.displayName} no longer has administrator access.`,
+      },
+      {
+        action: 'Revoke member access',
+        control: 'Revoke access',
+        mutation: `POST ${memberPath}/revoke`,
+        pending: 'Revoking…',
+        current: { ...member, version: 4, status: 'revoked' },
+        result: `${member.displayName}’s access is revoked.`,
+      },
+      {
+        action: 'Invite member again',
+        control: `Invite again ${member.displayName}`,
+        mutation: `POST ${memberPath}/reinvite`,
+        pending: 'Queueing…',
+        current: { ...member, version: 5, status: 'invited' },
+        result: `A new invitation email for ${member.displayName} is queued.`,
+      },
+    ]) {
+      const [method, path] = change.mutation.split(' ');
+      mock(method, path, lost);
+      mock('GET', memberPath, { json: change.current });
+      if (change.control === 'Revoke access') await button(`Revoke access for ${member.displayName}`).click();
+      await initial(change.action, button(change.control), change.mutation, change.pending, {
+        selector: status,
+        text: change.result,
+      });
+    }
 
     await page.goto('/teams');
     const createdTeam = { ...team, name: 'New timing team' };
@@ -2201,8 +2329,8 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
       'Check team',
       async () => {
         await page.getByLabel('Team name').fill(createdTeam.name);
-        await button('Create team').click();
       },
+      { name: 'Create team', pending: 'Creating…' },
       createdTeam,
       /The check is unavailable.*try checking again/,
       { selector: status, text: `${createdTeam.name} is created.` },
@@ -2244,6 +2372,38 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
       }
       await editor.getByRole('button', { name: 'Cancel' }).click();
     }
+    mock('GET', teamPath, { json: team });
+    mock('GET', assignmentsPath, list([]));
+    await button(`Edit coaches of ${team.name}`).click();
+    await page.getByRole('dialog').getByRole('checkbox', { name: member.displayName }).check();
+    mock('PUT', assignmentsPath, (body) => {
+      expect(body).toEqual({ memberIds: [member.id] });
+      mock('GET', assignmentsPath, list([{ memberId: member.id, displayName: member.displayName }]));
+      mock('GET', teamPath, { json: { ...team, version: 2, coachAssignmentVersion: 2 } });
+      return lost;
+    });
+    await initial('Save coaches', button('Save coaches'), `PUT ${assignmentsPath}`, 'Saving…', {
+      selector: status,
+      text: `The coaches of ${team.name} are saved.`,
+    });
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    mock('PATCH', teamPath, lost);
+    mock('GET', teamPath, { json: { ...team, name: 'Renamed Team', version: 3 } });
+    await button(`Rename ${team.name}`).click();
+    await page.getByLabel('New team name').fill('Renamed Team');
+    await initial('Save team name', button('Save name'), `PATCH ${teamPath}`, 'Saving…', {
+      selector: status,
+      text: 'The team is now called Renamed Team.',
+    });
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    mock('POST', `${teamPath}/archive`, lost);
+    mock('GET', teamPath, { json: { ...team, name: 'Renamed Team', archived: true, version: 4 } });
+    await button('Archive team Renamed Team').click();
+    await initial('Archive team', button('Archive team'), `POST ${teamPath}/archive`, 'Archiving…', {
+      selector: status,
+      text: 'Renamed Team is archived.',
+    });
+    await page.reload();
     mock('PATCH', teamPath, { status: 409, json: { title: 'Someone else changed this team.' } });
     await button(`Rename ${team.name}`).click();
     await page.getByLabel('New team name').fill('Draft name');
@@ -2312,8 +2472,8 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
       async () => {
         await page.getByLabel(/^Name/).fill(registered.displayName);
         await page.getByLabel(/^Contact email/).fill(registered.contactEmail);
-        await button('Register Staff Manager').click();
       },
+      { name: 'Register Staff Manager', pending: 'Registering…' },
       registered,
       /Registration could not be confirmed.*Use Check new registration/,
       {
@@ -2356,8 +2516,10 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
     mock('POST', `${managerPath}/revoke`, lost);
     mock('GET', managerPath, unavailable);
     await button(`Revoke ${manager.displayName}`).click();
-    await button('Revoke').click();
-    await expect(page.getByRole('alert')).toContainText(`Revocation of ${manager.displayName} could not be confirmed.`);
+    await initial('Revoke list-row Staff Manager', button('Revoke'), `POST ${managerPath}/revoke`, 'Revoking…', {
+      selector: alert,
+      text: `Revocation of ${manager.displayName} could not be confirmed. Use Check registration to try again. Do not repeat the revocation until its status is known.`,
+    });
     await check(
       'Check revoked registration',
       button(`Check registration: ${manager.displayName}`),
@@ -2397,8 +2559,10 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
     await page.goto('/settings');
     mock('PATCH', '/me/notification-settings', lost);
     await page.getByRole('checkbox', { name: 'Send me notification emails' }).uncheck();
-    await button('Save settings').click();
-    await expect(page.getByRole('alert')).toContainText('The saved preference does not match your submission.');
+    await initial('Save settings', button('Save settings'), 'PATCH /me/notification-settings', 'Saving…', {
+      selector: alert,
+      text: 'The saved preference does not match your submission. Check again or use the checked preference as the starting point for another save.',
+    });
     const preference = button('Check saved preference');
     await check('Check saved preference unavailable', preference, '/me', unavailable, {
       selector: alert,
@@ -2472,10 +2636,12 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
   expectWithinBudget(recoveredRegistrationTimings);
   expectWithinBudget(preferenceAcceptanceTimings);
   expectWithinBudget(preferenceSaveTimings);
+  for (const samples of initialTimings.values()) expectWithinBudget(samples);
 });
 
 test('background resubmissions acknowledge within 100 ms and 95% finish within 1 s', async ({ page }) => {
   const timings: Array<Timing & { action: string }> = [];
+  const initialTimings: typeof timings = [];
   const prefix = '/api/management/v1';
   const progress = 'section[aria-label="Background operations"] li > p';
   const createdAt = '2026-01-01T10:00:00Z';
@@ -2591,6 +2757,7 @@ test('background resubmissions acknowledge within 100 ms and 95% finish within 1
             expect(id).toBeTruthy();
             if (++submissions === 1) {
               operationId = id;
+              await nextPaint();
               return route.fulfill({ status: 502 });
             }
             expect(submissions).toBe(2);
@@ -2618,13 +2785,33 @@ test('background resubmissions acknowledge within 100 ms and 95% finish within 1
 
         await page.goto(scenario.page);
         if (!email) await opener.click();
-        await submission.click();
-        await expect(page.getByRole('alert')).toContainText('The Platform did not confirm the request.');
+        initialTimings.push({
+          action: `initial unconfirmed ${scenario.action}`,
+          ...(await measure(
+            submission,
+            {
+              selector: '.notices [role="alert"]',
+              text: 'The Platform did not confirm the request. Check Background operations before trying again.',
+            },
+            {
+              requirePending: true,
+              pendingControlText: email ? 'Retrying…' : 'Deleting…',
+              transition: {
+                selector: progress,
+                text: `${scenario.label}: Checking whether the Platform accepted the request.`,
+              },
+            },
+          )),
+        });
+        await expect(page.locator(progress)).toHaveText(
+          `${scenario.label}: Checking whether the Platform accepted the request.`,
+        );
         // A failed deletion reloads the list; let that bounded read settle before skipping past its deadline.
         if (!email) await expect(opener).toBeVisible();
         // Advance only the initial receipt poll; the timed resubmission runs at normal speed.
         await page.clock.fastForward(5000);
         await expect(retry).toHaveText(email ? 'Retry submission' : 'Retry deletion');
+        expect(submissions).toBe(1);
         if (!email) await retry.click();
 
         const result = {
@@ -2647,6 +2834,9 @@ test('background resubmissions acknowledge within 100 ms and 95% finish within 1
         await page.unroute(apiPattern);
       }
     }
+  }
+  for (const { action } of cases) {
+    expectWithinBudget(initialTimings.filter((timing) => timing.action === `initial unconfirmed ${action}`));
   }
   expectWithinBudget(timings);
 });
