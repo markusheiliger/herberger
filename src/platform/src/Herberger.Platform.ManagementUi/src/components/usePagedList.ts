@@ -275,7 +275,7 @@ export function usePagedList<T>(
     let timer: ReturnType<typeof setTimeout>;
     const refresh = async () => {
       if (request.denied) return;
-      if (request.foreground === null && request.depth > 0 && !request.needsRebase) {
+      if (request.foreground === null && request.depth > 0) {
         // Walk fresh cursors from the head, one request per tick, and publish the prefix together.
         const draft = (request.refresh ??= { pages: [], cursor: null, controller: new AbortController() });
         const loaded = await load<T>(path, draft.cursor, draft.controller);
@@ -286,8 +286,11 @@ export function usePagedList<T>(
             draft.cursor = loaded.cursor;
             if (draft.cursor === null || draft.pages.length === request.depth) {
               request.refresh = null;
-              const cursor = draft.cursor;
-              request.cursor = cursor;
+              const { cursor } = draft;
+              const { needsRebase } = request;
+              // A poll only refreshes the loaded prefix. Keep the failed paging action retryable,
+              // even if that prefix now reaches the end of the list.
+              if (!needsRebase) request.cursor = cursor;
               const seen = new Set<string>();
               const pages = draft.pages.map((items) => unique(items, key, seen));
               setState((current) =>
@@ -295,8 +298,8 @@ export function usePagedList<T>(
                   ? {
                       ...current,
                       pages,
-                      cursor,
-                      error: cursor === null ? null : current.error,
+                      cursor: needsRebase ? current.cursor : cursor,
+                      error: !needsRebase && cursor === null ? null : current.error,
                       appended: null,
                       refreshError: false,
                     }

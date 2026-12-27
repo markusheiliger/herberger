@@ -1243,6 +1243,147 @@ test.describe('explicit list reads overlapping operation reloads', () => {
   }
 });
 
+for (const trigger of ['tracked receipt', 'rejected deletion'] as const) {
+  test(`Processing resumes polling after a paging rebuild fails: ${trigger}`, async ({ page }) => {
+    const tracked = trigger === 'tracked receipt';
+    const prefix = '/api/management/v1';
+    const operationId = 'tracked-artifact-deletion';
+    const pagingError = 'More processing requests could not be loaded. Try again.';
+    const rejection = 'The result has changed. Review it before deleting.';
+    const first = { ...receiptAnalysis, stage: 'rendering' };
+    const second = { ...first, id: 'older-rendering', videoFileName: 'Older rendering.mkv', artifacts: [] };
+    const newest = { ...second, id: 'new-rendering', videoFileName: 'Newly rendering.mkv' };
+    const stale = deferred();
+    const started = deferred();
+    const rebuild = deferred();
+    const rebuilding = deferred();
+    const reads: { stage: string | null; cursor: string | null }[] = [];
+    let receiptChecks = 0;
+    let deletions = 0;
+
+    const now = new Date('2026-01-01T00:00:00Z');
+    await page.clock.install({ time: now });
+    await page.clock.pauseAt(new Date(now.getTime() + 1000));
+    if (tracked) {
+      await page.addInitScript(
+        ({ id, resourceId, confirmBy }) =>
+          sessionStorage.setItem(
+            'herberger.management.operations.rebase-admin',
+            JSON.stringify([{ kind: 'media', id, resourceId, label: 'Tracked artifact deletion', confirmBy }]),
+          ),
+        { id: operationId, resourceId: receiptArtifact.id, confirmBy: now.getTime() + 10_000 },
+      );
+    }
+    await page.route(`**${prefix}/**`, async (route) => {
+      const url = new URL(route.request().url());
+      const path = url.pathname.slice(prefix.length);
+      if (path === '/me') {
+        return route.fulfill({ json: { id: 'rebase-admin', displayName: 'Admin', isAdministrator: true } });
+      }
+      if (path === `/media-deletions/${operationId}` && tracked) {
+        receiptChecks++;
+        return route.fulfill({ json: { id: operationId, status: 'completed', totalObjects: 1, remainingObjects: 0 } });
+      }
+      if (path === `/artifacts/${receiptArtifact.id}` && route.request().method() === 'DELETE' && !tracked) {
+        deletions++;
+        return route.fulfill({ status: 412, json: { title: rejection } });
+      }
+      if (path !== '/analyses') throw new Error(`Unexpected Processing request: ${path}`);
+      const stage = url.searchParams.get('stage');
+      const cursor = url.searchParams.get('cursor');
+      reads.push({ stage, cursor });
+      switch (reads.length) {
+        case 1:
+          return route.fulfill({ json: { items: [], nextCursor: null } });
+        case 2:
+          return route.fulfill({ json: { items: [first], nextCursor: 'second' } });
+        case 3:
+          return route.fulfill({ json: { items: [second], nextCursor: 'invalidated' } });
+        case 4:
+          started.resolve();
+          await stale.promise;
+          return route.fulfill({ json: { items: [], nextCursor: null } });
+        case 5:
+          rebuilding.resolve();
+          await rebuild.promise;
+          return route.fulfill({ status: 503, json: { title: pagingError } });
+        case 6:
+          return route.fulfill({ json: { items: [first], nextCursor: 'fresh-second' } });
+        case 7:
+          return route.fulfill({ json: { items: [newest], nextCursor: tracked ? 'fresh-third' : null } });
+        default:
+          throw new Error(`Unexpected page read: ${url.search}`);
+      }
+    });
+
+    try {
+      await page.goto('/analyses');
+      const list = page.getByRole('region', { name: 'Processing requests of the club' });
+      const filter = page.getByRole('combobox', { name: 'Show' });
+      await expect(list.getByText(/Nothing has been processed yet/)).toBeVisible();
+      await tabTo(page, filter);
+      await page.keyboard.press('r');
+      await expect(filter).toHaveValue('rendering');
+      const more = list.getByRole('button', { name: 'Load more' });
+      await keyboardPress(page, more);
+      const oldRow = list.getByRole('row').filter({ hasText: second.videoFileName });
+      await expect(oldRow).toBeVisible();
+      await expect(more).toBeFocused();
+      await page.keyboard.press('Enter');
+      await started.promise;
+      const pending = list.getByRole('button', { name: 'Loading…' });
+      await expect(pending).toBeFocused();
+
+      if (tracked) {
+        await page.clock.runFor(1000);
+      } else {
+        await keyboardPress(page, list.getByRole('button', { name: `Delete overlay video of ${first.videoFileName}` }));
+        const dialog = page.getByRole('dialog', { name: 'Delete results' });
+        await keyboardPress(page, dialog.getByRole('button', { name: 'Delete results' }));
+        await expect(dialog).toBeHidden();
+        await expect(page.getByText(rejection, { exact: true })).toBeVisible();
+        await tabTo(page, pending);
+      }
+      await rebuilding.promise;
+      rebuild.resolve();
+      const error = list.getByRole('alert');
+      const retry = list.getByRole('button', { name: 'Retry loading more' });
+      const status = list.locator('.list-status[aria-live="polite"]');
+      await expect(error).toHaveText(pagingError);
+      await expect(retry).toBeFocused();
+      await expect(retry).toBeEnabled();
+      await expect(oldRow).toBeVisible();
+      await expect(list.getByRole('cell', { name: first.videoFileName })).toBeVisible();
+
+      await expect
+        .poll(async () => {
+          if (reads.length < 7) await page.clock.runFor(1500);
+          return reads.length;
+        })
+        .toBe(7);
+      const newRow = list.getByRole('row').filter({ hasText: newest.videoFileName });
+      await expect(newRow.getByRole('cell', { name: 'Rendering', exact: true })).toBeVisible();
+      await expect(oldRow).toHaveCount(0);
+      await expect(filter).toHaveValue('rendering');
+      await expect(error).toHaveText(pagingError);
+      await expect(retry).toBeFocused();
+      await expect(status).toBeEmpty();
+      expect(reads).toEqual([
+        { stage: null, cursor: null },
+        ...[null, 'second', 'invalidated', null, null, 'fresh-second'].map((cursor) => ({
+          stage: 'rendering',
+          cursor,
+        })),
+      ]);
+      expect(receiptChecks).toBe(tracked ? 1 : 0);
+      expect(deletions).toBe(tracked ? 0 : 1);
+    } finally {
+      stale.resolve();
+      rebuild.resolve();
+    }
+  });
+}
+
 for (const administratorSession of [true, false]) {
   const heading = administratorSession ? 'Teams' : 'No permission';
   test(`keyboard focus follows an unavailable session check back to ${heading}`, async ({ page }) => {
