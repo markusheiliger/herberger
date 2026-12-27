@@ -784,6 +784,30 @@ for (const moveAway of [false, true]) {
   });
 }
 
+for (const [path, title] of [
+  ['/invitations/test-token', 'Activate your account'],
+  ['/recovery', 'Reset your password'],
+  ['/recovery/test-token', 'Choose a new password'],
+  ['/unknown-management-page', 'Page not found'],
+]) {
+  test(`direct entry to ${title} starts keyboard navigation at the skip link`, async ({ page }) => {
+    await page.goto(path);
+    await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('link', { name: 'Skip to main content' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('main')).toBeFocused();
+  });
+}
+
+test('in-app recovery navigation focuses the destination heading', async ({ page }) => {
+  await page.goto('/sign-in');
+  await keyboardPress(page, page.getByRole('link', { name: 'Forgot your password?' }));
+  await expect(page.getByRole('heading', { level: 1, name: 'Reset your password' })).toBeFocused();
+  await keyboardPress(page, page.getByRole('link', { name: 'Back to sign in' }));
+  await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeFocused();
+});
+
 test('an administrator signs in, invites, assigns, revokes and archives using only the keyboard', async ({ page }) => {
   const suffix = randomUUID().slice(0, 8);
   const memberEmail = `erin.${suffix}@e2e.example.org`;

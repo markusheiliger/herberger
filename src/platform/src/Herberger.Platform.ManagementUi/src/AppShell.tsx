@@ -1,4 +1,4 @@
-import { Component, useEffect, type ReactNode } from 'react';
+import { Component, useEffect, useRef, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router';
 import { appName } from './components/PageTitle';
 import { SignOutButton } from './components/SignOutButton';
@@ -51,14 +51,17 @@ class SessionFocus extends Component<SessionFocusProps> {
  */
 export function AppShell({ children }: { children: ReactNode }) {
   const { state } = useSession();
-  const location = useLocation();
+  const { pathname } = useLocation();
+  const previousPathname = useRef(pathname);
 
   useEffect(() => {
+    if (previousPathname.current === pathname) return;
+    previousPathname.current = pathname;
     document.getElementById('page-title')?.focus();
-  }, [location.pathname]);
+  }, [pathname]);
 
   return (
-    <SessionFocus pathname={location.pathname} view={state.kind}>
+    <SessionFocus pathname={pathname} view={state.kind}>
       <a className="skip-link" href="#main">
         Skip to main content
       </a>
