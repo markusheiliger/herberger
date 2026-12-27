@@ -8,6 +8,7 @@ import type {
   ManagerAttempt,
   Member,
   StaffManager,
+  StaffManagerRegistered,
   Team,
 } from '../src/api/types';
 import {
@@ -260,6 +261,118 @@ async function allowPendingPaint(page: Page) {
   await page.evaluate(
     () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
   );
+}
+
+const clipboardRegistration: StaffManagerRegistered = {
+  id: 'clipboard-manager',
+  displayName: 'Clipboard Manager',
+  contactEmail: 'clipboard@example.org',
+  status: 'active',
+  registeredAt: fixtureDate,
+  secret: 'hm_clipboard-test-fixture',
+};
+const clipboardPending = { selector: 'dialog[open] [role="status"]', text: 'Copying secret.' };
+const clipboardRejected = "Copying didn't work. Select the secret and copy it.";
+
+async function openClipboardDialog(page: Page) {
+  const managers = '**/api/management/v1/staff-managers';
+  await mockPagedReadSession(page);
+  await page.route(`${managers}?*`, (route) => route.fulfill({ json: { items: [], nextCursor: null } }));
+  await page.route(managers, (route) => route.fulfill({ status: 201, json: clipboardRegistration }));
+  await page.goto('/staff-managers');
+  await page.getByLabel(/^Name/).fill(clipboardRegistration.displayName);
+  await page.getByLabel(/^Contact email/).fill(clipboardRegistration.contactEmail);
+  await page.getByRole('button', { name: 'Register Staff Manager' }).click();
+  const dialog = page.getByRole('dialog', { name: `Secret for ${clipboardRegistration.displayName}` });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+test('rejected Staff Manager secret copies meet the feedback budgets', async ({ page }) => {
+  const dialog = await openClipboardDialog(page);
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => {
+      // Give the frame observer a chance to see pending feedback before rejecting.
+      await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+      throw new DOMException('Clipboard unavailable', 'NotAllowedError');
+    };
+  });
+  const copy = dialog.getByRole('button', { name: 'Copy secret', exact: true });
+  const timings: Array<Timing & { action: string }> = [];
+  for (let sample = 0; sample < timingSamples; sample++) {
+    timings.push({
+      action: `rejected secret copy ${sample + 1}`,
+      ...(await measure(
+        copy,
+        { selector: 'dialog[open] [role="alert"]', text: clipboardRejected },
+        {
+          pending: clipboardPending,
+          pendingControlText: 'Copying…',
+          requirePending: true,
+          allowRepeatedResult: sample > 0,
+        },
+      )),
+    });
+    await expect(dialog.getByRole('status')).toBeEmpty();
+    await expect(dialog).not.toContainText(clipboardRegistration.secret);
+  }
+  expectWithinBudget(timings);
+});
+
+for (const lateOutcome of ['success', 'rejection'] as const) {
+  test(`a stalled Staff Manager secret copy keeps manual guidance after late ${lateOutcome}`, async ({ page }) => {
+    await page.clock.install({ time: new Date(fixtureDate) });
+    const dialog = await openClipboardDialog(page);
+    const clipboard = await page.evaluateHandle((outcome) => {
+      let writes = 0;
+      let finish!: () => void;
+      const promise = new Promise<void>((resolve, reject) => {
+        finish =
+          outcome === 'success' ? resolve : () => reject(new DOMException('Clipboard unavailable', 'NotAllowedError'));
+      });
+      navigator.clipboard.writeText = () => {
+        writes++;
+        return promise;
+      };
+      return { writes: () => writes, finish };
+    }, lateOutcome);
+    const status = dialog.getByRole('status');
+    const alert = dialog.getByRole('alert');
+    const copy = dialog.getByRole('button', { name: 'Copy secret', exact: true });
+    const copying = dialog.getByRole('button', { name: 'Copying…', exact: true });
+    const guidance = 'Copying could not be confirmed. Select the secret and copy it manually.';
+    try {
+      await page.clock.pauseAt(await page.evaluate(() => Date.now() + 5000));
+      await expect(alert).toBeEmpty();
+      await copy.press('Enter');
+      await page.clock.runFor(100);
+      await expect(status).toBeVisible();
+      await expect(status).toHaveText(clipboardPending.text);
+      await expect(copying).toHaveAttribute('aria-busy', 'true');
+
+      await page.clock.runFor(4899);
+      await expect(status).toBeVisible();
+      await expect(status).toHaveText(clipboardPending.text);
+      await expect(alert).toBeEmpty();
+      await page.clock.runFor(1);
+      await expect(alert).toBeVisible();
+      await expect(alert).toHaveText(guidance);
+      await expect(status).toBeEmpty();
+      await expect(dialog.getByLabel('Secret', { exact: true })).toHaveValue(clipboardRegistration.secret);
+      await expect(dialog).not.toContainText(clipboardRegistration.secret);
+
+      await expect(copy).toBeDisabled();
+      await copy.press('Enter');
+      expect(await clipboard.evaluate(({ writes }) => writes())).toBe(1);
+      await clipboard.evaluate(({ finish }) => finish());
+      await expect(copy).toBeEnabled();
+      await expect(alert).toHaveText(guidance);
+      await expect(status).toBeEmpty();
+      expect(await clipboard.evaluate(({ writes }) => writes())).toBe(1);
+    } finally {
+      await clipboard.dispose();
+    }
+  });
 }
 
 test('opening Staff Manager job history meets the paged read budgets', async ({ page }) => {
