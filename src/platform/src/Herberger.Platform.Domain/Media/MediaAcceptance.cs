@@ -51,11 +51,13 @@ public static class MediaAcceptance
                 $"The resolution is above {limits.MaxWidth}×{limits.MaxHeight}. Import the video through the Client so it can be scaled down.");
         }
 
-        if (properties.DurationMs > limits.MaxDurationSeconds * 1000L)
+        var maxSeconds = limits.MaxDurationSeconds;
+        if (properties.DurationMs > maxSeconds * 1000L)
         {
-            return string.Create(
-                CultureInfo.InvariantCulture,
-                $"The video is longer than {limits.MaxDurationSeconds / 3600.0:0.#} hours. Split it into shorter parts and upload them separately.");
+            var duration = maxSeconds % 3600 == 0
+                ? string.Create(CultureInfo.InvariantCulture, $"{maxSeconds / 3600} {(maxSeconds == 3600 ? "hour" : "hours")}")
+                : string.Create(CultureInfo.InvariantCulture, $"{maxSeconds} {(maxSeconds == 1 ? "second" : "seconds")}");
+            return $"The video is longer than {duration}. Split it into shorter parts and upload them separately.";
         }
 
         return null;

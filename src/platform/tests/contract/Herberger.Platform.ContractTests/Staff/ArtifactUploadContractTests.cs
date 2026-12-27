@@ -10,6 +10,29 @@ namespace Herberger.Platform.ContractTests.Staff;
 [Collection(ContractDependenciesCollection.Name)]
 public sealed class ArtifactUploadContractTests(PostgresFixture postgres, RustFsFixture objectStore)
 {
+    [Fact]
+    public async Task An_oversized_artifact_gets_413_with_the_exact_limit_and_single_artifact_guidance()
+    {
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
+            new Dictionary<string, string?> { ["Herberger:Media:MaxSizeBytes"] = "1000" });
+        var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
+        var (_, jobId) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id);
+        using var manager = StaffSession.For(factory, (await StaffSeed.ManagerAsync(factory, club.Administrator.Id)).Secret);
+        var (_, credential) = await manager.ClaimAsync(jobId);
+        using var job = StaffSession.For(factory, credential);
+
+        using var tooLarge = await job.SendAsync(HttpMethod.Post, "/job/artifacts/uploads",
+            new { fileName = "result.json", sizeBytes = 1001, contentType = "application/json", kind = "detection-results" });
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, tooLarge.StatusCode);
+        await ResponseSchemaValidator.Staff.AssertMatchesAsync(tooLarge);
+        var problem = await ManagementSession.JsonAsync(tooLarge);
+        Assert.Equal("https://herberger.app/problems/too-large", problem.GetProperty("type").GetString());
+        var detail = problem.GetProperty("detail").GetString();
+        Assert.Contains("limit of 1,000 bytes.", detail, StringComparison.Ordinal);
+        Assert.Contains("Generate a smaller artifact of the same kind and upload it as a single file.", detail, StringComparison.Ordinal);
+        Assert.DoesNotContain("split", detail, StringComparison.OrdinalIgnoreCase);
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]

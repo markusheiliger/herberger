@@ -35,6 +35,18 @@ public sealed class MediaAcceptanceTests
     }
 
     [Fact]
+    public void A_short_duration_limit_is_inclusive_and_reported_exactly()
+    {
+        var limits = new MediaLimits { MaxDurationSeconds = 90 };
+        var properties = new MediaProperties("mp4", "h264", null, 90_000, 1920, 1080, 25);
+
+        Assert.Null(MediaAcceptance.Evaluate(properties, limits));
+        var reason = MediaAcceptance.Evaluate(properties with { DurationMs = 90_001 }, limits);
+        Assert.Contains("longer than 90 seconds", reason, StringComparison.Ordinal);
+        Assert.Contains("Split it into shorter parts and upload them separately.", reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_verifiable_stream_duration_is_used_when_the_container_duration_is_invalid()
     {
         const string json = """

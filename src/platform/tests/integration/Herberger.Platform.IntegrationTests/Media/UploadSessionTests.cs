@@ -151,21 +151,28 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Contains("24 hours", (await ManagementSession.JsonAsync(late)).GetProperty("detail").GetString(), StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task Uploads_over_the_configured_limit_get_413()
+    [Theory]
+    [InlineData("1000", 1000L, "1,000 bytes")]
+    [InlineData("671088640001", 671_088_640_000L, "671,088,640,000 bytes")]
+    public async Task Video_uploads_over_the_effective_limit_get_an_actionable_413(string configuredLimit, long effectiveLimit, string displayLimit)
     {
         await using var factory = await PlatformFactory.CreateAsync(
-            postgres, objectStore, SmtpCaptureServer.UnreachablePort(), new Dictionary<string, string?> { ["Herberger:Media:MaxSizeBytes"] = "1000" });
+            postgres, objectStore, SmtpCaptureServer.UnreachablePort(), new Dictionary<string, string?> { ["Herberger:Media:MaxSizeBytes"] = configuredLimit });
         var (client, matchId) = await CoachWithMatchAsync(factory);
         using var _ = client;
 
-        var tooLarge = await client.SendAsync(
-            HttpMethod.Post, $"/matches/{matchId}/videos/uploads", new { fileName = "game.mkv", sizeBytes = 1001L, contentType = "video/x-matroska" });
-        var atLimit = await client.SendAsync(
-            HttpMethod.Post, $"/matches/{matchId}/videos/uploads", new { fileName = "game.mkv", sizeBytes = 1000L, contentType = "video/x-matroska" });
+        using var tooLarge = await client.SendAsync(
+            HttpMethod.Post, $"/matches/{matchId}/videos/uploads", new { fileName = "game.mkv", sizeBytes = effectiveLimit + 1, contentType = "video/x-matroska" });
+        using var atLimit = await client.SendAsync(
+            HttpMethod.Post, $"/matches/{matchId}/videos/uploads", new { fileName = "game.mkv", sizeBytes = effectiveLimit, contentType = "video/x-matroska" });
 
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, tooLarge.StatusCode);
-        Assert.Equal("https://herberger.app/problems/too-large", await ManagementSession.ProblemTypeAsync(tooLarge));
+        await ResponseSchemaValidator.Client.AssertMatchesAsync(tooLarge);
+        var problem = await ManagementSession.JsonAsync(tooLarge);
+        Assert.Equal("https://herberger.app/problems/too-large", problem.GetProperty("type").GetString());
+        var detail = problem.GetProperty("detail").GetString();
+        Assert.Contains($"limit of {displayLimit}.", detail, StringComparison.Ordinal);
+        Assert.Contains("Split the video into smaller files and upload them separately.", detail, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Created, atLimit.StatusCode);
     }
 

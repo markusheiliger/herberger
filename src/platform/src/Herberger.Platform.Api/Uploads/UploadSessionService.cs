@@ -1,3 +1,4 @@
+using System.Globalization;
 using Amazon.S3;
 using Herberger.Platform.Api.Authorization;
 using Herberger.Platform.Api.Management;
@@ -80,9 +81,12 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
         var limit = Math.Min(maxSizeBytes, MaxPartSize * MaxParts);
         if (size > limit)
         {
+            var nextStep = purpose == UploadPurpose.Video
+                ? "Split the video into smaller files and upload them separately."
+                : "Generate a smaller artifact of the same kind and upload it as a single file. If that is not possible, report the job as failed.";
             return (null, ProblemMapping.Problem(
                 ProblemTypes.TooLarge,
-                $"The file is larger than the limit of {limit / (1024.0 * 1024 * 1024):0.#} GiB. Split it into smaller files."));
+                string.Create(CultureInfo.InvariantCulture, $"The file is larger than the limit of {limit:N0} {(limit == 1 ? "byte" : "bytes")}. {nextStep}")));
         }
 
         var partSize = ChoosePartSize(size);

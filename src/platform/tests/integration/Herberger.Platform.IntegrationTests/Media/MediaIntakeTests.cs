@@ -390,6 +390,28 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
     }
 
     [Fact]
+    public async Task A_supported_clip_exceeding_a_short_duration_limit_is_rejected_with_the_exact_limit()
+    {
+        await using var factory = await PlatformFactory.CreateAsync(
+            postgres, objectStore, SmtpCaptureServer.UnreachablePort(), new Dictionary<string, string?> { ["Herberger:Media:MaxDurationSeconds"] = "1" });
+        var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
+        using var _ = client;
+        var clip = await GenerateClipAsync("mkv", "-c:v", "libx264", "-pix_fmt", "yuv420p");
+
+        using var completed = await client.UploadVideoAsync(matchId, "game.mkv", clip);
+        Assert.Equal(HttpStatusCode.Accepted, completed.StatusCode);
+        var videoId = (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid();
+        var video = await WaitForInspectionAsync(client, videoId);
+
+        Assert.Equal("rejected", video.GetProperty("inspectionState").GetString());
+        var reason = video.GetProperty("rejectionReason").GetString();
+        Assert.Contains("longer than 1 second.", reason, StringComparison.Ordinal);
+        Assert.Contains("Split it into shorter parts and upload them separately.", reason, StringComparison.Ordinal);
+        using var analysis = await client.SendAsync(HttpMethod.Post, $"/videos/{videoId}/analyses");
+        Assert.Equal(HttpStatusCode.Conflict, analysis.StatusCode);
+    }
+
+    [Fact]
     public async Task Footage_without_verifiable_metadata_does_not_become_available_for_analysis()
     {
         await using var dependencies = await CreateAsync();
