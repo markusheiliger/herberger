@@ -93,7 +93,7 @@ class DecideTests(unittest.TestCase):
     def test_test_branch_completes_analyzes_or_proves(self):
         after = implement.after_test
         self.assertEqual("complete", after("success", "skipped", "", "", 0, 0)[0])
-        self.assertEqual(("next", {"fix_round": 1, "proof_round": 0}, ""),
+        self.assertEqual(("next", {"converged": "false", "fix_round": 1, "proof_round": 0}, ""),
                          after("failure", "success", "committed", "abc", 0, 1))
         self.assertEqual(("next", {"proof_round": 1}, "proof run"), after("failure", "success", "environment", "", 0, 0))
         self.assertIn("environment reasons", after("failure", "success", "environment", "", 0,
@@ -115,8 +115,34 @@ class DecideTests(unittest.TestCase):
         self.assertTrue(finished("failure", "committed", "abc"))
         self.assertFalse(finished("failure", "committed", ""))
         self.assertFalse(finished("failure", "environment", "abc"))
-        self.assertEqual(("next", {"fix_round": 1, "proof_round": 0}, ""),
+        self.assertEqual(("next", {"converged": "false", "fix_round": 1, "proof_round": 0}, ""),
                          implement.after_test("failure", "failure", "committed", "abc", 0, 0))
+
+    def test_passed_test_completes_only_at_the_tested_commit(self):
+        class FakeGitHub:
+            repository = "o/r"
+
+            def __init__(self):
+                self.dispatched = []
+
+            def dispatch(self, workflow, ref, inputs):
+                self.dispatched.append(inputs)
+
+        values = {"ISSUE": "7", "BRANCH": "specs/example", "DEFAULT_BRANCH": "main", "GITHUB_REF_NAME": "main",
+                  "CONVERGED": "true", "ACTION": "test", "TEST_RESULT": "success", "TESTED_SHA": "a" * 40}
+        done = "## Phase 1: Setup\n\n- [X] T001 Create it\n"
+        for head, completed in (("a" * 40, True), ("b" * 40, False)):
+            fake = FakeGitHub()
+            with patch.dict(os.environ, values, clear=True), \
+                    patch.object(implement, "from_env", return_value=fake), \
+                    patch.object(implement, "tasks_text", return_value=done), \
+                    patch.object(implement, "git", return_value=subprocess.CompletedProcess([], 0, head + "\n")), \
+                    patch.object(implement.Run, "complete") as complete:
+                implement.finish()
+            self.assertEqual(completed, complete.called)
+            self.assertEqual([] if completed else ["retest"], [inputs["reason"] for inputs in fake.dispatched])
+        with patch.object(implement, "git", return_value=subprocess.CompletedProcess([], 0, "a" * 40)):
+            self.assertFalse(implement.tested_head(""))
 
     def test_decide_skips_a_spec_whose_pull_request_was_closed_without_merging(self):
         class FakeGitHub:

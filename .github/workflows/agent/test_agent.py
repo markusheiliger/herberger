@@ -187,6 +187,33 @@ class AgentTests(unittest.TestCase):
         self.assertTrue(agent.appends_only(unterminated, unterminated + "\r\n- [ ] T002 B\r\n"))
         self.assertFalse(agent.appends_only(unterminated, unterminated + " changed\r\n"), "extended the last line")
 
+    def test_appended_tasks_form_one_new_phase(self):
+        before = "## Phase 1: Setup\r\n\r\n- [X] T001 A\r\n\r\n## Phase 2: Convergence\r\n\r\n- [X] T002 B\r\n"
+
+        def problems(added, title="Test fixes"):
+            return agent.appended_phase_problems("the analysis", title, before, before + added)
+
+        self.assertEqual([], problems(""))
+        self.assertEqual([], problems("\r\n## Phase 3: Test fixes\r\n\r\n- [ ] T003 C\r\n- [ ] T004 D\r\n"))
+        self.assertEqual([], problems("\r\n## Phase 3: Convergence\r\n\r\n- [ ] T003 C\r\n", "Convergence"))
+        self.assertIn("exactly one", problems("- [ ] T003 C\r\n")[0], "tasks added to the last phase")
+        self.assertIn("exactly one", problems("\r\n## Phase 3: Test fixes\r\n\r\n- [ ] T003 C\r\n"
+                                              "\r\n## Phase 4: Test fixes\r\n\r\n- [ ] T004 D\r\n")[0])
+        self.assertIn("Phase 3: Test fixes", problems("\r\n## Phase 4: Test fixes\r\n\r\n- [ ] T003 C\r\n")[0])
+        self.assertIn("Phase 3: Test fixes", problems("\r\n## Phase 3: Fixes\r\n\r\n- [ ] T003 C\r\n")[0])
+        self.assertIn("without tasks", problems("\r\n## Phase 3: Test fixes\r\n")[0])
+        self.assertIn("after T002", problems("\r\n## Phase 3: Test fixes\r\n\r\n- [X] T003 C\r\n")[0])
+        self.assertIn("after T002", problems("\r\n## Phase 3: Test fixes\r\n\r\n- [ ] T002 C\r\n")[0])
+        tasks_md = f"specs/{SPEC}/tasks.md"
+        with patch.object(agent, "show", side_effect=lambda commit, path: before if commit == "base"
+                          else before + "- [ ] T003 C\r\n"):
+            self.assertIn("exactly one", agent.mode_problems("analyze", SPEC, [tasks_md], "base", "tip")[0])
+
+    def test_job_logs_allow_and_strip_terminal_escape_sequences(self):
+        with patch.object(agent, "gh", return_value="\x1b[31m  1 failed\x1b[0m\n\x1b]8;;url\x07link\x1b]8;;\x07\n") as gh:
+            self.assertEqual("  1 failed\nlink\n", agent.job_log("o/r", 5))
+        self.assertIn("--allow-escape-sequences", gh.call_args.args)
+
     def test_failed_test_jobs_skip_the_changes_job_and_other_stages(self):
         jobs = [{"name": name, "conclusion": conclusion} for name, conclusion in [
             ("test / changes", "failure"), ("test / client", "failure"), ("test / platform", "failure"),

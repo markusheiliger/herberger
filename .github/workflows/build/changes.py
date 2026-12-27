@@ -13,7 +13,7 @@ or is missing an action, or when BLOCKS names an unknown block. Writes `blocks=<
 GITHUB_OUTPUT and shows the resolved blocks in GITHUB_STEP_SUMMARY.
 
 Environment: BLOCKS, GITHUB_EVENT_NAME, GITHUB_EVENT_PATH, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY,
-DEFAULT_BRANCH, TARGET_BRANCH.
+DEFAULT_BRANCH, TARGET_BRANCH, TARGET_SHA (a commit of TARGET_BRANCH to compare instead of its tip).
 Standard library only.
 """
 
@@ -29,6 +29,7 @@ SHARED_FILES = {"Directory.Build.props", "Directory.Packages.props", "global.jso
                 "docs/ux-conventions.md", ".github/workflows/build.yml"}
 SHARED_PREFIXES = ("src/shared/", ".github/workflows/build/")
 ZERO = "0" * 40
+COMMIT = re.compile(r"^[0-9a-f]{40}$")
 ACTIONS = ("prepare", "build", "test")
 
 
@@ -70,14 +71,16 @@ def select(value, known, changed):
     return names
 
 
-def git_changed(event_name, event, default_branch, target_branch=""):
+def git_changed(event_name, event, default_branch, target_branch="", target_sha=""):
     if target_branch:
         if not target_branch.startswith("specs/") or target_branch.count("/") != 1:
             raise ValueError(f"Invalid target branch: {target_branch}")
+        if target_sha and not COMMIT.match(target_sha):
+            raise ValueError(f"Invalid target commit: {target_sha}")
         subprocess.run(["git", "fetch", "--no-tags", "origin",
                         f"+refs/heads/{target_branch}:refs/remotes/origin/{target_branch}"], check=True)
         base = f"origin/{default_branch}"
-        head = f"origin/{target_branch}"
+        head = target_sha or f"origin/{target_branch}"
     elif event_name == "push" and event.get("before") and event["before"] != ZERO:
         base = event["before"]
     elif event_name == "push":
@@ -107,7 +110,7 @@ def main():
     try:
         selected = select(os.environ.get("BLOCKS"), known, lambda: git_changed(
             os.environ.get("GITHUB_EVENT_NAME", ""), event, os.environ.get("DEFAULT_BRANCH", "main"),
-            os.environ.get("TARGET_BRANCH", "")))
+            os.environ.get("TARGET_BRANCH", ""), os.environ.get("TARGET_SHA", "")))
     except ValueError as error:
         print(f"error: {error}")
         return 1

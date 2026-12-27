@@ -9,7 +9,9 @@
                      `merge` to resolve its conflicts in one merge commit. MODE `analyze` downloads
                      the logs of this workflow run's failed `test / <block>` jobs and runs `analyze`,
                      which either appends fix tasks to tasks.md (`committed`), blames the environment
-                     (`environment`) or gives up (`noop`). Saves `base`, `upstream`
+                     (`environment`) or gives up (`noop`). Analysis and converge may only append
+                     one new `## Phase N: Test fixes` or `## Phase N: Convergence` section of new,
+                     unchecked tasks, so each round is implemented as one phase. Saves `base`, `upstream`
                      for a merge, `result.json`, a `result-<session>.json` and
                      `session-<session>.md` per session and, for outcome `committed`,
                      `agent.bundle` in $RUNNER_TEMP/speckit-agent for upload. Outputs `outcome` and
@@ -44,6 +46,8 @@ OUTCOMES = {"implement": {"committed", "failing", "noop"},
             "fix": {"committed", "failing", "noop"},
             "merge": {"committed", "noop"},
             "analyze": {"committed", "environment", "noop"}}
+# The phase heading each appending mode writes; the implement workflow runs each phase in one run.
+APPENDED_PHASES = {"analyze": "Test fixes", "converge": "Convergence"}
 TEST_STAGE = "test / "
 CONFLICT_MARKER = re.compile(r"^(?:<{7}|>{7})(?: |$)", re.MULTILINE)
 MAX_FIX_SESSIONS = 2
@@ -245,9 +249,39 @@ def mode_problems(mode, spec, files, base="", tip=""):
     also = " and keeps `learnings.md`" if mode == "converge" else ""
     problems = [f"`{path}` must not be changed by {step}; it only appends tasks to `{tasks_md}`{also}."
                 for path in sorted(files) if path not in allowed]
-    if base and tip and tasks_md in files and not appends_only(show(base, tasks_md), show(tip, tasks_md)):
-        problems.append(f"{step.capitalize()} changed existing content of `{tasks_md}`; it may only append.")
+    if base and tip and tasks_md in files:
+        before, after = show(base, tasks_md), show(tip, tasks_md)
+        if not appends_only(before, after):
+            problems.append(f"{step.capitalize()} changed existing content of `{tasks_md}`; it may only append.")
+        else:
+            problems += appended_phase_problems(step, APPENDED_PHASES[mode], before, after)
     return problems
+
+
+def appended_phase_problems(step, title, before, after):
+    """The text appended to tasks.md must be one new `## Phase N: <title>` section, numbered after the
+    last phase, holding only new unchecked tasks: the implement workflow runs it as one phase."""
+    added = after[len(before):].replace("\r\n", "\n")
+    if not added.strip():
+        return []
+    expected = f"`## Phase N: {title}`"
+    headings = re.findall(r"^## .*$", added, re.MULTILINE)
+    if len(headings) != 1 or not added.lstrip("\n").startswith("## "):
+        return [f"{step.capitalize()} must append exactly one {expected} section and nothing before it."]
+    heading = re.fullmatch(r"## Phase (\d+): (.+?)\s*", headings[0])
+    numbers = [int(number) for number in re.findall(r"^## Phase (\d+)\b", before.replace("\r\n", "\n"),
+                                                    re.MULTILINE)]
+    number = max(numbers, default=0) + 1
+    if not heading or heading.group(2) != title or int(heading.group(1)) != number:
+        return [f"{step.capitalize()} must append its tasks under `## Phase {number}: {title}`, "
+                f"not `{headings[0].strip()}`."]
+    tasks = re.findall(r"^- \[( |x|X)\] T(\d+)\b", added, re.MULTILINE)
+    last = max((int(task_id) for task_id in re.findall(r"^- \[[ xX]\] T(\d+)\b", before, re.MULTILINE)), default=0)
+    if not tasks:
+        return [f"{step.capitalize()} appended `{headings[0].strip()}` without tasks."]
+    if any(mark != " " for mark, _ in tasks) or any(int(task_id) <= last for _, task_id in tasks):
+        return [f"{step.capitalize()} must append only new, unchecked tasks numbered after T{last:03d}."]
+    return []
 
 
 def show(commit, path):
@@ -279,6 +313,15 @@ def gh(*args):
                           encoding="utf-8", errors="replace").stdout
 
 
+ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+
+
+def job_log(repository, job_id):
+    """A job's log without terminal escape sequences. Test runners colour their output, and `gh api`
+    refuses to print escape sequences unless allowed."""
+    return ANSI_ESCAPE.sub("", gh("api", "--allow-escape-sequences", f"repos/{repository}/actions/jobs/{job_id}/logs"))
+
+
 def download_failed_logs(repository, run_id, folder):
     """Save each failed test job's log as <block>.log in `folder`; returns the markdown list for the prompt.
 
@@ -292,7 +335,7 @@ def download_failed_logs(repository, run_id, folder):
     for block, job in sorted(failed.items()):
         log = folder / f"{block}.log"
         try:
-            log.write_text(gh("api", f"repos/{repository}/actions/jobs/{job['id']}/logs"), encoding="utf-8")
+            log.write_text(job_log(repository, job["id"]), encoding="utf-8")
             where = f"log `{log}`"
         except subprocess.CalledProcessError as error:
             where = f"log not available ({(error.stderr or '').strip()[:200]})"

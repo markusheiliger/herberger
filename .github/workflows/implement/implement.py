@@ -5,13 +5,16 @@
                         `task` (next open task), `converge`, `test`, `stop`, or `skip` when the
                         issue is no longer implementing or its pull request was closed without
                         merging, which cancels implementation.
-                        Writes `action`, `spec`, `pull_request`, `open`, `phase` and `reason` to
-                        GITHUB_OUTPUT. For `task` it posts the phase's comment on the pull request.
+                        Writes `action`, `spec`, `pull_request`, `open`, `phase`, `sha` (the commit a
+                        `test` step builds) and `reason` to GITHUB_OUTPUT. For `task` it posts the
+                        phase's comment on the pull request.
   implement.py finish   Act on the step's result: dispatch the next run, mark the spec Implemented and
                         the pull request ready for review, or stop with `speckit:status:failed`. After
-                        a failed test it acts on the analysis: fix tasks or an environment failure
-                        dispatch the next run, which tests again once the tasks are done. After a
-                        `task` it updates the phase's comment: done with the agent's summary, or stopped.
+                        a failed test it acts on the analysis: a phase of fix tasks is implemented and
+                        converged again before the next test, and an environment failure repeats the
+                        test. A passed test completes only while the branch is still at the tested
+                        commit; otherwise it tests again. After a `task`
+                        it updates the phase's comment: done with the agent's summary, or stopped.
 
 The pull request is the implementation log: each task is one commit, and each attempt at a phase has
 one comment, posted when the attempt starts so GitHub shows its commits underneath it. A phase that
@@ -26,7 +29,7 @@ FIX_ROUND, PROOF_ROUND. `decide` reads SYNC_TOKEN (`app` when the checkout uses
 the Spec Kit app token, which can push workflow files; `failed` when the app is configured but its
 token could not be created) and BRANCH_CHECKOUT (the outcome of checking out the spec branch).
 `finish` also reads ACTION, OPEN, PHASE, AGENT_RESULT, AGENT_OUTCOME, AGENT_REASON, PUSHED,
-TEST_RESULT, ANALYZE_RESULT, ANALYZE_OUTCOME and ANALYZE_PUSHED. The agent branches call
+TEST_RESULT, TESTED_SHA, ANALYZE_RESULT, ANALYZE_OUTCOME and ANALYZE_PUSHED. The agent branches call
 agent.yml.
 """
 
@@ -232,6 +235,8 @@ def decide():
     if not reason:
         action, reason = decide_action(open_ids, env("CONVERGED") == "true")
     phase = tasks.current_phase(tasks_text(spec)) if action == "task" else None
+    # The test step builds this commit, and finish completes only while the branch is still at it.
+    sha = git("rev-parse", "HEAD", check=False).stdout.strip() if action == "test" else ""
     if phase and pull:
         try:
             github.upsert_comment(pull["number"], phase_marker(spec, phase[0]),
@@ -240,7 +245,7 @@ def decide():
         except RuntimeError as error:
             print(f"::warning::Could not post the phase comment: {error}")
     output(action=action, spec=spec, pull_request=(pull or {}).get("number", ""), open=len(open_ids),
-           phase=phase[0] if phase else "", reason=json.dumps(reason))
+           phase=phase[0] if phase else "", sha=sha, reason=json.dumps(reason))
     summary(f"Implement: {action}", [reason])
     return 0
 
@@ -345,8 +350,9 @@ def after_test(test_result, analyze_result, analyze_outcome, analyze_pushed, fix
                analyze_reason=""):
     """Return (step, input changes, reason) for the test branch: step is `complete`, `next` or `fail`.
 
-    A failed test was analyzed unless the fix rounds were used up: `committed` added fix tasks,
-    `environment` asks for a proof run that repeats the tests on the same commit.
+    A failed test was analyzed unless the fix rounds were used up: `committed` added a phase of fix
+    tasks, which converge checks again after they are done; `environment` asks for a proof run that
+    repeats the tests on the same commit.
     """
     if test_result == "success":
         return ("complete", {}, "")
@@ -357,7 +363,7 @@ def after_test(test_result, analyze_result, analyze_outcome, analyze_pushed, fix
     if not agent_finished(analyze_result, analyze_outcome, analyze_pushed):
         return ("fail", {}, "Build failed and its analysis did not finish. The analysis run explains why.")
     if analyze_outcome == "committed" and analyze_pushed:
-        return ("next", {"fix_round": fix_round + 1, "proof_round": 0}, "")
+        return ("next", {"converged": "false", "fix_round": fix_round + 1, "proof_round": 0}, "")
     if analyze_outcome == "environment":
         if proof_round >= MAX_PROOF_ROUNDS:
             return ("fail", {}, with_reason(
@@ -366,6 +372,11 @@ def after_test(test_result, analyze_result, analyze_outcome, analyze_pushed, fix
         return ("next", {"proof_round": proof_round + 1}, "proof run")
     return ("fail", {}, with_reason("Build failed and the analysis could not tell why.",
                                     analyze_reason, "Its summary in the run says what it found."))
+
+
+def tested_head(sha):
+    """Whether the checked-out spec branch is still at the commit Build tested."""
+    return bool(sha) and git("rev-parse", "HEAD", check=False).stdout.strip() == sha
 
 
 def finish():
@@ -412,6 +423,9 @@ def finish():
                 run.next(reason=step[2], **step[1])
             elif tasks.open_tasks(tasks_text(run.spec)):
                 run.next(converged="false", proof_round=0)
+            elif not tested_head(env("TESTED_SHA")):
+                run.log(f"The branch moved after Build tested {env('TESTED_SHA')[:7] or 'its commit'}; testing again.")
+                run.next(reason="retest", proof_round=0)
             else:
                 run.complete()
         else:
