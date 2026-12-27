@@ -261,6 +261,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T422
 - **Occurrences**: Management UI `e2e/performance.spec.ts` (reconciliation checks and retries, stale-version archive scenario) expects retry guidance after a 404 and then attempts another check in the same dialog. Chromium reported no matching final result and showed the Close-only missing-team guidance from `src/pages/Teams.tsx` (`ArchiveDialog`).
 
+### Final feedback for Management list filters
+
+- **Rule**: An explicit filter change must announce the current result once while focus stays on the filter, including a successful empty result. Silent polling and obsolete responses must not replay the announcement.
+- **Sources**: Constitution VIII; FR-015/016; US2/AC5–6; SC-007; T007/T068; `docs/ux-conventions.md`: Feedback and Accessibility.
+- **Tasks**: T423
+- **Occurrences**: Management UI `src/pages/Analyses.tsx` (stage) and `src/pages/EmailDeliveries.tsx` (delivery status) keep focus on the filter. `src/components/usePagedList.ts` resets first-page state on a path change, and `src/components/{DataTable,PageContinuation}.tsx` renders fresh rows or empty guidance but clears the live message on success unless this was a first-page retry or continuation. Filter cases in `e2e/performance.spec.ts` check rows and empty text for visibility, not announcement.
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -316,3 +323,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 129 · gaps 1 · settled 1 · new open decisions 0
 - 2026-12-27 · Phase 130 · gaps 1 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 131 · gaps 1 · settled 3 · new open decisions 0
+- 2026-12-27 · Phase 132 · gaps 1 · settled 3 · new open decisions 0
