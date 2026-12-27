@@ -283,10 +283,12 @@ public sealed class ComposeStampSmokeTests
             INSERT INTO app.analysis (id, video_id, requested_by, stage, stage_changed_at, created_at)
             SELECT '{analysis}', video.id, member.id, 'waiting', now(), now() FROM video, member;
             """, cancellation);
-        await WaitUntilAsync(async ct => await SqlAsync(directory, $$"""
-            SELECT count(*) FROM app.analysis a JOIN wfc."Workflow" w ON w."InstanceId"::text = a.workflow_instance_id
-            WHERE a.id = '{{analysis}}' AND w."Data"::jsonb->>'JobId' IS NOT NULL;
-            """, ct) == "1", cancellation);
+        var job = Guid.Empty;
+        await WaitUntilAsync(async ct => Guid.TryParse(await SqlAsync(directory, $$"""
+            SELECT j.id FROM app.analysis a JOIN wfc."Workflow" w ON w."InstanceId"::text = a.workflow_instance_id
+            JOIN app.job j ON j.analysis_id = a.id AND j.id = (w."Data"::jsonb->>'JobId')::uuid
+            WHERE a.id = '{{analysis}}' AND a.stage = 'detecting' AND j.kind = 'detection' AND j.state = 'available';
+            """, ct), out job) && job != Guid.Empty, cancellation);
 
         AssertSucceeded(await RunDockerAsync(directory, ["pause", init], cancellation));
         try
@@ -302,9 +304,24 @@ public sealed class ComposeStampSmokeTests
                     && ready.Output.Contains("initializing", StringComparison.Ordinal);
             }, cancellation);
             await AssertNotReadyAsync(directory, "initializing", "bootstrap", cancellation);
-            // Model an outcome committed but not yet published when the old process stopped.
-            await SqlAsync(directory, $"UPDATE app.job SET state = 'failed', failure_reason = 'Test outcome' WHERE analysis_id = '{analysis}';",
-                cancellation);
+            // Startup reconciliation republishes ended attempts, not job-state changes alone.
+            Assert.Equal(job.ToString(), await SqlAsync(directory, $"""
+                WITH manager AS (
+                    INSERT INTO app.staff_manager (id, display_name, contact_email, secret_hash, status, registered_by, registered_at)
+                    SELECT gen_random_uuid(), 'Recovery manager', 'manager@example.org', uuid_send(gen_random_uuid()),
+                           'active', requested_by, now() FROM app.analysis WHERE id = '{analysis}' RETURNING id
+                ), failed AS (
+                    UPDATE app.job SET state = 'failed', attempt_count = 3, failure_reason = 'Test outcome', version = version + 1
+                    WHERE id = '{job}' AND analysis_id = '{analysis}' AND state = 'available' RETURNING id
+                )
+                INSERT INTO app.job_attempt (id, job_id, attempt_number, manager_id, credential_hash, claimed_at, ended_at, result)
+                SELECT gen_random_uuid(), failed.id, 3, manager.id, uuid_send(gen_random_uuid()), now(), now(), 'failed'
+                FROM failed, manager RETURNING job_id;
+                """, cancellation));
+            Assert.Equal("failed|failed", await SqlAsync(directory, $"""
+                SELECT j.state, a.result FROM app.job j JOIN app.job_attempt a ON a.job_id = j.id
+                WHERE j.id = '{job}' AND a.attempt_number = j.attempt_count AND a.ended_at IS NOT NULL;
+                """, cancellation));
         }
         finally
         {
