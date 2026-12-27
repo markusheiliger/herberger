@@ -163,6 +163,7 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Occurrences**: Management UI `src/components/Dialog.tsx` calls `showModal()`; `src/components/Notices.tsx` and `src/components/BackgroundOperations.tsx` announce outside the modal for video deletion, artifact deletion and email retry. The Staff Manager attempt settlement updates in `src/pages/StaffManagers.tsx` are also outside dialogs.
 - **Additional occurrences (T397)**: `src/components/PageContinuation.tsx` renders pagination progress and success only in the page; `src/components/DataTable.tsx` mirrors errors but not those polite statuses. The page lists in `src/pages/{Members,Teams,Media,Analyses,StaffManagers}.tsx` stay mounted when their row dialogs open.
 - **Additional occurrences (T399)**: `src/components/PageContinuation.tsx` and `src/components/DataTable.tsx` mirror retained list results, `src/components/BackgroundOperations.tsx` mirrors finished deletion and email-retry operations, and `src/pages/StaffManagers.tsx` mirrors already completed attempt settlements. Keep previously presented results on their original surface; opening or reopening an unrelated dialog is not a new result. Ongoing progress and results that arrive while the modal is open still need feedback.
+- **Additional task and occurrences (T406)**: `src/components/AccessDeniedNotice.tsx` mirrors a retained denial as a new alert when an unrelated dialog opens, and mirrors fresh 401 guidance as text without the sign-in link that is now behind the modal. It is shared by background-operation status, creation and list controls, and the Analysis details, Members, Settings, Staff Managers and Teams pages; the Staff Manager attempt-settlement and background-operation polls can finish while an unrelated dialog is open.
 
 ### Guidance in empty administrative lists
 
@@ -208,6 +209,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T405
 - **Occurrences**: `Herberger.Platform.Api/Authentication/StaffCredentialHandler.cs` uses a case-sensitive path check in `IsUsable` instead of the outcome POST mapped in `Staff/JobEndpoints.cs`.
 
+### Supported API version in fallback routes
+
+- **Rule**: The fallback must recognize supported major versions using the same matching semantics as mapped API routes. An unknown endpoint within a supported version receives 404, not `unsupported-version`.
+- **Sources**: FR-007/017/041; T030/T038; `contracts/http-conventions.md`: Versioning.
+- **Tasks**: T407
+- **Occurrences**: `Herberger.Platform.Api/Routing/ApiRoutes.cs` (`MapApiFallbacks` and `Unmatched` for Management, Client and Staff). Literal route segments match `V1`, but the shared fallback tests the version against `v1` using an ordinal case-sensitive comparison.
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -247,3 +255,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 113 · gaps 3 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 114 · gaps 2 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 115 · gaps 3 · settled 2 · new open decisions 0
+- 2026-12-27 · Phase 116 · gaps 2 · settled 3 · new open decisions 0
