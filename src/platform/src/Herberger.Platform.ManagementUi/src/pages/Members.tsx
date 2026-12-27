@@ -25,6 +25,8 @@ const memberKey = (member: Member) => member.id;
 
 type MemberChange = 'administrator' | 'revoke' | 'reinvite';
 
+const removeAdministratorLabel = 'Remove administrator access';
+
 interface UncheckedChange {
   member: Member;
   operation: MemberChange;
@@ -79,12 +81,15 @@ export function Members() {
   const running = useRef(new Set<string>());
   const [pending, setPending] = useState(new Map<string, MemberChange | 'check'>());
   const [unchecked, setUnchecked] = useState(new Map<string, UncheckedChange>());
-  const [revoking, setRevoking] = useState<Member | null>(null);
+  const [confirmation, setConfirmation] = useState<{
+    member: Member;
+    operation: 'administrator' | 'revoke';
+  } | null>(null);
   const listHeading = useRef<HTMLHeadingElement>(null);
   const rowActions = useRef(new Map<string, HTMLElement>());
   const focusReturn = useRef<{ id: string; control: Element } | null>(null);
 
-  if (list.accessDenied && revoking !== null) setRevoking(null);
+  if (list.accessDenied && confirmation !== null) setConfirmation(null);
 
   const preserveFocus = (id: string) => {
     const control = document.activeElement;
@@ -189,11 +194,9 @@ export function Members() {
     });
   };
 
-  const revoke = async () => {
-    if (revoking !== null) {
-      await change(revoking, 'revoke');
-    }
-  };
+  const removingAdministrator = confirmation?.operation === 'administrator';
+  const confirmationLabel = removingAdministrator ? removeAdministratorLabel : 'Revoke access';
+  const memberName = confirmation?.member.displayName;
 
   return (
     <>
@@ -286,7 +289,7 @@ export function Members() {
                   </div>
                 );
               }
-              const accessLabel = m.isAdministrator ? 'Remove administrator access' : 'Grant administrator access';
+              const accessLabel = m.isAdministrator ? removeAdministratorLabel : 'Grant administrator access';
               return (
                 <div
                   className="row-actions"
@@ -302,7 +305,10 @@ export function Members() {
                     pendingLabel="Saving…"
                     pendingAnnouncement={`Saving administrator access for ${m.displayName}.`}
                     nameSuffix={` for ${m.displayName}`}
-                    onClick={() => void change(m, 'administrator')}
+                    onClick={() => {
+                      if (m.isAdministrator) setConfirmation({ member: m, operation: 'administrator' });
+                      else void change(m, 'administrator');
+                    }}
                   >
                     {accessLabel}
                   </PendingButton>
@@ -311,7 +317,7 @@ export function Members() {
                     className="danger"
                     disabled={busy}
                     aria-label={`Revoke access for ${m.displayName}`}
-                    onClick={() => setRevoking(m)}
+                    onClick={() => setConfirmation({ member: m, operation: 'revoke' })}
                   >
                     Revoke access
                   </button>
@@ -322,14 +328,20 @@ export function Members() {
         ]}
       />
       <ConfirmDialog
-        open={revoking !== null}
+        open={confirmation !== null}
         focusFallback={listHeading}
-        title="Revoke access"
-        message={`Revoke access for ${revoking?.displayName ?? ''}? They are signed out at once and can’t sign in until they are invited again.`}
-        confirmLabel="Revoke access"
-        pendingLabel="Revoking…"
-        onConfirm={revoke}
-        onCancel={() => setRevoking(null)}
+        title={confirmationLabel}
+        message={
+          removingAdministrator
+            ? `${memberName} will lose club-administration access but retain member access and existing team assignments.`
+            : `Revoke access for ${memberName}? They are signed out at once and can’t sign in until they are invited again.`
+        }
+        confirmLabel={confirmationLabel}
+        pendingLabel={removingAdministrator ? 'Saving…' : 'Revoking…'}
+        onConfirm={async () => {
+          if (confirmation !== null) await change(confirmation.member, confirmation.operation);
+        }}
+        onCancel={() => setConfirmation(null)}
       />
     </>
   );

@@ -402,6 +402,49 @@ test('revoking asks for confirmation with Cancel focused, then sends If-Match', 
   expect(calls.find((c) => c.method === 'POST')?.headers['If-Match']).toBe('"3"');
 });
 
+test('removing administrator access writes only on confirmation and restores keyboard focus', async () => {
+  const calls = fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/members', body: page([{ ...coach, isAdministrator: true }]) },
+    { method: 'PATCH', path: `/members/${coach.id}`, body: { ...coach, version: 4 } },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/members');
+  const remove = await screen.findByRole('button', { name: 'Remove administrator access for Cole Coach' });
+  const patches = () => calls.filter(({ method }) => method === 'PATCH');
+  const open = async () => {
+    await user.click(remove);
+    const dialog = screen.getByRole('dialog', { name: 'Remove administrator access' });
+    expect(dialog).toHaveTextContent(
+      'Cole Coach will lose club-administration access but retain member access and existing team assignments.',
+    );
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    expect(patches()).toHaveLength(0);
+    return dialog;
+  };
+
+  await user.click(within(await open()).getByRole('button', { name: 'Cancel' }));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(remove).toHaveFocus();
+  expect(patches()).toHaveLength(0);
+
+  fireEvent(await open(), new Event('cancel', { cancelable: true }));
+  await vi.waitFor(() => expect(remove).toHaveFocus());
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(patches()).toHaveLength(0);
+
+  await user.click(within(await open()).getByRole('button', { name: 'Remove administrator access' }));
+  expect(await screen.findByText('Cole Coach no longer has administrator access.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Grant administrator access for Cole Coach' })).toHaveFocus();
+  expect(patches()).toEqual([
+    expect.objectContaining({
+      path: `/members/${coach.id}`,
+      body: { isAdministrator: false },
+      headers: expect.objectContaining({ 'If-Match': '"3"' }),
+    }),
+  ]);
+});
+
 test('more members load on request', async () => {
   const second = { ...coach, id: '00000000-0000-0000-0000-000000000009', displayName: 'Second Page' };
   fakeApi([
@@ -535,8 +578,11 @@ test('another row can finish without clearing a pending grant or unlocking its s
     delay: removeResponse.promise,
   });
   await user.click(remove);
-  expect(remove).toHaveTextContent('Saving…');
-  expect(remove).toHaveAccessibleName('Saving… for Cole Coach');
+  const dialog = screen.getByRole('dialog', { name: 'Remove administrator access' });
+  const confirm = within(dialog).getByRole('button', { name: 'Remove administrator access' });
+  await user.click(confirm);
+  expect(confirm).toHaveTextContent('Saving…');
+  expect(confirm).toHaveAttribute('aria-busy', 'true');
   removeResponse.resolve();
   expect(await screen.findByText('Cole Coach no longer has administrator access.')).toBeVisible();
   expect(calls.filter(({ method }) => method === 'PATCH').map(({ headers }) => headers['If-Match'])).toEqual([
@@ -601,6 +647,7 @@ test.each([
     suffix: '',
     message: 'Cole Coach no longer has administrator access.',
     cell: 'No',
+    confirmation: 'Remove administrator access',
   },
   {
     before: coach,
@@ -610,6 +657,7 @@ test.each([
     suffix: '/revoke',
     message: 'Cole Coach’s access is revoked.',
     cell: 'Access revoked',
+    confirmation: 'Revoke access',
   },
   {
     before: { ...coach, status: 'revoked' },
@@ -638,9 +686,9 @@ test.each([
   renderApp('/members');
   await user.click(await screen.findByRole('button', { name: 'Load more' }));
   await user.click(await screen.findByRole('button', { name: operation.button }));
-  if (operation.suffix === '/revoke') {
-    const dialog = screen.getByRole('dialog', { name: 'Revoke access' });
-    await user.click(within(dialog).getByRole('button', { name: 'Revoke access' }));
+  if (operation.confirmation !== undefined) {
+    const dialog = screen.getByRole('dialog', { name: operation.confirmation });
+    await user.click(within(dialog).getByRole('button', { name: operation.confirmation }));
   }
   const start = calls.length;
   routes.push({ path: `/members/${coach.id}`, body: operation.after });

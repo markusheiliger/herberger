@@ -1784,9 +1784,17 @@ test('management actions acknowledge within 100 ms and 95% finish within 1 s', a
         status,
         `${memberName} now has administrator access.`,
       );
+      await record(
+        'open remove administrator access confirmation',
+        page.getByRole('button', { name: `Remove administrator access for ${memberName}` }),
+        'dialog[open] h2',
+        'Remove administrator access',
+      );
+      const removeAdministrator = page.getByRole('dialog', { name: 'Remove administrator access' });
+      await expect(removeAdministrator.getByRole('button', { name: 'Cancel' })).toBeFocused();
       await submit(
         'remove administrator access',
-        page.getByRole('button', { name: `Remove administrator access for ${memberName}` }),
+        removeAdministrator.getByRole('button', { name: 'Remove administrator access' }),
         'Saving…',
         status,
         `${memberName} no longer has administrator access.`,
@@ -2288,7 +2296,8 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
     for (const change of [
       {
         action: 'Remove administrator access',
-        control: `Remove administrator access for ${member.displayName}`,
+        control: 'Remove administrator access',
+        opener: `Remove administrator access for ${member.displayName}`,
         mutation: `PATCH ${memberPath}`,
         pending: 'Saving…',
         current: { ...member, version: 3 },
@@ -2297,6 +2306,7 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
       {
         action: 'Revoke member access',
         control: 'Revoke access',
+        opener: `Revoke access for ${member.displayName}`,
         mutation: `POST ${memberPath}/revoke`,
         pending: 'Revoking…',
         current: { ...member, version: 4, status: 'revoked' },
@@ -2314,8 +2324,12 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
       const [method, path] = change.mutation.split(' ');
       mock(method, path, lost);
       mock('GET', memberPath, { json: change.current });
-      if (change.control === 'Revoke access') await button(`Revoke access for ${member.displayName}`).click();
-      await initial(change.action, button(change.control), change.mutation, change.pending, {
+      let control = button(change.control);
+      if (change.opener !== undefined) {
+        await button(change.opener).click();
+        control = page.getByRole('dialog', { name: change.control }).getByRole('button', { name: change.control });
+      }
+      await initial(change.action, control, change.mutation, change.pending, {
         selector: status,
         text: change.result,
       });
