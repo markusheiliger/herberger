@@ -524,6 +524,108 @@ test.describe('feedback inside an unrelated modal', () => {
   });
 });
 
+for (const scenario of [
+  {
+    page: '/analyses',
+    parameter: 'stage',
+    matching: 'waiting',
+    empty: 'detecting',
+    item: { ...receiptAnalysis, stage: 'waiting' },
+    cell: receiptAnalysis.videoFileName,
+    emptyGuidance: 'Nothing is in this stage. Choose Everything under Show to view all stages.',
+    live: true,
+  },
+  {
+    page: '/email-deliveries',
+    parameter: 'status',
+    matching: 'queued',
+    empty: 'sent',
+    item: { ...receiptDelivery, status: 'queued' },
+    cell: receiptDelivery.recipient,
+    emptyGuidance: 'No sent email deliveries. Choose All deliveries under Show to view other statuses.',
+    live: false,
+  },
+]) {
+  test(`keyboard filter on ${scenario.page} announces matching and empty results without moving focus`, async ({
+    page,
+  }) => {
+    const management = '**/api/management/v1';
+    await page.route(`${management}/me`, (route) =>
+      route.fulfill({ json: { id: 'filter-admin', displayName: 'Admin', isAdministrator: true } }),
+    );
+    const matchingResponse = deferred();
+    const supersededResponse = deferred();
+    const supersededSettled = deferred();
+    let refreshed = false;
+    let supersede = false;
+    await page.route(`${management}${scenario.page}?*`, async (route) => {
+      const value = new URL(route.request().url()).searchParams.get(scenario.parameter);
+      if (value === scenario.matching) {
+        if (supersede) {
+          await supersededResponse.promise;
+          await route.fulfill({ json: { items: [scenario.item], nextCursor: null } });
+          supersededSettled.resolve();
+          return;
+        }
+        await matchingResponse.promise;
+      }
+      const items = value === scenario.matching && !refreshed ? [scenario.item] : [];
+      return route.fulfill({ json: { items, nextCursor: null } });
+    });
+    const now = new Date('2026-01-01T00:00:00Z');
+    await page.clock.install({ time: now });
+    await page.clock.pauseAt(new Date(now.getTime() + 1000));
+    await page.goto(scenario.page);
+    const filter = page.getByRole('combobox', { name: 'Show' });
+    const feedback = page.locator('main .list-status[aria-live="polite"]');
+    const cell = page.getByRole('cell', { name: scenario.cell, exact: true });
+
+    try {
+      await expect(feedback).toBeEmpty();
+      await tabTo(page, filter);
+      await page.keyboard.press('ArrowDown');
+      await expect(filter).toHaveValue(scenario.matching);
+      await expect(feedback).toHaveText('Loading…');
+      matchingResponse.resolve();
+      await expect(cell).toBeVisible();
+      await expect(feedback).toHaveText('1 matching item loaded.');
+      await expect(filter).toBeFocused();
+
+      if (scenario.live) {
+        refreshed = true;
+        await page.clock.fastForward(1500);
+        await expect(cell).toHaveCount(0);
+        await expect(feedback).toHaveText('1 matching item loaded.');
+        await expect(filter).toBeFocused();
+      }
+
+      await page.keyboard.press('ArrowDown');
+      await expect(filter).toHaveValue(scenario.empty);
+      await expect(page.getByText(scenario.emptyGuidance, { exact: true })).toBeVisible();
+      await expect(feedback).toHaveText('No matching items.');
+      await expect(filter).toBeFocused();
+
+      supersede = true;
+      const requested = page.waitForRequest(
+        (request) => new URL(request.url()).searchParams.get(scenario.parameter) === scenario.matching,
+      );
+      await page.keyboard.press('ArrowUp');
+      await requested;
+      await expect(feedback).toHaveText('Loading…');
+      await page.keyboard.press('ArrowDown');
+      await expect(feedback).toHaveText('No matching items.');
+      supersededResponse.resolve();
+      await supersededSettled.promise;
+      await expect(feedback).toHaveText('No matching items.');
+      await expect(cell).toHaveCount(0);
+      await expect(filter).toBeFocused();
+    } finally {
+      matchingResponse.resolve();
+      supersededResponse.resolve();
+    }
+  });
+}
+
 test('empty email delivery filters explain how to find or generate entries', async ({ page }) => {
   const management = '**/api/management/v1';
   await page.route(`${management}/me`, (route) =>

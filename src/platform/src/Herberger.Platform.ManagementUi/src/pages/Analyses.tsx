@@ -28,6 +28,7 @@ export function Analyses() {
   const list = usePagedList(stage === '' ? '/analyses' : `/analyses?stage=${stage}`, {
     key: analysisKey,
     live: true,
+    announceFilterChanges: true,
     onAccessDenied,
   });
   const [deleting, setDeleting] = useState<Deleting | null>(null);

@@ -15,6 +15,7 @@ export function EmailDeliveries() {
   const [status, setStatus] = useState('failed');
   const onAccessDenied = useOperationListDenial('delivery');
   const list = usePagedList<EmailDelivery>(status === '' ? '/email-deliveries' : `/email-deliveries?status=${status}`, {
+    announceFilterChanges: true,
     onAccessDenied,
   });
   const { reload } = list;

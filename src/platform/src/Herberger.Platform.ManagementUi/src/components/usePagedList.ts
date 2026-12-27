@@ -2,6 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { boundedRequest } from '../api/boundedRequest';
 import { ApiError, isAccessDenial, pagePath, type Page } from '../api/client';
 
+interface FilterResult {
+  count: number;
+  hasMore: boolean;
+}
+
 export interface PagedList<T> {
   items: T[];
   loading: boolean;
@@ -11,6 +16,7 @@ export interface PagedList<T> {
   hasMore: boolean;
   appended: number | null;
   firstPageRetry: boolean;
+  filterResult?: FilterResult | null;
   loadMore: () => void;
   reload: () => void;
   retryFirstPage: () => void;
@@ -29,6 +35,7 @@ interface ListState<T> {
   appended: number | null;
   refreshError: boolean;
   firstPageRetry: boolean;
+  filterResult: FilterResult | 'pending' | null;
 }
 
 type Loaded<T> = { page: Page<T> } | { error: ApiError };
@@ -42,6 +49,7 @@ interface Refresh<T> {
 interface PagedListOptions<T> {
   key?: (item: T) => string;
   live?: boolean;
+  announceFilterChanges?: boolean;
   onAccessDenied?: (error: ApiError) => void;
 }
 
@@ -77,7 +85,7 @@ function applied<T>(state: ListState<T>, loaded: Loaded<T>, append: boolean, key
   if ('error' in loaded) {
     return isAccessDenial(loaded.error)
       ? denied(state, loaded.error)
-      : { ...state, loading: false, error: loaded.error };
+      : { ...state, loading: false, error: loaded.error, filterResult: null };
   }
   let pages = append ? state.pages : [];
   let items = loaded.page.items;
@@ -101,6 +109,11 @@ function applied<T>(state: ListState<T>, loaded: Loaded<T>, append: boolean, key
     loading: false,
     error: null,
     appended: append ? items.length : null,
+    // Snapshot the explicit filter result so background refreshes do not change its announcement.
+    filterResult:
+      !append && state.filterResult === 'pending'
+        ? { count: items.length, hasMore: loaded.page.nextCursor !== null }
+        : null,
   };
 }
 
@@ -115,13 +128,14 @@ function initialList<T>(source: string, path: string, firstPageRetry = false): L
     appended: null,
     refreshError: false,
     firstPageRetry,
+    filterResult: null,
   };
 }
 
 /** Loads a list page by page with "Load more" (docs/ux-conventions.md § Lists). */
 export function usePagedList<T>(
   path: string,
-  { key, live = false, onAccessDenied }: PagedListOptions<T> = {},
+  { key, live = false, announceFilterChanges = false, onAccessDenied }: PagedListOptions<T> = {},
 ): PagedList<T> & { isDenied: () => boolean } {
   const [generation, setGeneration] = useState({ id: 0, retry: false });
   const source = `${path}#${generation.id}`;
@@ -138,7 +152,11 @@ export function usePagedList<T>(
 
   // A new path or a reload starts over; resetting during render avoids showing the previous list's items.
   if (state.source !== source) {
-    setState(initialList<T>(source, path, state.path === path && generation.retry));
+    setState({
+      ...initialList<T>(source, path, state.path === path && generation.retry),
+      filterResult:
+        (announceFilterChanges && state.path !== path) || state.filterResult === 'pending' ? 'pending' : null,
+    });
   }
 
   useEffect(() => {
@@ -249,7 +267,7 @@ export function usePagedList<T>(
     request.foreground = new AbortController();
     request.refresh?.controller.abort();
     request.refresh = null;
-    setState((current) => ({ ...current, loading: true, error: null, appended: null }));
+    setState((current) => ({ ...current, loading: true, error: null, appended: null, filterResult: null }));
     void load<T>(path, cursor, request.foreground).then((loaded) => {
       if (active.current === request) {
         if ('page' in loaded) {
@@ -286,6 +304,7 @@ export function usePagedList<T>(
     hasMore: state.cursor !== null,
     appended: state.appended,
     firstPageRetry: state.firstPageRetry,
+    filterResult: state.filterResult === 'pending' ? null : state.filterResult,
     loadMore,
     reload,
     retryFirstPage,
