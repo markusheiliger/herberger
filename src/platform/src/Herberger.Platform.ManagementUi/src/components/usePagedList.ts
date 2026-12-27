@@ -43,7 +43,6 @@ interface ActiveList<T> {
   depth: number;
   denied: boolean;
   needsRebase: boolean;
-  reloadFailed: boolean;
   foreground: { intent: ReadIntent; controller: AbortController } | null;
   refresh: Refresh<T> | null;
 }
@@ -209,7 +208,6 @@ export function usePagedList<T>(
             setState((current) => (current.path === path ? denied(current, error) : current));
           } else {
             request.needsRebase = intent === 'rebase';
-            if (intent === 'reload') request.reloadFailed = true;
             setState((current) =>
               current.path === path
                 ? { ...current, loading: false, error, firstPageRetry: null, filterResult: null }
@@ -222,7 +220,6 @@ export function usePagedList<T>(
         request.cursor = cursor;
         request.depth = intent === 'more' ? depth + 1 : pages.length;
         request.needsRebase = false;
-        request.reloadFailed = false;
         setState((current) => {
           if (current.path !== path) return current;
           if (intent !== 'rebase') {
@@ -261,7 +258,6 @@ export function usePagedList<T>(
       depth: 0,
       denied: false,
       needsRebase: false,
-      reloadFailed: false,
       foreground: null,
       refresh: null,
     };
@@ -280,7 +276,9 @@ export function usePagedList<T>(
     let timer: ReturnType<typeof setTimeout>;
     const refresh = async () => {
       if (request.denied) return;
-      if (request.foreground === null && (request.depth > 0 || request.reloadFailed)) {
+      if (request.foreground === null) {
+        // With no foreground read running, zero depth means the first page failed.
+        const recoveringFirstPage = request.depth === 0;
         // Walk fresh cursors from the head, one request per tick, and publish the prefix together.
         const draft = (request.refresh ??= { pages: [], cursor: null, controller: new AbortController() });
         const loaded = await load<T>(path, draft.cursor, draft.controller);
@@ -292,11 +290,8 @@ export function usePagedList<T>(
             if (draft.cursor === null || draft.pages.length === Math.max(1, request.depth)) {
               request.refresh = null;
               const { cursor } = draft;
-              const { needsRebase, reloadFailed } = request;
-              if (reloadFailed) {
-                request.depth = draft.pages.length;
-                request.reloadFailed = false;
-              }
+              const { needsRebase } = request;
+              if (recoveringFirstPage) request.depth = draft.pages.length;
               // A poll only refreshes the loaded prefix. Keep the failed paging action retryable,
               // even if that prefix now reaches the end of the list.
               if (!needsRebase) request.cursor = cursor;
@@ -308,7 +303,7 @@ export function usePagedList<T>(
                       ...current,
                       pages,
                       cursor: needsRebase ? current.cursor : cursor,
-                      error: reloadFailed || (!needsRebase && cursor === null) ? null : current.error,
+                      error: recoveringFirstPage || (!needsRebase && cursor === null) ? null : current.error,
                       appended: null,
                       refreshError: false,
                     }

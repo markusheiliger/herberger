@@ -2703,6 +2703,113 @@ test.describe('retry feedback on live lists', () => {
     claimedAt: receiptCreatedAt,
     progressPercent: 40,
   };
+  for (const entry of ['Processing entry', 'Processing stage change', 'Staff Manager job history'] as const) {
+    for (const retryFails of [false, true]) {
+      test(`${entry} recovers by polling after a failed first-page ${retryFails ? 'retry' : 'load'}`, async ({
+        page,
+      }) => {
+        const jobs = entry === 'Staff Manager job history';
+        const filtered = entry === 'Processing stage change';
+        const endpoint = jobs ? `${collection}/${manager.id}/attempts?*` : '**/api/management/v1/analyses?*';
+        const latest = {
+          ...receiptAnalysis,
+          id: 'new-rendering',
+          videoFileName: 'Newly rendering.mkv',
+          stage: 'rendering',
+        };
+        const reads: { stage: string | null; cursor: string | null }[] = [];
+        const initialError = 'This list is temporarily unavailable. Try again.';
+        const retryError = 'This list is still unavailable. Try again.';
+        let available = false;
+        await page.route('**/api/management/v1/me', (route) =>
+          route.fulfill({ json: { id: 'admin', displayName: 'Admin', isAdministrator: true } }),
+        );
+        await page.route(`${collection}?*`, (route) => route.fulfill({ json: { items: [manager], nextCursor: null } }));
+        await page.route(endpoint, (route) => {
+          const { searchParams } = new URL(route.request().url());
+          const stage = searchParams.get('stage');
+          reads.push({ stage, cursor: searchParams.get('cursor') });
+          if (filtered && reads.length === 1) {
+            return route.fulfill({ json: { items: [receiptAnalysis], nextCursor: null } });
+          }
+          if (!available) {
+            return route.fulfill({
+              status: 503,
+              json: { title: reads.length === (filtered ? 2 : 1) ? initialError : retryError },
+            });
+          }
+          return route.fulfill({ json: { items: retryFails ? [] : [jobs ? attempt : latest], nextCursor: null } });
+        });
+        const now = new Date('2026-01-01T00:00:00Z');
+        await page.clock.install({ time: now });
+        await page.clock.pauseAt(new Date(now.getTime() + 1000));
+
+        await page.goto(jobs ? '/staff-managers' : '/analyses');
+        if (jobs) await keyboardPress(page, page.getByRole('button', { name: `Show jobs of ${manager.displayName}` }));
+        const list = page.getByRole('region', {
+          name: jobs ? `Jobs claimed by ${manager.displayName}` : 'Processing requests of the club',
+        });
+        const filter = page.getByRole('combobox', { name: 'Show' });
+        const oldRow = list.getByRole('cell', { name: receiptAnalysis.videoFileName, exact: true });
+        if (filtered) {
+          await expect(oldRow).toBeVisible();
+          await tabTo(page, filter);
+          await page.keyboard.press('r');
+          await expect(filter).toHaveValue('rendering');
+        }
+
+        const alert = list.getByRole('alert');
+        const retry = list.getByRole('button', { name: 'Try again' });
+        await expect(alert).toHaveText(initialError);
+        await tabTo(page, retry);
+        if (retryFails) {
+          await page.keyboard.press('Enter');
+          await expect(alert).toHaveText(retryError);
+        }
+        await expect(retry).toBeEnabled();
+        await expect(retry).toBeFocused();
+        const status = list.locator('.list-status[aria-live="polite"]');
+        await expect(status).toBeEmpty();
+
+        await page.clock.runFor(1500);
+        await expect(
+          list.getByText('Could not refresh this list. It will be checked again automatically.'),
+        ).toBeVisible();
+        await expect(alert).toHaveText(retryFails ? retryError : initialError);
+        await expect(retry).toBeEnabled();
+        await expect(retry).toBeFocused();
+
+        available = true;
+        await page.clock.runFor(1500);
+        const recovery = retryFails
+          ? list.getByText(
+              jobs
+                ? "This Staff Manager hasn't claimed any jobs yet. Jobs appear here after it claims work."
+                : filtered
+                  ? 'Nothing is in this stage. Choose Everything under Show to view all stages.'
+                  : 'Nothing has been processed yet. Coaches request processing in the Client.',
+              { exact: true },
+            )
+          : list.locator('caption');
+        if (!retryFails) {
+          await expect(
+            list.getByRole('cell', { name: jobs ? '40 %' : latest.videoFileName, exact: true }),
+          ).toBeVisible();
+        }
+        await expect(recovery).toBeVisible();
+        await expect(recovery).toBeFocused();
+        await expect(alert).toHaveCount(0);
+        await expect(retry).toHaveCount(0);
+        await expect(oldRow).toHaveCount(0);
+        await expect(status).toBeEmpty();
+        expect(reads).toEqual([
+          ...(filtered ? [{ stage: null, cursor: null }] : []),
+          ...Array.from({ length: retryFails ? 4 : 3 }, () => ({ stage: filtered ? 'rendering' : null, cursor: null })),
+        ]);
+      });
+    }
+  }
+
   for (const scenario of [
     {
       name: 'Processing',
