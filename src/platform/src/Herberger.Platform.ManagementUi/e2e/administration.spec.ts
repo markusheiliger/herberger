@@ -1932,6 +1932,75 @@ for (const failFirst of [false, true]) {
 }
 
 for (const moveAway of [false, true]) {
+  test(`checking an active Staff Manager in the list respects keyboard focus (moved away: ${moveAway})`, async ({
+    page,
+  }) => {
+    const collection = '**/api/management/v1/staff-managers';
+    const manager = {
+      id: 'active-runner',
+      displayName: 'Active runner',
+      contactEmail: 'active@e2e.example.org',
+      status: 'active',
+      registeredAt: receiptCreatedAt,
+    };
+    const detail = `${collection}/${manager.id}`;
+    const response = deferred();
+    let revocations = 0;
+    let checks = 0;
+    await page.route('**/api/management/v1/me', (route) =>
+      route.fulfill({ json: { id: 'admin', displayName: 'Admin', isAdministrator: true } }),
+    );
+    await page.route(`${collection}?*`, (route) => route.fulfill({ json: { items: [manager] } }));
+    await page.route(`${detail}/revoke`, (route) => {
+      revocations++;
+      return route.fulfill({ status: 502 });
+    });
+    await page.route(detail, async (route) => {
+      if (++checks <= 2) return route.fulfill({ status: 503 });
+      await response.promise;
+      return route.fulfill({ json: manager });
+    });
+
+    await page.goto('/staff-managers');
+    const revoke = page.getByRole('button', { name: `Revoke ${manager.displayName}` });
+    await expect(revoke).toBeVisible();
+    await keyboardPress(page, revoke);
+    const dialog = page.getByRole('dialog', { name: 'Revoke Staff Manager' });
+    await keyboardPress(page, dialog.getByRole('button', { name: 'Revoke', exact: true }));
+    await expect(dialog).toBeHidden();
+
+    const check = page.getByRole('button', { name: `Check registration: ${manager.displayName}` });
+    await Promise.all([page.waitForResponse(detail), keyboardPress(page, check)]);
+    await expect(check).toBeEnabled();
+    await expect(check).toBeFocused();
+    await expect(page.getByRole('alert').filter({ hasText: 'Use Check registration to try again' })).toBeVisible();
+
+    const showJobs = page.getByRole('button', { name: `Show jobs of ${manager.displayName}` });
+    try {
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('button', { name: `Checking registration…: ${manager.displayName}` })).toBeFocused();
+      if (moveAway) await tabTo(page, showJobs);
+    } finally {
+      response.resolve();
+    }
+    await expect(page.getByRole('alert').filter({ hasText: 'is still active' })).toContainText(
+      'The current registration does not confirm revocation. Review it before trying again.',
+    );
+    await expect(check).toHaveCount(0);
+    await expect(moveAway ? showJobs : page.getByRole('heading', { name: 'All registrations' })).toBeFocused();
+    if (!moveAway) await tabTo(page, showJobs);
+    await page.keyboard.press('Tab');
+    await expect(revoke).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    expect(revocations).toBe(1);
+    expect(checks).toBe(3);
+  });
+}
+
+for (const moveAway of [false, true]) {
   test(`checking a recovered Staff Manager registration respects keyboard focus (moved away: ${moveAway})`, async ({
     page,
   }) => {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { api, isAccessDenial, isMutationAccessDenial, UnconfirmedMutation, type ApiError } from '../api/client';
 import { boundedRequest } from '../api/boundedRequest';
 import type { ManagerAttempt, StaffManager, StaffManagerRegistered } from '../api/types';
@@ -36,6 +36,7 @@ export function StaffManagers() {
   const [unconfirmed, setUnconfirmed] = useState(new Map<string, RevocationDenial | null>());
   const [checking, setChecking] = useState(new Set<string>());
   const checks = useRef(new Map<string, AbortController>());
+  const checkedControl = useRef<HTMLButtonElement | null>(null);
 
   if (list.accessDenied) {
     if (secret !== null) setSecret(null);
@@ -51,6 +52,14 @@ export function StaffManagers() {
       active.clear();
     };
   }, []);
+
+  useLayoutEffect(() => {
+    const control = checkedControl.current;
+    checkedControl.current = null;
+    if (control !== null && !control.isConnected && document.activeElement === document.body) {
+      listHeading.current?.focus();
+    }
+  }, [unconfirmed]);
 
   const revokedMessage = (manager: StaffManager) =>
     `${manager.displayName} lost access immediately. Open job attempts will be closed in the background. The revocation email is queued.`;
@@ -68,6 +77,9 @@ export function StaffManagers() {
         new Error('Checking the registration timed out.'),
       );
       if (list.isDenied()) return;
+      if (data.status === 'active' && checkButton !== undefined && document.activeElement === checkButton) {
+        checkedControl.current = checkButton;
+      }
       list.replace(data, managerKey);
       setUnconfirmed((current) => {
         const next = new Map(current);
@@ -234,13 +246,7 @@ export function StaffManagers() {
                         m.id === recovered?.id ? undefined : `Checking registration: ${m.displayName}.`
                       }
                       nameSuffix={`: ${m.displayName}`}
-                      onClick={(event) => {
-                        const button = event.currentTarget;
-                        void checkRevocation(m, button).then(() => {
-                          if (!button.isConnected && document.activeElement === document.body)
-                            listHeading.current?.focus();
-                        });
-                      }}
+                      onClick={(event) => void checkRevocation(m, event.currentTarget)}
                     >
                       Check registration
                     </PendingButton>
