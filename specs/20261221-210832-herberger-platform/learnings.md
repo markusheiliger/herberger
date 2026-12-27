@@ -254,6 +254,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T421
 - **Occurrences**: Management UI `src/pages/StaffManagers.tsx` (page introduction calls Staff Managers computers and says they see only jobs they have claimed, despite the available-jobs discovery contract).
 
+### Team archive reconciliation timing
+
+- **Rule**: The Management timing gate must measure the actual final result of archive reconciliation. A definitive 404 ends the action with Close-only guidance; a transient read failure is a separate retryable outcome.
+- **Sources**: Constitution VII/IX; FR-016; US2/AC5; SC-006; T060; `contracts/management-api.md`: Responsiveness.
+- **Tasks**: T422
+- **Occurrences**: Management UI `e2e/performance.spec.ts` (reconciliation checks and retries, stale-version archive scenario) expects retry guidance after a 404 and then attempts another check in the same dialog. Chromium reported no matching final result and showed the Close-only missing-team guidance from `src/pages/Teams.tsx` (`ArchiveDialog`).
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -308,3 +315,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 128 · gaps 1 · settled 0 · new open decisions 0
 - 2026-12-27 · Phase 129 · gaps 1 · settled 1 · new open decisions 0
 - 2026-12-27 · Phase 130 · gaps 1 · settled 2 · new open decisions 0
+- 2026-12-27 · Phase 131 · gaps 1 · settled 3 · new open decisions 0
