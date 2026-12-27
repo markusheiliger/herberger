@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Net;
 using System.Xml;
 using System.Xml.Linq;
@@ -149,11 +148,11 @@ public sealed class ObjectStore : IDisposable
                 BucketName = Bucket,
                 Key = key,
                 Verb = HttpVerb.PUT,
+                UploadId = uploadId,
+                PartNumber = partNumber,
                 Expires = DateTime.UtcNow.Add(_writeAttemptBudget + PresignedReadLifetime),
                 Protocol = _unsignedPayloads ? Protocol.HTTPS : Protocol.HTTP,
             };
-            signing.Parameters.Add("uploadId", uploadId);
-            signing.Parameters.Add("partNumber", partNumber.ToString(CultureInfo.InvariantCulture));
             var signedUrl = await _client.GetPreSignedURLAsync(signing).ConfigureAwait(false);
 
             using var request = new HttpRequestMessage(HttpMethod.Put, new Uri(signedUrl))
