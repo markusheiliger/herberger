@@ -491,7 +491,7 @@ function SecretDialog({
     copying.current = true;
     setWriteOutstanding(true);
     setCopied('copying');
-    // Let pending feedback paint and clear the previous alert before announcing a fast failure.
+    // Let pending feedback replace the previous notice for a frame before announcing another result.
     const pendingPaint = new Promise<void>((resolve) => {
       const fallback = setTimeout(resolve, 250); // Animation frames may be suspended in a background tab.
       requestAnimationFrame(() =>
@@ -501,16 +501,16 @@ function SecretDialog({
         }),
       );
     });
+    let result: 'copied' | 'failed' = 'copied';
     try {
       await navigator.clipboard.writeText(registered.secret);
-      setCopied((current) => (current === 'copying' ? 'copied' : current));
     } catch {
-      await pendingPaint;
-      setCopied((current) => (current === 'copying' ? 'failed' : current));
-    } finally {
-      copying.current = false;
-      setWriteOutstanding(false);
+      result = 'failed';
     }
+    await pendingPaint;
+    setCopied((current) => (current === 'copying' ? result : current));
+    copying.current = false;
+    setWriteOutstanding(false);
   };
 
   return (

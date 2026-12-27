@@ -319,6 +319,39 @@ test('rejected Staff Manager secret copies meet the feedback budgets', async ({ 
   expectWithinBudget(timings);
 });
 
+test('immediate Staff Manager secret copy success shows fresh feedback on each attempt', async ({ page }) => {
+  const dialog = await openClipboardDialog(page);
+  await page.evaluate(() => {
+    const written = Promise.resolve();
+    navigator.clipboard.writeText = () => written;
+  });
+
+  const copy = dialog.getByRole('button', { name: 'Copy secret', exact: true });
+  const status = dialog.getByRole('status');
+  const timings: Array<Timing & { action: string }> = [];
+  await expect(status).toBeEmpty();
+  for (const attempt of [1, 2]) {
+    timings.push({
+      action: `successful secret copy ${attempt}`,
+      ...(await measure(
+        copy,
+        { selector: clipboardPending.selector, text: 'Copied.' },
+        {
+          pending: clipboardPending,
+          pendingControlText: 'Copying…',
+          requirePending: true,
+          allowRepeatedResult: attempt === 2,
+        },
+      )),
+    });
+    await expect(status).toHaveText('Copied.');
+    await expect(copy).toBeFocused();
+    await expect(copy).toBeEnabled();
+    await expect(dialog).not.toContainText(clipboardRegistration.secret);
+  }
+  expectWithinBudget(timings);
+});
+
 for (const failure of ['missing Clipboard API', 'synchronous writeText error'] as const) {
   test(`immediate Staff Manager secret copy failure (${failure}) shows fresh feedback on each attempt`, async ({
     page,
@@ -1970,15 +2003,6 @@ test('management actions acknowledge within 100 ms and 95% finish within 1 s', a
         if (route.request().method() !== 'GET') await allowPendingPaint(page);
         await route.fallback();
       });
-      await page.addInitScript(() => {
-        const clipboard = navigator.clipboard;
-        const writeText = clipboard.writeText.bind(clipboard);
-        clipboard.writeText = async (text) => {
-          await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
-          await writeText(text);
-        };
-      });
-
       await page.route(
         '**/api/management/v1/members?*',
         async (route) => {
