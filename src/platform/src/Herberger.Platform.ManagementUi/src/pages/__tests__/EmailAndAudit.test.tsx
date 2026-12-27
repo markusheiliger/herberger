@@ -136,7 +136,9 @@ test('email retry status recovers from an outage but pauses on denial without lo
 
   routes.push({ path, status: 503 });
   await tick();
-  expect(background().getByText(/Delivery status is unavailable/)).toHaveTextContent(/automatically/);
+  expect(background().getByText(/Delivery status is unavailable/)).toHaveTextContent(
+    /new@example\.org: .*automatically/,
+  );
   routes.push({ path, body: { status: 'queued' } });
   await tick();
   expect(background().getByText(/Queued for delivery/)).toBeInTheDocument();
@@ -145,7 +147,9 @@ test('email retry status recovers from an outage but pauses on denial without lo
   const dialog = screen.getByRole('dialog', { name: 'Archive team' });
   routes.push({ path, status: 403, body: { title: 'Forbidden', contact: 'Ada Admin' } });
   await tick();
-  expectModalDenial(dialog, /delivery status could not be checked.*Ask Ada Admin/);
+  const context = /delivery status could not be checked.*Ask Ada Admin/;
+  const feedback = expectModalDenial(dialog, context);
+  expect(feedback.getByText(context)).not.toHaveTextContent(failed.recipient);
   expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
   const denial = background().getByRole('alert');
   expect(denial).toHaveTextContent('Ask Ada Admin, one of the club’s administrators');

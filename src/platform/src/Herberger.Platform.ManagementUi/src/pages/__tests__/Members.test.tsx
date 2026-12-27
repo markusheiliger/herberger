@@ -335,7 +335,8 @@ test.each(['complete', 'stalled'])('a denied member status check with a %s body 
   const dialog = screen.getByRole('dialog', { name: 'Revoke access' });
   await act(async () => arrives.resolve());
   if (body === 'stalled') await act(async () => vi.advanceTimersByTimeAsync(5000));
-  expectModalDenial(dialog, /The change for Cole Coach could not be confirmed/);
+  const feedback = expectModalDenial(dialog, /The member change could not be confirmed/);
+  expect(feedback.getByText(/The member change could not be confirmed/)).not.toHaveTextContent('Cole Coach');
   expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
   const row = within(screen.getByRole('row', { name: /^Cole Coach / }));
   const notice = row.getByRole('alert');

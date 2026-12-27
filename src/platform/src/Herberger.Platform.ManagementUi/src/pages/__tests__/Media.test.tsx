@@ -270,7 +270,7 @@ test.each([
     await act(async () => fireEvent.click(dialog.getByRole('button', { name: 'Delete video', hidden: true })));
 
     await act(async () => vi.advanceTimersByTimeAsync(tick));
-    expect(background().getByText(temporaryError)).toHaveTextContent(/automatically/);
+    expect(background().getByText(temporaryError)).toHaveTextContent(/game\.mkv: .*automatically/);
     const openOther = () =>
       fireEvent.click(screen.getByRole('button', { name: 'Delete video other.mkv of Home game' }));
     openOther();
@@ -290,7 +290,9 @@ test.each([
         : 'The Platform accepted the deletion, but storage cleanup status could not be checked.',
     );
     expect(denial).not.toHaveTextContent('game.mkv');
-    const feedback = expectModalDenial(other, /game\.mkv: .* (accepted|cleanup)/);
+    const context = stage.startsWith('receipt') ? /original deletion request/ : /storage cleanup status/;
+    const feedback = expectModalDenial(other, context);
+    expect(feedback.getByText(context)).not.toHaveTextContent('game.mkv');
     if (status === 401) {
       expect(feedback.getByRole('link', { name: 'Sign in again' })).toHaveAttribute('href', '/sign-in');
     } else {
@@ -300,7 +302,7 @@ test.each([
     fireEvent.click(cancel);
     openOther();
     const reopened = screen.getByRole('dialog', { name: 'Delete video' });
-    expect(within(reopened).queryByText(/game\.mkv: .* (accepted|cleanup)/)).not.toBeInTheDocument();
+    expect(within(reopened).queryByText(context)).not.toBeInTheDocument();
     fireEvent.click(within(reopened).getByRole('button', { name: 'Cancel' }));
     expect(background().queryByText(/automatically/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Retry deletion/ })).not.toBeInTheDocument();

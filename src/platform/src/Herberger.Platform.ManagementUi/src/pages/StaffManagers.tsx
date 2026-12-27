@@ -234,7 +234,7 @@ export function StaffManagers() {
                         context={
                           denial.during === 'submission'
                             ? 'Revocation was denied.'
-                            : `Revocation of ${m.displayName} could not be confirmed.`
+                            : 'Revocation could not be confirmed.'
                         }
                       />
                     )
@@ -335,8 +335,7 @@ function AttemptSettlement({ manager }: { manager: StaffManager }) {
     };
   }, [checking, id]);
 
-  if (denial !== undefined)
-    return <AccessDeniedNotice error={denial} resource="attempt settlement status" modalLabel={manager.displayName} />;
+  if (denial !== undefined) return <AccessDeniedNotice error={denial} resource="attempt settlement status" />;
 
   const progress =
     status === 'pending' ? 'Closing open attempts.' : status === 'completed' ? 'All open attempts closed.' : '';
@@ -565,6 +564,7 @@ function AttemptsDialog({ manager, ...dialog }: StaffDialogProps & { manager: St
     <Dialog title={list.accessDenied ? 'Job history' : `Jobs of ${manager.displayName}`} open {...dialog}>
       <DataTable
         caption={`Jobs claimed by ${manager.displayName}`}
+        denialCaption="Job history"
         list={list}
         rowKey={attemptKey}
         empty="This Staff Manager hasn't claimed any jobs yet. Jobs appear here after it claims work."

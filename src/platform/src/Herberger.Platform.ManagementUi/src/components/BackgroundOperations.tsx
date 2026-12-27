@@ -704,9 +704,7 @@ function OperationProgress({
           ? 'storage cleanup status'
           : 'the deletion receipt'
         : 'email retry status';
-    return (
-      <AccessDeniedNotice error={operation.denial} resource={resource} context={context} modalLabel={operation.label} />
-    );
+    return <AccessDeniedNotice error={operation.denial} resource={resource} context={context} />;
   }
   return <p>{operationMessage(operation)}</p>;
 }

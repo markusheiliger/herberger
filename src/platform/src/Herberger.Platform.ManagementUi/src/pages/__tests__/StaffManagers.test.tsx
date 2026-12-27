@@ -478,7 +478,8 @@ test.each([401, 403])('settlement recovers from an outage but stops checking aft
   const focused = document.activeElement;
   routes.push({ path, status });
   await tick();
-  const feedback = expectModalDenial(dialog, /Garage rig: .*view attempt settlement status/);
+  const feedback = expectModalDenial(dialog, /view attempt settlement status/);
+  expect(feedback.getByText(/view attempt settlement status/)).not.toHaveTextContent(rig.displayName);
   if (status === 401) expect(feedback.getByRole('link', { name: 'Sign in again' })).toHaveAttribute('href', '/sign-in');
   expect(document.activeElement).toBe(focused);
   expect(screen.getByText(/view attempt settlement status/, { selector: '[role="alert"]' })).toHaveTextContent(
@@ -739,13 +740,15 @@ test('a denied revocation check stops recovery and does not report the Staff Man
   const history = screen.getByRole('dialog', { name: 'Jobs of Garage rig' });
   const focused = document.activeElement;
   await act(async () => arrives.resolve());
-  const feedback = expectModalDenial(history, /Revocation of Garage rig could not be confirmed/);
+  const feedback = expectModalDenial(history, /Revocation could not be confirmed/);
+  expect(feedback.getByText(/Revocation could not be confirmed/)).not.toHaveTextContent(rig.displayName);
   expect(feedback.getByRole('link', { name: 'Sign in again' })).toHaveAttribute('href', '/sign-in');
   expect(document.activeElement).toBe(focused);
 
   const row = within(screen.getByRole('row', { name: /^Garage rig / }));
   const notice = await row.findByRole('alert');
-  expect(notice).toHaveTextContent('Revocation of Garage rig could not be confirmed');
+  expect(notice).toHaveTextContent('Revocation could not be confirmed');
+  expect(notice).not.toHaveTextContent(rig.displayName);
   expect(notice).toHaveTextContent('Sign in again');
   expect(row.queryByRole('button', { name: /check registration|revoke/i })).toBeNull();
   expect(screen.queryByText(/Use Check registration to try again/)).toBeNull();
@@ -900,6 +903,7 @@ test.each([401, 403])(
     routes.push({ path, status, body: { title: 'Denied' } });
     await act(async () => vi.advanceTimersByTimeAsync(1500));
     expect(dialog).toHaveAccessibleName('Job history');
+    expect(history.getByRole('region', { hidden: true })).toHaveAccessibleName('Job history');
     expect(dialog).not.toHaveTextContent(rig.displayName);
     expect(history.getByRole('alert', { hidden: true })).toHaveTextContent(
       status === 401 ? 'Sign in again' : 'Ask one of the club’s administrators if you need access.',

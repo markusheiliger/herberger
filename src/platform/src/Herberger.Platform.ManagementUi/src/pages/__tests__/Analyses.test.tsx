@@ -70,7 +70,9 @@ test('an artifact receipt denial is announced in a different deletion dialog wit
   const openOther = () => fireEvent.click(screen.getByRole('button', { name: 'Delete overlay video of other.mp4' }));
   openOther();
   await act(async () => vi.advanceTimersByTimeAsync(5000));
-  expectModalDenial(dialog(), /final\.mp4: .*Ask Ada Admin/);
+  const context = /original deletion request.*Ask Ada Admin/;
+  const feedback = expectModalDenial(dialog(), context);
+  expect(feedback.getByText(context)).not.toHaveTextContent('final.mp4');
   const cancel = within(dialog()).getByRole('button', { name: 'Cancel' });
   expect(cancel).toHaveFocus();
   fireEvent.click(cancel);

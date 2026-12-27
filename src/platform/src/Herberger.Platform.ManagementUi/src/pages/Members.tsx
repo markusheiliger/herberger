@@ -229,7 +229,7 @@ export function Members() {
                     context={
                       unresolved.denial.during === 'submission'
                         ? 'The member change was denied.'
-                        : `The change for ${m.displayName} could not be confirmed.`
+                        : 'The member change could not be confirmed.'
                     }
                   />
                 );

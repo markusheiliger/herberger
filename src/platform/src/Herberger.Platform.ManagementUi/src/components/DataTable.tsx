@@ -11,6 +11,7 @@ export interface Column<T> {
 
 interface DataTableProps<T> {
   caption: string;
+  denialCaption?: string;
   columns: Column<T>[];
   list: PagedList<T>;
   rowKey: (item: T) => string;
@@ -88,7 +89,8 @@ export class DataTable<T> extends Component<DataTableProps<T>, DataTableState> {
   }
 
   render() {
-    const { caption, columns, list, rowKey, empty } = this.props;
+    const { caption: authorizedCaption, denialCaption = authorizedCaption, columns, list, rowKey, empty } = this.props;
+    const caption = list.accessDenied ? denialCaption : authorizedCaption;
     const finalPage = list.appended !== null && !list.hasMore;
     const firstPageFailed = list.error !== null && !list.hasMore;
     const isEmpty = !list.loading && list.items.length === 0 && !list.hasMore;
@@ -164,12 +166,7 @@ export class DataTable<T> extends Component<DataTableProps<T>, DataTableState> {
           <div aria-live="assertive">{list.refreshError && <p>{refreshFailure}</p>}</div>
           {list.error !== null &&
             (list.accessDenied ? (
-              <AccessDeniedNotice
-                ref={this.accessNotice}
-                error={list.error}
-                resource="this list"
-                modalLabel={caption}
-              />
+              <AccessDeniedNotice ref={this.accessNotice} error={list.error} resource="this list" />
             ) : (
               <p role="alert">{list.error.message}</p>
             ))}

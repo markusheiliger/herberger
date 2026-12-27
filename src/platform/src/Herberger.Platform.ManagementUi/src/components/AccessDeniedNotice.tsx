@@ -15,13 +15,11 @@ export function AccessDeniedNotice({
   error,
   resource,
   context,
-  modalLabel,
   ref,
 }: {
   error: ApiError;
   resource: string;
   context?: string | undefined;
-  modalLabel?: string;
   ref?: Ref<HTMLParagraphElement>;
 }) {
   const guidance = (
@@ -46,10 +44,7 @@ export function AccessDeniedNotice({
         {guidance}
       </p>
       <ModalErrorFeedback occurrence={error}>
-        <p>
-          {modalLabel === undefined ? null : `${modalLabel}: `}
-          {guidance}
-        </p>
+        <p>{guidance}</p>
       </ModalErrorFeedback>
     </>
   );
