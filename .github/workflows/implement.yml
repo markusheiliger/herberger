@@ -198,8 +198,7 @@ jobs:
     secrets: inherit
 
   # Runs after a passing test while the branch is still at the tested commit: marks the spec
-  # Implemented, the head `speckit/tested`, the pull request ready for review, requests Copilot and
-  # sets the review gate.
+  # Implemented and the pull request ready for review, and requests Copilot.
   review:
     needs: decide
     if: needs.decide.outputs.action == 'review'
@@ -209,7 +208,6 @@ jobs:
       contents: write
       issues: write
       pull-requests: write
-      statuses: write
     steps:
       - uses: actions/checkout@v4
         with:

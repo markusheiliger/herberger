@@ -47,7 +47,6 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
-import gate  # noqa: E402
 import tasks  # noqa: E402
 from gitops import commit_and_push  # noqa: E402
 from github import (COPILOT_REVIEWER, MARKER, STATUS_PREFIX, cancelled, command_block,  # noqa: E402
@@ -338,14 +337,10 @@ class Run:
                        check=True)
         if git("status", "--porcelain", "--untracked-files=no").stdout.strip():
             commit_and_push(self.branch, "Mark Implemented", spec=self.spec)
-        # The tested commit plus only its status change; the review gate requires this mark on the head.
-        head = git("rev-parse", "HEAD").stdout.strip()
-        gate.set_status(self.github, head, gate.TESTED, "success", "Build passed; marked Implemented.", self.url)
         pull = self.github.get(f"pulls/{self.pull}")
         if pull.get("draft"):
             self.github.set_draft(pull["node_id"], False)
         reviews = self.request_reviews()
-        gate.update(self.github, self.github.get(f"pulls/{self.pull}"), self.url)
         message = (f"Every task is done, converge found no gaps and Build passed ({self.url}). "
                    f"The pull request is ready for review. {reviews} It merges once an assignee approves "
                    "after Copilot's review. To add tasks, leave review comments and submit **Request "

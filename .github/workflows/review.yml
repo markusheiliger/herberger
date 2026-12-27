@@ -22,14 +22,12 @@ jobs:
       (contains(github.event.review.user.login, 'copilot') || github.event.review.state == 'changes_requested')
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # contents: write pushes the review tasks; actions: write dispatches the Implement workflow;
-    # statuses: write sets the review gate.
+    # contents: write pushes the review tasks; actions: write dispatches the Implement workflow.
     permissions:
       actions: write
       contents: write
       issues: write
       pull-requests: write
-      statuses: write
     steps:
       - uses: actions/checkout@v4
         with:

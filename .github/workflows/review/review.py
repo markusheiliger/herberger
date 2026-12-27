@@ -10,9 +10,7 @@ a draft pull request are ignored: implementation is still running.
   naming its task and is resolved. The spec goes back to Ready when it was Implemented, the pull
   request becomes a draft and the Implement workflow continues; once it is done, Copilot reviews again.
   Resolve a thread before requesting changes to decline its finding; reply with the reason.
-- **Approve** needs nothing here: unresolved Copilot findings count as declined. The Gate workflow
-  sets the `speckit/review-gate` status the ruleset requires; this workflow refreshes it too,
-  because its own pushes and draft changes start no Gate run.
+- **Approve** needs nothing here: unresolved Copilot findings count as declined.
 
 Only open pull requests from a `specs/<spec-id>` branch of this repository are handled. Runs with the
 spec branch checked out and the workflow scripts in `workflow-source/`. Standard library only.
@@ -27,7 +25,6 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
-import gate  # noqa: E402
 import tasks  # noqa: E402
 from github import (COPILOT_LOGINS, STATUS_PREFIX, assignees, command_block, comment_text, from_env,  # noqa: E402
                     is_bot, label_names, summary)
@@ -107,13 +104,7 @@ def commit_tasks(branch, spec, author, descriptions, attempts=3):
     raise RuntimeError(f"Could not push to `{branch}` after {attempts} attempts.")
 
 
-def refresh_gate(github, number):
-    """Set the review gate on the pull request's current head: GITHUB_TOKEN pushes start no Gate run."""
-    return gate.update(github, github.get(f"pulls/{number}"))
-
-
 def copilot_reviewed(github, pull, spec, log):
-    refresh_gate(github, pull["number"])
     humans = assignees(github.spec_issues().get(spec))
     requested = github.request_reviews(pull["number"], humans, log)
     who = (f"Requested a review from {names(requested)}." if requested else
@@ -142,7 +133,6 @@ def changes_requested(github, pull, spec, review, log, commit=commit_tasks):
             github.graphql(RESOLVE, {"thread": thread["id"]})
     if not pull.get("draft"):
         github.set_draft(pull["node_id"], True)
-    refresh_gate(github, number)
     issue = github.spec_issues().get(spec)
     labels = label_names(issue) if issue else []
     note = (f"Added {', '.join(ids)} from @{author}'s review to `specs/{spec}/tasks.md` as one phase"
