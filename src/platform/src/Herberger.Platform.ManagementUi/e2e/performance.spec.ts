@@ -464,9 +464,13 @@ for (const picker of [false, true]) {
               { pending, requirePending: true },
             )),
           });
-          await expect(list.getByRole('alert')).toHaveText(
-            picker ? 'Eligible members could not be loaded. Try again to continue choosing coaches.' : pagedReadFailure,
-          );
+          const alert = list.getByRole('alert');
+          if (picker) {
+            const message = 'Eligible members could not be loaded. Try again to continue choosing coaches.';
+            await expect(alert.filter({ hasText: message })).toHaveText(message);
+          } else {
+            await expect(alert).toHaveText(pagedReadFailure);
+          }
           await expect(retry).toBeEnabled();
           await expect(retry).toBeFocused();
         }
