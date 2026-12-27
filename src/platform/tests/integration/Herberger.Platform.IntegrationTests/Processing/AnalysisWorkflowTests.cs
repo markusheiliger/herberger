@@ -154,7 +154,7 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
 
         var dispatcher = factory.Services.GetRequiredService<EmailDispatcher>();
         await dispatcher.DispatchDueAsync(TestContext.Current.CancellationToken);
-        var email = Assert.Single(relay.Messages, message => message.Subject.StartsWith("Analysis failed:", StringComparison.Ordinal));
+        var email = Assert.Single(relay.Messages, message => message.Subject?.StartsWith("Analysis failed:", StringComparison.Ordinal) == true);
         Assert.Equal(club.CoachMember.Email, Assert.Single(email.To.Mailboxes).Address);
         Assert.Contains(reason, email.TextBody, StringComparison.Ordinal);
         Assert.DoesNotContain("model crashed", email.TextBody, StringComparison.Ordinal);
