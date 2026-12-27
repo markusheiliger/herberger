@@ -501,6 +501,7 @@ test('a stalled revocation status check is bounded and retryable without repeati
   const check = screen.getByRole('button', { name: 'Check registration: Garage rig' });
   await act(async () => fireEvent.click(check));
   expect(check).toHaveTextContent('Checking registration…');
+  expect(check).toHaveAccessibleName('Checking registration…: Garage rig');
   expect(screen.getByText('Checking registration: Garage rig.')).toHaveAttribute('aria-live', 'polite');
   await act(async () => response.resolve());
   expect(screen.queryByText('Checking registration: Garage rig.')).not.toBeInTheDocument();

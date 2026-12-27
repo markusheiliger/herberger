@@ -117,7 +117,7 @@ export function EmailDeliveries() {
                   disabled={retry.pending && busyId !== d.id}
                   pendingLabel="Retrying…"
                   pendingAnnouncement={`Retrying email to ${d.recipient}.`}
-                  aria-label={`${action} email to ${d.recipient}`}
+                  nameSuffix={` email to ${d.recipient}`}
                   onClick={() => void retryDelivery(d)}
                 >
                   {action}

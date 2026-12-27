@@ -233,7 +233,7 @@ export function StaffManagers() {
                       pendingAnnouncement={
                         m.id === recovered?.id ? undefined : `Checking registration: ${m.displayName}.`
                       }
-                      aria-label={`Check registration: ${m.displayName}`}
+                      nameSuffix={`: ${m.displayName}`}
                       onClick={(event) => {
                         const button = event.currentTarget;
                         void checkRevocation(m, button).then(() => {

@@ -503,7 +503,9 @@ test('another row can finish without clearing a pending grant or unlocking its s
   expect(grant).toHaveFocus();
   await user.click(invite);
   expect(grant).toHaveTextContent('Saving…');
+  expect(grant).toHaveAccessibleName('Saving… for Cole Coach');
   expect(invite).toHaveTextContent('Queueing…');
+  expect(invite).toHaveAccessibleName('Queueing… Rory Member');
   const saving = screen.getByText('Saving administrator access for Cole Coach.');
   const queueing = screen.getByText('Queueing a new invitation for Rory Member.');
   expect(saving).toHaveAttribute('aria-live', 'polite');
@@ -524,8 +526,17 @@ test('another row can finish without clearing a pending grant or unlocking its s
   expect(await screen.findByText('Cole Coach now has administrator access.')).toBeVisible();
   expect(screen.queryByText('Saving administrator access for Cole Coach.')).not.toBeInTheDocument();
   const remove = screen.getByRole('button', { name: 'Remove administrator access for Cole Coach' });
-  routes.push({ method: 'PATCH', path: `/members/${coach.id}`, body: { ...coach, version: 5 } });
+  const removeResponse = deferred();
+  routes.push({
+    method: 'PATCH',
+    path: `/members/${coach.id}`,
+    body: { ...coach, version: 5 },
+    delay: removeResponse.promise,
+  });
   await user.click(remove);
+  expect(remove).toHaveTextContent('Saving…');
+  expect(remove).toHaveAccessibleName('Saving… for Cole Coach');
+  removeResponse.resolve();
   expect(await screen.findByText('Cole Coach no longer has administrator access.')).toBeVisible();
   expect(calls.filter(({ method }) => method === 'PATCH').map(({ headers }) => headers['If-Match'])).toEqual([
     '"3"',
@@ -667,6 +678,7 @@ test('a timed-out member check can be retried without replaying the mutation or 
   routes.push({ path, body: { ...coach, version: 4 }, delay: retry.promise });
   await act(async () => fireEvent.click(check));
   expect(check).toHaveTextContent('Checking member…');
+  expect(check).toHaveAccessibleName('Checking member…: Cole Coach');
   expect(screen.getByText('Checking current member: Cole Coach.')).toHaveAttribute('aria-live', 'polite');
   await act(async () => retry.resolve());
   expect(screen.queryByText('Checking current member: Cole Coach.')).not.toBeInTheDocument();

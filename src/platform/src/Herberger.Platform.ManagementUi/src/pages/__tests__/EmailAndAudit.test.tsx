@@ -176,7 +176,11 @@ test.each(['before the deadline', 'after reload'])('the exact email retry is con
   ];
   const calls = fakeApi(routes);
   const started = await act(async () => renderApp('/email-deliveries'));
-  fireEvent.click(screen.getByRole('button', { name: 'Retry email to new@example.org' }));
+  const retry = screen.getByRole('button', { name: 'Retry email to new@example.org' });
+  fireEvent.click(retry);
+  expect(retry).toHaveTextContent('Retrying…');
+  expect(retry).toHaveAccessibleName('Retrying… email to new@example.org');
+  fireEvent.click(retry);
   expect(screen.getByText('Retrying email to new@example.org.')).toHaveAttribute('aria-live', 'polite');
   expect(screen.queryByText('Retrying email to other@example.org.')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Retry email to other@example.org' })).toBeDisabled();
@@ -193,11 +197,12 @@ test.each(['before the deadline', 'after reload'])('the exact email retry is con
     started.unmount();
     await act(async () => renderApp('/email-deliveries'));
     expect(screen.getByText(/This tab will keep checking automatically/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: `Retry email to ${failed.recipient}` })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /^(Retry|Retrying…) email to new@example\.org$/ }),
+    ).not.toBeInTheDocument();
   } else {
-    const retry = screen.getByRole('button', { name: `Retry email to ${failed.recipient}` });
+    expect(retry).toBeInTheDocument();
     expect(retry).toHaveAttribute('aria-disabled', 'true');
-    expect(retry).toHaveTextContent('Retrying…');
   }
   const path = `/email-deliveries/${failed.id}/retries/${id}`;
   routes.push({ path: /status=failed/, body: page([other]) }, { path, body: { status: 'queued' } });

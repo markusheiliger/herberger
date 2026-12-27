@@ -723,7 +723,7 @@ for (const moveAway of [false, true]) {
       await expect(filter).toHaveValue('failed');
       const retry = page.getByRole('button', { name: `Retry email to ${delivery.recipient}` });
       await Promise.all([page.waitForRequest(retryPath), keyboardPress(page, retry)]);
-      await expect(retry).toBeFocused();
+      await expect(page.getByRole('button', { name: `Retrying… email to ${delivery.recipient}` })).toBeFocused();
       const elsewhere = page.getByRole('button', { name: 'Sign out' });
       if (moveAway) {
         await page.keyboard.press('Shift+Tab');
