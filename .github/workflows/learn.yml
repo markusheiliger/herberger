@@ -1,0 +1,101 @@
+name: Learn
+run-name: "Learn - ${{ github.ref_name }} - ${{ github.event_name == 'push' && 'spec learnings pushed' || (inputs.full && 'full recompile' || 'manual') }} by @${{ github.actor }}"
+
+# Compiles the specs' learnings.md files, which /speckit-converge keeps, into the project's
+# learnings in .specify/memory/learnings.md: if-then guidance that the learnings preset feeds to
+# /speckit-clarify, /speckit-plan, /speckit-tasks and /speckit-analyze. The agent job has no write
+# token and may only change that file; publish checks it again and pushes it to the default branch.
+# One run at a time: a run compiles everything since the commit the file records, so a run that
+# concurrency replaced or that failed is caught up by the next one.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'specs/*/learnings.md'
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Compile every spec's learnings again, not only those changed since the last run
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: speckit-learn
+  cancel-in-progress: false
+
+env:
+  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+
+jobs:
+  agent:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      changed: ${{ steps.learn.outputs.changed }}
+    steps:
+      # The latest default branch, not the pushed commit: the run compiles everything up to it.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 'lts/*'
+
+      - name: Install Copilot CLI
+        run: npm install --global @github/copilot
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Compile the learnings
+        id: learn
+        run: python .github/workflows/learn/learn.py run
+        env:
+          FULL: ${{ inputs.full && 'true' || 'false' }}
+          MODEL: ${{ vars.SPECKIT_AGENT_MODEL || 'auto' }}
+          MAX_AI_CREDITS: ${{ vars.SPECKIT_AGENT_MAX_CREDITS }}
+          COPILOT_ALLOW_ALL: 'true'
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: speckit-learn
+          path: ${{ runner.temp }}/speckit-learn/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  publish:
+    needs: agent
+    if: needs.agent.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: speckit-learn
+          path: ${{ runner.temp }}/speckit-learn
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Push the learnings
+        run: python .github/workflows/learn/learn.py publish
+        env:
+          AGENT_OUTPUT: ${{ runner.temp }}/speckit-learn

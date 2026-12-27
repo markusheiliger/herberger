@@ -2,18 +2,22 @@
   "schema_version": "1.0",
   "presets": {
     "learnings": {
-      "version": "1.1.0",
+      "version": "1.2.0",
       "source": "local",
-      "manifest_hash": "sha256:b671d125a5d09ebfa2d30374923471cda4d085614b6c32736653efde74607afc",
+      "manifest_hash": "sha256:27dc4dbfcdd805efb582b440afc2205a57f8b51f8fb57a331063af123dfdfbf9",
       "enabled": true,
       "priority": 10,
       "registered_commands": {},
       "registered_skills": {
         "copilot": [
-          "speckit-converge"
+          "speckit-converge",
+          "speckit-clarify",
+          "speckit-plan",
+          "speckit-tasks",
+          "speckit-analyze"
         ]
       },
-      "installed_at": "2026-12-26T11:36:24.423508+00:00"
+      "installed_at": "2026-12-27T14:27:19.526539+00:00"
     }
   }
 }

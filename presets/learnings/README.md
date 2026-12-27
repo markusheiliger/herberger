@@ -4,6 +4,11 @@ Wraps `/speckit-converge` so each spec keeps its own learnings in `specs/<id>/le
 converge appends tasks only for substantiated gaps. It exists to end converge loops where every
 round finds the next edge case of a requirement the spec never pins down.
 
+It also wraps `/speckit-clarify`, `/speckit-plan`, `/speckit-tasks` and `/speckit-analyze` so they
+apply the project's learnings in `.specify/memory/learnings.md`, next to the constitution, when
+that file exists: what earlier specs' converge rounds had to add, turned into guidance that gets
+the next spec complete before implementation starts.
+
 ## What it changes
 
 Before the core converge steps, converge reads `learnings.md` (if present) and classifies every
@@ -32,6 +37,26 @@ Three sections, from `templates/learnings-template.md`:
   requirement and the evidence. Answer them with `/speckit-clarify`.
 - **Round log**: one line per round that changed the file.
 
+## Project learnings
+
+`.specify/memory/learnings.md` is compiled by the Learn workflow (`.github/workflows/learn.yml`)
+whenever a `specs/*/learnings.md` reaches `main`, from `templates/project-learnings-template.md`.
+It has one section per command, `## Clarify`, `## Plan`, `## Tasks` and `## Analyze`, of
+guidance in the form `- **If** <situation>, **then** <what the command does>`, without references
+to specs, tasks, requirements or phases. Each wrapped command reads its section before its core
+steps and applies the guidance whose situation matches the spec at hand:
+
+| Command | Effect of a matching guidance |
+|---|---|
+| `/speckit-clarify` | Asks its question as a high-impact ambiguity, within the usual question limit; only the user's answer changes the spec |
+| `/speckit-plan` | Records the decision in the plan, research, data model or contracts, or lists it as an open question when it needs a product decision |
+| `/speckit-tasks` | Generates its tasks for every occurrence it names, as long as a source document states the behavior |
+| `/speckit-analyze` | Reports what the artifacts leave open, as an extra detection pass over all four sections |
+
+The file is never a source of requirements. Without it, the four commands behave as without the
+preset. Edit it by hand only when no Learn run is in progress; a run whose base it changed refuses
+to publish, and the next run compiles again on top of the edit.
+
 ## Install and update
 
 The source lives here; the installed copy and the generated skill are committed, because the
@@ -42,7 +67,8 @@ specify preset add --dev presets/learnings    # install
 specify preset remove learnings               # then add again after changing the source
 ```
 
-Commit `presets/learnings/`, `.specify/presets/` and `.github/skills/speckit-converge/SKILL.md`
+Commit `presets/learnings/`, `.specify/presets/` and the generated skills
+`.github/skills/speckit-{converge,clarify,plan,tasks,analyze}/SKILL.md`
 together. Unlike the extensions, nothing reinstalls the preset automatically when its source
 changes, so reinstall it by hand. Remove it with `specify preset remove learnings`.
 
