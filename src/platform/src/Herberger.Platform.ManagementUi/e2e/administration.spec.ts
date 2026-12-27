@@ -1249,7 +1249,7 @@ for (const trigger of ['tracked receipt', 'rejected deletion'] as const) {
     const prefix = '/api/management/v1';
     const operationId = 'tracked-artifact-deletion';
     const pagingError = 'More processing requests could not be loaded. Try again.';
-    const rejection = 'The result has changed. Review it before deleting.';
+    const rejection = 'Someone else changed this record. Reload it and try again.';
     const first = { ...receiptAnalysis, stage: 'rendering' };
     const second = { ...first, id: 'older-rendering', videoFileName: 'Older rendering.mkv', artifacts: [] };
     const newest = { ...second, id: 'new-rendering', videoFileName: 'Newly rendering.mkv' };
@@ -1286,7 +1286,16 @@ for (const trigger of ['tracked receipt', 'rejected deletion'] as const) {
       }
       if (path === `/artifacts/${receiptArtifact.id}` && route.request().method() === 'DELETE' && !tracked) {
         deletions++;
-        return route.fulfill({ status: 412, json: { title: rejection } });
+        return route.fulfill({
+          status: 409,
+          contentType: 'application/problem+json',
+          json: {
+            type: 'https://herberger.app/problems/conflict',
+            title: 'This change conflicts with the current state.',
+            status: 409,
+            detail: rejection,
+          },
+        });
       }
       if (path !== '/analyses') throw new Error(`Unexpected Processing request: ${path}`);
       const stage = url.searchParams.get('stage');
@@ -1353,7 +1362,7 @@ for (const trigger of ['tracked receipt', 'rejected deletion'] as const) {
       await expect(retry).toBeFocused();
       await expect(retry).toBeEnabled();
       await expect(oldRow).toBeVisible();
-      await expect(list.getByRole('cell', { name: first.videoFileName })).toBeVisible();
+      await expect(list.getByRole('cell', { name: first.videoFileName, exact: true })).toBeVisible();
 
       await expect
         .poll(async () => {
