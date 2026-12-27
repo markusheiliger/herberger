@@ -149,9 +149,9 @@ The Client is one building block under `src/client` ([plan](plan.md#project-stru
 
 ### Tests for User Story 4
 
-- [ ] T057 [P] [US4] Unit tests for the upload queue: start order, one transfer at a time, continuation across match changes, cancelling queued uploads, pause on session loss, resume only for the same member, cancellation for another member, club change, sign-out or quit, and cancellation after a confirmed archive (`data-model.md` Video upload.local transfer state, Video upload.owning member ID), in src/client/tests/unit/upload-queue.test.ts
+- [ ] T057 [P] [US4] Unit tests for the upload queue: start order, one transfer at a time, continuation across match changes, cancelling queued uploads, pause on session loss, resume only for the same member, cancellation for another member, club change, sign-out or quit, paused uploads kept when the quit or club-change confirmation is declined, and cancellation after a confirmed archive (`data-model.md` Video upload.local transfer state, Video upload.owning member ID), in src/client/tests/unit/upload-queue.test.ts
 - [ ] T058 [P] [US4] Contract tests for `POST /teams/{teamId}/matches`, `PATCH /matches/{matchId}` with `If-Match` and `409`, the omission of `notes`, `POST /matches/{matchId}/archive` returning `204` when repeated, the upload session routes (start, parts, progress, complete, delete, resume after interruption) and `POST /videos/{videoId}/analyses` (`202` and `409`), in src/client/tests/contract/writes.contract.test.ts
-- [ ] T059 [P] [US4] Electron tests for creating a match with a kickoff, editing with a conflict, archiving with queued uploads, upload progress, queueing, cancel and retry, sign-out and Exit confirmations with active uploads (decline keeps everything), session loss pausing uploads, and requesting analysis, in src/client/tests/integration/prepare.spec.ts
+- [ ] T059 [P] [US4] Electron tests for creating a match with a kickoff, editing with a conflict, archiving with queued uploads, upload progress, queueing, cancel and retry, sign-out and Exit confirmations with active uploads (decline keeps everything), session loss pausing uploads, Exit and Change club confirmations with paused uploads stating their count (decline keeps them paused and the window or club unchanged), and requesting analysis, in src/client/tests/integration/prepare.spec.ts
 
 ### Implementation for User Story 4
 
@@ -160,7 +160,7 @@ The Client is one building block under `src/client` ([plan](plan.md#project-stru
 - [ ] T062 [US4] Implement the session-wide upload queue with the states of `data-model.md` Video upload.local transfer state and one transfer at a time in src/client/apps/desktop/src/main/uploads/queue.ts
 - [ ] T063 [US4] Implement part transfer with acknowledged-byte progress, resume from acknowledged parts, idempotent completion and cancel reconciliation in src/client/apps/desktop/src/main/uploads/transfer.ts
 - [ ] T064 [US4] Pause the queue on failed renewal and resume or cancel it by comparing the signed-in member ID with `data-model.md` Video upload.owning member ID, releasing file handles on cancellation, in src/client/apps/desktop/src/main/uploads/session-hooks.ts
-- [ ] T065 [US4] Intercept window close and app quit while uploads are transferring or queued, and route Sign out through the same confirmation, in src/client/apps/desktop/src/main/quit-guard.ts with the confirmation lightbox in src/client/packages/ui/src/confirm/ActiveUploadsDialog.tsx
+- [ ] T065 [US4] Intercept window close and app quit while uploads are transferring, queued or paused, route Sign out through the same confirmation for transferring or queued uploads, and route Change club through it while uploads are paused, stating the number of uploads to cancel and keeping paused uploads (`data-model.md` Video upload.local transfer state) when declined, in src/client/apps/desktop/src/main/quit-guard.ts with the confirmation lightbox (Keep working or Keep uploads as default) in src/client/packages/ui/src/confirm/ActiveUploadsDialog.tsx ([workbench contract](contracts/workbench.md#match-dialogs-and-confirmations))
 - [ ] T066 [P] [US4] Build the New match and Edit match lightbox (required title, optional regional kickoff with clear, conflict view with kept input) in src/client/packages/ui/src/matches/MatchDialog.tsx
 - [ ] T067 [P] [US4] Build the Archive match confirmation (match name, withdrawn analyses, hidden media, number of uploads to cancel, Cancel as default) in src/client/packages/ui/src/matches/ArchiveDialog.tsx
 - [ ] T068 [US4] Build the Uploads panel listing the selected match's uploads with state, position, progress, Cancel and Retry, and the status-bar count of transferring and queued uploads, in src/client/packages/ui/src/uploads/UploadsPanel.tsx and src/client/packages/ui/src/workbench/StatusBar.tsx
@@ -197,7 +197,7 @@ The Client is one building block under `src/client` ([plan](plan.md#project-stru
 - **US1 (P1)**: After Foundational; no other story
 - **US2 (P2)**: After Foundational; uses a signed-in fixture session, not US1 code paths beyond the shared session service (T026)
 - **US3 (P2)**: After Foundational; menus dispatch commands that US1, US2 and US4 enable, and show them disabled until those exist
-- **US4 (P3)**: After Foundational; its Uploads panel and match dialogs live in the US2 match context (T041) and its Exit confirmation uses the US3 menu command (T055)
+- **US4 (P3)**: After Foundational; its Uploads panel and match dialogs live in the US2 match context (T041) and its Exit confirmation uses the US3 menu command (T055) and its Change club confirmation the US1 sign-in dialog (T029)
 
 ### Within Each User Story
 
