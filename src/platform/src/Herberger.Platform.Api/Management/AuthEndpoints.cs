@@ -71,7 +71,7 @@ public static class AuthEndpoints
 
     private static async Task<IResult> ActivateAsync(
         string token, PasswordRequest request, UserManager<Member> users, PlatformDatabase database, MemberTokenService tokens,
-        TimeProvider time, CancellationToken cancellationToken)
+        TimeProvider time, HttpContext http, CancellationToken cancellationToken)
     {
         var invalid = await ValidatePasswordAsync(users, request.Password).ConfigureAwait(false);
         if (invalid is not null)
@@ -96,7 +96,7 @@ public static class AuthEndpoints
             cancellationToken).ConfigureAwait(false);
         return activated
             ? TypedResults.NoContent()
-            : ProblemMapping.Problem(ProblemTypes.NotFound, LinkInvalid);
+            : await Denials.NotFoundAsync(http, LinkInvalid).ConfigureAwait(false);
     }
 
     /// <summary>Always 202, so the response never reveals whether an address belongs to a member.</summary>
@@ -128,7 +128,7 @@ public static class AuthEndpoints
 
     private static async Task<IResult> ResetPasswordAsync(
         string token, PasswordRequest request, UserManager<Member> users, PlatformDatabase database, MemberTokenService tokens,
-        TimeProvider time, CancellationToken cancellationToken)
+        TimeProvider time, HttpContext http, CancellationToken cancellationToken)
     {
         var invalid = await ValidatePasswordAsync(users, request.Password).ConfigureAwait(false);
         if (invalid is not null)
@@ -161,7 +161,7 @@ public static class AuthEndpoints
             cancellationToken).ConfigureAwait(false);
         return reset
             ? TypedResults.NoContent()
-            : ProblemMapping.Problem(ProblemTypes.NotFound, LinkInvalid);
+            : await Denials.NotFoundAsync(http, LinkInvalid).ConfigureAwait(false);
     }
 
     private static async Task<IResult?> ValidatePasswordAsync(UserManager<Member> users, string? password)

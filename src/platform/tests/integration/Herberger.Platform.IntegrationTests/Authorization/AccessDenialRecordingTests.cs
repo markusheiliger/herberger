@@ -7,6 +7,7 @@ using Herberger.Platform.Api.Authentication;
 using Herberger.Platform.Api.Authorization;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.Domain.Authorization;
+using Herberger.Platform.Domain.Members;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Persistence.Sql;
 using Microsoft.AspNetCore.Authorization;
@@ -86,6 +87,60 @@ public sealed class AccessDenialRecordingTests(PostgresFixture postgres, RustFsF
         Assert.Equal(("anonymous", (Guid?)null, $"POST {path}", "unauthenticated"), Assert.Single(await DenialsAsync(factory)));
     }
 
+    [Theory]
+    [InlineData(MemberTokenPurpose.Invitation, "/auth/invitations/{token}/activate", MemberStatus.Invited, MemberStatus.Active)]
+    [InlineData(MemberTokenPurpose.Recovery, "/auth/recovery/{token}", MemberStatus.Active, MemberStatus.Revoked)]
+    public async Task Rejected_account_links_are_audited_without_identifying_the_member_or_credential(
+        MemberTokenPurpose purpose, string route, MemberStatus eligible, MemberStatus ineligible)
+    {
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
+        var expiredMember = await Seed.MemberAsync(factory, "Expired Link Recipient", false, eligible);
+        var expired = await IssueTokenAsync(factory, expiredMember.Id, purpose);
+        factory.Time.Advance(TimeSpan.FromDays(8));
+        var member = await Seed.MemberAsync(factory, "Link Recipient", false, eligible);
+        var valid = await IssueTokenAsync(factory, member.Id, purpose);
+        var other = await Seed.MemberAsync(factory, "Ineligible Recipient", false, ineligible);
+        var ineligibleToken = await IssueTokenAsync(factory, other.Id, purpose);
+        using var anonymous = ManagementSession.Anonymous(factory);
+
+        var validPath = route.Replace("{token}", valid, StringComparison.Ordinal);
+        using var invalidField = await anonymous.SendAsync(HttpMethod.Post, validPath, new { password = "short" });
+        Assert.Equal(HttpStatusCode.BadRequest, invalidField.StatusCode);
+        Assert.Equal("https://herberger.app/problems/validation-failed", await ManagementSession.ProblemTypeAsync(invalidField));
+        Assert.Empty(await DenialsAsync(factory));
+
+        var body = new { password = "synthetic new password for the member" };
+        using var success = await anonymous.SendAsync(HttpMethod.Post, validPath, body);
+        Assert.Equal(HttpStatusCode.NoContent, success.StatusCode);
+        Assert.Empty(await DenialsAsync(factory));
+
+        var operation = $"POST {ManagementSession.Prefix}{route}";
+        var denials = 0;
+        foreach (var token in new[] { "unknown-link-token", expired, valid, ineligibleToken })
+        {
+            var path = route.Replace("{token}", token, StringComparison.Ordinal);
+            using var rejected = await anonymous.SendAsync(HttpMethod.Post, $"{path}?submitted=synthetic-query-value", body);
+            Assert.Equal(HttpStatusCode.NotFound, rejected.StatusCode);
+            var recorded = await DenialsAsync(factory);
+            Assert.Equal(++denials, recorded.Count);
+            Assert.All(recorded, denial => Assert.Equal(("anonymous", (Guid?)null, operation, "out-of-scope"), denial));
+        }
+
+        using var admin = await ManagementSession.SignInAsync(factory, await Seed.MemberAsync(factory, "Audit Admin", true));
+        using var response = await admin.GetAsync("/access-denials");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var items = (await ManagementSession.JsonAsync(response)).GetProperty("items");
+        Assert.Equal(denials, items.GetArrayLength());
+        Assert.All(items.EnumerateArray(), item =>
+        {
+            Assert.Equal(["callerKind", "id", "occurredAt", "operation", "reason"],
+                item.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
+            Assert.Equal("anonymous", item.GetProperty("callerKind").GetString());
+            Assert.Equal(operation, item.GetProperty("operation").GetString());
+            Assert.Equal("out-of-scope", item.GetProperty("reason").GetString());
+        });
+    }
+
     [Fact]
     public async Task Member_without_access_gets_403_recorded_as_forbidden()
     {
@@ -151,6 +206,15 @@ public sealed class AccessDenialRecordingTests(PostgresFixture postgres, RustFsF
         using var json = await JsonDocument.ParseAsync(context.Response.Body);
         Assert.False(json.RootElement.TryGetProperty("exception", out _));
         return json.RootElement.GetProperty("type").GetString();
+    }
+
+    private static async Task<string> IssueTokenAsync(PlatformFactory factory, Guid memberId, MemberTokenPurpose purpose)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var tokens = factory.Services.GetRequiredService<MemberTokenService>();
+        var issued = await factory.Services.GetRequiredService<PlatformDatabase>()
+            .WriteAsync(session => tokens.IssueAsync(session, memberId, purpose, cancellationToken), cancellationToken);
+        return issued.Token;
     }
 
     private static async Task<IReadOnlyList<(string CallerKind, Guid? CallerId, string Operation, string Reason)>> DenialsAsync(PlatformFactory factory)

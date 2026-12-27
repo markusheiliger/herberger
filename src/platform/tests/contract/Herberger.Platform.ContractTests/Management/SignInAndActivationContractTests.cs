@@ -54,9 +54,45 @@ public sealed class SignInAndActivationContractTests(PostgresFixture postgres, R
         await AssertResponseAsync(HttpStatusCode.NoContent, activated);
         Assert.Empty(await activated.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
         using var reused = await anonymous.SendAsync(HttpMethod.Post, path, password);
-        await AssertResponseAsync(HttpStatusCode.NotFound, reused);
+        await AssertLinkRejectedAsync(reused);
         using var unknown = await anonymous.SendAsync(HttpMethod.Post, "/auth/invitations/unknown-token/activate", password);
-        await AssertResponseAsync(HttpStatusCode.NotFound, unknown);
+        await AssertLinkRejectedAsync(unknown);
+    }
+
+    [Fact]
+    public async Task Password_reset_returns_the_documented_success_and_denials()
+    {
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
+        var member = await Seed.MemberAsync(factory, "Recovery Member", false);
+        using var anonymous = ManagementSession.Anonymous(factory);
+        using var recovery = await anonymous.SendAsync(HttpMethod.Post, "/auth/recovery", new { member.Email });
+        await AssertResponseAsync(HttpStatusCode.Accepted, recovery);
+        var token = await Seed.QueryAsync<string>(factory,
+            "SELECT model->>'token' FROM app.email_delivery WHERE template = 'recovery' AND recipient = @Email", new { member.Email });
+
+        var path = $"/auth/recovery/{token}";
+        using var invalid = await anonymous.SendAsync(HttpMethod.Post, path, new { password = "short" });
+        await AssertResponseAsync(HttpStatusCode.BadRequest, invalid);
+        var password = new { password = "a different valid recovery password" };
+        using var reset = await anonymous.SendAsync(HttpMethod.Post, path, password);
+        await AssertResponseAsync(HttpStatusCode.NoContent, reset);
+        Assert.Empty(await reset.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+        using var reused = await anonymous.SendAsync(HttpMethod.Post, path, password);
+        await AssertLinkRejectedAsync(reused);
+        using var unknown = await anonymous.SendAsync(HttpMethod.Post, "/auth/recovery/unknown-token", password);
+        await AssertLinkRejectedAsync(unknown);
+    }
+
+    private static async Task AssertLinkRejectedAsync(HttpResponseMessage response)
+    {
+        await AssertResponseAsync(HttpStatusCode.NotFound, response);
+        var problem = await ManagementSession.JsonAsync(response);
+        Assert.Equal(["detail", "status", "title", "traceId", "type"],
+            problem.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
+        Assert.Equal("https://herberger.app/problems/not-found", problem.GetProperty("type").GetString());
+        Assert.Equal(404, problem.GetProperty("status").GetInt32());
+        Assert.Equal("Not found.", problem.GetProperty("title").GetString());
+        Assert.Equal("This link has expired or was already used. Ask for a new one.", problem.GetProperty("detail").GetString());
     }
 
     private static async Task AssertResponseAsync(HttpStatusCode status, HttpResponseMessage response)
