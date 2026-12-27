@@ -316,6 +316,41 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T435
 - **Occurrences**: `Herberger.Platform.ManagementUi/e2e/performance.spec.ts`, unknown-address session retries on entry. The full suite timed out at the initial session-unavailable alert before measuring a retry (197 passed, 1 failed). The entry and unconfirmed-sign-out variants share the setup and both passed three isolated repetitions.
 
+### Non-disclosing Management denial feedback
+
+- **Rule**: A confirmed denial must not reuse a protected record label in the visible message, accessibility tree or modal announcement. Preserve actionable guidance and distinguish temporary failures from denials.
+- **Sources**: Constitution VIII; FR-005/017; US2/AC4/6; `docs/ux-conventions.md`: Error messages.
+- **Tasks**: T436
+- **Occurrences**: `StaffManagers.tsx` job history and revocation-settlement check; `DataTable.tsx` caption and alert; `BackgroundOperations.tsx` video, artifact and email status or receipt failures; `AccessDeniedNotice.tsx` modal mirror.
+
+### Canonical Management artifact and Staff Manager labels
+
+- **Rule**: Name a stored result an artifact, its kind by its specific name, and the contributor program a Staff Manager. A single-artifact delete confirmation must not imply bulk deletion.
+- **Sources**: Constitution VIII; FR-015; T007/T059; `docs/ux-conventions.md`: Domain terms and Destructive actions.
+- **Tasks**: T437
+- **Occurrences**: `Analyses.tsx` list column and delete confirmation, `AnalysisDetails.tsx` list and empty state, `Media.tsx` deletion scope, and `StaffManagers.tsx` one-time secret instructions.
+
+### Named antiforgery header on protected Management mutations
+
+- **Rule**: Protected Management mutations require the documented header; choosing a different token transport must not satisfy that contract. Public account flow policy is separate.
+- **Sources**: `contracts/http-conventions.md`: Transport and authentication; FR-002/003; T026.
+- **Tasks**: T438
+- **Occurrences**: `ManagementCookieSetup.cs` shared filter and `Api/Program.cs` protected route group, including JSON and bodyless member, team, Staff Manager, email and media mutations.
+
+### Safe cause of terminal analysis failure
+
+- **Rule**: Preserve a known Platform-authored terminal job cause in the analysis failure alongside the stage and next action. Do not copy arbitrary Staff report text.
+- **Sources**: FR-033; US4/AC4; FR-028a; T104/T111.
+- **Tasks**: T439
+- **Occurrences**: `JobCoordinator.cs` stores the cause, but `AnalysisWorkflow.cs` discards it at settlement. Client and Management analysis endpoints and both requester failure templates rely on the saved analysis reason.
+
+### Initialization marker for an uncategorized process exit
+
+- **Rule**: A supervisor-written failure state for the current attempt must be recognized as a failed bootstrap, distinct from a malformed marker or a stale result. It must not open readiness.
+- **Sources**: US1/AC2; FR-035/039; `contracts/operations.md`: Readiness.
+- **Tasks**: T440
+- **Occurrences**: Workload `compose.yaml` writes the fallback `bootstrap` state after a nonzero exit; `InitializationStatusFile.cs` rejects it as an unrecognized state before checking the attempt.
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -420,3 +455,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · no tasks · gaps 0 · settled 3 · new open decisions 1
 - 2026-12-27 · Phase 142 · gaps 2 · settled 1 · new open decisions 1
 - 2026-12-27 · Phase 143 · gaps 1 · settled 2 · new open decisions 1
+- 2026-12-27 · Phase 144 · gaps 5 · settled 2 · new open decisions 0
