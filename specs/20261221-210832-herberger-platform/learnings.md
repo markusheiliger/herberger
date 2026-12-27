@@ -309,6 +309,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Open question**: If relay acceptance cannot be confirmed or durably recorded, should the Platform retry with a risk of duplicate delivery, or withhold an automatic retry with a risk of missed delivery?
 - **Evidence**: `Herberger.Platform.Email/Dispatch/EmailDispatcher.cs` sends before committing the delivery status in PostgreSQL. `ClaimDueEmailsQuery.sql` makes an expired queued lease eligible again. Clean acceptance followed by a failed SMTP teardown is already handled; losing the acceptance response or the durable status update is a separate case.
 
+### OD2: Automatic email delivery attempt limit
+
+- **Quality word**: up to three attempts.
+- **Requirement**: FR-038, FR-038a (failed delivery); `data-model.md`: Email Delivery; `research.md`: R11; T032 and T039.
+- **Open question**: Should an email be marked failed after three total automatic attempts, or after the initial send and three retries at 1, 5 and 15 minutes?
+- **Evidence**: The data model caps `attempt_count` at three automatic attempts, and T039 expects terminal failure after three attempts. R11 and T032 specify all three delays. `Herberger.Platform.Email/Dispatch/EmailDispatcher.cs` implements those delays, and `EmailOutboxTests.cs` asserts four attempts including the initial send. This is separate from OD1: it applies even when each relay failure is confirmed.
+
 ## Round log
 
 - 2026-12-26 · Phase 88 · gaps 2 · settled 0 · new open decisions 0
@@ -364,3 +371,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 138 · gaps 1 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 139 · gaps 1 · settled 3 · new open decisions 0
 - 2026-12-27 · Phase 140 · gaps 1 · settled 38 · new open decisions 0
+- 2026-12-27 · no tasks · gaps 0 · settled 2 · new open decisions 1
