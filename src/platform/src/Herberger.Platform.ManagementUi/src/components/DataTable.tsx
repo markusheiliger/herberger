@@ -17,10 +17,17 @@ interface DataTableProps<T> {
   preserveRowFocus?: boolean;
 }
 
+interface DataTableState {
+  scrollable: boolean;
+}
+
 /** An accessible table of one paged list, with "Load more" and an empty state that says what to do. */
-export class DataTable<T> extends Component<DataTableProps<T>> {
+export class DataTable<T> extends Component<DataTableProps<T>, DataTableState> {
+  state: DataTableState = { scrollable: false };
   private readonly firstNewRow = createRef<HTMLTableRowElement>();
   private readonly tableRegion = createRef<HTMLDivElement>();
+  private regionObserver: ResizeObserver | null = null;
+  private observed: Element[] = [];
   private readonly tableCaption = createRef<HTMLTableCaptionElement>();
   private readonly body = createRef<HTMLTableSectionElement>();
   private readonly emptyState = createRef<HTMLParagraphElement>();
@@ -37,10 +44,41 @@ export class DataTable<T> extends Component<DataTableProps<T>> {
       : null;
   }
 
-  componentDidUpdate(_props: DataTableProps<T>, _state: unknown, focused: Element | null) {
+  componentDidMount() {
+    this.observeRegion();
+  }
+
+  componentWillUnmount() {
+    this.regionObserver?.disconnect();
+  }
+
+  componentDidUpdate(_props: DataTableProps<T>, _state: DataTableState, focused: Element | null) {
+    this.observeRegion();
     if (focused !== null && !focused.isConnected && document.activeElement === document.body) {
       (this.tableCaption.current ?? this.emptyState.current ?? this.accessNotice.current)?.focus();
     }
+  }
+
+  /** Makes the table region a Tab stop only while it scrolls horizontally, so keyboard users can scroll it. */
+  private observeRegion() {
+    const region = this.tableRegion.current;
+    const targets = [region, region?.querySelector(':scope > table') ?? null].filter((element) => element !== null);
+    if (
+      typeof ResizeObserver !== 'undefined' &&
+      (targets.length !== this.observed.length || targets.some((element, index) => element !== this.observed[index]))
+    ) {
+      this.regionObserver ??= new ResizeObserver(() => this.measureRegion());
+      this.regionObserver.disconnect();
+      targets.forEach((element) => this.regionObserver?.observe(element));
+      this.observed = targets;
+    }
+    this.measureRegion();
+  }
+
+  private measureRegion() {
+    const region = this.tableRegion.current;
+    const scrollable = region !== null && region.scrollWidth > region.clientWidth;
+    if (scrollable !== this.state.scrollable) this.setState({ scrollable });
   }
 
   render() {
@@ -48,47 +86,46 @@ export class DataTable<T> extends Component<DataTableProps<T>> {
     const finalPage = list.appended !== null && !list.hasMore;
     const firstPageFailed = list.error !== null && !list.hasMore;
     const isEmpty = !list.loading && list.items.length === 0 && !list.hasMore && !finalPage;
+    const regionTabIndex = this.state.scrollable ? 0 : undefined;
 
     return (
-      <>
+      <div className="table-wrap" role="region" aria-label={caption} tabIndex={regionTabIndex} ref={this.tableRegion}>
         {firstPageFailed || (list.firstPageRetry && list.loading && !list.hasMore) ? null : isEmpty ? (
           <p className="empty" ref={this.emptyState} tabIndex={-1}>
             {empty}
           </p>
         ) : (
-          <div className="table-wrap" role="region" aria-label={caption} tabIndex={0} ref={this.tableRegion}>
-            <table>
-              <caption ref={this.tableCaption} tabIndex={-1}>
-                {caption}
-              </caption>
-              <thead>
-                <tr>
-                  {columns.map((column) => (
-                    <th key={column.header} scope="col">
-                      {column.header}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody ref={this.body}>
-                {list.items.map((item, index) => {
-                  const firstOnFinalPage =
-                    finalPage && list.appended !== null && index === list.items.length - list.appended;
-                  return (
-                    <tr
-                      key={rowKey(item)}
-                      ref={firstOnFinalPage ? this.firstNewRow : undefined}
-                      tabIndex={firstOnFinalPage ? -1 : undefined}
-                    >
-                      {columns.map((column) => (
-                        <td key={column.header}>{column.cell(item)}</td>
-                      ))}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <table>
+            <caption ref={this.tableCaption} tabIndex={-1}>
+              {caption}
+            </caption>
+            <thead>
+              <tr>
+                {columns.map((column) => (
+                  <th key={column.header} scope="col">
+                    {column.header}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody ref={this.body}>
+              {list.items.map((item, index) => {
+                const firstOnFinalPage =
+                  finalPage && list.appended !== null && index === list.items.length - list.appended;
+                return (
+                  <tr
+                    key={rowKey(item)}
+                    ref={firstOnFinalPage ? this.firstNewRow : undefined}
+                    tabIndex={firstOnFinalPage ? -1 : undefined}
+                  >
+                    {columns.map((column) => (
+                      <td key={column.header}>{column.cell(item)}</td>
+                    ))}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         )}
         <PageContinuation
           list={list}
@@ -109,7 +146,7 @@ export class DataTable<T> extends Component<DataTableProps<T>> {
               <p role="alert">{list.error.message}</p>
             ))}
         </PageContinuation>
-      </>
+      </div>
     );
   }
 }
