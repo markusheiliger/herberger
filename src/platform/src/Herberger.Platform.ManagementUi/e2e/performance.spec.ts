@@ -963,7 +963,7 @@ const analysisLoadFailed = {
 const failedAnalysisFile = 'failed-analysis.mkv';
 const failedAnalysisReason = { selector: 'main dd', text: 'The detection job failed.' };
 
-async function observeAnalysisLinkNavigation(page: Page, link: URL, pending: Signal, results: Signal[][]) {
+async function observeDocumentNavigation(page: Page, link: URL, pending: Signal, results: Signal[][]) {
   await page.addInitScript(
     ({ href, pending, results }) => {
       if (location.href !== href) return;
@@ -977,11 +977,11 @@ async function observeAnalysisLinkNavigation(page: Page, link: URL, pending: Sig
           );
         });
       const sample = () => {
-        if (performance.getEntriesByName('analysis-pending').length === 0 && shown(pending)) {
-          performance.mark('analysis-pending');
+        if (performance.getEntriesByName('navigation-pending').length === 0 && shown(pending)) {
+          performance.mark('navigation-pending');
         }
         if (results.some((signals) => signals.every(shown))) {
-          performance.mark('analysis-result');
+          performance.mark('navigation-result');
         } else {
           requestAnimationFrame(sample);
         }
@@ -994,14 +994,23 @@ async function observeAnalysisLinkNavigation(page: Page, link: URL, pending: Sig
 
 async function measureAnalysisLinkNavigation(page: Page, link: URL): Promise<Timing> {
   await page.goto(link.href);
-  await page.waitForFunction(() => performance.getEntriesByName('analysis-result').length > 0, null, {
+  return readDocumentNavigationTiming(page);
+}
+
+async function readDocumentNavigationTiming(page: Page, fromLinkActivation = false): Promise<Timing> {
+  await page.waitForFunction(() => performance.getEntriesByName('navigation-result').length > 0, null, {
     timeout: 5000,
   });
-  // Navigation timing starts when the email link is opened, before the app checks the existing session.
-  return page.evaluate(() => ({
-    acknowledgement: performance.getEntriesByName('analysis-pending')[0]?.startTime ?? Number.POSITIVE_INFINITY,
-    result: performance.getEntriesByName('analysis-result')[0].startTime,
-  }));
+  return page.evaluate((fromLinkActivation) => {
+    const activation = fromLinkActivation ? sessionStorage.getItem('timed-link-activation') : null;
+    if (fromLinkActivation && activation === null) throw new Error('Link activation was not recorded.');
+    const offset = activation === null ? 0 : performance.timeOrigin - Number(activation);
+    return {
+      acknowledgement:
+        offset + (performance.getEntriesByName('navigation-pending')[0]?.startTime ?? Number.POSITIVE_INFINITY),
+      result: offset + performance.getEntriesByName('navigation-result')[0].startTime,
+    };
+  }, fromLinkActivation);
 }
 
 test('opening the job failure email link meets the initial analysis read budgets', async ({ page }) => {
@@ -1014,7 +1023,7 @@ test('opening the job failure email link meets the initial analysis read budgets
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Members', exact: true })).toBeVisible();
 
-  await observeAnalysisLinkNavigation(page, link, analysisLoading, [
+  await observeDocumentNavigation(page, link, analysisLoading, [
     [{ selector: 'main h2', text: failedAnalysisFile }, failedAnalysisReason],
     [analysisUnavailable],
     [analysisLoadFailed],
@@ -1063,6 +1072,76 @@ const timingAnalysis: ManagedAnalysis = {
 };
 
 const recoveryAnalysisPath = `/analyses/${timingAnalysis.id}`;
+
+for (const status of [401, 403, 503, 200]) {
+  test(`sign in again measures the reload through the session result (${status})`, async ({ page }) => {
+    const timings: Array<Timing & { action: string }> = [];
+    const signInUrl = new URL('/sign-in', baseURL);
+    const signInForm = page.getByRole('button', { name: 'Sign in', exact: true });
+    const row = 'fresh-member@example.org';
+    let sessionChecks = 0;
+    let memberReads = 0;
+    let earlyForm = false;
+    const results: Record<number, Signal[]> = {
+      401: [
+        {
+          selector:
+            'main form:has(input[type="email"]:enabled):has(input[type="password"]:enabled) button[aria-disabled="false"]',
+          text: 'Sign in',
+        },
+      ],
+      403: [{ selector: 'main p', text: 'Ask one of the club’s administrators if you need access.' }],
+      503: [
+        {
+          selector: 'main [role="alert"]',
+          text: 'We couldn’t check your session. Check your connection and try again.',
+        },
+        { selector: 'main button[aria-disabled="false"]', text: 'Try again' },
+      ],
+      200: [firstPageRow(row)],
+    };
+    await observeDocumentNavigation(page, signInUrl, { selector: 'main [role="status"]', text: 'Checking session…' }, [
+      results[status],
+    ]);
+    await page.route('**/api/management/v1/me', async (route) => {
+      const check = ++sessionChecks;
+      if (check === 2) {
+        await allowPendingPaint(page);
+        earlyForm = await signInForm.isVisible();
+        if (status !== 200) return route.fulfill({ status });
+      }
+      return route.fulfill({
+        json: { ...firstPageRows('timing-admin', 'Timing administrator').members, isAdministrator: true },
+      });
+    });
+    await page.route('**/api/management/v1/members?*', async (route) => {
+      if (++memberReads === 1) return route.fulfill({ status: 401 });
+      await allowPendingPaint(page);
+      return route.fulfill({ json: { items: [firstPageRows('fresh-member', row).members], nextCursor: null } });
+    });
+
+    for (let sample = 0; sample < timingSamples; sample++) {
+      sessionChecks = memberReads = 0;
+      await page.goto('/members');
+      const link = page.getByRole('link', { name: 'Sign in again' });
+      await link.evaluate((element) => {
+        sessionStorage.removeItem('timed-link-activation');
+        element.addEventListener(
+          'click',
+          () => sessionStorage.setItem('timed-link-activation', String(performance.timeOrigin + performance.now())),
+          { capture: true, once: true },
+        );
+      });
+      await link.click();
+      timings.push({ action: `sign in again: ${status}`, ...(await readDocumentNavigationTiming(page, true)) });
+      expect(earlyForm).toBe(false);
+      await expect(page).toHaveURL(status === 200 || status === 403 ? '/members' : '/sign-in');
+      expect([sessionChecks, memberReads]).toEqual([2, status === 200 ? 2 : 1]);
+    }
+    expectWithinBudget(timings);
+  });
+}
+
 const recoveryDestinations = [
   ...navigationLists,
   { ...navigationLists[0], name: 'default Members landing', entry: '/sign-in' },
@@ -1077,9 +1156,12 @@ for (const destination of recoveryDestinations) {
   const defaultLanding = 'entry' in destination;
   const entry = defaultLanding ? destination.entry : path;
   const resource = list ?? (detail ? path.slice(1) : undefined);
-  const flows: ReadonlyArray<'initial check' | 'after sign-out' | 'after sign-in' | 'manual after sign-in'> =
-    defaultLanding
-      ? (['initial check'] as const)
+  const flows: ReadonlyArray<
+    'initial check' | 'after sign-out' | 'after sign-in' | 'manual after sign-in' | 'ordinary sign-in'
+  > = defaultLanding
+    ? (['initial check'] as const)
+    : path === '/settings'
+      ? (['initial check', 'after sign-out', 'ordinary sign-in', 'after sign-in', 'manual after sign-in'] as const)
       : detail
         ? (['initial check', 'after sign-out', 'after sign-in', 'manual after sign-in'] as const)
         : (['initial check', 'after sign-out'] as const);
@@ -1125,7 +1207,7 @@ for (const destination of recoveryDestinations) {
       expect(route.request().method()).toBe('POST');
       mutations.push(new URL(route.request().url()).pathname.split('/').at(-1) ?? '');
       await allowPendingPaint(page);
-      return route.fulfill({ status: 502 });
+      return route.fulfill({ status: flow === 'ordinary sign-in' ? 204 : 502 });
     });
     await page.route('**/api/management/v1/me', async (route) => {
       expect(route.request().method()).toBe('GET');
@@ -1175,8 +1257,8 @@ for (const destination of recoveryDestinations) {
           mutations = [];
           await page.goto(entry);
           const afterSignOut = flow === 'after sign-out';
-          const afterSignIn = flow === 'after sign-in' || flow === 'manual after sign-in';
-          const immediate = flow === 'after sign-in';
+          const immediate = flow === 'after sign-in' || flow === 'ordinary sign-in';
+          const afterSignIn = immediate || flow === 'manual after sign-in';
           if (afterSignIn) {
             await expect(page).toHaveURL('/sign-in');
             await page.getByLabel('Email address').fill(administrator.email);
@@ -1269,7 +1351,7 @@ test('opening the job failure email link signed out and signing in meet separate
   let signIns = 0;
   let detailReads = 0;
 
-  await observeAnalysisLinkNavigation(page, link, { selector: 'main p[aria-live="polite"]', text: 'Loading…' }, [
+  await observeDocumentNavigation(page, link, { selector: 'main p[aria-live="polite"]', text: 'Loading…' }, [
     [{ selector: 'main form:has(input[type="email"]):has(input[type="password"]) button', text: 'Sign in' }],
     [sessionUnavailable],
   ]);

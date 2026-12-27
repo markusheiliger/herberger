@@ -24,6 +24,9 @@ export function SignIn() {
     return undefined;
   };
 
+  if (state.kind === 'loading') {
+    return <p role="status">Checking session…</p>;
+  }
   if (state.kind === 'signed-in' || state.kind === 'no-permission') {
     return <Navigate to={returnTo} replace />;
   }
