@@ -168,6 +168,7 @@ test('an unavailable tracking read warns after reload without replaying a video 
 });
 
 test('deleting a video hides it immediately and resumes retry and cleanup tracking after navigation and reload', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const deletion = {
     id: '00000000-0000-4000-8000-000000000002',
     status: 'pending',
@@ -184,10 +185,9 @@ test('deleting a video hides it immediately and resumes retry and cleanup tracki
     { path: `/media-deletions/${deletion.id}`, body: deletion },
   ];
   const calls = fakeApi(routes);
-  const user = userEvent.setup();
-  const started = renderApp('/media');
-  await user.click(await screen.findByRole('button', { name: 'Delete video game.mkv of Home game' }));
-  const dialog = await screen.findByRole('dialog', { name: 'Delete video', hidden: true });
+  const started = await act(async () => renderApp('/media'));
+  fireEvent.click(screen.getByRole('button', { name: 'Delete video game.mkv of Home game' }));
+  const dialog = screen.getByRole('dialog', { name: 'Delete video', hidden: true });
   expect(dialog).toHaveTextContent(
     'Any active analyses are withdrawn, and their jobs lose Platform access immediately.',
   );
@@ -197,43 +197,44 @@ test('deleting a video hides it immediately and resumes retry and cleanup tracki
   expect(dialog).toHaveTextContent("This can't be undone.");
   expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
 
-  await user.click(within(dialog).getByRole('button', { name: 'Delete video', hidden: true }));
+  await act(async () => fireEvent.click(within(dialog).getByRole('button', { name: 'Delete video', hidden: true })));
 
-  expect(await screen.findByRole('status')).toHaveTextContent(
+  expect(screen.getByRole('status')).toHaveTextContent(
     'game.mkv was removed from coach access. Storage cleanup is queued.',
   );
   expect(background().getByText(/0 of 2 stored files removed/)).toBeInTheDocument();
   expect(screen.queryByRole('cell', { name: 'game.mkv' })).not.toBeInTheDocument();
   expect(calls.find((c) => c.method === 'DELETE')?.headers['If-Match']).toBe('"4"');
-  await user.click(screen.getByRole('link', { name: 'Teams' }));
+  await act(async () => fireEvent.click(screen.getByRole('link', { name: 'Teams' })));
   expect(background().getByText(/0 of 2 stored files removed/)).toBeInTheDocument();
   started.unmount();
-  const failed = renderApp('/teams');
+  const failed = await act(async () => renderApp('/teams'));
   routes.push({
     path: `/media-deletions/${deletion.id}`,
     body: { ...deletion, status: 'retrying', remainingObjects: 1 },
   });
-  expect(
-    await (await findBackground()).findByText(/1 of 2 stored files removed/, {}, { timeout: 3000 }),
-  ).toBeInTheDocument();
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(background().getByText(/1 of 2 stored files removed/)).toBeInTheDocument();
   expect(screen.getByRole('alert')).toHaveTextContent('If this persists, tell the Platform operator.');
-  await user.click(screen.getByRole('link', { name: 'Media' }));
+  await act(async () => fireEvent.click(screen.getByRole('link', { name: 'Media' })));
   expect(background().getByText(/1 of 2 stored files removed/)).toBeInTheDocument();
   failed.unmount();
-  const resumed = renderApp('/teams');
-  expect((await findBackground()).getByText(/1 of 2 stored files removed/)).toBeInTheDocument();
+  const resumed = await act(async () => renderApp('/teams'));
+  expect(background().getByText(/1 of 2 stored files removed/)).toBeInTheDocument();
   const polls = () => calls.filter((call) => call.path === `/media-deletions/${deletion.id}`).length;
   const beforeRetryPoll = polls();
-  await vi.waitFor(() => expect(polls()).toBeGreaterThan(beforeRetryPoll), { timeout: 3000 });
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(polls()).toBeGreaterThan(beforeRetryPoll);
   expect(screen.getByRole('alert')).toBeEmptyDOMElement();
   routes.push({
     path: `/media-deletions/${deletion.id}`,
     body: { ...deletion, status: 'completed', remainingObjects: 0 },
   });
-  expect(await screen.findByText('game.mkv: storage cleanup complete.', {}, { timeout: 3000 })).toBeInTheDocument();
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(screen.getByText('game.mkv: storage cleanup complete.')).toBeInTheDocument();
   resumed.unmount();
-  renderApp('/teams');
-  expect(await screen.findByText('game.mkv: Storage cleanup complete.')).toBeInTheDocument();
+  await act(async () => renderApp('/teams'));
+  expect(screen.getByText('game.mkv: Storage cleanup complete.')).toBeInTheDocument();
   expect(screen.getByRole('status')).toBeEmptyDOMElement();
 });
 
