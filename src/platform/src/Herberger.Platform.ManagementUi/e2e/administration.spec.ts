@@ -2481,6 +2481,14 @@ for (const failFirst of [false, true]) {
       route.fulfill({ json: { items: [team], nextCursor: null } }),
     );
     await page.route(`**/api/management/v1/teams/${team.id}`, (route) => route.fulfill({ json: team }));
+    await page.route('**/api/management/v1/members?*', (route) =>
+      route.fulfill({
+        json: {
+          items: [{ id: 'fixture-coach', displayName: coach.displayName, status: 'active', isAdministrator: false }],
+          nextCursor: null,
+        },
+      }),
+    );
     await page.route(assignmentsPath, async (route) => {
       const first = ++attempts === 1;
       await (first ? initial : retry);
