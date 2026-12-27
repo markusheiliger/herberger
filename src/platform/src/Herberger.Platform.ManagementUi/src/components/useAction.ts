@@ -5,11 +5,12 @@ import { useNoticeActions } from './Notices';
 type FieldValues = Readonly<Record<string, unknown>>;
 // A recovery retry can send the original draft even if the form now displays different values.
 type Submission = { submitted: FieldValues; current?: FieldValues };
+const staleRejection = 'The earlier submission was rejected. Review and submit the current draft.';
 
 export interface ActionState {
   pending: boolean;
   error: ApiError | null;
-  requestError: ApiError | null;
+  requestError: string | null;
   fieldErrors: ReadonlyMap<string, string>;
   editField: (field: string, value: unknown) => void;
   /** Runs the work; shows the pending state at once and a final notice when it ends. Returns whether it succeeded. */
@@ -43,7 +44,7 @@ export function useAction({
 } = {}): ActionState {
   const { notify, begin } = useNoticeActions(audience);
   const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<{ error: ApiError; fieldRejection: boolean } | null>(null);
+  const [failure, setFailure] = useState<{ error: ApiError; requestError: string | null } | null>(null);
   const [fieldErrors, setFieldErrors] = useState<ReadonlyMap<string, string>>(new Map());
   const activeFields = useRef<Map<string, unknown> | null>(null);
   const fieldNotices = useRef(new Map<string, { fields: Set<string>; dismiss: () => void }>());
@@ -106,10 +107,8 @@ export function useAction({
         const inline = typeof inlineErrors === 'function' ? inlineErrors(apiError) : inlineErrors;
         const rejected =
           fields === undefined ? new Map<string, string>() : corrections(apiError, fields.submitted, conflictField);
-        setFailure({ error: apiError, fieldRejection: rejected.size > 0 });
-        if (rejected.size === 0) {
-          if (!inline) notify('error', apiError.message);
-        } else if (fields !== undefined && live !== null && activeFields.current === live) {
+        let requestError = rejected.size === 0 ? apiError.message : null;
+        if (rejected.size > 0 && fields !== undefined && live !== null && activeFields.current === live) {
           const applicable = new Map<string, string>();
           for (const [field, message] of rejected) {
             if (!Object.is(live.get(field), fields.submitted[field])) continue;
@@ -124,7 +123,10 @@ export function useAction({
             }
           }
           setFieldErrors(applicable);
+          if (applicable.size === 0) requestError = staleRejection;
         }
+        setFailure({ error: apiError, requestError });
+        if (requestError !== null && !inline) notify('error', requestError);
         return false;
       } finally {
         if (activeFields.current === live) activeFields.current = null;
@@ -137,7 +139,7 @@ export function useAction({
   return {
     pending,
     error: failure?.error ?? null,
-    requestError: failure?.fieldRejection ? null : (failure?.error ?? null),
+    requestError: failure?.requestError ?? null,
     fieldErrors,
     editField,
     run,

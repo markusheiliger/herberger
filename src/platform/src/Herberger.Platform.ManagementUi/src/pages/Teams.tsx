@@ -536,7 +536,7 @@ function TeamSaveFeedback({ edit }: { edit: ReturnType<typeof useTeamEdit> }) {
   return (
     <>
       <div role="alert">
-        {requestError !== null && <p className="field-error">{requestError.message}</p>}
+        {requestError !== null && <p className="field-error">{requestError}</p>}
         {fieldErrors.size > 0 && <p className="visually-hidden">{[...fieldErrors.values()].join(' ')}</p>}
         {checkFailed ? (
           <p className="field-error">The current team could not be checked. Try checking again before saving.</p>

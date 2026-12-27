@@ -188,68 +188,92 @@ test.each(['committed', 'unavailable', 'pre-existing', 'dropped'] as const)(
   },
 );
 
-test('an invitation retry conflict stays recoverable until a check confirms the miss', async () => {
-  const id = '00000000-0000-4000-8000-000000000003';
-  const correctedId = '00000000-0000-4000-8000-000000000004';
-  const corrected = { ...coach, id: correctedId, email: 'new@example.org' };
-  const random = vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce(id).mockReturnValueOnce(correctedId);
-  const conflict =
-    'This invitation conflicts with an existing member. Find them in the member list or use a different email address.';
-  const routes: FakeRoute[] = [
-    { path: '/me', body: administrator },
-    { path: '/members', body: page([coach]) },
-    { method: 'POST', path: '/members/invitations', status: 502 },
-    { path: `/members/${id}`, status: 404 },
-  ];
-  const calls = fakeApi(routes);
-  const user = userEvent.setup();
-  renderApp('/members');
-  const email = await screen.findByLabelText('Email address');
-  await user.type(email, coach.email);
-  const name = screen.getByLabelText('Name');
-  await user.type(name, coach.displayName);
-  const submit = screen.getByRole('button', { name: 'Send invitation' });
-  await user.click(submit);
-  const retry = await screen.findByRole('button', { name: 'Retry invitation' });
-  routes.push(
-    {
-      method: 'POST',
-      path: '/members/invitations',
-      status: 409,
-      body: {
-        type: 'https://herberger.app/problems/conflict',
-        title: 'This change conflicts with the current state.',
+test.each([false, true])(
+  'an invitation retry conflict is final after a confirmed miss (edited draft: %s)',
+  async (edited) => {
+    const id = '00000000-0000-4000-8000-000000000003';
+    const correctedId = '00000000-0000-4000-8000-000000000004';
+    const corrected = { ...coach, id: correctedId, email: 'new@example.org' };
+    const random = vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce(id).mockReturnValueOnce(correctedId);
+    const conflict =
+      'This invitation conflicts with an existing member. Find them in the member list or use a different email address.';
+    const routes: FakeRoute[] = [
+      { path: '/me', body: administrator },
+      { path: '/members', body: page([coach]) },
+      { method: 'POST', path: '/members/invitations', status: 502 },
+      { path: `/members/${id}`, status: 404 },
+    ];
+    const calls = fakeApi(routes);
+    const user = userEvent.setup();
+    renderApp('/members');
+    const email = await screen.findByLabelText('Email address');
+    await user.type(email, coach.email);
+    const name = screen.getByLabelText('Name');
+    await user.type(name, coach.displayName);
+    const submit = screen.getByRole('button', { name: 'Send invitation' });
+    await user.click(submit);
+    const retry = await screen.findByRole('button', { name: 'Retry invitation' });
+    routes.push(
+      {
+        method: 'POST',
+        path: '/members/invitations',
         status: 409,
-        detail: conflict,
+        body: {
+          type: 'https://herberger.app/problems/conflict',
+          title: 'This change conflicts with the current state.',
+          status: 409,
+          detail: conflict,
+        },
       },
-    },
-    { path: `/members/${id}`, status: 503 },
-  );
-  retry.focus();
-  await user.keyboard('{Enter}');
-  expect(await screen.findByRole('alert')).toHaveTextContent('The check is unavailable');
-  const check = screen.getByRole('button', { name: 'Check invitation' });
-  expect(check).toHaveFocus();
-  expect(submit).toHaveAttribute('aria-disabled', 'true');
-  expect(screen.queryByRole('button', { name: 'Retry invitation' })).not.toBeInTheDocument();
-  routes.push({ path: `/members/${id}`, status: 404 });
-  await user.keyboard('{Enter}');
-  expect(await screen.findByRole('alert')).toHaveTextContent(conflict);
-  expect(email).toHaveValue(coach.email);
-  expect(email).toHaveAttribute('aria-invalid', 'true');
-  expect(name).toHaveValue(coach.displayName);
-  expect(submit).toHaveFocus();
-  await user.clear(email);
-  await user.type(email, corrected.email);
-  const posts = () => calls.filter(({ method }) => method === 'POST').map(({ body }) => body);
-  const original = { creationId: id, email: coach.email, displayName: coach.displayName, isAdministrator: false };
-  expect(posts()).toEqual([original, original]);
-  routes.push({ method: 'POST', path: '/members/invitations', status: 201, body: corrected });
-  await user.click(submit);
-  expect(await screen.findByRole('cell', { name: corrected.email })).toBeInTheDocument();
-  expect(posts()).toEqual([original, original, { ...original, creationId: corrected.id, email: corrected.email }]);
-  random.mockRestore();
-});
+      { path: `/members/${id}`, status: 503 },
+    );
+    retry.focus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent('The check is unavailable');
+    const check = screen.getByRole('button', { name: 'Check invitation' });
+    expect(check).toHaveFocus();
+    expect(submit).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.queryByRole('button', { name: 'Retry invitation' })).not.toBeInTheDocument();
+    const response = deferred();
+    routes.push({ path: `/members/${id}`, status: 404, delay: response.promise });
+    if (edited) {
+      await user.clear(email);
+      await user.type(email, corrected.email);
+      check.focus();
+    }
+    await user.keyboard('{Enter}');
+    expect(check).toHaveAttribute('aria-busy', 'true');
+    if (edited) await user.click(email);
+    await act(async () => response.resolve());
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveAttribute('aria-live', 'assertive');
+    expect(check).not.toBeInTheDocument();
+    if (edited) {
+      expect(alert).toHaveTextContent(/^The earlier submission was rejected\. Review and submit the current draft\.$/);
+      expect(email).toHaveValue(corrected.email);
+      expect(email).toHaveAttribute('aria-invalid', 'false');
+      expect(email).not.toHaveAttribute('aria-describedby');
+      expect(email).toHaveFocus();
+    } else {
+      expect(alert).toHaveTextContent(conflict);
+      expect(email).toHaveValue(coach.email);
+      expect(email).toHaveAttribute('aria-invalid', 'true');
+      expect(submit).toHaveFocus();
+      await user.clear(email);
+      await user.type(email, corrected.email);
+    }
+    expect(name).toHaveValue(coach.displayName);
+    expect(submit).toHaveAttribute('aria-disabled', 'false');
+    const posts = () => calls.filter(({ method }) => method === 'POST').map(({ body }) => body);
+    const original = { creationId: id, email: coach.email, displayName: coach.displayName, isAdministrator: false };
+    expect(posts()).toEqual([original, original]);
+    routes.push({ method: 'POST', path: '/members/invitations', status: 201, body: corrected });
+    await user.click(submit);
+    expect(await screen.findByRole('cell', { name: corrected.email })).toBeInTheDocument();
+    expect(posts()).toEqual([original, original, { ...original, creationId: corrected.id, email: corrected.email }]);
+    random.mockRestore();
+  },
+);
 
 test('a denied invitation lookup retains the draft and prevents checking or retrying the submission', async () => {
   const id = '00000000-0000-4000-8000-000000000003';
@@ -392,47 +416,58 @@ test('a rejected invitation announces and associates the email correction', asyn
   expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
 });
 
-test('a delayed invitation rejection keeps only the correction for the unchanged field', async () => {
-  const response = deferred();
-  const calls = fakeApi([
-    { path: '/me', body: administrator },
-    { path: '/members', body: page([]) },
-    {
-      method: 'POST',
-      path: '/members/invitations',
-      status: 400,
-      delay: response.promise,
-      body: {
-        title: 'Validation failed',
-        errors: {
-          email: ['Enter a valid email address.'],
-          displayName: ['Enter the member’s name.'],
+test.each([false, true])(
+  'a delayed invitation rejection announces one result (both fields edited: %s)',
+  async (both) => {
+    const response = deferred();
+    const calls = fakeApi([
+      { path: '/me', body: administrator },
+      { path: '/members', body: page([]) },
+      {
+        method: 'POST',
+        path: '/members/invitations',
+        status: 400,
+        delay: response.promise,
+        body: {
+          title: 'Validation failed',
+          errors: {
+            email: ['Enter a valid email address.'],
+            displayName: ['Enter the member’s name.'],
+          },
         },
       },
-    },
-  ]);
-  const user = userEvent.setup();
-  renderApp('/members');
-  const email = await screen.findByLabelText('Email address');
-  const name = screen.getByLabelText('Name');
-  await user.type(email, 'taken{Enter}');
-  expect(screen.getByRole('button', { name: /Queueing/ })).toHaveAttribute('aria-busy', 'true');
-  await user.type(email, '@example.org');
-  await act(async () => response.resolve());
+    ]);
+    const user = userEvent.setup();
+    renderApp('/members');
+    const email = await screen.findByLabelText('Email address');
+    const name = screen.getByLabelText('Name');
+    await user.type(email, 'taken{Enter}');
+    expect(screen.getByRole('button', { name: /Queueing/ })).toHaveAttribute('aria-busy', 'true');
+    if (both) await user.type(name, 'Someone');
+    await user.type(email, '@example.org');
+    await act(async () => response.resolve());
 
-  expect(email).toHaveFocus();
-  expect(email).toHaveAttribute('aria-invalid', 'false');
-  expect(email).not.toHaveAttribute('aria-describedby');
-  expect(screen.getByRole('alert')).not.toHaveTextContent('Enter a valid email address.');
-  expect(name).toHaveAccessibleDescription('Enter the member’s name.');
-  expect(screen.getByRole('alert')).toHaveTextContent('Enter the member’s name.');
-  await user.type(name, 'Someone');
-  expect(name).toHaveFocus();
-  expect(name).toHaveAttribute('aria-invalid', 'false');
-  expect(name).not.toHaveAttribute('aria-describedby');
-  expect(screen.getByRole('alert')).toBeEmptyDOMElement();
-  expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
-});
+    expect(email).toHaveFocus();
+    expect(email).toHaveAttribute('aria-invalid', 'false');
+    expect(email).not.toHaveAttribute('aria-describedby');
+    expect(screen.getByRole('button', { name: 'Send invitation' })).toHaveAttribute('aria-busy', 'false');
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveAttribute('aria-live', 'assertive');
+    expect(alert).not.toHaveTextContent('Enter a valid email address.');
+    if (both) {
+      expect(alert).toHaveTextContent(/^The earlier submission was rejected\. Review and submit the current draft\.$/);
+    } else {
+      expect(name).toHaveAccessibleDescription('Enter the member’s name.');
+      expect(alert).toHaveTextContent(/^Enter the member’s name\.$/);
+      await user.type(name, 'Someone');
+      expect(name).toHaveFocus();
+      expect(alert).toBeEmptyDOMElement();
+    }
+    expect(name).toHaveAttribute('aria-invalid', 'false');
+    expect(name).not.toHaveAttribute('aria-describedby');
+    expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
+  },
+);
 
 test('revoking asks for confirmation with Cancel focused, then sends If-Match', async () => {
   const calls = fakeApi([

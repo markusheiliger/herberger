@@ -210,16 +210,20 @@ test.each([false, true])('a team name conflict only applies to the submitted nam
   if (edited) await user.type(name, ' B');
   await act(async () => response.resolve());
   const alert = screen.getByRole('alert');
-  if (!edited) {
+  expect(alert).toHaveAttribute('aria-live', 'assertive');
+  expect(screen.getByRole('button', { name: 'Create team' })).toHaveAttribute('aria-busy', 'false');
+  if (edited) {
+    expect(alert).toHaveTextContent(/^The earlier submission was rejected\. Review and submit the current draft\.$/);
+  } else {
     expect(alert).toHaveTextContent('Choose another name');
     expect(name).toHaveAttribute('aria-invalid', 'true');
     expect(name).toHaveAccessibleDescription(/Choose another name/);
     await user.type(name, ' B');
+    expect(alert).toBeEmptyDOMElement();
   }
   expect(name).toHaveFocus();
   expect(name).toHaveAttribute('aria-invalid', 'false');
   expect(name).not.toHaveAttribute('aria-describedby');
-  expect(alert).toBeEmptyDOMElement();
   expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
 });
 
@@ -350,6 +354,52 @@ test('a retry conflict after a by-ID miss allows a corrected team submission', a
   await user.click(submit);
   expect(await screen.findByRole('cell', { name: corrected.name })).toBeInTheDocument();
   expect(posts()).toEqual([original, original, { creationId: corrected.id, name: corrected.name }]);
+  random.mockRestore();
+});
+
+test('a definitive validation rejection on team retry leaves the edited draft ready to submit', async () => {
+  const id = '00000000-0000-4000-8000-0000000000a2';
+  const random = vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce(id);
+  const response = deferred();
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([]) },
+    { method: 'POST', path: '/teams', status: 502 },
+    { path: `/teams/${id}`, status: 404 },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  const name = await screen.findByLabelText('Team name');
+  await user.type(name, 'Original{Enter}');
+  const retry = await screen.findByRole('button', { name: 'Retry team creation' });
+  await user.clear(name);
+  await user.type(name, 'New team');
+  routes.push({
+    method: 'POST',
+    path: '/teams',
+    status: 400,
+    delay: response.promise,
+    body: { title: 'Validation failed', errors: { name: ['Original is not an allowed team name.'] } },
+  });
+  await user.click(retry);
+  expect(retry).toHaveAttribute('aria-busy', 'true');
+  await user.click(name);
+  await act(async () => response.resolve());
+
+  const alert = screen.getByRole('alert');
+  expect(alert).toHaveAttribute('aria-live', 'assertive');
+  expect(alert).toHaveTextContent(/^The earlier submission was rejected\. Review and submit the current draft\.$/);
+  expect(retry).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Check team' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Create team' })).toHaveAttribute('aria-disabled', 'false');
+  expect(name).toHaveValue('New team');
+  expect(name).toHaveAttribute('aria-invalid', 'false');
+  expect(name).not.toHaveAttribute('aria-describedby');
+  expect(name).toHaveFocus();
+  const original = { creationId: id, name: 'Original' };
+  expect(calls.filter(({ method }) => method === 'POST').map(({ body }) => body)).toEqual([original, original]);
+  expect(calls.filter(({ path }) => path === `/teams/${id}`)).toHaveLength(1);
   random.mockRestore();
 });
 

@@ -73,7 +73,7 @@ test.each([
   expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
 });
 
-test('a delayed sign-in rejection only announces corrections for the submitted values still shown', async () => {
+test.each([false, true])('a delayed sign-in rejection announces one result (both fields edited: %s)', async (both) => {
   const response = deferred();
   const emailCorrection = 'Enter a valid email address.';
   const passwordCorrection = 'Enter your password.';
@@ -94,15 +94,25 @@ test('a delayed sign-in rejection only announces corrections for the submitted v
   await user.type(email, 'ada');
   await user.keyboard('{Enter}');
   expect(screen.getByRole('button', { name: /Signing in/ })).toHaveAttribute('aria-busy', 'true');
+  if (both) await user.type(password, 'new password');
   await user.type(email, '@example.org');
   await act(async () => response.resolve());
 
   expect(email).toHaveFocus();
   expect(email).toHaveAttribute('aria-invalid', 'false');
   expect(email).not.toHaveAttribute('aria-describedby');
-  expect(password).toHaveAccessibleDescription(passwordCorrection);
-  expect(screen.getByRole('alert')).toHaveTextContent(passwordCorrection);
-  expect(screen.getByRole('alert')).not.toHaveTextContent(emailCorrection);
+  expect(screen.getByRole('button', { name: 'Sign in' })).toHaveAttribute('aria-busy', 'false');
+  const alert = screen.getByRole('alert');
+  expect(alert).toHaveAttribute('aria-live', 'assertive');
+  expect(alert).not.toHaveTextContent(emailCorrection);
+  if (both) {
+    expect(password).toHaveAttribute('aria-invalid', 'false');
+    expect(password).not.toHaveAttribute('aria-describedby');
+    expect(alert).toHaveTextContent(/^The earlier submission was rejected\. Review and submit the current draft\.$/);
+  } else {
+    expect(password).toHaveAccessibleDescription(passwordCorrection);
+    expect(alert).toHaveTextContent(/^Enter your password\.$/);
+  }
   expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
 });
 

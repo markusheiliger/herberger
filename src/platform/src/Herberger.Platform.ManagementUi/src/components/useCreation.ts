@@ -93,7 +93,10 @@ export function useCreation<TDraft extends Record<string, unknown>, TRecord, TCr
     } catch (error) {
       if (isDenied?.()) return;
       const conflict = retrying && error instanceof ApiError && error.status === 409 ? error : undefined;
-      if (!(error instanceof UnconfirmedMutation) && conflict === undefined) throw error;
+      if (!(error instanceof UnconfirmedMutation) && conflict === undefined) {
+        if (retrying && error instanceof ApiError && error.status === 400) setRecovery(null);
+        throw error;
+      }
       setRecovery({ submission, notFound: retrying, conflict });
       setOperation('check');
       return check(submission, conflict);
