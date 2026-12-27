@@ -50,7 +50,7 @@ public static class ApiRoutes
     }
 
     public static IResult Unmatched(string version) =>
-        SupportedVersions.Contains(version, StringComparer.Ordinal)
+        SupportedVersions.Contains(version, StringComparer.OrdinalIgnoreCase)
             ? NotFound()
             : ProblemMapping.Problem(
                 ProblemTypes.UnsupportedVersion,
