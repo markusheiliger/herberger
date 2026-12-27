@@ -158,8 +158,9 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 
 - **Rule**: Progress and final feedback for ongoing actions must remain visible and announced while a native modal makes the page behind it inert. Deliver each update once without moving keyboard focus.
 - **Sources**: Constitution VIII; FR-015/016; US2/AC5-6; SC-007; T007/T068; `docs/ux-conventions.md`: Feedback.
-- **Tasks**: T394
+- **Tasks**: T394, T397
 - **Occurrences**: Management UI `src/components/Dialog.tsx` calls `showModal()`; `src/components/Notices.tsx` and `src/components/BackgroundOperations.tsx` announce outside the modal for video deletion, artifact deletion and email retry. The Staff Manager attempt settlement updates in `src/pages/StaffManagers.tsx` are also outside dialogs.
+- **Additional occurrences (T397)**: `src/components/PageContinuation.tsx` renders pagination progress and success only in the page; `src/components/DataTable.tsx` mirrors errors but not those polite statuses. The page lists in `src/pages/{Members,Teams,Media,Analyses,StaffManagers}.tsx` stay mounted when their row dialogs open.
 
 ### Guidance in empty administrative lists
 
@@ -167,6 +168,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Sources**: Constitution VIII; FR-013/015; T007/T068; `docs/ux-conventions.md`: Lists.
 - **Tasks**: T395
 - **Occurrences**: Management UI `src/pages/Analyses.tsx` (stage filter), `src/pages/EmailDeliveries.tsx` (queued, sent and all filters), and `src/pages/StaffManagers.tsx` (job history).
+
+### First keyboard stop on direct Management entry
+
+- **Rule**: Skip to main content is the first keyboard stop on direct document entry; programmatic heading focus after in-app navigation is a separate behavior.
+- **Sources**: Constitution VIII; FR-015; US2/AC6; SC-007; T068; `docs/ux-conventions.md`: Accessibility.
+- **Tasks**: T396
+- **Occurrences**: Management UI `src/AppShell.tsx` focuses the heading on mount when it already exists, including the direct invitation, recovery request, password reset and fallback routes in `src/routes.tsx`.
 
 ## Open spec decisions
 
@@ -203,3 +211,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 109 · gaps 2 · settled 4 · new open decisions 0
 - 2026-12-27 · Phase 110 · gaps 1 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 111 · gaps 2 · settled 3 · new open decisions 0
+- 2026-12-27 · Phase 112 · gaps 2 · settled 2 · new open decisions 0
