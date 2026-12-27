@@ -30,6 +30,10 @@ on:
         description: Test runs in a row whose failures the analysis blamed on the environment
         type: string
         default: '0'
+      tested:
+        description: Commit the last test run passed on; the run reviews while the branch is still at it
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -45,6 +49,7 @@ env:
   CONVERGED: ${{ inputs.converged }}
   FIX_ROUND: ${{ inputs.fix_round }}
   PROOF_ROUND: ${{ inputs.proof_round }}
+  TESTED: ${{ inputs.tested }}
 
 jobs:
   decide:
@@ -192,8 +197,44 @@ jobs:
       pull_request: ${{ needs.decide.outputs.pull_request }}
     secrets: inherit
 
+  # Runs after a passing test while the branch is still at the tested commit: marks the spec
+  # Implemented, the head `speckit/tested`, the pull request ready for review, requests Copilot and
+  # sets the review gate.
+  review:
+    needs: decide
+    if: needs.decide.outputs.action == 'review'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+      statuses: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+          fetch-depth: 0
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: workflow-source
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Mark ready for review and request Copilot
+        run: python workflow-source/.github/workflows/implement/implement.py review
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PULL_REQUEST: ${{ needs.decide.outputs.pull_request }}
+          TESTED_SHA: ${{ needs.decide.outputs.sha }}
+
   finish:
-    needs: [decide, implement, converge, merge, test, analyze]
+    needs: [decide, implement, converge, merge, test, analyze, review]
     if: always() && needs.decide.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -251,6 +292,7 @@ jobs:
             || needs.decide.outputs.action == 'merge' && needs.merge.outputs.push_commit_sha || '' }}
           TEST_RESULT: ${{ needs.test.result }}
           TESTED_SHA: ${{ needs.decide.outputs.sha }}
+          REVIEW_RESULT: ${{ needs.review.result }}
           ANALYZE_RESULT: ${{ needs.analyze.result }}
           ANALYZE_OUTCOME: ${{ needs.analyze.outputs.outcome }}
           ANALYZE_REASON: ${{ needs.analyze.outputs.reason }}

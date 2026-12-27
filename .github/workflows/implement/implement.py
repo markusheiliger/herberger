@@ -1,20 +1,26 @@
 """Drive one step of GitHub implementation for a spec on its `specs/<spec-id>` branch.
 
+Implementation only works on a draft pull request: the review step makes it ready for review, and
+review tasks (a review that requests changes) or `/retry` turn it back into a draft.
+
   implement.py decide   First merge the default branch into the spec branch: push a clean merge, or
                         choose `merge` so the agent resolves its conflicts. Then choose the step:
-                        `task` (next open task), `converge`, `test`, `stop`, or `skip` when the
-                        issue is no longer implementing or its pull request was closed without
-                        merging, which cancels implementation.
+                        `task` (next open task), `converge`, `test`, `review` (the branch is still at
+                        the commit the last passing test built, input TESTED), `stop`, or `skip` when
+                        the issue is no longer implementing, its pull request is not a draft, or it
+                        was closed without merging, which cancels implementation.
                         Writes `action`, `spec`, `pull_request`, `open`, `phase`, `sha` (the commit a
-                        `test` step builds) and `reason` to GITHUB_OUTPUT. For `task` it posts the
-                        phase's comment on the pull request.
-  implement.py finish   Act on the step's result: dispatch the next run, mark the spec Implemented and
-                        the pull request ready for review, or stop with `speckit:status:failed`. After
-                        a failed test it acts on the analysis: a phase of fix tasks is implemented and
-                        converged again before the next test, and an environment failure repeats the
-                        test. A passed test completes only while the branch is still at the tested
-                        commit; otherwise it tests again. After a `task`
-                        it updates the phase's comment: done with the agent's summary, or stopped.
+                        `test` step builds or a `review` step marks ready) and `reason` to
+                        GITHUB_OUTPUT. For `task` it posts the phase's comment on the pull request.
+  implement.py review   Mark the spec Implemented, the pull request ready for review and request
+                        Copilot. Fails when the branch moved since the tested commit (TESTED_SHA).
+  implement.py finish   Act on the step's result: dispatch the next run or stop with
+                        `speckit:status:failed`. After a failed test it acts on the analysis: a phase
+                        of fix tasks is implemented and converged again before the next test, and an
+                        environment failure repeats the test. A passed test dispatches the review
+                        step while the branch is still at the tested commit; otherwise it tests again.
+                        After a `task` it updates the phase's comment: done with the agent's summary,
+                        or stopped.
 
 The pull request is the implementation log: each task is one commit, and each attempt at a phase has
 one comment, posted when the attempt starts so GitHub shows its commits underneath it. A phase that
@@ -25,11 +31,11 @@ Each run does one step and dispatches the next run on the default branch. Standa
 
 Environment: GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_REF_NAME, DEFAULT_BRANCH, BRANCH,
 GITHUB_RUN_ID, GITHUB_SERVER_URL, GITHUB_OUTPUT, and the workflow inputs ISSUE, CONVERGED,
-FIX_ROUND, PROOF_ROUND. `decide` reads SYNC_TOKEN (`app` when the checkout uses
+FIX_ROUND, PROOF_ROUND, TESTED. `decide` reads SYNC_TOKEN (`app` when the checkout uses
 the Spec Kit app token, which can push workflow files; `failed` when the app is configured but its
 token could not be created) and BRANCH_CHECKOUT (the outcome of checking out the spec branch).
 `finish` also reads ACTION, OPEN, PHASE, AGENT_RESULT, AGENT_OUTCOME, AGENT_REASON, PUSHED,
-TEST_RESULT, TESTED_SHA, ANALYZE_RESULT, ANALYZE_OUTCOME and ANALYZE_PUSHED. The agent branches call
+TEST_RESULT, TESTED_SHA, REVIEW_RESULT, ANALYZE_RESULT, ANALYZE_OUTCOME and ANALYZE_PUSHED. The agent branches call
 agent.yml.
 """
 
@@ -41,6 +47,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+import gate  # noqa: E402
 import tasks  # noqa: E402
 from gitops import commit_and_push  # noqa: E402
 from github import (COPILOT_REVIEWER, MARKER, STATUS_PREFIX, cancelled, command_block,  # noqa: E402
@@ -140,12 +147,14 @@ def validate_target():
         raise ValueError(f"`{branch}` is not a valid spec branch.")
 
 
-def decide_action(open_ids, converged):
-    """Return (action, reason) for a branch state."""
+def decide_action(open_ids, converged, tested=False):
+    """Return (action, reason) for a branch state. `tested`: Build passed on the current commit."""
     if open_ids:
         return "task", open_ids[0]
     if not converged:
         return "converge", "converge"
+    if tested:
+        return "review", "review"
     return "test", "build"
 
 
@@ -218,6 +227,9 @@ def decide():
         reason, action = f"Issue #{issue_number} is not `{IMPLEMENTING}`; nothing to do.", "skip"
     elif pull is None:
         reason = f"No open pull request exists for `{branch}`."
+    elif not pull.get("draft"):
+        reason, action = (f"#{pull['number']} is ready for review; implementation only works on draft pull "
+                          "requests. Requesting changes in a review or `/retry` turns it back into a draft."), "skip"
     elif env("BRANCH_CHECKOUT", "success") != "success":
         reason = f"Branch `{branch}` could not be checked out; it may have been deleted."
     if not reason:
@@ -232,11 +244,15 @@ def decide():
         elif state == "blocked":
             reason = detail
     open_ids = tasks.open_tasks(tasks_text(spec)) if spec else []
+    head = git("rev-parse", "HEAD", check=False).stdout.strip() if not reason else ""
     if not reason:
-        action, reason = decide_action(open_ids, env("CONVERGED") == "true")
+        # Review only while the branch is still at the commit the last passing Build tested; merging the
+        # default branch or any other push since then leads to another test.
+        tested = bool(head) and env("TESTED") == head
+        action, reason = decide_action(open_ids, env("CONVERGED") == "true", tested)
     phase = tasks.current_phase(tasks_text(spec)) if action == "task" else None
-    # The test step builds this commit, and finish completes only while the branch is still at it.
-    sha = git("rev-parse", "HEAD", check=False).stdout.strip() if action == "test" else ""
+    # The commit the test step builds, or the tested commit the review step marks ready.
+    sha = head if action in ("test", "review") else ""
     if phase and pull:
         try:
             github.upsert_comment(pull["number"], phase_marker(spec, phase[0]),
@@ -268,9 +284,14 @@ class Run:
         self.lines.append(message)
 
     def next(self, reason="", **changes):
-        inputs = {**self.inputs, **changes}
+        # `tested` only carries a passing Build's commit to the run right after it.
+        inputs = {**self.inputs, "tested": "", **changes}
         text = tasks_text(self.spec)
-        action, planned = decide_action(tasks.open_tasks(text), inputs["converged"] == "true")
+        open_ids = tasks.open_tasks(text)
+        # A spec with open tasks, or whose tasks this run implemented, is not converged by definition.
+        if open_ids or env("ACTION") == "task":
+            inputs["converged"] = "false"
+        action, planned = decide_action(open_ids, inputs["converged"] == "true", bool(inputs["tested"]))
         phase = tasks.current_phase(text) if action == "task" else None
         # A run that implements tasks is always titled with its phase, whatever reason the caller gives.
         if phase:
@@ -306,23 +327,29 @@ class Run:
         self.log(f"Stopped with `{FAILED}`: {reason}")
 
     def request_reviews(self):
-        """Request only Copilot; speckit-review requests the assignees once a Copilot review has no findings."""
+        """Request only Copilot; the Review workflow requests the assignees once Copilot has reviewed."""
         if self.github.request_reviews(self.pull, [COPILOT_REVIEWER], self.log):
-            return "Copilot reviews it first; the assignees are asked to review once Copilot has no findings."
+            return "Copilot reviews it first; the assignees are asked to review once Copilot has reviewed."
         return ("Copilot could not be requested; request it from the pull request's Reviewers menu. The "
-                "assignees are asked to review once a Copilot review has no findings.")
+                "assignees are asked to review once Copilot has reviewed.")
 
     def complete(self):
         subprocess.run([sys.executable, str(SPECS_SCRIPT), "status", f"specs/{self.spec}", "Implemented"],
                        check=True)
-        commit_and_push(self.branch, "Mark Implemented", spec=self.spec)
+        if git("status", "--porcelain", "--untracked-files=no").stdout.strip():
+            commit_and_push(self.branch, "Mark Implemented", spec=self.spec)
+        # The tested commit plus only its status change; the review gate requires this mark on the head.
+        head = git("rev-parse", "HEAD").stdout.strip()
+        gate.set_status(self.github, head, gate.TESTED, "success", "Build passed; marked Implemented.", self.url)
         pull = self.github.get(f"pulls/{self.pull}")
         if pull.get("draft"):
             self.github.set_draft(pull["node_id"], False)
         reviews = self.request_reviews()
+        gate.update(self.github, self.github.get(f"pulls/{self.pull}"), self.url)
         message = (f"Every task is done, converge found no gaps and Build passed ({self.url}). "
-                   f"The pull request is ready for review. {reviews} To add tasks, comment on the pull "
-                   "request with one line per task:\n\n" + command_block("/task <what to change>"))
+                   f"The pull request is ready for review. {reviews} It merges once an assignee approves "
+                   "after Copilot's review. To add tasks, leave review comments and submit **Request "
+                   "changes**: every unresolved review thread becomes a task.")
         self.github.comment(self.issue, message)
         self.log("Marked the spec Implemented and the pull request ready for review.")
 
@@ -363,7 +390,7 @@ def after_test(test_result, analyze_result, analyze_outcome, analyze_pushed, fix
     if not agent_finished(analyze_result, analyze_outcome, analyze_pushed):
         return ("fail", {}, "Build failed and its analysis did not finish. The analysis run explains why.")
     if analyze_outcome == "committed" and analyze_pushed:
-        return ("next", {"converged": "false", "fix_round": fix_round + 1, "proof_round": 0}, "")
+        return ("next", {"fix_round": fix_round + 1, "proof_round": 0}, "")
     if analyze_outcome == "environment":
         if proof_round >= MAX_PROOF_ROUNDS:
             return ("fail", {}, with_reason(
@@ -410,7 +437,7 @@ def finish():
             if not succeeded:
                 run.fail(with_reason("Converge did not finish.", reason, "Its run explains why."))
             elif env("PUSHED"):
-                run.next(converged="false")
+                run.next()
             else:
                 run.next(converged="true")
         elif action == "test":
@@ -422,12 +449,18 @@ def finish():
             elif step[0] == "next":
                 run.next(reason=step[2], **step[1])
             elif tasks.open_tasks(tasks_text(run.spec)):
-                run.next(converged="false", proof_round=0)
+                run.next(proof_round=0)
             elif not tested_head(env("TESTED_SHA")):
                 run.log(f"The branch moved after Build tested {env('TESTED_SHA')[:7] or 'its commit'}; testing again.")
                 run.next(reason="retest", proof_round=0)
             else:
-                run.complete()
+                run.next(reason="review", tested=env("TESTED_SHA"), proof_round=0)
+        elif action == "review":
+            if env("REVIEW_RESULT") == "success":
+                run.log("Marked the spec Implemented, the pull request ready for review and requested Copilot.")
+            else:
+                run.fail("The review step did not finish (`" + (env("REVIEW_RESULT") or "not run")
+                         + "`). Its run explains why.")
         else:
             run.fail(f"Unknown step `{action}`.")
     except (RuntimeError, subprocess.CalledProcessError) as error:
@@ -436,9 +469,23 @@ def finish():
     return 0
 
 
+def review():
+    """The review step: Build passed on the commit decide resolved, so mark the spec Implemented, the pull
+    request ready for review and request Copilot. Fails when the branch moved since that commit."""
+    validate_target()
+    run = Run(from_env(agent="speckit-implement"))
+    tested = env("TESTED_SHA")
+    if not tested_head(tested):
+        print(f"error: `{run.branch}` is no longer at the tested commit {tested[:7] or '(none)'}.", file=sys.stderr)
+        return 1
+    run.complete()
+    summary("Implement: review", run.lines)
+    return 0
+
+
 if __name__ == "__main__":
     command = sys.argv[1] if len(sys.argv) > 1 else ""
-    if command not in ("validate", "decide", "finish"):
+    if command not in ("validate", "decide", "review", "finish"):
         print(__doc__)
         sys.exit(2)
     if command == "validate":
@@ -448,4 +495,4 @@ if __name__ == "__main__":
             print(f"error: {error}", file=sys.stderr)
             sys.exit(1)
         sys.exit(0)
-    sys.exit(decide() if command == "decide" else finish())
+    sys.exit({"decide": decide, "review": review, "finish": finish}[command]())
