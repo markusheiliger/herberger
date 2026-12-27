@@ -1,7 +1,15 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, assert, expect, test, vi } from 'vitest';
-import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
+import {
+  administrator,
+  deferred,
+  fakeApi,
+  page,
+  unexpectedMessage,
+  unexpectedProblem,
+  type FakeRoute,
+} from '../../test/fakeApi';
 import { expectModalDenial, renderApp } from '../../test/renderApp';
 
 afterEach(() => {
@@ -456,6 +464,17 @@ test.each([
   expect(background().getByText('Email to new@example.org: Sent.')).toBeInTheDocument();
   expect(checks()).toHaveLength(receiptDenied ? 3 : 2);
   expect(retryPosts()).toEqual([original, original]);
+});
+
+test('a rejected email retry displays both the failure and the next step', async () => {
+  fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/email-deliveries', body: page([failed]) },
+    { method: 'POST', path: `/email-deliveries/${failed.id}/retry`, status: 500, body: unexpectedProblem },
+  ]);
+  renderApp('/email-deliveries');
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry email to new@example.org' }));
+  expect(await screen.findByText(unexpectedMessage)).toBeVisible();
 });
 
 test('a definitive first email submission denial does not leave a receipt to check', async () => {

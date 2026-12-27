@@ -11,6 +11,8 @@ namespace Herberger.Platform.Api.Problems;
 /// </summary>
 public static class ProblemMapping
 {
+    private const string DetailIsAction = "detailIsAction";
+
     public static IResult Problem(ProblemType type, string? detail = null, IDictionary<string, object?>? extensions = null)
     {
         ArgumentNullException.ThrowIfNull(type);
@@ -62,6 +64,11 @@ public static class ProblemMapping
             Status = type.Status,
             Detail = message,
         };
+        if (string.IsNullOrWhiteSpace(detail))
+        {
+            problem.Extensions[DetailIsAction] = true;
+        }
+
         if (type == ProblemTypes.ValidationFailed)
         {
             SetValidationError(problem, "request", message);
@@ -98,6 +105,7 @@ public static class ProblemMapping
             problem.Type = type.Type;
             problem.Title = type.Title;
             problem.Detail = NextStep(type);
+            problem.Extensions[DetailIsAction] = true;
             if (type == ProblemTypes.ValidationFailed)
             {
                 var accepts = context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<IAcceptsMetadata>();

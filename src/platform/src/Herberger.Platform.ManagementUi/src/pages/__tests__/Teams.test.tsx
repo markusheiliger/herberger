@@ -1,7 +1,15 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
-import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
+import {
+  administrator,
+  deferred,
+  fakeApi,
+  page,
+  unsupportedMediaMessage,
+  unsupportedMediaProblem,
+  type FakeRoute,
+} from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
 afterEach(() => {
@@ -671,8 +679,8 @@ test('a rejected coach save is announced in the dialog without losing the select
     {
       method: 'PUT',
       path,
-      status: 503,
-      body: { title: 'Unavailable', status: 503, detail: 'Coaches could not be saved. Try again.' },
+      status: 415,
+      body: unsupportedMediaProblem,
     },
   ];
   const calls = fakeApi(routes);
@@ -684,7 +692,7 @@ test('a rejected coach save is announced in the dialog without losing the select
   await user.click(choice);
   const save = dialog.getByRole('button', { name: 'Save coaches', hidden: true });
   await user.click(save);
-  expect((await dialog.findByText('Coaches could not be saved. Try again.')).closest('[role="alert"]')).not.toBeNull();
+  expect((await dialog.findByText(unsupportedMediaMessage)).closest('[role="alert"]')).not.toBeNull();
   expect(save).toHaveFocus();
   expect(choice).toBeChecked();
 

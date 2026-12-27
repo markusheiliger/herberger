@@ -8,6 +8,7 @@ export interface Problem {
   title: string;
   status: number;
   detail?: string;
+  detailIsAction?: boolean;
   errors?: Record<string, string[]>;
   contact?: string;
 }
@@ -16,7 +17,7 @@ export class ApiError extends Error {
   readonly problem: Problem;
 
   constructor(problem: Problem) {
-    super(problem.detail ?? problem.title);
+    super(problemMessage(problem));
     this.name = 'ApiError';
     this.problem = problem;
   }
@@ -29,6 +30,17 @@ export class ApiError extends Error {
   fieldError(field: string): string | undefined {
     return this.problem.errors?.[field]?.[0];
   }
+}
+
+function problemMessage({ title, detail, detailIsAction, type }: Problem): string {
+  if (!detail) return title;
+  if (detailIsAction !== true) return detail;
+  // Management does not display the trace ID from the diagnostic problem extension.
+  const action =
+    type === 'https://herberger.app/problems/unexpected'
+      ? 'Try again. If it keeps happening, tell the club’s administrators.'
+      : detail;
+  return action.startsWith(title) ? action : `${title} ${action}`;
 }
 
 export function isAccessDenial(error: unknown): error is ApiError & { readonly status: 401 | 403 } {

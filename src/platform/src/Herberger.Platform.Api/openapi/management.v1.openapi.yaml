@@ -1106,7 +1106,10 @@ components:
           type: integer
         detail:
           type: [string, "null"]
-          description: What happened and what the caller can do next.
+          description: What happened and what the caller can do next, or only the next action when detailIsAction is true.
+        detailIsAction:
+          type: boolean
+          description: When true, display the title as the explanation and the detail as the next action.
         traceId:
           type: string
         errors:

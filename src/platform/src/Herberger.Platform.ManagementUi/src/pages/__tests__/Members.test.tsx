@@ -1,7 +1,15 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
-import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
+import {
+  administrator,
+  deferred,
+  fakeApi,
+  page,
+  unexpectedMessage,
+  unexpectedProblem,
+  type FakeRoute,
+} from '../../test/fakeApi';
 import { expectModalDenial, renderApp } from '../../test/renderApp';
 
 afterEach(() => {
@@ -545,6 +553,18 @@ test('more members load on request', async () => {
   await user.click(await screen.findByRole('button', { name: 'Load more' }));
   expect(await screen.findByText('Second Page')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
+});
+
+test('a rejected reinvitation explains what happened and what to do next', async () => {
+  fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/members', body: page([{ ...coach, status: 'revoked' }]) },
+    { method: 'POST', path: `/members/${coach.id}/reinvite`, status: 500, body: unexpectedProblem },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/members');
+  await user.click(await screen.findByRole('button', { name: 'Invite again Cole Coach' }));
+  expect(await screen.findByText(unexpectedMessage)).toBeVisible();
 });
 
 test('inviting a revoked member again confirms the email was queued', async () => {

@@ -1,20 +1,27 @@
 import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
-import { administrator, deferred, fakeApi, type FakeRoute } from '../../test/fakeApi';
+import {
+  administrator,
+  deferred,
+  fakeApi,
+  unexpectedMessage,
+  unexpectedProblem,
+  type FakeRoute,
+} from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
 afterEach(() => vi.unstubAllGlobals());
 
 test.each(['success', 'error'] as const)('consecutive Settings saves announce the same %s afresh', async (result) => {
   const success = result === 'success';
-  const message = success ? 'You will receive notification emails.' : 'Settings could not be saved. Try again.';
+  const message = success ? 'You will receive notification emails.' : unexpectedMessage;
   const first = deferred();
   const second = deferred();
   const reply: FakeRoute = {
     method: 'PATCH',
     path: '/me/notification-settings',
-    ...(success ? { body: administrator } : { status: 400, body: { title: message } }),
+    ...(success ? { body: administrator } : { status: 500, body: unexpectedProblem }),
   };
   const routes: FakeRoute[] = [{ path: '/me', body: administrator }];
   const calls = fakeApi(routes);

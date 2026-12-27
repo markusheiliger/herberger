@@ -102,3 +102,23 @@ export const administrator = {
 export function page<T>(items: T[], nextCursor: string | null = null) {
   return { items, nextCursor };
 }
+
+export const unexpectedProblem = {
+  type: 'https://herberger.app/problems/unexpected',
+  title: 'Something went wrong.',
+  detail: "Try again. If it keeps happening, tell the club's administrators and include the trace ID.",
+  detailIsAction: true,
+  traceId: 'internal-diagnostic-id',
+};
+
+export const unexpectedMessage =
+  'Something went wrong. Try again. If it keeps happening, tell the club’s administrators.';
+
+export const unsupportedMediaProblem = {
+  type: 'https://herberger.app/problems/unsupported-media-type',
+  title: 'This request content type is not supported.',
+  detail: 'Send a JSON request body with Content-Type: application/json and try again.',
+  detailIsAction: true,
+};
+
+export const unsupportedMediaMessage = `${unsupportedMediaProblem.title} ${unsupportedMediaProblem.detail}`;

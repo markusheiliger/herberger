@@ -4,7 +4,15 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, expect, test, vi } from 'vitest';
 import { useState } from 'react';
 import { SessionProvider } from '../session';
-import { administrator, deferred, fakeApi, page, type FakeRoute } from '../test/fakeApi';
+import {
+  administrator,
+  deferred,
+  fakeApi,
+  page,
+  unexpectedMessage,
+  unexpectedProblem,
+  type FakeRoute,
+} from '../test/fakeApi';
 import { expectModalDenial } from '../test/renderApp';
 import { DataTable } from './DataTable';
 import { Dialog } from './Dialog';
@@ -44,6 +52,14 @@ function Table({ path = '/items', live = false }: { path?: string; live?: boolea
     </>
   );
 }
+
+test('a failed list explains the problem and the next action without diagnostics', async () => {
+  fakeApi([{ path: '/items', status: 500, body: unexpectedProblem }]);
+  render(<Table />);
+  const alert = await screen.findByRole('alert');
+  expect(alert).toHaveTextContent(unexpectedMessage);
+  expect(alert).not.toHaveTextContent(unexpectedProblem.traceId);
+});
 
 test.each(['reload', 'filter', 'filter during reload'])(
   'pending pages cannot duplicate or reappear after a %s',
