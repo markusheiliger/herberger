@@ -185,9 +185,11 @@ var operatorEnv = {
 var files = union({
   'compose.yaml': loadTextContent('../workload/compose.yaml')
   'compose.caddy.yaml': loadTextContent('../workload/compose.caddy.yaml')
+  'compose.smtp-auth.yaml': loadTextContent('../workload/compose.smtp-auth.yaml')
   Caddyfile: loadTextContent('../workload/Caddyfile')
   'install.sh': loadTextContent('../workload/install.sh')
   'operator.env': join(map(items(operatorEnv), entry => '${entry.key}=\'${entry.value}\''), '\n')
+}, empty(trim(operatorEnv.HERBERGER_SMTP_USERNAME)) ? {} : {
   smtp_password: smtpPassword
 }, preview ? {
   'compose.preview.yaml': loadTextContent('../workload/compose.preview.yaml')

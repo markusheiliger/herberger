@@ -61,7 +61,6 @@ for secret in postgres_password s3_access_key s3_secret_key tls_certificate_pass
   value=$(openssl rand -hex 24)
   printf '%s' "$value" > "$stamp/secrets/$secret"
 done
-touch "$stamp/secrets/smtp_password"
 openssl req -x509 -newkey rsa:2048 -noenc -days 1 -subj /CN=localhost \
   -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' \
   -keyout "$stamp/key.pem" -out "$stamp/cert.pem" 2> "$stamp/openssl.log" || {

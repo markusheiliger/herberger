@@ -55,8 +55,8 @@ Linux images; whether a given host runs them is for the operator to verify.
    openssl rand -hex 20 > secrets/s3_secret_key
    ```
 
-   Use your secret manager or an editor to put the relay password in `secrets/smtp_password`;
-   create an empty file for an unauthenticated relay. For the base stamp, supply a PKCS#12
+   If the relay authenticates, put its password in `secrets/smtp_password`. Otherwise omit
+   that file. For the base stamp, supply a PKCS#12
    certificate matching the public host name in `secrets/tls_certificate` and its password
    in `secrets/tls_certificate_password`. If your certificate and key are PEM files, generate
    a unique password file and convert them:
@@ -75,6 +75,10 @@ Linux images; whether a given host runs them is for the operator to verify.
    ```sh
    docker compose --env-file operator.env up -d --no-build
    ```
+
+   For authenticated SMTP, include `-f compose.yaml -f compose.smtp-auth.yaml`. If you use
+   a proxy mode, put its `-f` option between those two files. Use the same files for subsequent
+   Compose commands. Existing authenticated stamps must add this override on update.
 
 6. Check readiness at the public URL you configured:
 
@@ -155,7 +159,7 @@ shows a value.
 |---|---|---|
 | `postgres_password` | `postgres`, `init`, `platform` | The database password |
 | `s3_access_key`, `s3_secret_key` | `rustfs`, `init`, `platform` | The object-store credentials |
-| `smtp_password` | `platform` | The relay password; leave the file empty when the relay needs no authentication |
+| `smtp_password` | `platform` | Required with a nonblank SMTP username; mounted only by `compose.smtp-auth.yaml` |
 | `tls_certificate` | `platform` | The PKCS#12 (`.pfx`) certificate for the public host name; not used behind a proxy or with Caddy |
 | `tls_certificate_password` | `platform` | The certificate password; not used behind a proxy or with Caddy |
 

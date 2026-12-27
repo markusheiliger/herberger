@@ -2,7 +2,7 @@
 # Installs or updates this VM's Herberger stamp. The Custom Script extension in stamp.bicep runs
 # it as root on every deployment, from a folder with the files stamp.bicep wrote:
 #   HERBERGER_IMAGE_TOKEN=<token> install.sh <image-artifact-url>
-# The folder holds the Compose files, the Caddyfile, operator.env and smtp_password, plus
+# The folder holds the Compose files, the Caddyfile, operator.env and, for authenticated SMTP, smtp_password, plus
 # compose.preview.yaml and mail_password for previews. The image artifact is a zip with
 # platform-image.tar.gz. Generated secrets stay on the VM and are created only once.
 set -euo pipefail
@@ -29,13 +29,23 @@ secret() {
 secret postgres_password 24
 secret s3_access_key 10
 secret s3_secret_key 20
-cp "$bundle/smtp_password" "$stamp/secrets/smtp_password"
-chmod 644 "$stamp"/secrets/*
-
 set -a
 # shellcheck source=/dev/null
 . "$stamp/operator.env"
 set +a
+
+files=(-f compose.yaml -f compose.caddy.yaml)
+if [[ ${HERBERGER_SMTP_USERNAME:-} =~ [^[:space:]] ]]; then
+  if [[ ! -r "$bundle/smtp_password" || ! -s "$bundle/smtp_password" ]]; then
+    echo "The secret 'smtp_password' is required when the mail relay needs authentication." >&2
+    exit 1
+  fi
+  cp "$bundle/smtp_password" "$stamp/secrets/smtp_password"
+  files+=(-f compose.smtp-auth.yaml)
+else
+  rm -f "$stamp/secrets/smtp_password"
+fi
+chmod 644 "$stamp"/secrets/*
 
 echo "Loading $HERBERGER_PLATFORM_IMAGE"
 # curl doesn't send the token on to the storage host the artifact URL redirects to.
@@ -46,7 +56,6 @@ gunzip --stdout "$bundle/image/platform-image.tar.gz" | docker load --quiet
 rm -rf "$bundle/image.zip" "$bundle/image"
 docker tag herberger-platform:ci "$HERBERGER_PLATFORM_IMAGE"
 
-files=(-f compose.yaml -f compose.caddy.yaml)
 if [ -f "$stamp/compose.preview.yaml" ]; then
   files+=(-f compose.preview.yaml)
   if [ -s "$bundle/mail_password" ]; then

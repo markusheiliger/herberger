@@ -85,7 +85,7 @@ services:
     networks: [internal, egress]
     ports:
       - "${HERBERGER_HTTPS_PORT:-443}:8443"
-    secrets: [postgres_password, s3_access_key, s3_secret_key, smtp_password, tls_certificate, tls_certificate_password]
+    secrets: [postgres_password, s3_access_key, s3_secret_key, tls_certificate, tls_certificate_password]
     volumes: [init-status:/var/lib/herberger-init]
     healthcheck:
       test:
@@ -150,8 +150,7 @@ volumes:
   postgres-data:
   rustfs-data:
 
-# Secret files live in ./secrets and are never committed. smtp_password may be an empty file
-# when the relay needs no authentication.
+# Secret files live in ./secrets and are never committed. For authenticated SMTP, add compose.smtp-auth.yaml.
 secrets:
   postgres_password:
     file: ./secrets/postgres_password
@@ -159,8 +158,6 @@ secrets:
     file: ./secrets/s3_access_key
   s3_secret_key:
     file: ./secrets/s3_secret_key
-  smtp_password:
-    file: ./secrets/smtp_password
   tls_certificate:
     file: ./secrets/tls_certificate
   tls_certificate_password:

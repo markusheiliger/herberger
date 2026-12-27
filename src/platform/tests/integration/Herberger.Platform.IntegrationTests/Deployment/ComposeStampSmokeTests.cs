@@ -12,6 +12,47 @@ namespace Herberger.Platform.IntegrationTests.Deployment;
 
 public sealed class ComposeStampSmokeTests
 {
+    private static readonly string _workload = Path.Combine(RepositoryPaths.Root, "src", "platform", "deploy", "workload");
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("compose.caddy.yaml")]
+    [InlineData("compose.reverse-proxy.yaml")]
+    public async Task Deployment_mode_only_mounts_smtp_password_when_authentication_is_selected(string? mode)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var stamp = Directory.CreateTempSubdirectory("herberger-smtp-compose-");
+        try
+        {
+            PrepareStamp(stamp.FullName, withSmtpPassword: false);
+            File.AppendAllText(Path.Combine(stamp.FullName, "operator.env"),
+                "\nHERBERGER_SMTP_USERNAME=\nHERBERGER_PUBLIC_HOST=club.example.org\nHERBERGER_PROXY_TRUSTED_PEER=127.0.0.1\n");
+            var files = new List<string> { "-f", "compose.yaml" };
+            if (mode is not null)
+            {
+                File.Copy(Path.Combine(_workload, mode), Path.Combine(stamp.FullName, mode));
+                files.AddRange(["-f", mode]);
+            }
+
+            var unauthenticated = await ComposeAsync(stamp.FullName, ct, [.. files, "config", "--format", "json"]);
+            AssertSucceeded(unauthenticated);
+            Assert.DoesNotContain("smtp_password", unauthenticated.Output, StringComparison.Ordinal);
+            Assert.False(File.Exists(Path.Combine(stamp.FullName, "secrets", "smtp_password")));
+
+            File.Copy(Path.Combine(_workload, "compose.smtp-auth.yaml"), Path.Combine(stamp.FullName, "compose.smtp-auth.yaml"));
+            var authenticated = await ComposeAsync(stamp.FullName, ct,
+                [.. files, "-f", "compose.smtp-auth.yaml", "config", "--format", "json"]);
+            AssertSucceeded(authenticated);
+            using var config = JsonDocument.Parse(authenticated.Output);
+            Assert.Contains(config.RootElement.GetProperty("services").GetProperty("platform").GetProperty("secrets").EnumerateArray(),
+                secret => secret.GetProperty("source").GetString() == "smtp_password");
+        }
+        finally
+        {
+            stamp.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public async Task Populated_stamp_stays_not_ready_until_ordered_upgrade_succeeds_after_a_failure()
     {
@@ -383,9 +424,7 @@ public sealed class ComposeStampSmokeTests
 
     private static void PrepareStamp(string directory, bool withSmtpPassword)
     {
-        File.Copy(
-            Path.Combine(RepositoryPaths.Root, "src", "platform", "deploy", "workload", "compose.yaml"),
-            Path.Combine(directory, "compose.yaml"));
+        File.Copy(Path.Combine(_workload, "compose.yaml"), Path.Combine(directory, "compose.yaml"));
         File.WriteAllText(Path.Combine(directory, "operator.env"), """
             HERBERGER_PLATFORM_IMAGE=herberger-platform:ci
             HERBERGER_HTTPS_PORT=127.0.0.1:0
@@ -406,6 +445,7 @@ public sealed class ComposeStampSmokeTests
         if (withSmtpPassword)
         {
             File.WriteAllText(Path.Combine(secrets, "smtp_password"), "test-smtp");
+            File.Copy(Path.Combine(_workload, "compose.smtp-auth.yaml"), Path.Combine(directory, "compose.smtp-auth.yaml"));
         }
 
         using var key = RSA.Create(2048);
@@ -414,8 +454,21 @@ public sealed class ComposeStampSmokeTests
         File.WriteAllBytes(Path.Combine(secrets, "tls_certificate"), certificate.Export(X509ContentType.Pkcs12, certificatePassword));
     }
 
-    private static Task<CommandResult> ComposeAsync(string directory, CancellationToken cancellation, params string[] args) =>
-        RunDockerAsync(directory, ["compose", "--project-name", Path.GetFileName(directory).ToLowerInvariant(), "--env-file", "operator.env", .. args], cancellation);
+    private static Task<CommandResult> ComposeAsync(string directory, CancellationToken cancellation, params string[] args)
+    {
+        var files = new List<string>();
+        if (!args.Contains("-f", StringComparer.Ordinal) && File.Exists(Path.Combine(directory, "secrets", "smtp_password")))
+        {
+            files.AddRange(["-f", "compose.yaml", "-f", "compose.smtp-auth.yaml"]);
+            if (File.Exists(Path.Combine(directory, "compose.override.yaml")))
+            {
+                files.AddRange(["-f", "compose.override.yaml"]);
+            }
+        }
+
+        return RunDockerAsync(directory,
+            ["compose", "--project-name", Path.GetFileName(directory).ToLowerInvariant(), "--env-file", "operator.env", .. files, .. args], cancellation);
+    }
 
     private static async Task<CommandResult> RunDockerAsync(string directory, string[] args, CancellationToken cancellation)
     {

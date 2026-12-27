@@ -1,0 +1,8 @@
+# Add this file after the deployment mode's Compose files only when the SMTP relay authenticates.
+services:
+  platform:
+    secrets: [smtp_password]
+
+secrets:
+  smtp_password:
+    file: ./secrets/smtp_password
