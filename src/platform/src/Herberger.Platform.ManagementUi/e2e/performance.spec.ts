@@ -786,6 +786,8 @@ test('first-page retries and unconfirmed session actions meet the acknowledgemen
   });
 
   for (let sample = 0; sample < timingSamples; sample++) {
+    // Retire the previous document before resetting its request script.
+    await page.goto('about:blank');
     session = null;
     teams = 0;
     members = 0;
@@ -810,12 +812,14 @@ test('first-page retries and unconfirmed session actions meet the acknowledgemen
     expect(members).toBe(2);
 
     for (const initialResult of [503, 200]) {
+      await page.goto('about:blank');
       session = { initial: 401, results: initialResult === 503 ? [503, 503, 200] : [200], pending: signingIn };
       sessionChecks = 0;
       signInPosts = 0;
       await page.goto('/members');
       await page.getByLabel('Email address').fill(administrator.email);
       await page.getByLabel('Password').fill(administrator.password);
+      expect([sessionChecks, signInPosts]).toEqual([1, 0]);
       await record(
         `unconfirmed sign-in: ${initialResult === 503 ? 'unavailable' : 'signed in'}`,
         button('Sign in'),
@@ -838,6 +842,7 @@ test('first-page retries and unconfirmed session actions meet the acknowledgemen
     }
 
     for (const [initialResult, retryResult] of [[503, 401], [503, 403], [401], [403]]) {
+      await page.goto('about:blank');
       session = {
         initial: 403,
         results: retryResult === undefined ? [initialResult] : [503, 503, retryResult],
@@ -846,6 +851,8 @@ test('first-page retries and unconfirmed session actions meet the acknowledgemen
       sessionChecks = 0;
       signOutPosts = 0;
       await page.goto('/teams');
+      await expect(button('Sign out')).toBeEnabled();
+      expect([sessionChecks, signOutPosts]).toEqual([1, 0]);
       await record(
         `unconfirmed sign-out: ${initialResult === 503 ? 'unavailable' : initialResult === 401 ? 'signed out' : 'still signed in'}`,
         button('Sign out'),
@@ -907,23 +914,34 @@ for (const duringSignOut of [false, true]) {
       },
       { status: 503, signal: unavailable },
     ];
-    let status = 503;
-    let checks = 0;
-    let signOutPosts = 0;
+    const retry = page.getByRole('button', { name: 'Try again', exact: true });
+    const signOut = page.getByRole('button', { name: 'Sign out', exact: true });
+    const alert = page.locator(unavailable.selector);
     const checksBeforeRetry = duringSignOut ? 2 : 1;
-    await page.route('**/api/management/v1/auth/sign-out', (route) => {
+    const meUrl = new URL('/api/management/v1/me', baseURL).href;
+    const signOutUrl = new URL('/api/management/v1/auth/sign-out', baseURL).href;
+    let scenario: { status: number; checks: number; signOutPosts: number; retryReady: boolean } | undefined;
+    await page.route(signOutUrl, (route) => {
+      if (scenario === undefined) throw new Error('Sign-out outside a session timing sample.');
       expect(route.request().method()).toBe('POST');
-      signOutPosts++;
+      expect([duringSignOut, scenario.checks, ++scenario.signOutPosts]).toEqual([true, 1, 1]);
       return route.fulfill({ status: 502 });
     });
-    await page.route('**/api/management/v1/me', async (route) => {
-      if (++checks <= checksBeforeRetry) {
-        return route.fulfill(duringSignOut && checks === 1 ? { json: signedIn } : { status: 503 });
+    await page.route(meUrl, async (route) => {
+      if (scenario === undefined) throw new Error('Session check outside a session timing sample.');
+      expect(route.request().method()).toBe('GET');
+      const { status, retryReady, signOutPosts } = scenario;
+      const check = ++scenario.checks;
+      if (!retryReady) {
+        expect(check, 'Unexpected session check before the initial alert was established').toBeLessThanOrEqual(
+          checksBeforeRetry,
+        );
+        expect(signOutPosts).toBe(duringSignOut && check === 2 ? 1 : 0);
+        return route.fulfill(duringSignOut && check === 1 ? { json: signedIn } : { status: 503 });
       }
+      expect(check, 'Expected exactly one session check for the timed retry').toBe(checksBeforeRetry + 1);
       await expect(page.locator(pending.selector)).toHaveText(pending.text);
-      await page.evaluate(
-        () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
-      );
+      await allowPendingPaint(page);
       return route.fulfill(
         status === 200
           ? { json: signedIn }
@@ -944,25 +962,33 @@ for (const duringSignOut of [false, true]) {
     });
 
     for (let sample = 0; sample < timingSamples; sample++) {
-      for (const result of results) {
-        status = result.status;
-        checks = 0;
-        signOutPosts = 0;
-        await page.goto('/unknown-management-page');
-        if (duringSignOut) await page.getByRole('button', { name: 'Sign out' }).click();
-        await expect(page.locator(unavailable.selector)).toHaveText(unavailable.text);
+      for (const { status, signal } of results) {
+        await page.goto('about:blank');
+        scenario = { status, checks: 0, signOutPosts: 0, retryReady: false };
+        const [initial] = await Promise.all([page.waitForResponse(meUrl), page.goto('/unknown-management-page')]);
+        expect(initial.status()).toBe(duringSignOut ? 200 : 503);
+        if (duringSignOut) {
+          const [confirmation] = await Promise.all([page.waitForResponse(meUrl), signOut.click()]);
+          expect(confirmation.status()).toBe(503);
+        }
+        await expect(alert).toHaveText(unavailable.text);
+        await expect(alert).toBeVisible();
+        await expect(retry).toBeEnabled();
+        expect([scenario.checks, scenario.signOutPosts]).toEqual([checksBeforeRetry, duringSignOut ? 1 : 0]);
+        scenario.retryReady = true;
         timings.push({
           action: `session retry returning ${status}`,
-          ...(await measure(page.getByRole('button', { name: 'Try again' }), result.signal, {
+          ...(await measure(retry, signal, {
             pending,
+            pendingControlText: pending.text,
             requirePending: true,
             allowRepeatedResult: status === 503,
           })),
         });
         const redirected = duringSignOut && status === 401;
         await expect(page).toHaveURL(redirected ? /\/sign-in$/ : /\/unknown-management-page$/);
-        expect(checks).toBe(checksBeforeRetry + 1);
-        expect(signOutPosts).toBe(duringSignOut ? 1 : 0);
+        expect(scenario.checks).toBe(checksBeforeRetry + 1);
+        expect(scenario.signOutPosts).toBe(duringSignOut ? 1 : 0);
       }
     }
     expectWithinBudget(timings);
@@ -1109,6 +1135,7 @@ for (const { name, entry, path, resource } of [
     for (let sample = 0; sample < timingSamples; sample++) {
       for (flow of flows) {
         for (outcome of outcomes) {
+          await page.goto('about:blank');
           rowId = `first-page-${sample}-${flows.indexOf(flow)}`;
           rowText = `${rowId}@example.org`;
           signInPosts = sessionChecks = reads = 0;
@@ -1116,6 +1143,7 @@ for (const { name, entry, path, resource } of [
           await expect(page).toHaveURL('/sign-in');
           await page.getByLabel('Email address').fill(administrator.email);
           await page.getByLabel('Password').fill(administrator.password);
+          expect([signInPosts, sessionChecks, reads]).toEqual([0, 1, 0]);
           if (flow === 'manual session check') {
             await signIn.click();
             await expect(page.getByRole('heading', { name: 'Session unavailable' })).toBeVisible();
@@ -1433,9 +1461,13 @@ for (const status of [401, 403, 503, 200]) {
     });
 
     for (let sample = 0; sample < timingSamples; sample++) {
+      await page.goto('about:blank');
       sessionChecks = memberReads = 0;
+      earlyForm = false;
       await page.goto('/members');
       const link = page.getByRole('link', { name: 'Sign in again' });
+      await expect(link).toBeVisible();
+      expect([sessionChecks, memberReads]).toEqual([1, 1]);
       await link.evaluate((element) => {
         sessionStorage.removeItem('timed-link-activation');
         element.addEventListener(
@@ -1562,6 +1594,7 @@ for (const destination of recoveryDestinations) {
     for (let sample = 0; sample < timingSamples; sample++) {
       for (flow of flows) {
         for (outcome of outcomes) {
+          await page.goto('about:blank');
           rowId = `recovered-${sample}-${flows.indexOf(flow)}`;
           rowText = `${rowId}@example.org`;
           recoveredPreference = sample % 2 !== 0;
@@ -1575,6 +1608,7 @@ for (const destination of recoveryDestinations) {
             await expect(page).toHaveURL('/sign-in');
             await page.getByLabel('Email address').fill(administrator.email);
             await page.getByLabel('Password').fill(administrator.password);
+            expect([sessionChecks, reads, mutations]).toEqual([1, 0, []]);
           }
           if (afterSignOut || flow === 'manual after sign-in') {
             if (afterSignOut) {
@@ -1584,6 +1618,7 @@ for (const destination of recoveryDestinations) {
                   ? { selector: 'main dd', text: 'Previous session data' }
                   : preference(!recoveredPreference);
               await expect(page.locator(previous.selector).filter({ hasText: previous.text })).toBeVisible();
+              expect([sessionChecks, reads, mutations]).toEqual([1, resource ? 1 : 0, []]);
             }
             unavailableTimings.push({
               action: `${flow} on ${name}: session unavailable`,
@@ -1702,6 +1737,7 @@ test('opening the job failure email link signed out and signing in meet separate
 
   for (let sample = 0; sample < timingSamples; sample++) {
     for (status of [200, 404, 503] as const) {
+      await page.goto('about:blank');
       sessionStatus = 401;
       sessionReads = signIns = detailReads = 0;
       linkTimings.push({
@@ -1728,6 +1764,7 @@ test('opening the job failure email link signed out and signing in meet separate
       expect([sessionReads, signIns, detailReads]).toEqual([2, 1, 1]);
     }
 
+    await page.goto('about:blank');
     sessionStatus = 503;
     sessionReads = signIns = detailReads = 0;
     linkTimings.push({
