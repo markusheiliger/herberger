@@ -55,7 +55,7 @@ hooks:
     optional: false
     priority: 10
     prompt: Execute speckit.herberger.readiness?
-    description: Block implementation unless the spec is ready and published
+    description: Analyze the spec, mark it Ready and publish it before implementation
     condition: null
   - extension: herberger
     command: speckit.herberger.dispatch

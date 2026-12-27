@@ -1,14 +1,14 @@
 ---
-description: "Check that a spec is consistent, its dependencies are declared, and it is published as Ready before implementation."
+description: "Before implementation, analyze the spec, set it Ready, and commit and push its folder with approval."
 scripts:
   py: scripts/specs.py
 ---
 
 # Readiness
 
-Runs before the native implement command and can be run on its own while authoring. Decides
-whether the spec can be implemented. The checks never change anything; the only write is the
-user-approved publishing step at the end.
+Runs as the first pre-execution hook of `/speckit-implement` in a session. Makes sure the spec is free of open issues, marked `Ready`, and committed and pushed, so
+implementation always starts from the published spec. It writes only the spec's `**Status**` field
+and a commit of the spec folder.
 
 ## User Input
 
@@ -16,55 +16,67 @@ user-approved publishing step at the end.
 $ARGUMENTS
 ```
 
-The input is optional. It may name a feature directory; otherwise use the active feature. In hook
-mode it is the implement command's input: recognize the word `github` and ignore everything else.
+The input is the implement command's input. Recognize the word `github` and ignore everything
+else. A feature directory named in the input selects the spec; otherwise use the active feature.
 
-## Modes
+## GitHub runs
 
-- **Hook mode**: you were started from the pre-execution hooks of `/speckit-implement`, or the run
-  is unattended (for example on GitHub). Never ask questions and never write anything.
-- **Manual mode**: the user ran `/speckit-herberger-readiness` directly.
-
-When the script reports `"runner": "github"`, this is an unattended step of the Spec Kit implement
-workflow, which checked the spec before it started and owns the branch and status. Use hook mode,
-skip steps 2, 3 and 5, and take the script's `ready` and `spec_blockers` as final.
+Inside GitHub Actions (the environment variable `GITHUB_ACTIONS` is `true`), the hook is skipped:
+the Spec Kit workflows start implementation only for a spec that is already `Ready` and published,
+and they own the branch and status. Run no step, change nothing, and end with
+`READINESS_OUTCOME=ready`.
 
 ## Steps
 
-1. Run `{SCRIPT} ready <feature directory>` from the project root and parse the JSON it prints. A
-   non-zero exit code means the spec is not ready; the JSON is still printed.
-2. Check consistency. Apply the detection passes of the `speckit-analyze` skill (duplication,
-   ambiguity, underspecification, constitution alignment, coverage gaps, inconsistency) to
-   `spec.md`, `plan.md` and `tasks.md`, reading its instructions but **not** running
-   `/speckit-analyze` itself, which would start remediation. Every CRITICAL or HIGH finding, and
-   every MEDIUM finding that leaves an implementation decision open, is a spec blocker.
-3. Check prose dependencies. Read the spec folder for statements that rely on another spec's
-   contracts or capabilities without linking it. Each one is a spec blocker naming the sentence,
-   its file and the spec it relies on. There is no waiver: it is resolved only by linking the spec
-   and declaring it in `## Dependencies`, or by rewording the sentence.
-4. Combine the blockers. Spec blockers are the script's `spec_blockers` plus the findings from steps
-   2 and 3. When the input contains `github`, the script's `github_blockers` are spec blockers too:
-   GitHub implementation cannot push tasks that change `.github/workflows/`. Otherwise report them
-   as warnings. Publishing blockers are the script's `publishing_blockers`. The spec is ready only
-   when both lists are empty.
-5. In manual mode only, when there are no spec blockers and the publishing blockers are only the
-   `Draft` status and unpublished git state, ask:
-   "Mark **<title>** as Ready, then commit and push `<path>`?"
-   - If the user confirms, run `{SCRIPT} status <feature directory> Ready`, commit only the spec
-     folder with a message like `Mark <title> ready`, push the current branch, then run step 1
-     again and report its publishing blockers.
-   - If the user declines, change nothing.
+1. **Check the basics.** Run `{SCRIPT} ready <feature directory>` from the project root and parse
+   the JSON it prints. A non-zero exit code is expected while the status or publishing is
+   incomplete; the JSON is still printed. Spec blockers are its `spec_blockers` (missing artifacts,
+   spec errors, a superseded spec, no tasks); when the input contains `github`, its
+   `github_blockers` are spec blockers too (GitHub implementation cannot push tasks that change
+   `.github/workflows/`), otherwise report them as warnings. If there are spec blockers, stop with
+   outcome `blocked`.
+2. **Analyze.** Run the analysis of the `speckit-analyze` skill on the spec (its steps 1 to 6) and
+   print its `## Specification Analysis Report`. Do not run its Offer Remediation step or its
+   `after_analyze` hooks: readiness decides what happens next. Also check the spec folder for
+   statements that rely on another spec's contracts or capabilities without linking it and
+   declaring it in `## Dependencies`; report each as a finding with severity HIGH.
+   An open issue is a CRITICAL or HIGH finding, or a MEDIUM finding that leaves an implementation
+   decision open. If there are open issues, stop with outcome `blocked` and recommend the prompt
+   that addresses them:
+   - any CRITICAL or HIGH finding: `/speckit-herberger-remediate <IDs>`, naming those findings;
+   - otherwise: `/speckit-clarify <the open decisions>`, naming each decision to make.
+   Other MEDIUM and LOW findings do not block; list them as optional.
+3. **Mark Ready.** If `**Status**` is anything other than `Ready` (`Draft`, or `Implemented` when
+   work is implemented again), run `{SCRIPT} status <feature directory> Ready`. Do not ask; this is
+   part of starting implementation.
+4. **Publish.** Run `{SCRIPT} ready <feature directory>` again. If its `publishing_blockers` report
+   uncommitted changes in the spec folder, commits not pushed, or a branch without an upstream,
+   ask: "Commit and push `<path>` so **<title>** can be implemented?"
+   - If the user approves: stage and commit only the spec folder
+     (`git add <path>` and `git commit -m "<message>" -- <path>`, with `Mark <title> ready` when
+     step 3 changed the status and `Update <title> spec` otherwise), then push the current branch
+     (`git push`, or `git push -u origin <branch>` when it has no upstream). If the push fails,
+     report the error and stop with outcome `blocked`.
+   - If the user declines, or cannot be asked: stop with outcome `blocked` and say that committing
+     and pushing the spec folder is required before implementation. Leave the status change in
+     place.
+5. **Confirm.** Run `{SCRIPT} ready <feature directory>` a last time. The outcome is `ready` only
+   when it reports `ready: true` and no open issues remain; otherwise report what is left and use
+   outcome `blocked`.
 
 ## Output
 
 Report in this order:
 
-- **Spec blockers**: each with its file and line where known and the fix.
-- **Publishing blockers**: each with the fix.
-- **Warnings**: from the script, if any.
+- **Analysis**: the report from step 2.
+- **Blockers**: each remaining spec blocker, open issue or publishing blocker with its fix.
+- **Changes**: the status change and the commit and push made, if any.
+- **Warnings**: from the script, and the optional findings from step 2.
 
-Then give the one recommended next action in its own fenced `text` block: the command to run, or
-the edit to make. Do not offer alternatives.
+When the outcome is `blocked`, give the one recommended next prompt in its own fenced `text` block.
+Never recommend `/speckit-herberger-readiness`: it runs again whenever `/speckit-implement` runs.
+When a publishing step is what is left, recommend `/speckit-implement`, which asks for the commit
+and push again.
 
 End your response with this line:
 
@@ -72,5 +84,4 @@ End your response with this line:
 READINESS_OUTCOME=<ready|blocked>
 ```
 
-When the outcome is `blocked` in hook mode, `/speckit-implement` must stop and not start
-implementation.
+When the outcome is `blocked`, `/speckit-implement` must stop and not start implementation.

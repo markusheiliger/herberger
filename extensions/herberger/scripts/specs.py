@@ -363,11 +363,6 @@ def ready_checks(spec, include_errors=True):
     return failures
 
 
-def is_implemented(spec):
-    tasks = spec["tasks"]
-    return spec["status"] == "Implemented" and tasks is not None and tasks["done"] > 0 and tasks["open"] == 0
-
-
 def resolve_feature_dir(root, argument=None):
     value = argument or os.environ.get("SPECIFY_FEATURE_DIRECTORY")
     if not value:
@@ -425,8 +420,6 @@ def readiness(root, folder, environ=os.environ):
                     for e in spec["errors"])
     if spec["superseded_by"]:
         blockers.append(f"Superseded by `{spec['superseded_by'][0]}`; implement that spec instead.")
-    if is_implemented(spec):
-        blockers.append("Already implemented: status is `Implemented` and every task is done.")
     tasks = spec["tasks"]
     if tasks is not None and tasks["done"] + tasks["open"] == 0:
         blockers.append("`tasks.md` contains no tasks.")

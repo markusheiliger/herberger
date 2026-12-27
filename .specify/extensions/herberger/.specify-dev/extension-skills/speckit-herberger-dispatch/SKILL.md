@@ -1,6 +1,7 @@
 ---
 name: speckit-herberger-dispatch
-description: 'Choose where /speckit-implement runs: locally or on GitHub, asking when not given.'
+description: 'Choose where /speckit-implement runs: locally or on GitHub, asking when
+  not given.'
 compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: Markus Heiliger
