@@ -83,7 +83,7 @@ test('a signed-out visitor at an unknown address can reach sign-in by keyboard',
   fakeApi([{ path: '/me', status: 401 }]);
   const user = userEvent.setup();
   renderApp('/matches');
-  const signIn = await screen.findByRole('link', { name: 'Sign in', exact: true });
+  const signIn = await screen.findByRole('link', { name: 'Sign in' });
   expect(screen.queryByText(/Use the menu/)).not.toBeInTheDocument();
   await user.tab();
   expect(screen.getByRole('link', { name: 'Skip to main content' })).toHaveFocus();
