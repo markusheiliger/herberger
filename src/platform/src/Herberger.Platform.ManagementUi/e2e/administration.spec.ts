@@ -198,9 +198,11 @@ test.describe('feedback inside an unrelated modal', () => {
       const failure = await expectFeedback(dialog, 'assertive', failureText);
       const firstAlert = await failure.elementHandle();
       const observer = await failure.evaluateHandle((element) => {
+        const region = element.parentElement;
+        if (region === null) throw new Error('Expected the failure message inside a live region.');
         const changes: MutationRecord[] = [];
         const observer = new MutationObserver((records) => changes.push(...records));
-        observer.observe(element.parentElement!, { childList: true, characterData: true, subtree: true });
+        observer.observe(region, { childList: true, characterData: true, subtree: true });
         return changes;
       });
       await page.clock.runFor(1000);
