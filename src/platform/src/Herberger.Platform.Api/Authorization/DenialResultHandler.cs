@@ -64,7 +64,7 @@ public sealed class DenialResultHandler(AccessDenialRecorder recorder) : IAuthor
     /// </summary>
     private static async Task<IResult> ForbiddenAsync(HttpContext context)
     {
-        if (!context.Request.Path.StartsWithSegments(ApiRoutes.Management, StringComparison.Ordinal))
+        if (context.GetEndpoint()?.Metadata.GetMetadata<IEndpointGroupNameMetadata>()?.EndpointGroupName != ApiRoutes.ManagementDocument)
         {
             return ProblemMapping.Problem(ProblemTypes.Forbidden, "Your account doesn't have access to this. Ask one of the club's administrators.");
         }

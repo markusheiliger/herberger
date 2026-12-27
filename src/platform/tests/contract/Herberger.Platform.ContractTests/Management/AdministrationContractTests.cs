@@ -71,6 +71,37 @@ public sealed class AdministrationContractTests(PostgresFixture postgres, RustFs
     }
 
     [Fact]
+    public async Task Management_denials_keep_contact_guidance_and_audit_each_request_regardless_of_route_casing()
+    {
+        await using var factory = await CreateAsync();
+        var administrator = await Seed.MemberAsync(factory, "Ada Admin", true);
+        var member = await Seed.MemberAsync(factory, "Existing Coach", false);
+        using var coach = await ManagementSession.SignInAsync(factory, member);
+        var ct = TestContext.Current.CancellationToken;
+        const string canonical = ManagementSession.Prefix + "/teams";
+        var denialCount = await Seed.QueryAsync<int>(factory, "SELECT count(*) FROM app.access_denial");
+        var matchingCount = 0;
+
+        foreach (var path in new[] { canonical, "/API/Management/v1/Teams" })
+        {
+            using var response = await coach.Client.GetAsync(path, ct);
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+            Assert.Empty(ResponseSchemaValidator.Management.Check(HttpMethod.Get, canonical, (int)response.StatusCode,
+                response.Content.Headers.ContentType?.ToString(), await response.Content.ReadAsStringAsync(ct)));
+            var problem = await ManagementSession.JsonAsync(response);
+            Assert.Equal("https://herberger.app/problems/forbidden", problem.GetProperty("type").GetString());
+            Assert.Equal(administrator.DisplayName, problem.GetProperty("contact").GetString());
+            Assert.Equal($"Your account doesn't have administrator access. Ask {administrator.DisplayName}, one of the club's administrators, if you need it.",
+                problem.GetProperty("detail").GetString());
+            Assert.Equal(++denialCount, await Seed.QueryAsync<int>(factory, "SELECT count(*) FROM app.access_denial"));
+            Assert.Equal(++matchingCount, await Seed.QueryAsync<int>(factory, """
+                SELECT count(*) FROM app.access_denial
+                WHERE caller_kind = 'member' AND caller_id = @Id AND reason = 'forbidden' AND operation = @operation
+                """, new { member.Id, operation = $"GET {canonical}" }));
+        }
+    }
+
+    [Fact]
     public async Task Created_member_and_team_locations_resolve_for_administrators_even_on_later_pages()
     {
         await using var factory = await CreateAsync();
