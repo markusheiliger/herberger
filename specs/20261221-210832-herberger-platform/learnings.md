@@ -247,6 +247,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T420
 - **Occurrences**: Management UI `src/pages/StaffManagers.tsx` (`checkRevocation` and the list-row Check registration handler). If the exact read confirms an active registration, the row replaces Check registration with Revoke. The promise continuation can run before React removes the check button; a keyboard activation in Chromium left focus on the document body.
 
+### Staff Manager role and discovery terminology
+
+- **Rule**: Describe a Staff Manager as the contributor's program that discovers and claims jobs and supervises processing containers. Distinguish limited discovery metadata from access to a claimed job's inputs.
+- **Sources**: Constitution I/VIII; FR-015/028; US5/AC1; T007; `docs/ux-conventions.md`: Domain terms; `contracts/staff-api.md`: Manager endpoints.
+- **Tasks**: T421
+- **Occurrences**: Management UI `src/pages/StaffManagers.tsx` (page introduction calls Staff Managers computers and says they see only jobs they have claimed, despite the available-jobs discovery contract).
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -300,3 +307,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 127 · gaps 1 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 128 · gaps 1 · settled 0 · new open decisions 0
 - 2026-12-27 · Phase 129 · gaps 1 · settled 1 · new open decisions 0
+- 2026-12-27 · Phase 130 · gaps 1 · settled 2 · new open decisions 0
