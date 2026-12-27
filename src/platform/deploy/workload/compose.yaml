@@ -36,6 +36,11 @@ services:
     command:
       - |
         status="$$HERBERGER_INITIALIZATION_STATUS_FILE"
+        publish() {
+          pending=$$(mktemp "$$status.XXXXXX")
+          printf '%s:%s' "$$attempt" "$$1" > "$$pending"
+          mv "$$pending" "$$status"
+        }
         previous=
         while :; do
           if [ -s "$$status.attempt" ]; then
@@ -45,7 +50,9 @@ services:
               result=
               if [ -f "$$status" ]; then result=$$(cat "$$status"); fi
               if [ "$$result" != "$$attempt:succeeded" ]; then
+                publish running
                 if HERBERGER_INITIALIZATION_ATTEMPT="$$attempt" dotnet Herberger.Platform.Api.dll initialize; then
+                  if [ "$$attempt" = "$$(cat "$$status.attempt")" ]; then publish succeeded; fi
                   echo "Initialization completed successfully."
                 else
                   code=$$?
@@ -54,7 +61,7 @@ services:
                   if [ -f "$$status" ]; then result=$$(cat "$$status"); fi
                   case "$$result" in
                     "$$attempt:configuration"|"$$attempt:migrations"|"$$attempt:object-store"|"$$attempt:club") ;;
-                    *) printf '%s:process-exit' "$$attempt" > "$$status.failed"; mv "$$status.failed" "$$status" ;;
+                    *) publish process-exit ;;
                   esac
                 fi
               fi

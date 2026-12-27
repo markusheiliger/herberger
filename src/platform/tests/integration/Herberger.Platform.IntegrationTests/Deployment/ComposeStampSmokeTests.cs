@@ -162,8 +162,7 @@ public sealed class ComposeStampSmokeTests
             Assert.Contains("Initialization failed at step 'migrations'", failed.Output + failed.Error, StringComparison.Ordinal);
             await AssertNotReadyAsync(stamp.FullName, "initialization-failed", "migrations", cancellation);
 
-            File.Delete(fault);
-            AssertSucceeded(await ComposeAsync(stamp.FullName, cancellation, "up", "--no-build", "--force-recreate", "--no-deps", "-d", "init"));
+            await VerifyInitializationExitAsync(stamp.FullName, fault, cancellation);
             AssertSucceeded(await ComposeAsync(stamp.FullName, cancellation, "up", "--no-build", "--wait", "--wait-timeout", "120", "platform"));
             var ids = await ComposeAsync(stamp.FullName, cancellation, "ps", "--all", "--quiet");
             AssertSucceeded(ids);
@@ -181,6 +180,63 @@ public sealed class ComposeStampSmokeTests
             {
                 var ports = containers[service].GetProperty("NetworkSettings").GetProperty("Ports");
                 Assert.True(ports.ValueKind == JsonValueKind.Null || ports.EnumerateObject().All(p => p.Value.ValueKind == JsonValueKind.Null));
+            }
+
+            private static async Task VerifyInitializationExitAsync(string directory, string fault, CancellationToken cancellation)
+            {
+                var wrapper = Path.Combine(directory, "test-bin");
+                Directory.CreateDirectory(wrapper);
+                var dotnet = Path.Combine(wrapper, "dotnet");
+                File.WriteAllText(dotnet, """
+                    #!/bin/sh
+                    set -eu
+                    PATH="${PATH#*:}" dotnet "$@"
+                    touch /tmp/steps-completed
+                    while [ ! -s /tmp/exit-code ]; do sleep 0.1; done
+                    code=$(cat /tmp/exit-code)
+                    rm /tmp/steps-completed /tmp/exit-code
+                    exit "$code"
+                    """);
+                if (!OperatingSystem.IsWindows())
+                {
+                    File.SetUnixFileMode(dotnet, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                        UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+                }
+
+                File.WriteAllText(fault, """
+                    services:
+                      init:
+                        environment:
+                          PATH: /test-bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/share/dotnet
+                        volumes:
+                          - ./test-bin:/test-bin:ro
+                    """);
+                AssertSucceeded(await ComposeAsync(directory, cancellation, "up", "--no-build", "--force-recreate", "--no-deps", "-d", "init"));
+                await AssertHeldAsync();
+                await ReleaseAsync("17");
+                await WaitUntilAsync(async ct => (await ReadinessAsync(directory, ct)).Output.Contains("\"process-exit\"", StringComparison.Ordinal),
+                    cancellation);
+                await AssertNotReadyAsync(directory, "initialization-failed", "process-exit", cancellation);
+
+                AssertSucceeded(await ComposeAsync(directory, cancellation, "restart", "init"));
+                await AssertHeldAsync();
+                await ReleaseAsync("0");
+                await WaitUntilAsync(async ct => (await ReadinessAsync(directory, ct)).Output.EndsWith("\n200", StringComparison.Ordinal),
+                    cancellation);
+                File.Delete(fault);
+                AssertSucceeded(await ComposeAsync(directory, cancellation, "up", "--no-build", "--force-recreate", "--no-deps", "-d", "init"));
+
+                async Task AssertHeldAsync()
+                {
+                    await WaitUntilAsync(async ct =>
+                        (await ComposeAsync(directory, ct, "exec", "-T", "init", "test", "-f", "/tmp/steps-completed")).ExitCode == 0,
+                        cancellation);
+                    await AssertNotReadyAsync(directory, "initializing", "bootstrap", cancellation);
+                }
+
+                async Task ReleaseAsync(string exitCode) =>
+                    AssertSucceeded(await ComposeAsync(directory, cancellation, "exec", "-T", "init", "sh", "-ec",
+                        $"echo {exitCode} > /tmp/exit-code"));
             }
 
             await VerifyAutomaticRestartAsync(stamp.FullName, containers["platform"].GetProperty("Id").GetString()!,

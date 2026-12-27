@@ -20,24 +20,22 @@ internal static partial class InitializationStatusFile
         }
     }
 
-    public static string? Start()
+    public static string? GetAttempt()
     {
         if (Path is not { Length: > 0 } path)
         {
             return null;
         }
 
-        var attempt = Environment.GetEnvironmentVariable("HERBERGER_INITIALIZATION_ATTEMPT")
+        return Environment.GetEnvironmentVariable("HERBERGER_INITIALIZATION_ATTEMPT")
             ?? File.ReadAllText(path + ".attempt");
-        Finish(attempt, Running);
-        return attempt;
     }
 
-    public static void Finish(string? attempt, string? failedStep)
+    public static void RecordFailure(string? attempt, string failedStep)
     {
         if (attempt is not null && Path is { Length: > 0 } path)
         {
-            Write(path, $"{attempt}:{failedStep ?? Succeeded}");
+            Write(path, $"{attempt}:{failedStep}");
         }
     }
 
