@@ -240,6 +240,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Additional occurrences**: In `src/pages/Teams.tsx`, `ArchiveDialog.check` treats an exact not-found result as an unconfirmed mutation and invites another check. `ArchiveDialog.submit` and the shared rename/coach-assignment `useTeamEdit.save` leave mutation controls and a stale list row after the team endpoint definitively reports that the team is missing.
 - **Additional occurrences (T419)**: `Herberger.Platform.Api/Management/TeamsEndpoints.cs` (`ChangeAsync`) returns a conflict specifically for an archived team before comparing the submitted version. The Management UI `src/pages/Teams.tsx` (`useTeamEdit.save`) treats it like an ordinary conflict for both rename and coach assignments, leaving the stale active row until a manual check and leaving rename submission available. `ArchiveDialog.submit` already checks the exact record on conflict and succeeds when it confirms the archive.
 
+### Keyboard focus after a Management status check replaces its control
+
+- **Rule**: If a status check removes its focused trigger, restore focus to a logical surviving control or landmark after the update. Leave focus alone if the control survives or the user moved elsewhere.
+- **Sources**: Constitution VIII; FR-010/015/017; US2/AC6; SC-007; T007/T068; `docs/ux-conventions.md`: Accessibility.
+- **Tasks**: T420
+- **Occurrences**: Management UI `src/pages/StaffManagers.tsx` (`checkRevocation` and the list-row Check registration handler). If the exact read confirms an active registration, the row replaces Check registration with Revoke. The promise continuation can run before React removes the check button; a keyboard activation in Chromium left focus on the document body.
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -292,3 +299,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 126 · gaps 1 · settled 1 · new open decisions 0
 - 2026-12-27 · Phase 127 · gaps 1 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 128 · gaps 1 · settled 0 · new open decisions 0
+- 2026-12-27 · Phase 129 · gaps 1 · settled 1 · new open decisions 0
