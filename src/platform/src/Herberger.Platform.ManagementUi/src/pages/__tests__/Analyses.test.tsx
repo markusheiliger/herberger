@@ -50,7 +50,18 @@ test('an artifact receipt denial is announced in a different deletion dialog wit
     { path: '/me', body: administrator },
     { path: '/analyses', body: page([completed, other]) },
     { path: `/artifacts/${artifact.id}`, method: 'DELETE', failure: 'transport' },
-    { path: /\/media-deletions\//, status: 403, body: { contact: 'Ada Admin' } },
+    {
+      path: /\/media-deletions\//,
+      status: 403,
+      body: {
+        type: 'https://herberger.app/problems/forbidden',
+        title: "You don't have access to this.",
+        status: 403,
+        detail:
+          "Your account doesn't have administrator access. Ask Ada Admin, one of the club's administrators, if you need it.",
+        contact: 'Ada Admin',
+      },
+    },
   ]);
   await act(async () => renderApp('/analyses'));
   fireEvent.click(screen.getByRole('button', { name: 'Delete overlay video of final.mp4' }));
