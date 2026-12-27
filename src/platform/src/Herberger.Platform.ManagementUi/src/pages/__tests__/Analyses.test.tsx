@@ -263,6 +263,29 @@ test('deleting results needs confirmation and sends If-Match', async () => {
   ).toBeInTheDocument();
 });
 
+test('invalid saved artifact deletion entries announce unavailable progress without replaying work', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  sessionStorage.setItem(
+    `herberger.management.operations.${administrator.id}`,
+    JSON.stringify([
+      { id: 'saved-deletion', label: 'Overlay video of final.mp4', kind: 'media', progress: { status: 'pending' } },
+    ]),
+  );
+  const calls = fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/analyses', body: page([completed]) },
+  ]);
+  await act(async () => renderApp('/analyses'));
+  const background = within(screen.getByRole('region', { name: 'Background operations' }));
+  const warning = background.getByRole('alert');
+  expect(warning).toHaveTextContent('This tab could not restore saved Background operations progress.');
+  expect(warning).toHaveTextContent(/Processing.*Platform operator/);
+  expect(warning).toHaveTextContent(/does not mean.*failed.*Do not resubmit/);
+  expect(background.queryByText(/Overlay video of final\.mp4/)).not.toBeInTheDocument();
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(calls.some(({ method, path }) => method === 'DELETE' || path.startsWith('/media-deletions/'))).toBe(false);
+});
+
 test('a missing artifact deletion receipt enables a contextual retry', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   const calls = fakeApi([

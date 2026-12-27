@@ -150,31 +150,61 @@ async function targetIsRetryable(operation: Operation, target: RetryTarget, read
   }
 }
 
-function readOperations(storageKey: string | null): { operations: Operation[]; storageError: boolean } {
-  if (storageKey === null) return { operations: [], storageError: false };
+type RestoreError = 'unavailable' | 'invalid';
+
+function readOperations(storageKey: string | null): { operations: Operation[]; restoreError: RestoreError | null } {
+  if (storageKey === null) return { operations: [], restoreError: null };
+  let stored: string | null;
   try {
-    const stored = sessionStorage.getItem(storageKey);
-    const operations: Operation[] = stored === null ? [] : JSON.parse(stored);
-    if (
-      !Array.isArray(operations) ||
-      operations.some(
-        (op) =>
-          typeof op.id !== 'string' ||
-          typeof op.label !== 'string' ||
-          (op.kind === 'media'
-            ? op.progress
-              ? !['pending', 'retrying', 'completed'].includes(op.progress.status)
-              : !op.targetUnavailable && typeof op.confirmBy !== 'number'
-            : op.kind !== 'email' || !['queued', 'sent', 'failed', 'missing'].includes(op.status)),
-      )
-    ) {
-      return { operations: [], storageError: true };
-    }
-    return { operations, storageError: false };
+    stored = sessionStorage.getItem(storageKey);
   } catch {
-    return { operations: [], storageError: true };
+    return { operations: [], restoreError: 'unavailable' };
   }
+  let operations: Operation[];
+  try {
+    operations = stored === null ? [] : JSON.parse(stored);
+  } catch {
+    return { operations: [], restoreError: 'invalid' };
+  }
+  if (
+    !Array.isArray(operations) ||
+    operations.some(
+      (op) =>
+        op === null ||
+        typeof op.id !== 'string' ||
+        typeof op.label !== 'string' ||
+        (op.kind === 'media'
+          ? op.progress !== undefined
+            ? op.progress === null ||
+              !['pending', 'retrying', 'completed'].includes(op.progress.status) ||
+              !Number.isInteger(op.progress.totalObjects) ||
+              !Number.isInteger(op.progress.remainingObjects) ||
+              typeof op.progress.discovering !== 'boolean'
+            : op.targetUnavailable !== true && typeof op.confirmBy !== 'number'
+          : op.kind !== 'email' || !['queued', 'sent', 'failed', 'missing'].includes(op.status)),
+    )
+  ) {
+    return { operations: [], restoreError: 'invalid' };
+  }
+  return { operations, restoreError: null };
 }
+
+function trackingWarning(restoreError: RestoreError | null, saveFailed: boolean) {
+  if (restoreError === null && !saveFailed) return null;
+  const restore =
+    restoreError === 'unavailable'
+      ? 'This tab could not read saved Background operations progress.'
+      : restoreError === 'invalid'
+        ? 'This tab could not restore saved Background operations progress because the saved entries are invalid.'
+        : '';
+  const save = saveFailed
+    ? 'This tab could not save Background operations progress. Any progress shown below is still available in this tab, but it may be missing or out of date after a reload.'
+    : '';
+  return [restore, save, mediaAndDeliveryGuidance].filter(Boolean).join(' ');
+}
+
+const mediaAndDeliveryGuidance =
+  'Check Media or Processing to see whether a video or artifact is still listed, or Email deliveries for delivery status. Ask the Platform operator to verify cleanup or an outcome you can’t confirm. Losing tracking does not mean the action failed. Do not resubmit just because tracking is missing.';
 
 function OperationTracker({
   children,
@@ -185,12 +215,12 @@ function OperationTracker({
   storageKey: string | null;
   sessionScope: AbortSignal | null;
 }) {
-  const [state, setState] = useState(() => ({ storageKey, ...readOperations(storageKey) }));
+  const [state, setState] = useState(() => ({ storageKey, ...readOperations(storageKey), saveFailed: false }));
   const current = useRef(state.operations);
   const activeScope = useRef<AbortSignal | null>(null);
   const pending = useRef(new Map<string, () => void>());
   const notify = useNotify();
-  if (state.storageKey !== storageKey) setState({ storageKey, ...readOperations(storageKey) });
+  if (state.storageKey !== storageKey) setState({ storageKey, ...readOperations(storageKey), saveFailed: false });
   useEffect(() => {
     const submissions = pending.current;
     activeScope.current = sessionScope;
@@ -222,9 +252,9 @@ function OperationTracker({
             }),
           ),
         );
-        setState({ storageKey, operations, storageError: false });
+        setState((previous) => ({ ...previous, operations, saveFailed: false }));
       } catch {
-        setState({ storageKey, operations, storageError: true });
+        setState((previous) => ({ ...previous, operations, saveFailed: true }));
       }
     },
     [isCurrentSession, storageKey],
@@ -362,6 +392,7 @@ function OperationTracker({
     });
   };
 
+  const warning = trackingWarning(state.restoreError, state.saveFailed);
   return (
     <TrackingContext.Provider value={storageKey === null ? null : { operations: state.operations, submit, denyList }}>
       {children}
@@ -372,9 +403,13 @@ function OperationTracker({
             return message === undefined ? null : <span key={operationKey(operation)}>{message}</span>;
           })}
       </div>
-      {storageKey !== null && (state.operations.length > 0 || state.storageError) ? (
+      {storageKey !== null && (state.operations.length > 0 || warning !== null) ? (
         <section className="notices" aria-label="Background operations">
-          {state.storageError ? <p>Operation progress could not be saved or restored for this tab.</p> : null}
+          {warning !== null ? (
+            <p role="alert" className="notice notice-error">
+              {warning}
+            </p>
+          ) : null}
           <ul>
             {state.operations.map((operation) => (
               <li key={operationKey(operation)}>

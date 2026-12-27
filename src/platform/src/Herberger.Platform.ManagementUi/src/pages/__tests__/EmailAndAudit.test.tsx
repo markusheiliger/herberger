@@ -6,6 +6,7 @@ import { renderApp } from '../../test/renderApp';
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   vi.useRealTimers();
   sessionStorage.clear();
 });
@@ -19,6 +20,47 @@ const failed = {
   lastError: 'Relay refused the connection.',
   createdAt: '2026-01-01T10:00:00Z',
 };
+
+test('failed email tracking writes warn once while in-tab status checks continue without replay', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('Storage is full', 'QuotaExceededError');
+  });
+  const receiptPath = /\/retries\//;
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/email-deliveries', body: page([failed]) },
+    { path: '/teams', body: page([]) },
+    { method: 'POST', path: `/email-deliveries/${failed.id}/retry`, status: 202 },
+    { path: receiptPath, body: { status: 'queued' } },
+  ];
+  const calls = fakeApi(routes);
+  const started = await act(async () => renderApp('/email-deliveries'));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: `Retry email to ${failed.recipient}` })));
+  const background = within(screen.getByRole('region', { name: 'Background operations' }));
+  const warning = background.getByRole('alert');
+  expect(warning).toHaveTextContent('This tab could not save Background operations progress.');
+  expect(warning).toHaveTextContent(/still available.*in this tab.*reload/i);
+  expect(warning).toHaveTextContent(/Email deliveries.*does not mean.*failed.*Do not resubmit/);
+  expect(background.getByText(/Queued for delivery/)).toBeVisible();
+  await act(async () => fireEvent.click(screen.getByRole('link', { name: 'Teams' })));
+  const tick = () => act(async () => vi.advanceTimersByTimeAsync(1000));
+  await tick();
+  await tick();
+  expect(calls.filter(({ path }) => receiptPath.test(path))).toHaveLength(2);
+  expect(background.getByRole('alert')).toBe(warning);
+  expect(screen.getAllByText(/could not save Background operations progress/)).toEqual([warning]);
+  routes.push({ path: receiptPath, body: { status: 'sent' } });
+  await tick();
+  expect(background.getByText(`Email to ${failed.recipient}: Sent.`)).toBeVisible();
+
+  started.unmount();
+  await act(async () => renderApp('/teams'));
+  await tick();
+  expect(screen.queryByRole('region', { name: 'Background operations' })).not.toBeInTheDocument();
+  expect(calls.filter(({ path }) => receiptPath.test(path))).toHaveLength(3);
+  expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
+});
 
 test.each(['sent', 'failed'])('a requeued delivery leaves the failed filter and reports when %s', async (result) => {
   const routes: FakeRoute[] = [

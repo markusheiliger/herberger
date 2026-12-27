@@ -39,6 +39,44 @@ test('videos list their match, team, status and size', async () => {
   expect(screen.getByRole('cell', { name: /^1[.,]5 GB$/ })).toBeInTheDocument();
 });
 
+test('an unavailable tracking read warns after reload without replaying a video deletion', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const deletion = {
+    id: '00000000-0000-4000-8000-000000000002',
+    status: 'pending',
+    discovering: false,
+    totalObjects: 2,
+    remainingObjects: 2,
+  };
+  vi.spyOn(crypto, 'randomUUID').mockReturnValue(deletion.id);
+  const path = `/media-deletions/${deletion.id}`;
+  const calls = fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/videos', body: page([video]) },
+    { method: 'DELETE', path: `/videos/${video.id}`, status: 202, body: deletion },
+    { path, body: deletion },
+  ]);
+  const started = await act(async () => renderApp('/media'));
+  fireEvent.click(screen.getByRole('button', { name: 'Delete video game.mkv of Home game' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Delete video', hidden: true }));
+  await act(async () => fireEvent.click(dialog.getByRole('button', { name: 'Delete video', hidden: true })));
+  expect(background().getByText(/0 of 2 stored files removed/)).toBeVisible();
+  started.unmount();
+
+  vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+    throw new DOMException('Storage is disabled', 'SecurityError');
+  });
+  await act(async () => renderApp('/media'));
+  const warning = background().getByRole('alert');
+  expect(warning).toHaveTextContent('This tab could not read saved Background operations progress.');
+  expect(warning).toHaveTextContent(/Check Media.*Platform operator/);
+  expect(warning).toHaveTextContent(/does not mean.*failed.*Do not resubmit/);
+  expect(background().queryByText(/game\.mkv/)).not.toBeInTheDocument();
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(calls.filter((call) => call.path === path)).toHaveLength(0);
+  expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(1);
+});
+
 test('deleting a video hides it immediately and resumes retry and cleanup tracking after navigation and reload', async () => {
   const deletion = {
     id: '00000000-0000-4000-8000-000000000002',
