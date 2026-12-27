@@ -22,6 +22,8 @@ class DecideTests(unittest.TestCase):
         for _ in range(10):
             self.assertEqual(("converge", "converge"), implement.decide_action([], False))
         self.assertEqual(("test", "build"), implement.decide_action([], True))
+        self.assertEqual(("review", "review"), implement.decide_action([], True, True))
+        self.assertEqual(("converge", "converge"), implement.decide_action([], False, True))
 
     def test_requires_default_workflow_ref_and_spec_branch_input(self):
         with patch.dict(os.environ, {"DEFAULT_BRANCH": "main", "GITHUB_REF_NAME": "main",
@@ -90,10 +92,28 @@ class DecideTests(unittest.TestCase):
             implement.Run(fake).next(reason="proof run", converged="true", proof_round=1)
         self.assertEqual("proof run", fake.dispatch_args[2]["reason"])
 
+    def test_open_or_just_implemented_tasks_are_not_converged(self):
+        class FakeGitHub:
+            repository = "o/r"
+
+            def dispatch(self, workflow, ref, inputs):
+                self.inputs = inputs
+
+        values = {"ISSUE": "7", "BRANCH": "specs/example", "DEFAULT_BRANCH": "main", "CONVERGED": "true"}
+        open_text, done = "## Phase 1: Fixes\n\n- [ ] T001 Fix it\n", "## Phase 1: Fixes\n\n- [X] T001 Fix it\n"
+        for action, text, converged, reason in (("test", open_text, "false", "Phase 1: Fixes"),
+                                                ("task", done, "false", "converge"),
+                                                ("test", done, "true", "build")):
+            fake = FakeGitHub()
+            with patch.dict(os.environ, {**values, "ACTION": action}, clear=True), \
+                    patch.object(implement, "tasks_text", return_value=text):
+                implement.Run(fake).next()
+            self.assertEqual((converged, reason), (fake.inputs["converged"], fake.inputs["reason"]))
+
     def test_test_branch_completes_analyzes_or_proves(self):
         after = implement.after_test
         self.assertEqual("complete", after("success", "skipped", "", "", 0, 0)[0])
-        self.assertEqual(("next", {"converged": "false", "fix_round": 1, "proof_round": 0}, ""),
+        self.assertEqual(("next", {"fix_round": 1, "proof_round": 0}, ""),
                          after("failure", "success", "committed", "abc", 0, 1))
         self.assertEqual(("next", {"proof_round": 1}, "proof run"), after("failure", "success", "environment", "", 0, 0))
         self.assertIn("environment reasons", after("failure", "success", "environment", "", 0,
@@ -115,10 +135,10 @@ class DecideTests(unittest.TestCase):
         self.assertTrue(finished("failure", "committed", "abc"))
         self.assertFalse(finished("failure", "committed", ""))
         self.assertFalse(finished("failure", "environment", "abc"))
-        self.assertEqual(("next", {"converged": "false", "fix_round": 1, "proof_round": 0}, ""),
+        self.assertEqual(("next", {"fix_round": 1, "proof_round": 0}, ""),
                          implement.after_test("failure", "failure", "committed", "abc", 0, 0))
 
-    def test_passed_test_completes_only_at_the_tested_commit(self):
+    def test_passed_test_reviews_only_at_the_tested_commit(self):
         class FakeGitHub:
             repository = "o/r"
 
@@ -131,18 +151,55 @@ class DecideTests(unittest.TestCase):
         values = {"ISSUE": "7", "BRANCH": "specs/example", "DEFAULT_BRANCH": "main", "GITHUB_REF_NAME": "main",
                   "CONVERGED": "true", "ACTION": "test", "TEST_RESULT": "success", "TESTED_SHA": "a" * 40}
         done = "## Phase 1: Setup\n\n- [X] T001 Create it\n"
-        for head, completed in (("a" * 40, True), ("b" * 40, False)):
+        for head, reason, tested in (("a" * 40, "review", "a" * 40), ("b" * 40, "retest", "")):
             fake = FakeGitHub()
             with patch.dict(os.environ, values, clear=True), \
                     patch.object(implement, "from_env", return_value=fake), \
                     patch.object(implement, "tasks_text", return_value=done), \
-                    patch.object(implement, "git", return_value=subprocess.CompletedProcess([], 0, head + "\n")), \
-                    patch.object(implement.Run, "complete") as complete:
+                    patch.object(implement, "git", return_value=subprocess.CompletedProcess([], 0, head + "\n")):
                 implement.finish()
-            self.assertEqual(completed, complete.called)
-            self.assertEqual([] if completed else ["retest"], [inputs["reason"] for inputs in fake.dispatched])
+            self.assertEqual([(reason, tested)], [(i["reason"], i["tested"]) for i in fake.dispatched])
         with patch.object(implement, "git", return_value=subprocess.CompletedProcess([], 0, "a" * 40)):
             self.assertFalse(implement.tested_head(""))
+
+    def test_review_step_marks_ready_at_the_tested_commit_and_finish_reports_it(self):
+        values = {"ISSUE": "7", "BRANCH": "specs/example", "DEFAULT_BRANCH": "main", "GITHUB_REF_NAME": "main",
+                  "PULL_REQUEST": "9", "TESTED_SHA": "a" * 40}
+        for head, code in (("a" * 40, 0), ("b" * 40, 1)):
+            with patch.dict(os.environ, values, clear=True), \
+                    patch.object(implement, "from_env", return_value=type("G", (), {"repository": "o/r"})()), \
+                    patch.object(implement, "git", return_value=subprocess.CompletedProcess([], 0, head)), \
+                    patch.object(implement.Run, "complete") as complete:
+                self.assertEqual(code, implement.review())
+            self.assertEqual(code == 0, complete.called)
+        for result, failed in (("success", False), ("failure", True)):
+            with patch.dict(os.environ, {**values, "ACTION": "review", "REVIEW_RESULT": result}, clear=True), \
+                    patch.object(implement, "from_env", return_value=type("G", (), {"repository": "o/r"})()), \
+                    patch.object(implement.Run, "fail") as fail:
+                implement.finish()
+            self.assertEqual(failed, fail.called)
+
+    def test_decide_reviews_only_while_the_branch_is_at_the_tested_commit(self):
+        class FakeGitHub:
+            repository = "o/r"
+
+            def get(self, path):
+                return {"body": "<!-- speckit-spec: example -->", "labels": [{"name": implement.IMPLEMENTING}]}
+
+            def latest_pull(self, branch):
+                return {"number": 9, "state": "open", "draft": True}
+
+        values = {"ISSUE": "7", "BRANCH": "specs/example", "DEFAULT_BRANCH": "main", "GITHUB_REF_NAME": "main",
+                  "CONVERGED": "true"}
+        for tested, action in (("a" * 40, "review"), ("b" * 40, "test"), ("", "test")):
+            with patch.dict(os.environ, {**values, "TESTED": tested}, clear=True), \
+                    patch.object(implement, "from_env", return_value=FakeGitHub()), \
+                    patch.object(implement, "sync_default_branch", return_value=("current", "")), \
+                    patch.object(implement, "git", return_value=subprocess.CompletedProcess([], 0, "a" * 40)), \
+                    patch.object(implement, "tasks_text", return_value=""), \
+                    patch.object(implement, "output") as output:
+                implement.decide()
+            self.assertEqual((action, "a" * 40), (output.call_args.kwargs["action"], output.call_args.kwargs["sha"]))
 
     def test_decide_skips_a_spec_whose_pull_request_was_closed_without_merging(self):
         class FakeGitHub:
@@ -160,7 +217,8 @@ class DecideTests(unittest.TestCase):
         values = {"ISSUE": "7", "BRANCH": "specs/example", "DEFAULT_BRANCH": "main", "GITHUB_REF_NAME": "main",
                   "BRANCH_CHECKOUT": "failure"}
         cases = (({"number": 9, "state": "closed", "merged_at": None}, "skip", "closed without merging"),
-                 ({"number": 9, "state": "open"}, "stop", "could not be checked out"),
+                 ({"number": 9, "state": "open", "draft": False}, "skip", "only works on draft"),
+                 ({"number": 9, "state": "open", "draft": True}, "stop", "could not be checked out"),
                  (None, "stop", "No open pull request"))
         for pull, action, reason in cases:
             with patch.dict(os.environ, values, clear=True), \

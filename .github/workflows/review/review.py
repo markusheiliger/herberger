@@ -1,112 +1,181 @@
-"""Act on a Copilot review of a spec pull request; Copilot reviews before people do.
+"""Act on reviews of a spec pull request: review threads become tasks, no slash commands needed.
 
-The Implement workflow requests only Copilot when a spec is implemented. When Copilot
-submits its review:
+The Implement workflow marks the pull request ready for review and requests only Copilot. Reviews of
+a draft pull request are ignored: implementation is still running.
 
-- With findings, a comment lists one `/task <finding> (<link>)` line per finding in a copyable
-  block. People copy the lines worth fixing into a new comment, and the Commands workflow
-  adds them as tasks; implementation then requests Copilot again. The comment also links an
-  interactive Copilot app session (prompt-triage.md) that explains why each `/task` line was
-  suggested, lets the user accept or decline it, and once the user confirms posts the accepted lines
-  as one comment and the declined ones with the user's reasons as another, so the pull request keeps
-  every decision. No person is requested.
-- Without findings, the human assignees of the spec's issue are requested. This is the only place
-  that requests people.
+- A Copilot review requests the human assignees of the spec's issue, who decide on its findings.
+- A person with write access who submits **Request changes** turns every unresolved review thread,
+  Copilot's included, and the review's own text into tasks: one new `## Phase N: Review fixes`
+  section in the spec's tasks.md, one task per thread with a link to it. Each thread gets a reply
+  naming its task and is resolved. The spec goes back to Ready when it was Implemented, the pull
+  request becomes a draft and the Implement workflow continues; once it is done, Copilot reviews again.
+  Resolve a thread before requesting changes to decline its finding; reply with the reason.
+- **Approve** needs nothing here: unresolved Copilot findings count as declined. The Gate workflow
+  sets the `speckit/review-gate` status the ruleset requires; this workflow refreshes it too,
+  because its own pushes and draft changes start no Gate run.
 
-Only open pull requests from a `specs/<spec-id>` branch of this repository are handled.
-Standard library only.
+Only open pull requests from a `specs/<spec-id>` branch of this repository are handled. Runs with the
+spec branch checked out and the workflow scripts in `workflow-source/`. Standard library only.
 
-Environment: GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_EVENT_PATH.
+Environment: GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_EVENT_PATH, DEFAULT_BRANCH.
 """
 
 import json
 import os
-import re
+import subprocess
 import sys
 from pathlib import Path
-from urllib.parse import quote, urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
-from github import COPILOT_LOGINS, assignees, command_block, comment_text, from_env, summary  # noqa: E402
+import gate  # noqa: E402
+import tasks  # noqa: E402
+from github import (COPILOT_LOGINS, STATUS_PREFIX, assignees, command_block, comment_text, from_env,  # noqa: E402
+                    is_bot, label_names, summary)
+from gitops import git  # noqa: E402
 
-MAX_FINDING = 160
-PROMPTS = Path(__file__).resolve().parent
-LAUNCHER = "https://github.com/copilot/app/launch?open="
-TASKS_SLOT = "\0tasks\0"
-
-
-def finding_line(comment):
-    """`/task <first sentence> (<link>)` for a Copilot review comment."""
-    text = comment_text(comment.get("body"))
-    sentence = re.split(r"(?<=[.!?])\s+", text, maxsplit=1)[0]
-    if len(sentence) > MAX_FINDING:
-        sentence = sentence[:MAX_FINDING - 1].rstrip() + "…"
-    return f"/task {sentence} ({comment['html_url']})"
+WORKFLOW_SOURCE = Path(__file__).resolve().parents[3]
+SPECS_SCRIPT = WORKFLOW_SOURCE / "extensions" / "herberger" / "scripts" / "specs.py"
+PHASE_TITLE = "Review fixes"
+WRITERS = ("admin", "maintain", "write")
+IMPLEMENTING, FAILED = STATUS_PREFIX + "implementing", STATUS_PREFIX + "failed"
+THREADS = """query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+    reviewThreads(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor }
+      nodes { id isResolved path line originalLine comments(first: 1) { nodes { body url } } } } } } }"""
+REPLY = """mutation($thread: ID!, $body: String!) {
+  addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $thread, body: $body}) { clientMutationId } }"""
+RESOLVE = """mutation($thread: ID!) { resolveReviewThread(input: {threadId: $thread}) { clientMutationId } }"""
 
 
 def names(logins):
     return ", ".join(f"`{login}`" for login in logins)
 
 
-def render(template, **values):
-    """Replace `{{name}}` placeholders; every placeholder must have a value."""
-    for name, value in values.items():
-        template = template.replace("{{" + name + "}}", str(value))
-    left = sorted(set(re.findall(r"\{\{\s*([^}]*?)\s*\}\}", template)))
-    if left:
-        raise ValueError(f"The prompt has placeholders without a value: {', '.join(left)}.")
-    return template
+def unresolved_threads(github, number):
+    """Every unresolved review thread of the pull request, with its first comment."""
+    owner, name = github.repository.split("/")
+    threads, cursor = [], None
+    while True:
+        data = github.graphql(THREADS, {"owner": owner, "name": name, "number": number, "cursor": cursor})
+        page = data["repository"]["pullRequest"]["reviewThreads"]
+        threads += [t for t in page["nodes"] if not t["isResolved"] and t["comments"]["nodes"]]
+        if not page["pageInfo"]["hasNextPage"]:
+            return threads
+        cursor = page["pageInfo"]["endCursor"]
 
 
-def triage_link(repository, pull, spec, review, lines):
-    """Copilot app launcher URL for an interactive session that walks the user through the `/task` lines."""
-    template = (PROMPTS / "prompt-triage.md").read_text(encoding="utf-8").replace("{{tasks}}", TASKS_SLOT)
-    prompt = render(template, repository=repository, pull=pull, spec=spec,
-                    review_url=review["html_url"]).replace(TASKS_SLOT, "\n".join(lines))
-    app_link = "ghapp://session/new?" + urlencode(
-        {"repo": repository, "pr": pull, "mode": "interactive", "prompt": prompt.strip()}, quote_via=quote)
-    return LAUNCHER + quote(app_link, safe="")
+def describe(thread):
+    """A task description for a review thread: its first comment's prose and where it points."""
+    comment = thread["comments"]["nodes"][0]
+    line = thread.get("line") or thread.get("originalLine")
+    where = f"`{thread['path']}`" + (f" line {line}" if line else "")
+    return f"{comment_text(comment['body'])} (review comment on {where}: {comment['url']})"
 
 
-def findings_message(spec, lines, link):
-    count = f"{len(lines)} finding" + ("" if len(lines) == 1 else "s")
-    return (f"Copilot's review has {count}. Copy the lines worth fixing into a new comment on this pull "
-            f"request: each `/task` line becomes a task in `specs/{spec}/tasks.md`, implementation "
-            "continues and Copilot reviews again. To keep a finding's full text, reply `/task` under it "
-            "instead. To record why you skip a finding, reply to it with the reason.\n\n"
-            + command_block("\n".join(lines))
-            + f"\n\nOr [triage these lines in the Copilot app]({link}): an interactive session explains why "
-            "each line was suggested and you accept or decline it. After you confirm, it posts the accepted "
-            "lines as one comment and the declined ones with your reasons as another.\n\n"
-            "To skip the findings and ask the assignees to review, say why in a new comment:\n\n"
-            + command_block("/handover <why the findings need no work>")
-            + "\n\nOtherwise the assignees are asked to review once a Copilot review has no findings.")
+def review_items(github, number, review):
+    """[(description, thread or None)]: each unresolved thread with prose, then the review's own text."""
+    items = [(describe(t), t) for t in unresolved_threads(github, number)
+             if comment_text(t["comments"]["nodes"][0]["body"])]
+    text = comment_text(review.get("body"))
+    if text:
+        items.append((f"{text} (review: {review['html_url']})", None))
+    return items
 
 
-def handle(github, event, log):
+def commit_tasks(branch, spec, author, descriptions, attempts=3):
+    """Append one Review fixes phase on the branch's latest commit and push; start over when the push loses
+    a race. Returns (task IDs, whether the spec went from Implemented back to Ready)."""
+    spec_dir = Path("specs") / spec
+    git("config", "user.name", "github-actions[bot]")
+    git("config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com")
+    for _ in range(attempts):
+        git("fetch", "origin", branch)
+        git("reset", "--hard", f"origin/{branch}")
+        path = spec_dir / "tasks.md"
+        if not path.exists():
+            return [], False
+        content, ids = tasks.append(path.read_text(encoding="utf-8"), PHASE_TITLE, descriptions, reuse=False)
+        path.write_text(content, encoding="utf-8", newline="")
+        reopened = "**Status**: Implemented" in (spec_dir / "spec.md").read_text(encoding="utf-8")
+        if reopened:
+            subprocess.run([sys.executable, str(SPECS_SCRIPT), "status", spec_dir.as_posix(), "Ready"], check=True)
+        git("commit", "-am", f"Review fixes: append {ids[0]} to {ids[-1]} from @{author}\n\n"
+                             + "\n".join(f"- {i} {d}" for i, d in zip(ids, descriptions))
+                             + f"\n\nSpec: {spec}")
+        if subprocess.run(["git", "push", "origin", f"HEAD:{branch}"]).returncode == 0:
+            return ids, reopened
+    raise RuntimeError(f"Could not push to `{branch}` after {attempts} attempts.")
+
+
+def refresh_gate(github, number):
+    """Set the review gate on the pull request's current head: GITHUB_TOKEN pushes start no Gate run."""
+    return gate.update(github, github.get(f"pulls/{number}"))
+
+
+def copilot_reviewed(github, pull, spec, log):
+    refresh_gate(github, pull["number"])
+    humans = assignees(github.spec_issues().get(spec))
+    requested = github.request_reviews(pull["number"], humans, log)
+    who = (f"Requested a review from {names(requested)}." if requested else
+           "Request a reviewer: the spec's issue has no assignees, or they could not be requested.")
+    github.comment(pull["number"], f"Copilot reviewed this pull request. {who}\n\n"
+                   "Resolve the review threads you decline, with a reply saying why. Then submit **Request "
+                   "changes** to turn every unresolved thread and your review's text into tasks, or "
+                   "**Approve** to decline the remaining findings.")
+
+
+def changes_requested(github, pull, spec, review, log, commit=commit_tasks):
+    number, author = pull["number"], review["user"]["login"]
+    items = review_items(github, number, review)
+    if not items:
+        github.comment(number, f"@{author} requested changes, but no review thread is unresolved and the review "
+                               "has no text, so there is nothing to implement. Leave review comments, or write "
+                               "what to change in the review, and request changes again.")
+        return log("Request changes without unresolved threads or text; nothing to do.")
+    ids, reopened = commit(pull["head"]["ref"], spec, author, [d for d, _ in items])
+    if not ids:
+        github.comment(number, f"`specs/{spec}/tasks.md` does not exist on this branch; no task was added.")
+        return log("No tasks.md on the branch.")
+    for task_id, (_, thread) in zip(ids, items):
+        if thread:
+            github.graphql(REPLY, {"thread": thread["id"], "body": f"Added as {task_id} in `specs/{spec}/tasks.md`."})
+            github.graphql(RESOLVE, {"thread": thread["id"]})
+    if not pull.get("draft"):
+        github.set_draft(pull["node_id"], True)
+    refresh_gate(github, number)
+    issue = github.spec_issues().get(spec)
+    labels = label_names(issue) if issue else []
+    note = (f"Added {', '.join(ids)} from @{author}'s review to `specs/{spec}/tasks.md` as one phase"
+            + (" and set the spec back to Ready" if reopened else "") + "; this pull request is a draft again.")
+    if issue and IMPLEMENTING in labels:
+        github.dispatch("implement.yml", os.environ.get("DEFAULT_BRANCH", "main"),
+                        {"issue": issue["number"], "branch": pull["head"]["ref"],
+                         "reason": f"{ids[0]} to {ids[-1]} from review"})
+        github.comment(number, f"{note} Implementation continues; when it is done, Copilot reviews again.")
+    elif issue and FAILED in labels:
+        github.comment(number, f"{note} Implementation is stopped; comment to continue:\n\n" + command_block("/retry"))
+    else:
+        github.comment(number, f"{note} Implementation is not running on GitHub for this spec.")
+    return log(f"Added {', '.join(ids)} from the review of @{author}.")
+
+
+def handle(github, event, log, commit=commit_tasks):
     review, pull = event["review"], event["pull_request"]
-    if review["user"]["login"] not in COPILOT_LOGINS:
-        return log(f"Review by `{review['user']['login']}` is not from Copilot; ignored.")
     branch = pull["head"]["ref"]
     if not branch.startswith("specs/") or pull["head"]["repo"]["full_name"] != github.repository \
             or pull.get("state") != "open":
         return log("Not an open spec pull request; ignored.")
-    spec, number = branch[len("specs/"):], pull["number"]
-    comments = github.paginate(f"pulls/{number}/reviews/{review['id']}/comments?per_page=100")
-    findings = [c for c in comments if not c.get("in_reply_to_id")]
-    if findings:
-        lines = [finding_line(c) for c in findings]
-        link = triage_link(github.repository, number, spec, review, lines)
-        github.comment(number, findings_message(spec, lines, link))
-        return log(f"Listed {len(findings)} Copilot findings as `/task` lines; the assignees wait.")
-    humans = assignees(github.spec_issues().get(spec))
-    requested = github.request_reviews(number, humans, log)
-    if requested:
-        github.comment(number, f"Copilot's review has no findings; requested a review from {names(requested)}.")
-    else:
-        github.comment(number, "Copilot's review has no findings. Request a reviewer: the spec's issue has "
-                               "no assignees, or they could not be requested.")
-    return None
+    if pull.get("draft"):
+        return log("The pull request is a draft: implementation is running, so the review is ignored.")
+    spec, user = branch[len("specs/"):], review["user"]
+    if user["login"] in COPILOT_LOGINS:
+        return copilot_reviewed(github, pull, spec, log)
+    if is_bot(user) or (review.get("state") or "").lower() != "changes_requested":
+        return log(f"Review by `{user['login']}` ({review.get('state')}) needs no action.")
+    permission = github.get(f"collaborators/{user['login']}/permission").get("permission")
+    if permission not in WRITERS:
+        return log(f"@{user['login']} has `{permission}` access; review tasks need write access. Ignored.")
+    return changes_requested(github, pull, spec, review, log, commit)
 
 
 def main():

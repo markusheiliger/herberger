@@ -36,8 +36,8 @@ def next_id(text):
     return f"T{(max(numbers) if numbers else 0) + 1:0{width}d}"
 
 
-def append(text, phase_title, descriptions):
-    """Append tasks under `## Phase N: <phase_title>`, reusing it when it is the last phase.
+def append(text, phase_title, descriptions, reuse=True):
+    """Append tasks under `## Phase N: <phase_title>`, reusing it when it is the last phase and `reuse`.
 
     Returns (new text, list of task IDs). Keeps the file's line endings.
     """
@@ -45,7 +45,7 @@ def append(text, phase_title, descriptions):
     body = text.replace("\r\n", "\n").rstrip("\n")
     phases = list(PHASE.finditer(body))
     last = phases[-1] if phases else None
-    if not (last and last.group(0).endswith(f": {phase_title}")):
+    if not (reuse and last and last.group(0).endswith(f": {phase_title}")):
         number = int(last.group(1)) + 1 if last else 1
         body += f"\n\n## Phase {number}: {phase_title}\n"
     ids = []
