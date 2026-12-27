@@ -15,13 +15,15 @@ export function SessionCheckUnavailable({
   return (
     <>
       {showTitle && <PageTitle title="Session unavailable" />}
-      {pending ? null : (
-        <p role="alert">
-          {duringSignOut
-            ? 'Sign-out could not be confirmed. Check your connection and retry the session check.'
-            : 'We couldn’t check your session. Check your connection and try again.'}
-        </p>
-      )}
+      <div role="alert">
+        {!pending && (
+          <p>
+            {duringSignOut
+              ? 'Sign-out could not be confirmed. Check your connection and retry the session check.'
+              : 'We couldn’t check your session. Check your connection and try again.'}
+          </p>
+        )}
+      </div>
       <PendingButton
         type="button"
         pending={pending}

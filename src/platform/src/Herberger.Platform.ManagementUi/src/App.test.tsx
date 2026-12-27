@@ -108,26 +108,76 @@ test.each(['Ada Admin', undefined])('a member at an unknown address is told whom
   expect(screen.queryByRole('link', { name: 'Sign in' })).not.toBeInTheDocument();
 });
 
-test('an unknown address offers a keyboard retry when the session cannot be checked', async () => {
-  const routes: FakeRoute[] = [{ path: '/me', status: 503 }];
-  const calls = fakeApi(routes);
-  const user = userEvent.setup();
-  renderApp('/matches');
-  const retry = await screen.findByRole('button', { name: 'Try again' });
-  const heading = screen.getByRole('heading', { name: 'Page not found', level: 1 });
-  expect(screen.getByText(/Check your connection and try again/)).toBeInTheDocument();
-  expect(screen.queryByText(/Use the menu/)).not.toBeInTheDocument();
-  expect(document.title).toBe('Page not found – Herberger club administration');
-  await user.tab();
-  expect(screen.getByRole('link', { name: 'Skip to main content' })).toHaveFocus();
-  await user.tab();
-  expect(retry).toHaveFocus();
-  routes.push({ path: '/me', status: 401 });
-  await user.keyboard('{Enter}');
-  expect(await screen.findByRole('link', { name: 'Sign in' })).toBeInTheDocument();
-  expect(heading).toHaveFocus();
-  expect(calls.map(({ path }) => path)).toEqual(['/me', '/me']);
-});
+for (const duringSignOut of [false, true]) {
+  test.each([
+    { status: 200, body: administrator, guidance: /Use the menu/ },
+    { status: 401, body: undefined, guidance: /Sign in to use club administration/ },
+    { status: 403, body: { contact: 'Ada Admin' }, guidance: /Ask Ada Admin/ },
+    { status: 503, body: undefined, guidance: /Check your connection/ },
+  ])(
+    `an unknown address announces retry result $status ${duringSignOut ? 'after unconfirmed sign-out' : 'on entry'}`,
+    async ({ status, body, guidance }) => {
+      const unavailable = { path: '/me', status: 503 };
+      const routes: FakeRoute[] = [duringSignOut ? { path: '/me', body: administrator } : unavailable];
+      const calls = fakeApi(routes);
+      const user = userEvent.setup();
+      renderApp('/matches');
+      const main = within(screen.getByRole('main'));
+      const heading = main.getByRole('heading', { name: 'Page not found', level: 1 });
+      if (duringSignOut) {
+        const signOut = await screen.findByRole('button', { name: 'Sign out' });
+        routes.push({ path: '/auth/sign-out', method: 'POST', failure: 'transport' }, unavailable);
+        await user.click(signOut);
+        expect(heading).toHaveFocus();
+      }
+
+      const retry = await main.findByRole('button', { name: 'Try again' });
+      const alert = main.getByRole('alert');
+      const result = main.getByRole('status');
+      expect(alert).toHaveTextContent(
+        duringSignOut ? 'Sign-out could not be confirmed.' : 'We couldn’t check your session.',
+      );
+      expect(result).toBeEmptyDOMElement();
+      if (!duringSignOut) {
+        await user.tab();
+        expect(screen.getByRole('link', { name: 'Skip to main content' })).toHaveFocus();
+      }
+      await user.tab();
+      expect(retry).toHaveFocus();
+      const pending = deferred();
+      routes.push({ path: '/me', status, body, delay: pending.promise });
+      await user.keyboard('{Enter}');
+      expect(main.getByRole('button', { name: 'Checking session…' })).toBe(retry);
+      expect(retry).toHaveAttribute('aria-busy', 'true');
+      expect(alert).toBeEmptyDOMElement();
+      await user.keyboard('{Enter}');
+      await act(async () => pending.resolve());
+
+      if (duringSignOut && status === 401) {
+        expect(await screen.findByText('You are signed out.')).toBeVisible();
+        expect(await main.findByRole('heading', { name: 'Sign in', level: 1 })).toHaveFocus();
+      } else {
+        expect(document.title).toBe('Page not found – Herberger club administration');
+        if (status === 503) {
+          expect(main.getByRole('alert')).toBe(alert);
+          expect(alert).toHaveTextContent(guidance);
+          expect(main.getByRole('button', { name: 'Try again' })).toHaveFocus();
+        } else {
+          expect(main.getByRole('status')).toBe(result);
+          expect(result).toHaveTextContent(guidance);
+          expect(heading).toHaveFocus();
+          if (status === 401) {
+            await user.tab();
+            expect(main.getByRole('link', { name: 'Sign in' })).toHaveFocus();
+          }
+        }
+      }
+      expect(calls.map(({ path }) => path)).toEqual(
+        duringSignOut ? ['/me', '/auth/sign-out', '/me', '/me'] : ['/me', '/me'],
+      );
+    },
+  );
+}
 
 test('a denied member sees pending, failed and successful sign-out feedback', async () => {
   const pending = deferred();

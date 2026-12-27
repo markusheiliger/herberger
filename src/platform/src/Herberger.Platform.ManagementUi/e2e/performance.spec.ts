@@ -670,6 +670,87 @@ test('first-page retries and unconfirmed session actions meet the acknowledgemen
   expectWithinBudget(timings);
 });
 
+for (const duringSignOut of [false, true]) {
+  test(`unknown-address session retries ${duringSignOut ? 'after unconfirmed sign-out' : 'on entry'} meet feedback budgets`, async ({
+    page,
+  }) => {
+    const timings: Array<Timing & { action: string }> = [];
+    const signedIn = { id: 'timed-admin', displayName: 'Ada Admin', isAdministrator: true };
+    const unavailable = {
+      selector: 'main [role="alert"]',
+      text: duringSignOut
+        ? 'Sign-out could not be confirmed. Check your connection and retry the session check.'
+        : 'We couldn’t check your session. Check your connection and try again.',
+    };
+    const pending = { selector: 'main button[aria-busy="true"]', text: 'Checking session…' };
+    const results = [
+      {
+        status: 200,
+        signal: { selector: 'main [role="status"] p', text: 'Use the menu to go to a section of club administration.' },
+      },
+      {
+        status: 401,
+        signal: duringSignOut
+          ? { selector: '.notices [role="status"]', text: 'You are signed out.' }
+          : { selector: 'main a[href="/sign-in"]', text: 'Sign in' },
+      },
+      {
+        status: 403,
+        signal: {
+          selector: 'main [role="status"] p',
+          text: 'Ask Ada Admin, one of the club’s administrators, if you need access.',
+        },
+      },
+      { status: 503, signal: unavailable },
+    ];
+    let status = 503;
+    let checks = 0;
+    let signOutPosts = 0;
+    const checksBeforeRetry = duringSignOut ? 2 : 1;
+    await page.route('**/api/management/v1/auth/sign-out', (route) => {
+      expect(route.request().method()).toBe('POST');
+      signOutPosts++;
+      return route.fulfill({ status: 502 });
+    });
+    await page.route('**/api/management/v1/me', async (route) => {
+      if (++checks <= checksBeforeRetry) {
+        return route.fulfill(duringSignOut && checks === 1 ? { json: signedIn } : { status: 503 });
+      }
+      await expect(page.locator(pending.selector)).toHaveText(pending.text);
+      await page.evaluate(
+        () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+      );
+      return route.fulfill(
+        status === 200 ? { json: signedIn } : status === 403 ? { status, json: { contact: 'Ada Admin' } } : { status },
+      );
+    });
+
+    for (let sample = 0; sample < timingSamples; sample++) {
+      for (const result of results) {
+        status = result.status;
+        checks = 0;
+        signOutPosts = 0;
+        await page.goto('/unknown-management-page');
+        if (duringSignOut) await page.getByRole('button', { name: 'Sign out' }).click();
+        await expect(page.locator(unavailable.selector)).toHaveText(unavailable.text);
+        timings.push({
+          action: `session retry returning ${status}`,
+          ...(await measure(page.getByRole('button', { name: 'Try again' }), result.signal, {
+            pending,
+            requirePending: true,
+            allowRepeatedResult: status === 503,
+          })),
+        });
+        const redirected = duringSignOut && status === 401;
+        await expect(page).toHaveURL(redirected ? /\/sign-in$/ : /\/unknown-management-page$/);
+        expect(checks).toBe(checksBeforeRetry + 1);
+        expect(signOutPosts).toBe(duringSignOut ? 1 : 0);
+      }
+    }
+    expectWithinBudget(timings);
+  });
+}
+
 const navigationLists = [
   { name: 'Members', path: '/members', resource: 'members' },
   { name: 'Teams', path: '/teams', resource: 'teams' },

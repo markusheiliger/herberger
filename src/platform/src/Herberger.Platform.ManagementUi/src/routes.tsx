@@ -170,21 +170,21 @@ function NotFound() {
     <>
       <PageTitle title="Page not found" />
       <p>There is no page at this address.</p>
-      {state.kind === 'loading' && <p role="status">Checking session…</p>}
-      {state.kind === 'signed-in' && <p>Use the menu to go to a section of club administration.</p>}
+      <div role="status" aria-atomic="true">
+        {state.kind === 'loading' && <p>Checking session…</p>}
+        {state.kind === 'signed-in' && <p>Use the menu to go to a section of club administration.</p>}
+        {state.kind === 'signed-out' && <p>Sign in to use club administration.</p>}
+        {state.kind === 'no-permission' && (
+          <>
+            <p>Your account doesn’t have administrator access, so you can’t use club administration.</p>
+            <AdministratorContact contact={state.contact} />
+          </>
+        )}
+      </div>
       {state.kind === 'signed-out' && (
-        <>
-          <p>Sign in to use club administration.</p>
-          <Link className="standalone-link" to="/sign-in">
-            Sign in
-          </Link>
-        </>
-      )}
-      {state.kind === 'no-permission' && (
-        <>
-          <p>Your account doesn’t have administrator access, so you can’t use club administration.</p>
-          <AdministratorContact contact={state.contact} />
-        </>
+        <Link className="standalone-link" to="/sign-in">
+          Sign in
+        </Link>
       )}
       {state.kind === 'unavailable' && (
         <SessionUnavailable duringSignOut={state.duringSignOut === true} showTitle={false} />
