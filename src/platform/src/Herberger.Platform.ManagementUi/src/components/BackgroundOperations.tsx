@@ -179,7 +179,7 @@ function readOperations(storageKey: string | null): { operations: Operation[]; r
               !['pending', 'retrying', 'completed'].includes(op.progress.status) ||
               !Number.isInteger(op.progress.totalObjects) ||
               !Number.isInteger(op.progress.remainingObjects) ||
-              typeof op.progress.discovering !== 'boolean'
+              (op.progress.discovering !== undefined && typeof op.progress.discovering !== 'boolean')
             : op.targetUnavailable !== true && typeof op.confirmBy !== 'number'
           : op.kind !== 'email' || !['queued', 'sent', 'failed', 'missing'].includes(op.status)),
     )
@@ -195,7 +195,7 @@ function trackingWarning(restoreError: RestoreError | null, saveFailed: boolean)
     restoreError === 'unavailable'
       ? 'This tab could not read saved Background operations progress.'
       : restoreError === 'invalid'
-        ? 'This tab could not restore saved Background operations progress because the saved entries are invalid.'
+        ? 'This tab could not restore saved Background operations progress. The saved entries are invalid.'
         : '';
   const save = saveFailed
     ? 'This tab could not save Background operations progress. Any progress shown below is still available in this tab, but it may be missing or out of date after a reload.'

@@ -47,7 +47,7 @@ test('an unavailable tracking read warns after reload without replaying a video 
     discovering: false,
     totalObjects: 2,
     remainingObjects: 2,
-  };
+  } as const;
   vi.spyOn(crypto, 'randomUUID').mockReturnValue(deletion.id);
   const path = `/media-deletions/${deletion.id}`;
   const calls = fakeApi([
