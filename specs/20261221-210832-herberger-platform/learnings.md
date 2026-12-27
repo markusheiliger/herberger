@@ -276,6 +276,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T424
 - **Occurrences**: Management UI `src/components/usePagedList.ts` retains `firstPageRetry` during automatic refreshes; `src/components/PageContinuation.tsx` infers the retry result from the current rows. Chromium reproduced the live-region change from `No items found.` to `List loaded.` with no new action on Processing (`src/pages/Analyses.tsx`) and Staff Manager job history (`src/pages/StaffManagers.tsx`).
 
+### Explicit Management list reads during operation reloads
+
+- **Rule**: An operation-triggered list reload must not silently cancel an explicit paged read. Keep visible pending feedback until there is a visible and announced success or actionable failure, without losing keyboard focus or applying stale list data.
+- **Sources**: Constitution VIII; FR-015/016; US2/AC5–6; SC-006/007; T007/T068; `contracts/management-api.md`: Responsiveness; `docs/ux-conventions.md`: Feedback.
+- **Tasks**: T426
+- **Occurrences**: Management UI `src/components/usePagedList.ts` (`reload` invalidates the active request and resets its explicit paging and retry state) and `src/components/PageContinuation.tsx` (an ordinary first-page reload has no success notice). In Chromium, releasing a deletion receipt in `src/pages/{Media,Analyses}.tsx` via `src/components/BackgroundOperations.tsx` or a delivery retry status update in `src/pages/EmailDeliveries.tsx` cleared `Loading…` without a result for both **Load more** and first-page **Try again** on each list.
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -334,3 +341,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 132 · gaps 1 · settled 3 · new open decisions 0
 - 2026-12-27 · Phase 133 · gaps 1 · settled 3 · new open decisions 0
 - 2026-12-27 · Phase 134 · gaps 1 · settled 2 · new open decisions 0
+- 2026-12-27 · Phase 135 · gaps 1 · settled 2 · new open decisions 0
