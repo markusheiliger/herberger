@@ -1,9 +1,14 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, expect, test, vi } from 'vitest';
-import { deferred, fakeApi, page, type FakeRoute } from '../test/fakeApi';
+import { useState } from 'react';
+import { SessionProvider } from '../session';
+import { administrator, deferred, fakeApi, page, type FakeRoute } from '../test/fakeApi';
+import { expectModalDenial } from '../test/renderApp';
 import { DataTable } from './DataTable';
+import { Dialog } from './Dialog';
+import { NoticeProvider } from './Notices';
 import { usePagedList } from './usePagedList';
 
 afterEach(() => {
@@ -112,6 +117,56 @@ test.each([401, 403])(
     expect(calls.filter((call) => call.path.includes('cursor=next'))).toHaveLength(1);
   },
 );
+
+test('a fresh list denial gives the open dialog keyboard access to sign-in without replaying on reopen', async () => {
+  const pending = deferred();
+  const calls = fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/items', status: 401, delay: pending.promise },
+  ]);
+  function Page() {
+    const [open, setOpen] = useState(false);
+    return (
+      <>
+        <button type="button" onClick={() => setOpen(true)}>
+          Open details
+        </button>
+        <Dialog title="Details" open={open} onClose={() => setOpen(false)}>
+          <button type="button" data-initial-focus onClick={() => setOpen(false)}>
+            Close
+          </button>
+        </Dialog>
+        <Table />
+      </>
+    );
+  }
+  const user = userEvent.setup();
+  render(
+    <MemoryRouter>
+      <SessionProvider>
+        <NoticeProvider>
+          <Page />
+        </NoticeProvider>
+      </SessionProvider>
+    </MemoryRouter>,
+  );
+  const opener = screen.getByRole('button', { name: 'Open details' });
+  await user.click(opener);
+  const dialog = () => screen.getByRole('dialog', { name: 'Details' });
+  const close = within(dialog()).getByRole('button', { name: 'Close' });
+  await act(async () => pending.resolve());
+  const feedback = expectModalDenial(dialog(), /Items: Your session is no longer valid/);
+  expect(close).toHaveFocus();
+  await user.tab();
+  const signIn = feedback.getByRole('link', { name: 'Sign in again' });
+  expect(signIn).toHaveFocus();
+  expect(signIn).toHaveAttribute('href', '/sign-in');
+  await user.click(close);
+  expect(screen.getByText(/to view this list/, { selector: 'p' })).toHaveAttribute('role', 'alert');
+  await user.click(opener);
+  expect(within(dialog()).queryByRole('link', { name: 'Sign in again' })).not.toBeInTheDocument();
+  expect(calls.filter(({ path }) => path.startsWith('/items'))).toHaveLength(1);
+});
 
 test('keyboard paging announces progress and moves focus only after the final page', async () => {
   fakeApi([

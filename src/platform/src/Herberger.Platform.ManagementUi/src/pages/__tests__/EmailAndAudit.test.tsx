@@ -2,7 +2,7 @@ import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, assert, expect, test, vi } from 'vitest';
 import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
-import { renderApp } from '../../test/renderApp';
+import { expectModalDenial, renderApp } from '../../test/renderApp';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -120,6 +120,7 @@ test('email retry status recovers from an outage but pauses on denial without lo
   const routes: FakeRoute[] = [
     { path: '/me', body: administrator },
     { path: '/email-deliveries', body: page([failed]) },
+    { path: '/teams', body: page([{ id: 'team', name: 'U17', archived: false, version: 1 }]) },
     { method: 'POST', path: `/email-deliveries/${failed.id}/retry`, status: 202 },
   ];
   const calls = fakeApi(routes);
@@ -139,8 +140,13 @@ test('email retry status recovers from an outage but pauses on denial without lo
   routes.push({ path, body: { status: 'queued' } });
   await tick();
   expect(background().getByText(/Queued for delivery/)).toBeInTheDocument();
+  await act(async () => fireEvent.click(screen.getByRole('link', { name: 'Teams' })));
+  fireEvent.click(screen.getByRole('button', { name: 'Archive team U17' }));
+  const dialog = screen.getByRole('dialog', { name: 'Archive team' });
   routes.push({ path, status: 403, body: { title: 'Forbidden', contact: 'Ada Admin' } });
   await tick();
+  expectModalDenial(dialog, /delivery status could not be checked.*Ask Ada Admin/);
+  expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
   const denial = background().getByRole('alert');
   expect(denial).toHaveTextContent('Ask Ada Admin, one of the club’s administrators');
   expect(denial).toHaveTextContent('The Platform accepted the email retry, but delivery status could not be checked.');

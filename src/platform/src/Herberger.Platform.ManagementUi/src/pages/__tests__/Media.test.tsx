@@ -2,7 +2,7 @@ import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, assert, expect, test, vi } from 'vitest';
 import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
-import { renderApp } from '../../test/renderApp';
+import { expectModalDenial, renderApp } from '../../test/renderApp';
 
 const backgroundRegion = { name: 'Background operations' };
 const background = () => within(screen.getByRole('region', backgroundRegion));
@@ -167,7 +167,7 @@ test.each([
     const path = `/media-deletions/${deletion.id}`;
     const routes: FakeRoute[] = [
       { path: '/me', body: administrator },
-      { path: '/videos', body: page([video]) },
+      { path: '/videos', body: page([video, { ...video, id: 'other', originalFileName: 'other.mkv' }]) },
       stage.startsWith('receipt')
         ? { method: 'DELETE', path: `/videos/${video.id}`, failure: 'transport' }
         : { method: 'DELETE', path: `/videos/${video.id}`, status: 202, body: deletion },
@@ -181,6 +181,11 @@ test.each([
 
     await act(async () => vi.advanceTimersByTimeAsync(tick));
     expect(background().getByText(temporaryError)).toHaveTextContent(/automatically/);
+    const openOther = () =>
+      fireEvent.click(screen.getByRole('button', { name: 'Delete video other.mkv of Home game' }));
+    openOther();
+    const other = screen.getByRole('dialog', { name: 'Delete video' });
+    const cancel = within(other).getByRole('button', { name: 'Cancel' });
     const pending = deferred();
     routes.push({ path, status, body: { title: 'Denied' }, ...(stalls && { bodyDelay: pending.promise }) });
     await act(async () => vi.advanceTimersByTimeAsync(tick));
@@ -195,6 +200,18 @@ test.each([
         : 'The Platform accepted the deletion, but storage cleanup status could not be checked.',
     );
     expect(denial).not.toHaveTextContent('game.mkv');
+    const feedback = expectModalDenial(other, /game\.mkv: .* (accepted|cleanup)/);
+    if (status === 401) {
+      expect(feedback.getByRole('link', { name: 'Sign in again' })).toHaveAttribute('href', '/sign-in');
+    } else {
+      expect(feedback.getByText(/Ask one of the club’s administrators/)).toBeVisible();
+    }
+    expect(cancel).toHaveFocus();
+    fireEvent.click(cancel);
+    openOther();
+    const reopened = screen.getByRole('dialog', { name: 'Delete video' });
+    expect(within(reopened).queryByText(/game\.mkv: .* (accepted|cleanup)/)).not.toBeInTheDocument();
+    fireEvent.click(within(reopened).getByRole('button', { name: 'Cancel' }));
     expect(background().queryByText(/automatically/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Retry deletion/ })).not.toBeInTheDocument();
     await act(async () => pending.resolve());

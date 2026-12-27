@@ -2,7 +2,7 @@ import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
-import { renderApp } from '../../test/renderApp';
+import { expectModalDenial, renderApp } from '../../test/renderApp';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -289,14 +289,17 @@ test.each(['complete', 'stalled'])('a denied member status check with a %s body 
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const path = `/members/${coach.id}`;
   const pending = deferred();
+  const arrives = deferred();
+  const other = { ...coach, id: 'other', displayName: 'Lee Coach', email: 'lee@example.org' };
   const calls = fakeApi([
     { path: '/me', body: administrator },
-    { path: '/members', body: page([coach]) },
+    { path: '/members', body: page([coach, other]) },
     { method: 'PATCH', path, failure: 'body' },
     {
       path,
       status: 403,
       body: { title: 'Forbidden', contact: 'Ada Admin' },
+      delay: arrives.promise,
       ...(body === 'stalled' && { bodyDelay: pending.promise }),
     },
   ]);
@@ -304,8 +307,12 @@ test.each(['complete', 'stalled'])('a denied member status check with a %s body 
   await act(async () =>
     fireEvent.click(screen.getByRole('button', { name: 'Grant administrator access for Cole Coach' })),
   );
-
+  fireEvent.click(screen.getByRole('button', { name: 'Revoke access for Lee Coach' }));
+  const dialog = screen.getByRole('dialog', { name: 'Revoke access' });
+  await act(async () => arrives.resolve());
   if (body === 'stalled') await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expectModalDenial(dialog, /The change for Cole Coach could not be confirmed/);
+  expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
   const row = within(screen.getByRole('row', { name: /^Cole Coach / }));
   const notice = row.getByRole('alert');
   expect(notice).toHaveTextContent('could not be confirmed');

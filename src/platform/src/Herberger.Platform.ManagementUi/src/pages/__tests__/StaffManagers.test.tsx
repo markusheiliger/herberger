@@ -2,7 +2,7 @@ import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, assert, expect, test, vi } from 'vitest';
 import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
-import { renderApp } from '../../test/renderApp';
+import { expectModalDenial, renderApp } from '../../test/renderApp';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -408,6 +408,7 @@ test.each([401, 403])('settlement recovers from an outage but stops checking aft
     { path: '/me', body: administrator },
     { path: '/staff-managers', body: page([revoked]) },
     { path, status: 503 },
+    { path: `${path}/attempts`, body: page([]) },
   ];
   const calls = fakeApi(routes);
   await act(async () => renderApp('/staff-managers'));
@@ -430,8 +431,14 @@ test.each([401, 403])('settlement recovers from an outage but stops checking aft
   await tick();
   expect(screen.getByText('Closing open attempts.')).toBeInTheDocument();
   expect(screen.queryByText(/Could not refresh settlement status/)).not.toBeInTheDocument();
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Show jobs of Garage rig' })));
+  const dialog = screen.getByRole('dialog', { name: 'Jobs of Garage rig' });
+  const focused = document.activeElement;
   routes.push({ path, status });
   await tick();
+  const feedback = expectModalDenial(dialog, /Garage rig: .*view attempt settlement status/);
+  if (status === 401) expect(feedback.getByRole('link', { name: 'Sign in again' })).toHaveAttribute('href', '/sign-in');
+  expect(document.activeElement).toBe(focused);
   expect(screen.getByText(/view attempt settlement status/, { selector: '[role="alert"]' })).toHaveTextContent(
     status === 401 ? 'Sign in again' : 'Ask one of the club’s administrators',
   );
@@ -641,8 +648,16 @@ test('a denied revocation check stops recovery and does not report the Staff Man
   const dialog = within(screen.getByRole('dialog', { name: 'Revoke Staff Manager' }));
   await user.click(dialog.getByRole('button', { name: 'Revoke' }));
   const check = await screen.findByRole('button', { name: 'Check registration: Garage rig' });
-  routes.push({ path, status: 401 });
+  const arrives = deferred();
+  routes.push({ path, status: 401, delay: arrives.promise }, { path: `${path}/attempts`, body: page([]) });
   await user.click(check);
+  await user.click(screen.getByRole('button', { name: 'Show jobs of Garage rig' }));
+  const history = screen.getByRole('dialog', { name: 'Jobs of Garage rig' });
+  const focused = document.activeElement;
+  await act(async () => arrives.resolve());
+  const feedback = expectModalDenial(history, /Revocation of Garage rig could not be confirmed/);
+  expect(feedback.getByRole('link', { name: 'Sign in again' })).toHaveAttribute('href', '/sign-in');
+  expect(document.activeElement).toBe(focused);
 
   const row = within(screen.getByRole('row', { name: /^Garage rig / }));
   const notice = await row.findByRole('alert');
@@ -652,7 +667,9 @@ test('a denied revocation check stops recovery and does not report the Staff Man
   expect(screen.queryByText(/Use Check registration to try again/)).toBeNull();
   expect(row.getByRole('cell', { name: 'Active' })).toBeVisible();
   expect(screen.getByRole('status')).toBeEmptyDOMElement();
-  expect(calls.filter((call) => call.path.startsWith(path)).map((call) => call.method)).toEqual(['POST', 'GET', 'GET']);
+  expect(
+    calls.filter((call) => call.path === path || call.path === `${path}/revoke`).map((call) => call.method),
+  ).toEqual(['POST', 'GET', 'GET']);
 });
 
 test.each([

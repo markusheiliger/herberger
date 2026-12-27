@@ -1,5 +1,5 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { FeedbackSurface, useRegisterModalFeedback } from './Notices';
+import { FeedbackRegion, FeedbackSurface, useRegisterModalFeedback } from './Notices';
 import { PendingButton } from './PendingButton';
 
 interface DialogProps {
@@ -15,6 +15,7 @@ interface DialogProps {
 export function Dialog({ title, open, onClose, children, focusFallback, focusOpener }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const feedback = useRef<HTMLDivElement>(null);
+  const errors = useRef<HTMLDivElement>(null);
   const [surface, setSurface] = useState<HTMLDivElement | null>(null);
   const attachFeedback = useCallback((node: HTMLDivElement | null) => {
     feedback.current = node;
@@ -32,8 +33,10 @@ export function Dialog({ title, open, onClose, children, focusFallback, focusOpe
     const fallback = focusFallback?.current;
     dialog.showModal();
     dialog.querySelector<HTMLElement>('[data-initial-focus]')?.focus();
-    const target = feedback.current;
-    const unregister = target === null ? undefined : registerFeedback?.(target);
+    const updates = feedback.current;
+    const errorTarget = errors.current;
+    const unregister =
+      updates === null || errorTarget === null ? undefined : registerFeedback?.({ updates, errors: errorTarget });
     return () => {
       unregister?.();
       dialog.close();
@@ -68,7 +71,12 @@ export function Dialog({ title, open, onClose, children, focusFallback, focusOpe
         <>
           <h2 id={titleId}>{title}</h2>
           <FeedbackSurface.Provider value={surface}>{children}</FeedbackSurface.Provider>
-          <div className="modal-feedback" ref={attachFeedback} />
+          <div className="modal-feedback">
+            <div ref={attachFeedback} />
+            <FeedbackRegion error>
+              <div ref={errors} />
+            </FeedbackRegion>
+          </div>
         </>
       ) : null}
     </dialog>

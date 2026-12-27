@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
-import { renderApp } from '../../test/renderApp';
+import { expectModalDenial, renderApp } from '../../test/renderApp';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -42,6 +42,31 @@ const completed = {
   failureReason: undefined,
   artifacts: [artifact],
 };
+
+test('an artifact receipt denial is announced in a different deletion dialog without replay', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const other = { ...completed, id: failed.id, videoFileName: 'other.mp4', artifacts: [{ ...artifact, id: 'other' }] };
+  const calls = fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/analyses', body: page([completed, other]) },
+    { path: `/artifacts/${artifact.id}`, method: 'DELETE', failure: 'transport' },
+    { path: /\/media-deletions\//, status: 403, body: { contact: 'Ada Admin' } },
+  ]);
+  await act(async () => renderApp('/analyses'));
+  fireEvent.click(screen.getByRole('button', { name: 'Delete overlay video of final.mp4' }));
+  const dialog = () => screen.getByRole('dialog', { name: 'Delete results' });
+  await act(async () => fireEvent.click(within(dialog()).getByRole('button', { name: 'Delete results' })));
+  const openOther = () => fireEvent.click(screen.getByRole('button', { name: 'Delete overlay video of other.mp4' }));
+  openOther();
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expectModalDenial(dialog(), /final\.mp4: .*Ask Ada Admin/);
+  const cancel = within(dialog()).getByRole('button', { name: 'Cancel' });
+  expect(cancel).toHaveFocus();
+  fireEvent.click(cancel);
+  openOther();
+  expect(dialog()).not.toHaveTextContent('Ask Ada Admin');
+  expect(calls.filter(({ method }) => method === 'DELETE')).toHaveLength(1);
+});
 
 test('processing lists the stage, last change and failure reason of every request', async () => {
   const calls = fakeApi([

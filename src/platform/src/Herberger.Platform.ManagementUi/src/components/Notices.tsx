@@ -16,11 +16,12 @@ type NoticeKind = 'success' | 'error';
 type Notify = (kind: NoticeKind, message: string) => void;
 type Notice = { kind: NoticeKind; message: string; scope: AbortSignal | undefined; pageOnly: boolean };
 type PublishedNotice = Notice & { id: number };
+type ModalTargets = { updates: HTMLElement; errors: HTMLElement };
 
 const NoticeContext = createContext<(notice: Notice | null) => void>(() => undefined);
 const ModalContext = createContext<{
-  target: HTMLElement | undefined;
-  register: (target: HTMLElement) => () => void;
+  target: ModalTargets | undefined;
+  register: (target: ModalTargets) => () => void;
 } | null>(null);
 export const FeedbackSurface = createContext<HTMLElement | null>(null);
 
@@ -30,9 +31,24 @@ export function useRegisterModalFeedback() {
 
 /** Mirror feedback without moving its page DOM or placing actions from the page in the dialog. */
 export function ModalFeedback({ children }: { children: ReactNode }) {
-  const target = useContext(ModalContext)?.target;
+  const target = useContext(ModalContext)?.target?.updates;
   const surface = useContext(FeedbackSurface);
   return target === undefined || target === surface ? null : createPortal(children, target);
+}
+
+/** Present a new actionable error only in the dialog that was active when it arrived. */
+export function ModalErrorFeedback({ occurrence, children }: { occurrence: object; children: ReactNode }) {
+  const target = useContext(ModalContext)?.target;
+  const surface = useContext(FeedbackSurface);
+  const [delivery, setDelivery] = useState({ occurrence, target });
+  if (delivery.occurrence !== occurrence) {
+    setDelivery({ occurrence, target });
+  } else if (delivery.target !== undefined && delivery.target !== target) {
+    setDelivery({ occurrence, target: undefined });
+  }
+  return target === undefined || target !== delivery.target || target.updates === surface
+    ? null
+    : createPortal(children, target.errors);
 }
 
 /**
@@ -41,8 +57,8 @@ export function ModalFeedback({ children }: { children: ReactNode }) {
  */
 export function NoticeProvider({ children }: { children: ReactNode }) {
   const { noticeScope } = useSession();
-  const [dialogs, setDialogs] = useState<HTMLElement[]>([]);
-  const register = useCallback((target: HTMLElement) => {
+  const [dialogs, setDialogs] = useState<ModalTargets[]>([]);
+  const register = useCallback((target: ModalTargets) => {
     setDialogs((current) => [...current, target]);
     return () => setDialogs((current) => current.filter((dialog) => dialog !== target));
   }, []);

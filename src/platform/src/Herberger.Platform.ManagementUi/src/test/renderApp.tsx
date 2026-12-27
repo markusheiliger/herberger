@@ -1,5 +1,6 @@
-import { render } from '@testing-library/react';
+import { render, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
+import { expect } from 'vitest';
 import { App } from '../App';
 
 export function renderApp(path: string) {
@@ -8,4 +9,11 @@ export function renderApp(path: string) {
       <App />
     </MemoryRouter>,
   );
+}
+
+export function expectModalDenial(dialog: HTMLElement, message: RegExp) {
+  const notice = within(dialog).getByText(message, { selector: 'p' });
+  expect(notice.closest('[aria-live="assertive"]')).not.toBeNull();
+  expect(notice.closest('[role="alert"]')).toBeNull();
+  return within(notice);
 }

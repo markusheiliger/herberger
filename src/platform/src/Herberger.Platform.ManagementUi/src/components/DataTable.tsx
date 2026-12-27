@@ -160,7 +160,12 @@ export class DataTable<T> extends Component<DataTableProps<T>, DataTableState> {
           <div aria-live="assertive">{list.refreshError && <p>{refreshFailure}</p>}</div>
           {list.error !== null &&
             (list.accessDenied ? (
-              <AccessDeniedNotice ref={this.accessNotice} error={list.error} resource="this list" />
+              <AccessDeniedNotice
+                ref={this.accessNotice}
+                error={list.error}
+                resource="this list"
+                modalLabel={caption}
+              />
             ) : (
               <p role="alert">{list.error.message}</p>
             ))}
