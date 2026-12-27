@@ -19,6 +19,24 @@ const rig = {
   lastSeenAt: null,
 };
 
+test('explains the Staff Manager role and what job discovery reveals to administrators', async () => {
+  fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/staff-managers', body: page([]) },
+  ]);
+  renderApp('/staff-managers');
+
+  const intro = await screen.findByText(/^Staff Managers are/);
+  expect(intro).toBeVisible();
+  expect(intro).toHaveTextContent("Staff Managers are trusted contributors' programs");
+  expect(intro).toHaveTextContent(
+    'discover available jobs, claim them and supervise the containers that do the processing',
+  );
+  expect(intro).toHaveTextContent(
+    'Discovery shows only the information needed to claim a job, not job inputs or other club data',
+  );
+});
+
 test.each(['registered', 'unconfirmed', 'checking'])(
   'a registration (%s) cannot override a confirmed pagination denial',
   async (result) => {
