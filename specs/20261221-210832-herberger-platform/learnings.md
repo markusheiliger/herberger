@@ -293,6 +293,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Additional occurrences (T428)**: With no explicit paged read in progress, the same two Processing reload triggers select the ordinary first-page path. `src/components/usePagedList.ts` clears `depth` and `cursor` before fetching, and a transient failure leaves `depth` at zero while the polling loop requires positive depth to issue a read. This is separate from the recovered paged-rebuild path. Staff Manager job history also polls but does not subscribe to operation reloads.
 - **Additional occurrences (T430)**: The same polling gate in `src/components/usePagedList.ts` skips a transient initial or explicit first-page retry error because neither read sets `reloadFailed`. Chromium observed no new read across two poll intervals after the endpoint recovered, both after the first error and after a failed keyboard retry, on Processing entry, after a Processing stage change (`src/pages/Analyses.tsx`), and on opening Staff Manager job history (`src/pages/StaffManagers.tsx`).
 
+### Deterministic Management keyboard regression setup
+
+- **Rule**: Keyboard regression scenarios must establish their intended session and complete draft values before exercising the behavior under test. Incidental authentication or keyboard-entry races must not make the full automated suite flaky; retain separate real authentication and keyboard-only coverage.
+- **Sources**: Constitution VII; plan: testing and quality tooling (research R15); T059/T127.
+- **Tasks**: T431
+- **Occurrences**: Management UI `e2e/administration.spec.ts` shared `signIn`, `keyboardFill`, `keyboardPress` and `tabTo` setup. The background-result dismissal regression timed out during sign-in with no signed-in session; the Staff Manager dialog-return regression submitted only `R` from its intended `Runner <UUID>` name and waited for the wrong secret dialog. Each passed in the other full run, and the six initial browser failures passed together in isolation. The serial full suite still failed on the Staff Manager case; the investigation must distinguish test setup from a demonstrated application focus/input race.
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -356,3 +363,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 137 · gaps 1 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 138 · gaps 1 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 139 · gaps 1 · settled 3 · new open decisions 0
+- 2026-12-27 · Phase 140 · gaps 1 · settled 38 · new open decisions 0
