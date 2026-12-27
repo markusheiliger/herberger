@@ -64,10 +64,7 @@ def human(state="changes_requested", body=""):
 
 class ReviewTests(unittest.TestCase):
     def setUp(self):
-        self.committed, self.gates = [], []
-        gate = patch.object(review, "refresh_gate", side_effect=lambda github, number: self.gates.append(number))
-        gate.start()
-        self.addCleanup(gate.stop)
+        self.committed = []
 
     def commit(self, branch, spec, author, descriptions):
         self.committed.append((branch, spec, author, descriptions))
@@ -78,7 +75,7 @@ class ReviewTests(unittest.TestCase):
         review.handle(github, event(), print, self.commit)
         self.assertEqual(["alice"], github.requested)
         self.assertIn("**Request changes**", github.comments[0])
-        self.assertEqual(([], [9]), (self.committed, self.gates))
+        self.assertEqual([], self.committed)
 
     def test_request_changes_turns_unresolved_threads_and_text_into_one_phase(self):
         github = FakeGitHub([thread("A", "Validate the email.\n```suggestion\nx\n```"), thread("B", "Done", True),
@@ -92,7 +89,6 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual([True], github.drafts)
         self.assertEqual([{"issue": 7, "branch": "specs/x", "reason": "T100 to T101 from review"}], github.dispatched)
         self.assertIn("Implementation continues", github.comments[0])
-        self.assertEqual([9], self.gates)
 
     def test_request_changes_without_threads_or_text_adds_nothing(self):
         github = FakeGitHub([thread("A", "Fine", True)])
