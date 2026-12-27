@@ -373,8 +373,6 @@ function AttemptSettlement({ manager }: { manager: StaffManager }) {
   );
 }
 
-const registrationFields = ['displayName', 'contactEmail'];
-
 function RegisterForm({
   onRegistered,
   onRecovered,
@@ -399,11 +397,11 @@ function RegisterForm({
 
   const action = useCreation<{ displayName: string; contactEmail: string }, StaffManager, StaffManagerRegistered>({
     path: '/staff-managers',
+    draft: { displayName, contactEmail },
     idField: 'registrationId',
     lookup: async (id, read) => (await read<StaffManager>(`/staff-managers/${id}`)).data,
     unavailable: 'Registration could not be confirmed. Use Check new registration to try again.',
     isDenied,
-    validationFields: registrationFields,
     onCreated: (data) => {
       onRegistered(data);
       resetFields();
@@ -424,7 +422,7 @@ function RegisterForm({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    action.submit({ displayName, contactEmail });
+    action.submit();
   };
 
   return (
@@ -437,8 +435,11 @@ function RegisterForm({
           value={displayName}
           maxLength={120}
           readOnly={action.pending || action.unconfirmed}
-          onChange={(e) => setDisplayName(e.target.value)}
-          error={action.error?.fieldError('displayName')}
+          onChange={(e) => {
+            action.editField('displayName', e.target.value);
+            setDisplayName(e.target.value);
+          }}
+          error={action.fieldErrors.get('displayName')}
           required
         />
         <TextField
@@ -448,8 +449,11 @@ function RegisterForm({
           value={contactEmail}
           maxLength={254}
           readOnly={action.pending || action.unconfirmed}
-          onChange={(e) => setContactEmail(e.target.value)}
-          error={action.error?.fieldError('contactEmail')}
+          onChange={(e) => {
+            action.editField('contactEmail', e.target.value);
+            setContactEmail(e.target.value);
+          }}
+          error={action.fieldErrors.get('contactEmail')}
           required
         />
         <CreationButtons

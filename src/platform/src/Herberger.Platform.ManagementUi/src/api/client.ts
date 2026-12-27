@@ -29,13 +29,6 @@ export class ApiError extends Error {
   fieldError(field: string): string | undefined {
     return this.problem.errors?.[field]?.[0];
   }
-
-  /** Prefer actionable corrections for the fields this form actually renders. */
-  formMessage(fields: readonly string[]): string {
-    if (this.status !== 400 && this.status !== 409) return this.message;
-    const corrections = new Set(fields.map((field) => this.fieldError(field)).filter(Boolean));
-    return corrections.size === 0 ? this.message : [...corrections].join(' ');
-  }
 }
 
 export function isAccessDenial(error: unknown): error is ApiError & { readonly status: 401 | 403 } {

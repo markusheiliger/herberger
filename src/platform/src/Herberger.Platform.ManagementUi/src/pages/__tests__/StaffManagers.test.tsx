@@ -270,24 +270,48 @@ test.each(['committed', 'unavailable', 'late'])(
 );
 
 test('a rejected registration announces and associates the field correction', async () => {
-  fakeApi([
+  const nameCorrection = 'Enter a name for this registration.';
+  const emailCorrection = 'Enter a valid email address.';
+  const calls = fakeApi([
     { path: '/me', body: administrator },
     { path: '/staff-managers', body: page([]) },
     {
       method: 'POST',
       path: '/staff-managers',
       status: 400,
-      body: { title: 'Validation failed', status: 400, errors: { contactEmail: ['Enter a valid email address.'] } },
+      body: {
+        title: 'Validation failed',
+        status: 400,
+        errors: { displayName: [nameCorrection], contactEmail: [emailCorrection] },
+      },
     },
   ]);
   const user = userEvent.setup();
   renderApp('/staff-managers');
-  await user.type(await screen.findByLabelText(/^Name/), 'Rig{Enter}');
-  await vi.waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Enter a valid email address.'));
+  const name = await screen.findByLabelText(/^Name/);
+  await user.type(name, 'Rig{Enter}');
+  const alert = screen.getByRole('alert');
+  await vi.waitFor(() => expect(alert).toHaveTextContent(emailCorrection));
   const email = screen.getByLabelText(/^Contact email/);
   expect(email).toHaveAttribute('aria-invalid', 'true');
-  expect(email).toHaveAccessibleDescription(/Enter a valid email address\./);
-  expect(screen.getByLabelText(/^Name/)).toHaveValue('Rig');
+  expect(email).toHaveAccessibleDescription(expect.stringContaining(emailCorrection));
+  expect(name).toHaveAccessibleDescription(expect.stringContaining(nameCorrection));
+  expect(alert).toHaveTextContent(nameCorrection);
+
+  await user.type(email, 'rig@example.org');
+  expect(email).toHaveFocus();
+  expect(email).toHaveAttribute('aria-invalid', 'false');
+  expect(email).toHaveAccessibleDescription('Receives an email if the registration is revoked.');
+  expect(alert).not.toHaveTextContent(emailCorrection);
+  expect(alert).toHaveTextContent(nameCorrection);
+  expect(name).toHaveAccessibleDescription(expect.stringContaining(nameCorrection));
+
+  await user.type(name, ' 2');
+  expect(name).toHaveFocus();
+  expect(name).toHaveAttribute('aria-invalid', 'false');
+  expect(name).toHaveAccessibleDescription("For example the contributor's name and computer.");
+  expect(alert).toBeEmptyDOMElement();
+  expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
 });
 
 test('a new Staff Manager is reconciled without losing the cursor to later registrations', async () => {

@@ -154,12 +154,13 @@ test('a verification rejection on retry preserves the original team submission f
 test.each(['create', 'rename'])('a rejected team %s announces and associates the name correction', async (form) => {
   const renaming = form === 'rename';
   const correction = 'Enter a team name with at most 120 characters.';
-  fakeApi([
+  const method = renaming ? 'PATCH' : 'POST';
+  const calls = fakeApi([
     { path: '/me', body: administrator },
     { path: '/teams', body: page([team]) },
     { path: `/teams/${team.id}`, body: team },
     {
-      method: renaming ? 'PATCH' : 'POST',
+      method,
       path: renaming ? `/teams/${team.id}` : '/teams',
       status: 400,
       body: { title: 'Validation failed', errors: { name: [correction] } },
@@ -178,10 +179,18 @@ test.each(['create', 'rename'])('a rejected team %s announces and associates the
   expect(name).toHaveAttribute('aria-invalid', 'true');
   expect(name).toHaveAccessibleDescription(correction);
   expect(name).toHaveValue('Draft team');
+
+  await user.type(name, ' edited');
+  expect(name).toHaveFocus();
+  expect(name).toHaveAttribute('aria-invalid', 'false');
+  expect(name).not.toHaveAttribute('aria-describedby');
+  expect(alert).toBeEmptyDOMElement();
+  expect(calls.filter((call) => call.method === method)).toHaveLength(1);
 });
 
-test('creating a team with a taken name shows the conflict at the field', async () => {
-  fakeApi([
+test.each([false, true])('a team name conflict only applies to the submitted name (edited: %s)', async (edited) => {
+  const response = deferred();
+  const calls = fakeApi([
     { path: '/me', body: administrator },
     { path: '/teams', body: page([team]) },
     { path: '/members', body: page([coach]) },
@@ -189,15 +198,29 @@ test('creating a team with a taken name shows the conflict at the field', async 
       method: 'POST',
       path: '/teams',
       status: 409,
+      delay: response.promise,
       body: { title: 'Conflict', status: 409, detail: 'A team is already called U17. Choose another name.' },
     },
   ]);
   const user = userEvent.setup();
   renderApp('/teams');
-  await user.type(await screen.findByLabelText('Team name'), 'U17');
-  await user.click(screen.getByRole('button', { name: 'Create team' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('Choose another name');
-  expect(screen.getByLabelText('Team name')).toHaveAttribute('aria-invalid', 'true');
+  const name = await screen.findByLabelText('Team name');
+  await user.type(name, 'U17{Enter}');
+  expect(screen.getByRole('button', { name: /Creating/ })).toHaveAttribute('aria-busy', 'true');
+  if (edited) await user.type(name, ' B');
+  await act(async () => response.resolve());
+  const alert = screen.getByRole('alert');
+  if (!edited) {
+    expect(alert).toHaveTextContent('Choose another name');
+    expect(name).toHaveAttribute('aria-invalid', 'true');
+    expect(name).toHaveAccessibleDescription(/Choose another name/);
+    await user.type(name, ' B');
+  }
+  expect(name).toHaveFocus();
+  expect(name).toHaveAttribute('aria-invalid', 'false');
+  expect(name).not.toHaveAttribute('aria-describedby');
+  expect(alert).toBeEmptyDOMElement();
+  expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
 });
 
 test('a team stays actionable and focused when its authoritative page arrives', async () => {
@@ -452,7 +475,7 @@ test('a rejected coach save is announced in the dialog without losing the select
 test('a coach validation error is announced in the dialog and describes the checkbox group', async () => {
   const path = `/teams/${team.id}/coaches`;
   const correction = 'Choose only members who are eligible to coach.';
-  fakeApi([
+  const calls = fakeApi([
     { path: '/me', body: administrator },
     { path: '/teams', body: page([team]) },
     { path: `/teams/${team.id}`, body: team },
@@ -481,6 +504,15 @@ test('a coach validation error is announced in the dialog and describes the chec
   expect(group).toHaveAttribute('aria-invalid', 'true');
   expect(group).toHaveAccessibleDescription(correction);
   expect(choice).toBeChecked();
+
+  choice.focus();
+  await user.keyboard(' ');
+  expect(choice).toHaveFocus();
+  expect(choice).not.toBeChecked();
+  expect(group).toHaveAttribute('aria-invalid', 'false');
+  expect(group).not.toHaveAttribute('aria-describedby');
+  expect(alert).toBeEmptyDOMElement();
+  expect(calls.filter(({ method }) => method === 'PUT')).toHaveLength(1);
 });
 
 test('archiving needs confirmation', async () => {

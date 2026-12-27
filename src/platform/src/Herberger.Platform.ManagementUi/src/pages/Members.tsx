@@ -349,8 +349,6 @@ export function Members() {
 
 const emptyInvitation = { email: '', displayName: '', isAdministrator: false };
 
-const invitationFields = ['email', 'displayName'];
-
 function InviteForm({
   onInvited,
   isDenied,
@@ -368,16 +366,17 @@ function InviteForm({
   };
   const action = useCreation({
     path: '/members/invitations',
+    draft,
     lookup: readMember,
     onCreated: invited,
     onRecovered: invited,
     isDenied,
-    validationFields: invitationFields,
+    conflictField: 'email',
   });
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    action.submit(draft);
+    action.submit();
   };
 
   return (
@@ -388,16 +387,22 @@ function InviteForm({
           label="Email address"
           type="email"
           value={draft.email}
-          onChange={(e) => setDraft({ ...draft, email: e.target.value })}
-          error={action.error?.fieldError('email') ?? (action.error?.status === 409 ? action.error.message : undefined)}
+          onChange={(e) => {
+            action.editField('email', e.target.value);
+            setDraft({ ...draft, email: e.target.value });
+          }}
+          error={action.fieldErrors.get('email')}
           required
         />
         <TextField
           label="Name"
           value={draft.displayName}
           maxLength={120}
-          onChange={(e) => setDraft({ ...draft, displayName: e.target.value })}
-          error={action.error?.fieldError('displayName')}
+          onChange={(e) => {
+            action.editField('displayName', e.target.value);
+            setDraft({ ...draft, displayName: e.target.value });
+          }}
+          error={action.fieldErrors.get('displayName')}
           required
         />
         <div className="checkbox">

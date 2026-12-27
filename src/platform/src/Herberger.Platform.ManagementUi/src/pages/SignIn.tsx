@@ -8,16 +8,13 @@ import { TextField } from '../components/TextField';
 import { useAction } from '../components/useAction';
 import { useSession } from '../session';
 
-const signInFields = ['email', 'password'];
-
 export function SignIn() {
   const { state, refresh } = useSession();
   const location = useLocation();
-  const action = useAction({ audience: 'public', validationFields: signInFields });
+  const action = useAction({ audience: 'public' });
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [requestedSession, setRequestedSession] = useState(false);
-  const validation = action.error?.status === 400 ? action.error : undefined;
   const returnTo = (location.state as { returnTo?: string } | null)?.returnTo ?? '/members';
 
   const check = async () => {
@@ -50,14 +47,18 @@ export function SignIn() {
     event.preventDefault();
     if (action.pending) return;
     setRequestedSession(true);
-    void action.run(async () => {
-      try {
-        await api('/auth/sign-in', { method: 'POST', body: { email, password } });
-      } catch (error) {
-        if (!(error instanceof UnconfirmedMutation)) throw error;
-      }
-      return check();
-    });
+    const submitted = { email, password };
+    void action.run(
+      async () => {
+        try {
+          await api('/auth/sign-in', { method: 'POST', body: submitted });
+        } catch (error) {
+          if (!(error instanceof UnconfirmedMutation)) throw error;
+        }
+        return check();
+      },
+      { submitted },
+    );
   };
 
   return (
@@ -69,8 +70,11 @@ export function SignIn() {
           type="email"
           autoComplete="username"
           value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          error={validation?.fieldError('email')}
+          onChange={(e) => {
+            action.editField('email', e.target.value);
+            setEmail(e.target.value);
+          }}
+          error={action.fieldErrors.get('email')}
           required
         />
         <TextField
@@ -78,8 +82,11 @@ export function SignIn() {
           type="password"
           autoComplete="current-password"
           value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          error={validation?.fieldError('password')}
+          onChange={(e) => {
+            action.editField('password', e.target.value);
+            setPassword(e.target.value);
+          }}
+          error={action.fieldErrors.get('password')}
           required
         />
         <PendingButton

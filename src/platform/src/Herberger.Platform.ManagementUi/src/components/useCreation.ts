@@ -10,30 +10,32 @@ import {
 } from '../api/client';
 import { useAction } from './useAction';
 
-export function useCreation<TDraft extends object, TRecord, TCreated = TRecord>({
+export function useCreation<TDraft extends Record<string, unknown>, TRecord, TCreated = TRecord>({
   path,
+  draft,
   idField = 'creationId',
   lookup,
   onCreated,
   onRecovered,
   isDenied,
-  validationFields,
+  conflictField,
   unavailable = 'The check is unavailable. Check your connection and try checking again.',
 }: {
   path: string;
+  draft: TDraft;
   idField?: string;
   lookup: (id: string, read: ManagementRead) => Promise<TRecord | undefined>;
   onCreated: (record: TCreated, draft: TDraft) => string;
   onRecovered: (record: TRecord, draft: TDraft) => string | undefined;
   isDenied?: () => boolean;
-  validationFields?: readonly string[];
+  conflictField?: keyof TDraft & string;
   unavailable?: string;
 }) {
   const checking = useRef(false);
   const action = useAction({
     inlineErrors: (error) => (checking.current ? isAccessDenial(error) : isMutationAccessDenial(error)),
     isDenied,
-    validationFields,
+    conflictField,
   });
   type Submission = { id: string; draft: TDraft };
   const [recovery, setRecovery] = useState<{
@@ -107,20 +109,23 @@ export function useCreation<TDraft extends object, TRecord, TCreated = TRecord>(
     operation,
     unconfirmed: recovery !== null,
     canRetry: denial === null && recovery?.notFound === true,
-    submit: (draft: TDraft) => {
+    submit: () => {
       if (isDenied?.() || action.pending || denial !== null || recovery !== null) return;
       setOperation('submit');
-      void action.run(() => send({ id: crypto.randomUUID(), draft }, false));
+      void action.run(() => send({ id: crypto.randomUUID(), draft }, false), { submitted: draft });
     },
     check: () => {
       if (isDenied?.() || action.pending || denial !== null || recovery === null) return;
       setOperation('check');
-      void action.run(() => check(recovery.submission, recovery.conflict));
+      void action.run(() => check(recovery.submission, recovery.conflict), {
+        submitted: recovery.submission.draft,
+        current: draft,
+      });
     },
     retry: () => {
       if (isDenied?.() || action.pending || denial !== null || !recovery?.notFound) return;
       setOperation('retry');
-      void action.run(() => send(recovery.submission, true));
+      void action.run(() => send(recovery.submission, true), { submitted: recovery.submission.draft, current: draft });
     },
   };
 }

@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import { deferred, fakeApi } from '../../test/fakeApi';
@@ -125,9 +125,9 @@ test('each rejected password reset announces the mismatch and focuses confirmati
 test.each([
   ['/invitations/abc', '/auth/invitations/abc/activate'],
   ['/recovery/abc', '/auth/recovery/abc'],
-])('a password rejected on %s announces and associates the correction', async (page, endpoint) => {
+])('a password rejected on %s announces and retires the correction', async (page, endpoint) => {
   const correction = 'Choose a password with at least 12 characters.';
-  fakeApi([
+  const calls = fakeApi([
     { path: '/me', status: 401 },
     {
       method: 'POST',
@@ -154,6 +154,46 @@ test.each([
   await user.keyboard('{Backspace}{Backspace}');
   expect(confirmation).toHaveAttribute('aria-invalid', 'false');
   expect(password).toHaveAccessibleDescription(expect.stringContaining(correction));
+
+  await user.type(password, 'er');
+  expect(password).toHaveFocus();
+  expect(password).toHaveAttribute('aria-invalid', 'false');
+  expect(password).toHaveAccessibleDescription('Use at least 12 characters. A few unrelated words work well.');
+  expect(screen.queryAllByText(correction)).toHaveLength(0);
+  expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
+});
+
+test.each([
+  ['/invitations/abc', '/auth/invitations/abc/activate'],
+  ['/recovery/abc', '/auth/recovery/abc'],
+])('a delayed password rejection on %s does not describe the edited password', async (page, endpoint) => {
+  const response = deferred();
+  const correction = 'Choose a password with at least 12 characters.';
+  const calls = fakeApi([
+    { path: '/me', status: 401 },
+    {
+      method: 'POST',
+      path: endpoint,
+      status: 400,
+      delay: response.promise,
+      body: { title: 'Validation failed', errors: { password: [correction] } },
+    },
+  ]);
+  const user = userEvent.setup();
+  renderApp(page);
+  const password = await screen.findByLabelText(/^New password/);
+  const confirmation = screen.getByLabelText('Repeat the new password');
+  await user.type(password, 'short');
+  await user.type(confirmation, 'short{Enter}');
+  expect(screen.getByRole('button', { name: /Saving/ })).toHaveAttribute('aria-busy', 'true');
+  await user.type(password, ' changed');
+  await act(async () => response.resolve());
+
+  expect(password).toHaveFocus();
+  expect(password).toHaveAttribute('aria-invalid', 'false');
+  expect(password).toHaveAccessibleDescription('Use at least 12 characters. A few unrelated words work well.');
+  expect(screen.queryAllByText(correction)).toHaveLength(0);
+  expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
 });
 
 test.each([false, true])('a submitted password reset provides a sign-in continuation (lost: %s)', async (lost) => {

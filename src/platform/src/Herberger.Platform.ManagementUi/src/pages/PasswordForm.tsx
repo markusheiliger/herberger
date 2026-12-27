@@ -6,7 +6,6 @@ import { PendingButton } from '../components/PendingButton';
 import { TextField } from '../components/TextField';
 import { useAction } from '../components/useAction';
 
-const passwordFields = ['password'];
 const mismatchMessage = 'The passwords are different. Type the same password in both fields.';
 
 interface PasswordFormProps {
@@ -29,7 +28,7 @@ export function PasswordForm({
   requestAnotherLink,
   instructions,
 }: PasswordFormProps) {
-  const action = useAction({ audience: 'public', validationFields: passwordFields });
+  const action = useAction({ audience: 'public' });
   const notify = useNotify('public');
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
@@ -74,17 +73,21 @@ export function PasswordForm({
       if (mismatch) confirmationField.current?.focus();
       return;
     }
-    void action.run(async () => {
-      try {
-        await api(endpoint, { method: 'POST', body: { password } });
-      } catch (error) {
-        if (!(error instanceof UnconfirmedMutation)) throw error;
-        finish('unconfirmed');
-        throw new UnconfirmedMutation(`${unconfirmedMessage} Try signing in before requesting another link.`);
-      }
-      finish('done');
-      return successMessage;
-    });
+    const submitted = { password };
+    void action.run(
+      async () => {
+        try {
+          await api(endpoint, { method: 'POST', body: submitted });
+        } catch (error) {
+          if (!(error instanceof UnconfirmedMutation)) throw error;
+          finish('unconfirmed');
+          throw new UnconfirmedMutation(`${unconfirmedMessage} Try signing in before requesting another link.`);
+        }
+        finish('done');
+        return successMessage;
+      },
+      { submitted },
+    );
   };
 
   if (outcome !== null) {
@@ -112,10 +115,11 @@ export function PasswordForm({
         value={password}
         onChange={(e) => {
           const value = e.target.value;
+          action.editField('password', value);
           setPassword(value);
           if (mismatch && value === confirmation) clearMismatch();
         }}
-        error={action.error?.fieldError('password')}
+        error={action.fieldErrors.get('password')}
         required
       />
       <TextField

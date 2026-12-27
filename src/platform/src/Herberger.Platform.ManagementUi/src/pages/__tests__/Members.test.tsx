@@ -363,30 +363,75 @@ test.each([
 );
 
 test('a rejected invitation announces and associates the email correction', async () => {
-  fakeApi([
+  const correction = 'This invitation conflicts with an existing member. Use a different email address.';
+  const calls = fakeApi([
     { path: '/me', body: administrator },
     { path: '/members', body: page([]) },
     {
       method: 'POST',
       path: '/members/invitations',
       status: 409,
+      body: { title: 'Conflict', detail: correction },
+    },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/members');
+  const email = await screen.findByLabelText('Email address');
+  await user.type(email, 'taken@example.org');
+  await user.type(screen.getByLabelText('Name'), 'Someone{Enter}');
+  const alert = screen.getByRole('alert');
+  await vi.waitFor(() => expect(alert).toHaveTextContent(correction));
+  expect(email).toHaveAttribute('aria-invalid', 'true');
+  expect(email).toHaveAccessibleDescription(correction);
+
+  await user.type(email, 'x');
+  expect(email).toHaveFocus();
+  expect(email).toHaveAttribute('aria-invalid', 'false');
+  expect(email).not.toHaveAttribute('aria-describedby');
+  expect(alert).toBeEmptyDOMElement();
+  expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
+});
+
+test('a delayed invitation rejection keeps only the correction for the unchanged field', async () => {
+  const response = deferred();
+  const calls = fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/members', body: page([]) },
+    {
+      method: 'POST',
+      path: '/members/invitations',
+      status: 400,
+      delay: response.promise,
       body: {
-        title: 'Conflict',
-        status: 409,
-        detail: 'A member already uses this email address.',
-        errors: { email: ['A member already uses this email address. Use another address.'] },
+        title: 'Validation failed',
+        errors: {
+          email: ['Enter a valid email address.'],
+          displayName: ['Enter the member’s name.'],
+        },
       },
     },
   ]);
   const user = userEvent.setup();
   renderApp('/members');
-  await user.type(await screen.findByLabelText('Email address'), 'taken@example.org');
-  await user.type(screen.getByLabelText('Name'), 'Someone{Enter}');
-  await vi.waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Use another address.'));
-  const field = screen.getByLabelText('Email address');
-  expect(field).toHaveAttribute('aria-invalid', 'true');
-  expect(field).toHaveAccessibleDescription(/Use another address/);
-  expect(field).toHaveValue('taken@example.org');
+  const email = await screen.findByLabelText('Email address');
+  const name = screen.getByLabelText('Name');
+  await user.type(email, 'taken{Enter}');
+  expect(screen.getByRole('button', { name: /Queueing/ })).toHaveAttribute('aria-busy', 'true');
+  await user.type(email, '@example.org');
+  await act(async () => response.resolve());
+
+  expect(email).toHaveFocus();
+  expect(email).toHaveAttribute('aria-invalid', 'false');
+  expect(email).not.toHaveAttribute('aria-describedby');
+  expect(screen.getByRole('alert')).not.toHaveTextContent('Enter a valid email address.');
+  expect(name).toHaveAccessibleDescription('Enter the member’s name.');
+  expect(screen.getByRole('alert')).toHaveTextContent('Enter the member’s name.');
+  await user.type(name, 'Someone');
+  expect(name).toHaveFocus();
+  expect(name).toHaveAttribute('aria-invalid', 'false');
+  expect(name).not.toHaveAttribute('aria-describedby');
+  expect(screen.getByRole('alert')).toBeEmptyDOMElement();
+  expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
 });
 
 test('revoking asks for confirmation with Cancel focused, then sends If-Match', async () => {

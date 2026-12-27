@@ -34,8 +34,6 @@ import { usePagedList } from '../components/usePagedList';
 
 const teamKey = (team: Team) => team.id;
 const checkingTeam = 'Checking team…';
-const teamNameFields = ['name'];
-const coachFields = ['memberIds'];
 
 export function Teams() {
   const list = usePagedList('/teams', { key: teamKey });
@@ -158,16 +156,17 @@ function CreateTeamForm({
   };
   const action = useCreation({
     path: '/teams',
+    draft: { name },
     lookup: readTeam,
     onCreated: created,
     onRecovered: created,
     isDenied,
-    validationFields: teamNameFields,
+    conflictField: 'name',
   });
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    action.submit({ name });
+    action.submit();
   };
 
   return (
@@ -178,8 +177,11 @@ function CreateTeamForm({
           label="Team name"
           value={name}
           maxLength={120}
-          onChange={(e) => setName(e.target.value)}
-          error={action.error?.fieldError('name') ?? (action.error?.status === 409 ? action.error.message : undefined)}
+          onChange={(e) => {
+            action.editField('name', e.target.value);
+            setName(e.target.value);
+          }}
+          error={action.fieldErrors.get('name')}
           required
         />
         <CreationButtons
@@ -455,6 +457,7 @@ function useTeamEdit({ team, isDenied, onCurrent, onDone }: TeamEditProps, edit:
   };
 
   const save = async (
+    submitted: Readonly<Record<string, unknown>>,
     work: () => Promise<Team>,
     matches: (latest: Team, coaches: TeamCoach[]) => boolean,
     success: (updated: Team) => string,
@@ -464,34 +467,37 @@ function useTeamEdit({ team, isDenied, onCurrent, onDone }: TeamEditProps, edit:
     try {
       setReview('');
       let updated: Team | undefined;
-      const ok = await action.run(async () => {
-        try {
-          updated = await work();
-        } catch (error) {
-          if (isDenied()) return;
-          if (!(error instanceof UnconfirmedMutation)) throw error;
-          setReconcilingSave(true);
-          const result = await loadCurrent().catch((caught) => {
+      const ok = await action.run(
+        async () => {
+          try {
+            updated = await work();
+          } catch (error) {
             if (isDenied()) return;
-            if (isAccessDenial(caught)) {
-              setSaveCheckDenial(caught);
-              throw caught;
+            if (!(error instanceof UnconfirmedMutation)) throw error;
+            setReconcilingSave(true);
+            const result = await loadCurrent().catch((caught) => {
+              if (isDenied()) return;
+              if (isAccessDenial(caught)) {
+                setSaveCheckDenial(caught);
+                throw caught;
+              }
+              throw new UnconfirmedMutation(
+                caught instanceof RosterChanged
+                  ? 'The save could not be confirmed because the team changed during the check. Check current team before saving again.'
+                  : 'The save could not be confirmed. Check current team before saving again.',
+              );
+            });
+            if (result === undefined || isDenied()) return;
+            const { latest, coaches } = result;
+            if (latest === undefined || latest.archived || !matches(latest, coaches)) {
+              throw new UnconfirmedMutation('The save could not be confirmed. Review the current team and your draft.');
             }
-            throw new UnconfirmedMutation(
-              caught instanceof RosterChanged
-                ? 'The save could not be confirmed because the team changed during the check. Check current team before saving again.'
-                : 'The save could not be confirmed. Check current team before saving again.',
-            );
-          });
-          if (result === undefined || isDenied()) return;
-          const { latest, coaches } = result;
-          if (latest === undefined || latest.archived || !matches(latest, coaches)) {
-            throw new UnconfirmedMutation('The save could not be confirmed. Review the current team and your draft.');
+            updated = latest;
           }
-          updated = latest;
-        }
-        return success(updated);
-      });
+          return success(updated);
+        },
+        { submitted },
+      );
       if (ok && !isDenied()) onDone(updated);
     } finally {
       setReconcilingSave(false);
@@ -523,18 +529,15 @@ function useTeamEdit({ team, isDenied, onCurrent, onDone }: TeamEditProps, edit:
   };
 }
 
-function TeamSaveFeedback({ edit, fields }: { edit: ReturnType<typeof useTeamEdit>; fields: readonly string[] }) {
-  const error = edit.action.error;
+function TeamSaveFeedback({ edit }: { edit: ReturnType<typeof useTeamEdit> }) {
+  const { requestError, fieldErrors } = edit.action;
   const checkFailed = edit.canCheck && edit.check.error !== null;
   const noLongerEditable = edit.current === undefined || edit.current.archived;
   return (
     <>
       <div role="alert">
-        {error !== null ? (
-          <p className={fields.some((field) => error.fieldError(field)) ? 'visually-hidden' : 'field-error'}>
-            {error.formMessage(fields)}
-          </p>
-        ) : null}
+        {requestError !== null && <p className="field-error">{requestError.message}</p>}
+        {fieldErrors.size > 0 && <p className="visually-hidden">{[...fieldErrors.values()].join(' ')}</p>}
         {checkFailed ? (
           <p className="field-error">The current team could not be checked. Try checking again before saving.</p>
         ) : null}
@@ -567,9 +570,11 @@ function RenameDialog(props: TeamEditProps) {
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (edit.blocked || action.pending || current === undefined) return;
+    const submitted = { name };
     await edit.save(
+      submitted,
       async () =>
-        (await api<Team>(`/teams/${team.id}`, { method: 'PATCH', body: { name }, ifMatch: current.version })).data,
+        (await api<Team>(`/teams/${team.id}`, { method: 'PATCH', body: submitted, ifMatch: current.version })).data,
       (latest) => latest.name === name.trim(),
       (updated) => `The team is now called ${updated.name}.`,
     );
@@ -589,8 +594,11 @@ function RenameDialog(props: TeamEditProps) {
           value={name}
           readOnly={action.pending}
           maxLength={120}
-          onChange={(e) => setName(e.target.value)}
-          error={action.error?.fieldError('name')}
+          onChange={(e) => {
+            action.editField('name', e.target.value);
+            setName(e.target.value);
+          }}
+          error={action.fieldErrors.get('name')}
           required
         />
         <div className="dialog-actions">
@@ -607,7 +615,7 @@ function RenameDialog(props: TeamEditProps) {
             Save name
           </PendingButton>
         </div>
-        <TeamSaveFeedback edit={edit} fields={teamNameFields} />
+        <TeamSaveFeedback edit={edit} />
       </form>
     </TeamDialog>
   );
@@ -714,7 +722,7 @@ function CoachesForm({
 }) {
   const { action, current } = edit;
   const errorId = useId();
-  const selectionError = action.error?.fieldError('memberIds');
+  const selectionError = action.fieldErrors.get('memberIds');
   const members = usePagedList<Member>('/members?eligibleForCoaching=true');
   const [selected, setSelected] = useState(new Set(assignments.map((assignment) => assignment.memberId)));
   const firstNewMember = useRef<HTMLInputElement>(null);
@@ -732,16 +740,16 @@ function CoachesForm({
     }
   }, [members.accessDenied]);
 
-  const toggle = (id: string, checked: boolean) =>
-    setSelected((current) => {
-      const next = new Set(current);
-      if (checked) {
-        next.add(id);
-      } else {
-        next.delete(id);
-      }
-      return next;
-    });
+  const toggle = (id: string, checked: boolean) => {
+    const next = new Set(selected);
+    if (checked) {
+      next.add(id);
+    } else {
+      next.delete(id);
+    }
+    action.editField('memberIds', [...next]);
+    setSelected(next);
+  };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -749,12 +757,14 @@ function CoachesForm({
       return;
     }
 
+    const submitted = { memberIds: [...selected] };
     await edit.save(
+      submitted,
       async () =>
         (
           await api<Team>(`/teams/${team.id}/coaches`, {
             method: 'PUT',
-            body: { memberIds: [...selected] },
+            body: submitted,
             ifMatch: current.version,
           })
         ).data,
@@ -845,7 +855,7 @@ function CoachesForm({
           Save coaches
         </PendingButton>
       </div>
-      <TeamSaveFeedback edit={edit} fields={coachFields} />
+      <TeamSaveFeedback edit={edit} />
     </form>
   );
 }

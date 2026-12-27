@@ -1,7 +1,7 @@
-import { screen } from '@testing-library/react';
+import { act, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
-import { administrator, fakeApi, page } from '../../test/fakeApi';
+import { administrator, deferred, fakeApi, page } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -42,7 +42,7 @@ test.each([
   ['email', 'Email address', 'Enter your email address.'],
   ['password', 'Password', 'Enter your password.'],
 ])('sign-in announces and associates the %s correction', async (field, label, correction) => {
-  fakeApi([
+  const calls = fakeApi([
     { path: '/me', status: 401 },
     {
       method: 'POST',
@@ -64,6 +64,46 @@ test.each([
   expect(invalid).toHaveAccessibleDescription(correction);
   expect(email).toHaveValue('ada@example.org');
   expect(password).toHaveValue('entered password');
+
+  await user.type(invalid, 'x');
+  expect(invalid).toHaveFocus();
+  expect(invalid).toHaveAttribute('aria-invalid', 'false');
+  expect(invalid).not.toHaveAttribute('aria-describedby');
+  expect(screen.getByRole('alert')).not.toHaveTextContent(correction);
+  expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
+});
+
+test('a delayed sign-in rejection only announces corrections for the submitted values still shown', async () => {
+  const response = deferred();
+  const emailCorrection = 'Enter a valid email address.';
+  const passwordCorrection = 'Enter your password.';
+  const calls = fakeApi([
+    { path: '/me', status: 401 },
+    {
+      method: 'POST',
+      path: '/auth/sign-in',
+      status: 400,
+      delay: response.promise,
+      body: { title: 'Validation failed', errors: { email: [emailCorrection], password: [passwordCorrection] } },
+    },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/sign-in');
+  const email = await screen.findByLabelText('Email address');
+  const password = screen.getByLabelText('Password');
+  await user.type(email, 'ada');
+  await user.keyboard('{Enter}');
+  expect(screen.getByRole('button', { name: /Signing in/ })).toHaveAttribute('aria-busy', 'true');
+  await user.type(email, '@example.org');
+  await act(async () => response.resolve());
+
+  expect(email).toHaveFocus();
+  expect(email).toHaveAttribute('aria-invalid', 'false');
+  expect(email).not.toHaveAttribute('aria-describedby');
+  expect(password).toHaveAccessibleDescription(passwordCorrection);
+  expect(screen.getByRole('alert')).toHaveTextContent(passwordCorrection);
+  expect(screen.getByRole('alert')).not.toHaveTextContent(emailCorrection);
+  expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
 });
 
 test('a wrong password is announced as an account-neutral error', async () => {
@@ -88,6 +128,8 @@ test('a wrong password is announced as an account-neutral error', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent('The email address or password is wrong');
   expect(screen.getByLabelText('Email address')).not.toHaveAttribute('aria-invalid', 'true');
   expect(screen.getByLabelText('Password')).not.toHaveAttribute('aria-invalid', 'true');
+  await user.type(screen.getByLabelText('Password'), 'x');
+  expect(screen.getByRole('alert')).toHaveTextContent('The email address or password is wrong');
 });
 
 test('a failed sign-out is announced without discarding the live session', async () => {
