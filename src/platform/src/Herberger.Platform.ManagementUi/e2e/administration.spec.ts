@@ -2414,7 +2414,21 @@ for (const [session, status] of [
     await page.route('**/api/management/v1/me', (route) =>
       status === 200
         ? route.fulfill({ json: redirectAdmin })
-        : route.fulfill(status === 403 ? { status, json: { contact: 'Ada Admin' } } : { status }),
+        : route.fulfill(
+            status === 403
+              ? {
+                  status,
+                  json: {
+                    type: 'https://herberger.app/problems/forbidden',
+                    title: 'Forbidden',
+                    status: 403,
+                    detail:
+                      'Your account doesn’t have administrator access. Ask Ada Admin, one of the club’s administrators, if you need it.',
+                    contact: 'Ada Admin',
+                  },
+                }
+              : { status },
+          ),
     );
     await page.goto('/unknown-management-page');
     const main = page.getByRole('main');

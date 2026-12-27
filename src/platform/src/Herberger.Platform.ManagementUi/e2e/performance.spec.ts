@@ -721,7 +721,21 @@ for (const duringSignOut of [false, true]) {
         () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
       );
       return route.fulfill(
-        status === 200 ? { json: signedIn } : status === 403 ? { status, json: { contact: 'Ada Admin' } } : { status },
+        status === 200
+          ? { json: signedIn }
+          : status === 403
+            ? {
+                status,
+                json: {
+                  type: 'https://herberger.app/problems/forbidden',
+                  title: 'Forbidden',
+                  status: 403,
+                  detail:
+                    'Your account doesn’t have administrator access. Ask Ada Admin, one of the club’s administrators, if you need it.',
+                  contact: 'Ada Admin',
+                },
+              }
+            : { status },
       );
     });
 

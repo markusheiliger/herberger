@@ -112,7 +112,7 @@ for (const duringSignOut of [false, true]) {
   test.each([
     { status: 200, body: administrator, guidance: /Use the menu/ },
     { status: 401, body: undefined, guidance: /Sign in to use club administration/ },
-    { status: 403, body: { contact: 'Ada Admin' }, guidance: /Ask Ada Admin/ },
+    { status: 403, body: { title: 'No permission', status: 403, contact: 'Ada Admin' }, guidance: /Ask Ada Admin/ },
     { status: 503, body: undefined, guidance: /Check your connection/ },
   ])(
     `an unknown address announces retry result $status ${duringSignOut ? 'after unconfirmed sign-out' : 'on entry'}`,
