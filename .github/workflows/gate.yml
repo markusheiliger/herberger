@@ -1,9 +1,9 @@
 name: Gate
 run-name: "Gate - ${{ github.event.pull_request.head.ref }} - ${{ github.event.review.state || github.event.action }}"
 
-# Sets the `speckit/review-gate` status that the ruleset on the default branch requires: a spec pull
-# request merges only when it is ready for review, Build passed on its head, Copilot reviewed the
-# head and an assignee of the spec's issue approved it. _shared/gate.py has the rules. Pushes and
+# Sets the advisory `speckit/review-gate` status: a spec pull request is ready to merge only when it
+# is ready for review, Build passed on its head, Copilot reviewed the head and an assignee of the
+# spec's issue approved it. No ruleset requires it, so a maintainer can still merge. _shared/gate.py has the rules. Pushes and
 # draft changes made with GITHUB_TOKEN start no workflow, so Implement and Review set it themselves.
 on:
   pull_request:
