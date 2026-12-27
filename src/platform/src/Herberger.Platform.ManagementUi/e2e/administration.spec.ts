@@ -123,6 +123,135 @@ test.describe('feedback inside an unrelated modal', () => {
 
   for (const scenario of [
     {
+      page: '/members',
+      list: '/members',
+      caption: 'Members of the club',
+      item: {
+        id: 'paging-member',
+        displayName: 'Paging member',
+        email: 'paging@example.org',
+        status: 'active',
+        isAdministrator: false,
+        invitedAt: receiptCreatedAt,
+        version: 1,
+      },
+      opener: 'Revoke access for Paging member',
+      dialog: 'Revoke access',
+    },
+    {
+      page: '/teams',
+      list: '/teams',
+      caption: 'Teams of the club',
+      item: { id: 'paging-team', name: 'Paging team', archived: false, version: 1 },
+      opener: 'Archive team Paging team',
+      dialog: 'Archive team',
+    },
+    {
+      page: '/media',
+      list: '/videos',
+      caption: 'Videos of the club',
+      item: receiptVideo,
+      opener: `Delete video ${receiptVideo.originalFileName} of ${receiptVideo.matchTitle}`,
+      dialog: 'Delete video',
+    },
+    {
+      page: '/analyses',
+      list: '/analyses',
+      caption: 'Processing requests of the club',
+      item: receiptAnalysis,
+      opener: `Delete overlay video of ${receiptVideo.originalFileName}`,
+      dialog: 'Delete results',
+    },
+    {
+      page: '/staff-managers',
+      list: '/staff-managers',
+      caption: 'Staff Manager registrations',
+      item: manager,
+      opener: `Show jobs of ${manager.displayName}`,
+      dialog: `Jobs of ${manager.displayName}`,
+    },
+  ]) {
+    test(`${scenario.caption} announces pagination in an unrelated modal`, async ({ page }) => {
+      const nextRow = 'Second page row';
+      const { promise: requested, resolve: markRequested } = Promise.withResolvers<void>();
+      const { promise: released, resolve: release } = Promise.withResolvers<void>();
+      await page.route(`${management}${scenario.list}?*`, async (route) => {
+        if (new URL(route.request().url()).searchParams.has('cursor')) {
+          markRequested();
+          await released;
+          await route.fulfill({
+            json: {
+              items: [{ ...scenario.item, id: 'next-row', name: nextRow, displayName: nextRow, matchTitle: nextRow }],
+              nextCursor: null,
+            },
+          });
+        } else {
+          await route.fulfill({ json: { items: [scenario.item], nextCursor: 'next' } });
+        }
+      });
+      await page.goto(scenario.page);
+      const list = page.getByRole('region', { name: scenario.caption });
+      const opener = list.getByRole('button', { name: scenario.opener, exact: true });
+      const dialog = page.getByRole('dialog', { name: scenario.dialog });
+      const dismiss = dialog.getByRole('button', { name: /^(Cancel|Close)$/ });
+      const progress = `${scenario.caption}: Loading…`;
+      const result = '1 more item loaded. 2 shown. No more items.';
+      try {
+        await keyboardPress(page, list.getByRole('button', { name: 'Load more' }));
+        await requested;
+        await keyboardPress(page, opener);
+        await expect(dismiss).toBeFocused();
+        await expectFeedback(dialog, 'polite', progress);
+        await expect(dialog.getByText(progress, { exact: true })).toHaveCount(1);
+      } finally {
+        release();
+      }
+      await expectFeedback(dialog, 'polite', `${scenario.caption}: ${result}`);
+      await expect(dialog.getByText(`${scenario.caption}: ${result}`, { exact: true })).toHaveCount(1);
+      await expect(dialog.getByText(progress, { exact: true })).toHaveCount(0);
+      await expect(dialog.getByRole('button', { name: /load more/i })).toHaveCount(0);
+      await expect(dialog.getByText(nextRow, { exact: true })).toHaveCount(0);
+      await expect(dismiss).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(opener).toBeFocused();
+      await expect(list.getByText(result, { exact: true })).toBeVisible();
+      await expect(list.getByRole('cell', { name: nextRow, exact: true })).toBeVisible();
+    });
+  }
+
+  test('job history announces its own pagination only once', async ({ page }) => {
+    const attempt = {
+      id: 'history-attempt',
+      jobKind: 'detection',
+      attemptNumber: 1,
+      claimedAt: receiptCreatedAt,
+    };
+    const { promise: released, resolve: release } = Promise.withResolvers<void>();
+    await page.route(`${managers}/${manager.id}/attempts?*`, async (route) => {
+      const more = new URL(route.request().url()).searchParams.has('cursor');
+      if (more) await released;
+      await route.fulfill({
+        json: {
+          items: [more ? { ...attempt, id: 'next-attempt', attemptNumber: 2 } : attempt],
+          nextCursor: more ? null : 'next',
+        },
+      });
+    });
+    await page.goto('/staff-managers');
+    const { dialog } = await openHistory(page);
+    const status = dialog.locator('[aria-live="polite"]');
+    try {
+      await keyboardPress(page, dialog.getByRole('button', { name: 'Load more' }));
+      await expect(status.getByText(/Loading…/)).toHaveCount(1);
+    } finally {
+      release();
+    }
+    await expect(status.getByText(/1 more item loaded\. 2 shown\. No more items\./)).toHaveCount(1);
+    await expect(dialog.getByRole('row', { name: /Detection, attempt 2/i })).toBeFocused();
+  });
+
+  for (const scenario of [
+    {
       name: 'video deletion',
       page: '/media',
       list: '/videos',

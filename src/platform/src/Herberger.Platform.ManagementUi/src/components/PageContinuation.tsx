@@ -1,10 +1,12 @@
 import { useLayoutEffect, useRef, type FocusEvent, type ReactNode } from 'react';
+import { FeedbackRegion, ModalFeedback } from './Notices';
 import { PendingButton } from './PendingButton';
 import type { PagedList } from './usePagedList';
 
 interface Props<T> {
   list: PagedList<T>;
   focusAfterLastPage: () => void;
+  feedbackCaption?: string;
   loadingLabel?: string;
   loadLabel?: string;
   retryLabel?: string;
@@ -18,6 +20,7 @@ interface Props<T> {
 export function PageContinuation<T>({
   list,
   focusAfterLastPage,
+  feedbackCaption,
   loadingLabel = 'Loading…',
   loadLabel = 'Load more',
   retryLabel = 'Retry loading more',
@@ -32,6 +35,16 @@ export function PageContinuation<T>({
   const showFirstRetry =
     !list.accessDenied && !list.hasMore && (list.error !== null || (list.firstPageRetry && list.loading));
   const finalPage = list.appended !== null && !list.hasMore;
+  const message = list.loading
+    ? loadingLabel
+    : list.appended !== null
+      ? `${list.appended} more ${list.appended === 1 ? 'item' : 'items'} loaded. ${list.items.length} shown.${finalPage ? ' No more items.' : ''}`
+      : list.firstPageRetry && list.error === null
+        ? list.items.length > 0 || list.hasMore
+          ? firstPageLoadedLabel
+          : firstPageEmptyLabel
+        : '';
+  const userPaging = !list.loading || showMore || list.firstPageRetry;
   useLayoutEffect(() => {
     const removed =
       focusedControl.current === 'first' ? !showFirstRetry : focusedControl.current === 'more' && !showMore;
@@ -49,16 +62,19 @@ export function PageContinuation<T>({
   return (
     <>
       <p aria-live="polite" className="list-status">
-        {list.loading
-          ? loadingLabel
-          : list.appended !== null
-            ? `${list.appended} more ${list.appended === 1 ? 'item' : 'items'} loaded. ${list.items.length} shown.${finalPage ? ' No more items.' : ''}`
-            : list.firstPageRetry && list.error === null
-              ? list.items.length > 0 || list.hasMore
-                ? firstPageLoadedLabel
-                : firstPageEmptyLabel
-              : ''}
+        {message}
       </p>
+      {feedbackCaption !== undefined && (
+        <ModalFeedback>
+          <FeedbackRegion>
+            {userPaging && message && (
+              <p>
+                {feedbackCaption}: {message}
+              </p>
+            )}
+          </FeedbackRegion>
+        </ModalFeedback>
+      )}
       {children}
       {showFirstRetry ? (
         <PendingButton

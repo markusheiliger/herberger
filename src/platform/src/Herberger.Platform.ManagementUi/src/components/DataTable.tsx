@@ -145,6 +145,7 @@ export class DataTable<T> extends Component<DataTableProps<T>, DataTableState> {
         </ModalFeedback>
         <PageContinuation
           list={list}
+          feedbackCaption={caption}
           focusAfterLastPage={() =>
             (
               this.firstNewRow.current ??
