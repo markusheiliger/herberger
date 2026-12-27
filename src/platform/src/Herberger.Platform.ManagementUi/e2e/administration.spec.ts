@@ -4,8 +4,16 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { ManagedAnalysis } from '../src/api/types';
 import { administrator, baseURL, coach, failedAnalysisLinkVariable } from './environment';
 
+const managementApi = '**/api/management/v1';
+const fixtureAdmin = { id: 'fixture-admin', displayName: 'Admin', isAdministrator: true };
+
+async function stubAdministrator(page: Page): Promise<void> {
+  await page.route(`${managementApi}/me`, (route) => route.fulfill({ json: fixtureAdmin }));
+}
+
 /** Presses Tab until the target has focus, proving it is reachable with the keyboard alone. */
 async function tabTo(page: Page, target: Locator): Promise<void> {
+  await expect(target).toBeVisible();
   for (let presses = 0; presses < 60; presses++) {
     if (await target.evaluate((element) => element === document.activeElement)) {
       return;
@@ -16,11 +24,15 @@ async function tabTo(page: Page, target: Locator): Promise<void> {
 }
 
 async function keyboardFill(page: Page, field: Locator, value: string): Promise<void> {
+  await expect(field).toBeEditable();
   await tabTo(page, field);
   await page.keyboard.type(value);
+  await expect(field).toHaveValue(value);
+  await expect(field).toBeFocused();
 }
 
 async function keyboardPress(page: Page, button: Locator): Promise<void> {
+  await expect(button).toBeEnabled();
   await tabTo(page, button);
   await page.keyboard.press('Enter');
 }
@@ -34,10 +46,22 @@ function deferred(): { promise: Promise<unknown>; resolve: () => void } {
   return { promise, resolve };
 }
 
-async function signIn(page: Page, email: string, password: string): Promise<void> {
+async function signIn(
+  page: Page,
+  email: string,
+  password: string,
+  expected: { sessionStatus: 200 | 403; heading: string },
+): Promise<void> {
   await page.goto('/sign-in');
-  await submitSignIn(page, email, password);
-  await page.waitForURL((url) => url.pathname !== '/sign-in');
+  await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeVisible();
+  const [submission, session] = await Promise.all([
+    page.waitForResponse(`${managementApi}/auth/sign-in`),
+    page.waitForResponse(`${managementApi}/me`),
+    submitSignIn(page, email, password),
+  ]);
+  expect(submission.status(), 'Sign-in response').toBe(200);
+  expect(session.status(), 'Session check after sign-in').toBe(expected.sessionStatus);
+  await expect(page.getByRole('heading', { level: 1, name: expected.heading })).toBeFocused();
 }
 
 async function submitSignIn(page: Page, email: string, password: string): Promise<void> {
@@ -1660,9 +1684,14 @@ for (const [path, session, destination, title] of [
 
 test('signing in from a redirected deep link and signing out focus the destination headings', async ({ page }) => {
   let signedIn = false;
-  await page.route('**/api/management/v1/me', (route) =>
-    signedIn ? route.fulfill({ json: redirectAdmin }) : route.fulfill({ status: 401 }),
-  );
+  const sessionStarted = deferred();
+  const confirmSession = deferred();
+  await page.route('**/api/management/v1/me', async (route) => {
+    if (!signedIn) return route.fulfill({ status: 401 });
+    sessionStarted.resolve();
+    await confirmSession.promise;
+    return route.fulfill({ json: redirectAdmin });
+  });
   await page.route('**/api/management/v1/auth/sign-in', (route) => {
     signedIn = true;
     return route.fulfill({ status: 204 });
@@ -1675,7 +1704,15 @@ test('signing in from a redirected deep link and signing out focus the destinati
     route.fulfill({ json: receiptAnalysis }),
   );
   await page.goto('/analyses/receipt-analysis');
-  await submitSignIn(page, administrator.email, administrator.password);
+  try {
+    await submitSignIn(page, administrator.email, administrator.password);
+    await sessionStarted.promise;
+    await expect(page.getByRole('button', { name: 'Signing in…' })).toBeDisabled();
+    await expect(page).toHaveURL(new URL('/sign-in', baseURL).href);
+    await expect(page.getByRole('navigation', { name: 'Administration' })).toHaveCount(0);
+  } finally {
+    confirmSession.resolve();
+  }
   await expect(page).toHaveURL(new URL('/analyses/receipt-analysis', baseURL).href);
   await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
   await keyboardPress(page, page.getByRole('button', { name: 'Sign out' }));
@@ -1692,7 +1729,7 @@ test('an administrator signs in, invites, assigns, revokes and archives using on
   await keyboardFill(page, page.getByLabel('Email address'), administrator.email);
   await keyboardFill(page, page.getByLabel('Password'), administrator.password);
   await keyboardPress(page, page.getByRole('button', { name: 'Sign in' }));
-  await expect(page.getByRole('heading', { level: 1, name: 'Members' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Members' })).toBeFocused();
 
   // On a fresh page the skip link is the first stop, and it moves focus to the main content.
   await page.reload();
@@ -1708,7 +1745,7 @@ test('an administrator signs in, invites, assigns, revokes and archives using on
   await expect(page.getByRole('status')).toHaveText(`Invitation email queued for ${memberEmail}.`);
 
   await keyboardPress(page, page.getByRole('link', { name: 'Teams' }));
-  await expect(page.getByRole('heading', { level: 1, name: 'Teams' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Teams' })).toBeFocused();
   await keyboardFill(page, page.getByLabel('Team name'), teamName);
   await keyboardPress(page, page.getByRole('button', { name: 'Create team' }));
   await expect(page.getByRole('status')).toHaveText(`${teamName} is created.`);
@@ -1755,7 +1792,7 @@ test('an administrator signs in, invites, assigns, revokes and archives using on
 
 for (const focus of ['removed', 'surviving', 'filter', 'last row'] as const) {
   test(`a live processing list refresh respects keyboard focus (${focus})`, async ({ page }) => {
-    await signIn(page, administrator.email, administrator.password);
+    await stubAdministrator(page);
     const at = '2026-01-01T10:00:00Z';
     const analysis = (file: string): ManagedAnalysis => ({
       id: randomUUID(),
@@ -1778,7 +1815,7 @@ for (const focus of ['removed', 'surviving', 'filter', 'last row'] as const) {
       route.fulfill({ json: { items, nextCursor: null } }),
     );
     await page.clock.install();
-    await keyboardPress(page, page.getByRole('link', { name: 'Processing', exact: true }));
+    await page.goto('/analyses');
     const filter = page.getByRole('combobox', { name: 'Show' });
     await tabTo(page, filter);
     await filter.selectOption('completed');
@@ -1841,7 +1878,8 @@ test('an unconfirmed member action keeps keyboard continuation on its status che
       ? route.fulfill({ status: 502 })
       : route.fulfill({ status: 503, json: { detail: 'Unavailable. Try again.' } }),
   );
-  await signIn(page, administrator.email, administrator.password);
+  await stubAdministrator(page);
+  await page.goto('/members');
   await keyboardPress(page, page.getByRole('button', { name: 'Grant administrator access for Focus Member' }));
   const check = page.getByRole('button', { name: 'Check current member: Focus Member' });
   await expect(check).toBeFocused();
@@ -1852,7 +1890,7 @@ test('an unconfirmed member action keeps keyboard continuation on its status che
 
 for (const moveAway of [false, true]) {
   test(`a queued email retry respects keyboard focus (moved away: ${moveAway})`, async ({ page }) => {
-    await signIn(page, administrator.email, administrator.password);
+    await stubAdministrator(page);
     const delivery = {
       id: randomUUID(),
       template: 'invitation',
@@ -1881,7 +1919,7 @@ for (const moveAway of [false, true]) {
     );
 
     try {
-      await keyboardPress(page, page.getByRole('link', { name: 'Email deliveries' }));
+      await page.goto('/email-deliveries');
       const filter = page.getByRole('combobox', { name: 'Show' });
       await expect(filter).toHaveValue('failed');
       const retry = page.getByRole('button', { name: `Retry email to ${delivery.recipient}` });
@@ -1934,7 +1972,7 @@ test('dismissing background results continues at the next result and then the pa
   };
   let queued = false;
   let removed = false;
-  await signIn(page, administrator.email, administrator.password);
+  await stubAdministrator(page);
   await page.route('**/api/management/v1/email-deliveries?*', (route) =>
     route.fulfill({ json: { items: queued ? [] : [delivery], nextCursor: null } }),
   );
@@ -1956,12 +1994,13 @@ test('dismissing background results continues at the next result and then the pa
     });
   });
 
-  await keyboardPress(page, page.getByRole('link', { name: 'Email deliveries' }));
+  await page.goto('/email-deliveries');
   await keyboardPress(page, page.getByRole('button', { name: `Retry email to ${delivery.recipient}` }));
   const emailResult = page.getByRole('button', { name: `Dismiss result for ${delivery.recipient}` });
   await expect(emailResult).toBeVisible();
 
   await keyboardPress(page, page.getByRole('link', { name: 'Media' }));
+  await expect(page.getByRole('heading', { level: 1, name: 'Media' })).toBeFocused();
   await keyboardPress(page, page.getByRole('button', { name: `Delete video ${video.originalFileName} of Home game` }));
   const dialog = page.getByRole('dialog', { name: 'Delete video' });
   await keyboardPress(page, dialog.getByRole('button', { name: 'Delete video' }));
@@ -1979,7 +2018,7 @@ test('dismissing background results continues at the next result and then the pa
 test('a pending video deletion is announced inside its confirmation dialog without submitting again', async ({
   page,
 }) => {
-  await signIn(page, administrator.email, administrator.password);
+  await stubAdministrator(page);
   let finish!: () => void;
   const response = new Promise<void>((resolve) => {
     finish = resolve;
@@ -2000,7 +2039,7 @@ test('a pending video deletion is announced inside its confirmation dialog witho
   });
 
   try {
-    await keyboardPress(page, page.getByRole('link', { name: 'Media' }));
+    await page.goto('/media');
     await keyboardPress(page, page.getByRole('button', { name: 'Delete video Receipt.mkv of Home game' }));
     const dialog = page.getByRole('dialog', { name: 'Delete video' });
     const announcement = dialog.locator('[aria-live="polite"][aria-atomic="true"]');
@@ -2029,7 +2068,7 @@ test('a pending video deletion is announced inside its confirmation dialog witho
 });
 
 test('a submitted archive cannot be cancelled or submitted again while the response is pending', async ({ page }) => {
-  await signIn(page, administrator.email, administrator.password);
+  await stubAdministrator(page);
   const first = { id: randomUUID(), name: 'First team', archived: false, version: 1 };
   const second = { id: randomUUID(), name: 'Second team', archived: false, version: 1 };
   await page.route('**/api/management/v1/teams?**', (route) =>
@@ -2055,7 +2094,7 @@ test('a submitted archive cannot be cancelled or submitted again while the respo
   });
 
   try {
-    await keyboardPress(page, page.getByRole('link', { name: 'Teams' }));
+    await page.goto('/teams');
     await keyboardPress(page, page.getByRole('button', { name: 'Archive team First team' }));
     const dialog = page.getByRole('dialog', { name: 'Archive team' });
     await Promise.all([
@@ -2091,7 +2130,7 @@ test('a submitted archive cannot be cancelled or submitted again while the respo
 });
 
 test('keyboard paging announces each page and keeps the next row actions reachable', async ({ page }) => {
-  await signIn(page, administrator.email, administrator.password);
+  await stubAdministrator(page);
   const pages = [
     { name: 'First team', cursor: 'next' },
     { name: 'Second team', cursor: 'last' },
@@ -2107,7 +2146,7 @@ test('keyboard paging announces each page and keeps the next row actions reachab
       });
     },
   );
-  await keyboardPress(page, page.getByRole('link', { name: 'Teams' }));
+  await page.goto('/teams');
   const more = page.getByRole('button', { name: 'Load more' });
   await keyboardPress(page, more);
   await expect(page.getByText('1 more item loaded. 2 shown.')).toBeVisible();
@@ -2206,6 +2245,7 @@ test('a keyboard user can review a stale rename and retry a coach save without l
     await tabTo(page, name);
     await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.type('Draft team');
+    await expect(name).toHaveValue('Draft team');
     const saveName = rename.getByRole('button', { name: 'Save name' });
     await keyboardPress(page, saveName);
     const renameAnnouncements = rename.locator('[aria-live="polite"][aria-atomic="true"]');
@@ -2429,7 +2469,7 @@ for (const failFirst of [false, true]) {
   test(`coach assignment loading keeps keyboard focus in the editor (initial failure: ${failFirst})`, async ({
     page,
   }) => {
-    await signIn(page, administrator.email, administrator.password);
+    await stubAdministrator(page);
     const team = { id: randomUUID(), name: 'Assignment focus team', archived: false, version: 2 };
     const assignmentsPath = `**/api/management/v1/teams/${team.id}/coaches?**`;
     let finishInitial!: () => void;
@@ -2451,7 +2491,7 @@ for (const failFirst of [false, true]) {
       }
     });
     try {
-      await keyboardPress(page, page.getByRole('link', { name: 'Teams' }));
+      await page.goto('/teams');
       const opener = page.getByRole('button', { name: `Edit coaches of ${team.name}` });
       await Promise.all([page.waitForRequest(assignmentsPath), keyboardPress(page, opener)]);
       const editor = page.getByRole('dialog', { name: `Coaches of ${team.name}` });
@@ -2660,13 +2700,28 @@ for (const moveAway of [false, true]) {
 
 test('closing Staff Manager dialogs returns keyboard focus to the action that opened them', async ({ page }) => {
   const name = `Runner ${randomUUID()}`;
-  await signIn(page, administrator.email, administrator.password);
+  const email = 'runner@e2e.example.org';
+  await signIn(page, administrator.email, administrator.password, { sessionStatus: 200, heading: 'Members' });
   await keyboardPress(page, page.getByRole('link', { name: 'Staff Managers' }));
-  await keyboardFill(page, page.getByLabel('Name', { exact: true }), name);
-  await keyboardFill(page, page.getByLabel('Contact email'), 'runner@e2e.example.org');
+  await expect(page.getByRole('heading', { level: 1, name: 'Staff Managers' })).toBeFocused();
+  const nameField = page.getByLabel('Name', { exact: true });
+  const emailField = page.getByLabel('Contact email');
+  await keyboardFill(page, nameField, name);
+  await keyboardFill(page, emailField, email);
 
   const register = page.getByRole('button', { name: 'Register Staff Manager' });
-  await keyboardPress(page, register);
+  await tabTo(page, register);
+  await expect(nameField).toHaveValue(name);
+  await expect(emailField).toHaveValue(email);
+  await expect(register).toBeFocused();
+  const [registration] = await Promise.all([
+    page.waitForRequest(
+      (request) =>
+        new URL(request.url()).pathname === '/api/management/v1/staff-managers' && request.method() === 'POST',
+    ),
+    page.keyboard.press('Enter'),
+  ]);
+  expect(registration.postDataJSON()).toMatchObject({ displayName: name, contactEmail: email });
   const secret = page.getByRole('dialog', { name: `Secret for ${name}` });
   await keyboardPress(page, secret.getByRole('button', { name: 'I have stored the secret' }));
   await expect(secret).toHaveCount(0);
@@ -3175,7 +3230,7 @@ test('static administration pages and the revoke dialog have no WCAG 2.2 AA viol
     await expectAccessible(page);
   }
 
-  await signIn(page, administrator.email, administrator.password);
+  await signIn(page, administrator.email, administrator.password, { sessionStatus: 200, heading: 'Members' });
   await page.goto('/settings');
   await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
   await expect(page).toHaveTitle('Settings – Herberger club administration');
@@ -3342,7 +3397,7 @@ for (const [session, status] of [
 }
 
 test('there are no coaching screens, and a coach is told whom to ask', async ({ page }) => {
-  await signIn(page, administrator.email, administrator.password);
+  await signIn(page, administrator.email, administrator.password, { sessionStatus: 200, heading: 'Members' });
   const navigation = page.getByRole('navigation', { name: 'Administration' });
   await expect(navigation.getByRole('link')).toHaveText([
     'Members',
@@ -3360,8 +3415,8 @@ test('there are no coaching screens, and a coach is told whom to ask', async ({ 
   }
 
   await page.getByRole('button', { name: 'Sign out' }).click();
-  await signIn(page, coach.email, coach.password);
-  await expect(page.getByRole('heading', { level: 1, name: 'No permission' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeFocused();
+  await signIn(page, coach.email, coach.password, { sessionStatus: 403, heading: 'No permission' });
   await expect(page.getByText(/^Ask .+, one of the club’s administrators, if you need access\.$/)).toBeVisible();
   await expectAccessible(page);
 });
