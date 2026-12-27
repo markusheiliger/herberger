@@ -53,10 +53,80 @@ test('a coach who signs in sees no permission and the administrator to ask', asy
   expect(screen.getByText(/Ask Ada Admin, one of the club’s administrators/)).toBeInTheDocument();
 });
 
-test('an unknown address says what to do', async () => {
-  fakeApi([{ path: '/me', body: administrator }]);
+test('an unknown address only recommends the administration menu once it is available', async () => {
+  const session = deferred();
+  fakeApi([
+    { path: '/me', body: administrator, delay: session.promise },
+    { path: '/members', body: page([]) },
+  ]);
+  const user = userEvent.setup();
   renderApp('/matches');
-  expect(await screen.findByRole('heading', { level: 1, name: 'Page not found' })).toBeInTheDocument();
+  const heading = screen.getByRole('heading', { level: 1, name: 'Page not found' });
+  expect(screen.getByText('There is no page at this address.')).toBeInTheDocument();
+  expect(screen.getByText('Checking session…')).toBeInTheDocument();
+  expect(screen.queryByText(/Use the menu/)).not.toBeInTheDocument();
+  expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
+  expect(document.title).toBe('Page not found – Herberger club administration');
+  await user.tab();
+  expect(screen.getByRole('link', { name: 'Skip to main content' })).toHaveFocus();
+  session.resolve();
+  const menu = await screen.findByRole('navigation', { name: 'Administration' });
+  expect(screen.getByText(/Use the menu/)).toBeInTheDocument();
+  expect(heading).toBeInTheDocument();
+  await user.tab();
+  expect(within(menu).getByRole('link', { name: 'Members' })).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(await screen.findByRole('heading', { name: 'Members', level: 1 })).toHaveFocus();
+});
+
+test('a signed-out visitor at an unknown address can reach sign-in by keyboard', async () => {
+  fakeApi([{ path: '/me', status: 401 }]);
+  const user = userEvent.setup();
+  renderApp('/matches');
+  const signIn = await screen.findByRole('link', { name: 'Sign in', exact: true });
+  expect(screen.queryByText(/Use the menu/)).not.toBeInTheDocument();
+  await user.tab();
+  expect(screen.getByRole('link', { name: 'Skip to main content' })).toHaveFocus();
+  await user.tab();
+  expect(signIn).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(await screen.findByRole('heading', { level: 1, name: 'Sign in' })).toHaveFocus();
+});
+
+test.each(['Ada Admin', undefined])('a member at an unknown address is told whom to ask (%s)', async (contact) => {
+  fakeApi([{ path: '/me', status: 403, body: { title: 'No permission', contact } }]);
+  renderApp('/matches');
+  expect(
+    await screen.findByText(
+      contact === undefined
+        ? 'Ask one of the club’s administrators if you need access.'
+        : `Ask ${contact}, one of the club’s administrators, if you need access.`,
+    ),
+  ).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Page not found', level: 1 })).toBeInTheDocument();
+  expect(screen.queryByText(/Use the menu/)).not.toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: 'Sign in' })).not.toBeInTheDocument();
+});
+
+test('an unknown address offers a keyboard retry when the session cannot be checked', async () => {
+  const routes: FakeRoute[] = [{ path: '/me', status: 503 }];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/matches');
+  const retry = await screen.findByRole('button', { name: 'Try again' });
+  const heading = screen.getByRole('heading', { name: 'Page not found', level: 1 });
+  expect(screen.getByText(/Check your connection and try again/)).toBeInTheDocument();
+  expect(screen.queryByText(/Use the menu/)).not.toBeInTheDocument();
+  expect(document.title).toBe('Page not found – Herberger club administration');
+  await user.tab();
+  expect(screen.getByRole('link', { name: 'Skip to main content' })).toHaveFocus();
+  await user.tab();
+  expect(retry).toHaveFocus();
+  routes.push({ path: '/me', status: 401 });
+  await user.keyboard('{Enter}');
+  expect(await screen.findByRole('link', { name: 'Sign in' })).toBeInTheDocument();
+  expect(heading).toHaveFocus();
+  expect(calls.map(({ path }) => path)).toEqual(['/me', '/me']);
 });
 
 test('a denied member sees pending, failed and successful sign-out feedback', async () => {

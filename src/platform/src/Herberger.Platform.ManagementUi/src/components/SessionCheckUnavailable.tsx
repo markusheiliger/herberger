@@ -4,15 +4,17 @@ import { PendingButton } from './PendingButton';
 export function SessionCheckUnavailable({
   pending,
   duringSignOut = false,
+  showTitle = true,
   onRetry,
 }: {
   pending: boolean;
   duringSignOut?: boolean;
+  showTitle?: boolean;
   onRetry: () => void;
 }) {
   return (
     <>
-      <PageTitle title="Session unavailable" />
+      {showTitle && <PageTitle title="Session unavailable" />}
       {pending ? null : (
         <p role="alert">
           {duringSignOut

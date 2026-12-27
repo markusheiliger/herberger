@@ -7,13 +7,19 @@ export function NoPermission({ contact }: { contact: string | undefined }) {
     <>
       <PageTitle title="No permission" />
       <p>Your account doesn’t have administrator access, so you can’t use club administration.</p>
-      <p>
-        {contact === undefined
-          ? 'Ask one of the club’s administrators if you need access.'
-          : `Ask ${contact}, one of the club’s administrators, if you need access.`}
-      </p>
+      <AdministratorContact contact={contact} />
       <p>To work with your teams, matches and videos, use the Herberger desktop app.</p>
       <SignOutButton />
     </>
+  );
+}
+
+export function AdministratorContact({ contact }: { contact: string | undefined }) {
+  return (
+    <p>
+      {contact === undefined
+        ? 'Ask one of the club’s administrators if you need access.'
+        : `Ask ${contact}, one of the club’s administrators, if you need access.`}
+    </p>
   );
 }

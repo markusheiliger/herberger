@@ -1,5 +1,5 @@
 import { useLayoutEffect, type ReactNode } from 'react';
-import { Navigate, Route, Routes, useLocation } from 'react-router';
+import { Link, Navigate, Route, Routes, useLocation } from 'react-router';
 import { useNotify } from './components/Notices';
 import { PageTitle } from './components/PageTitle';
 import { SessionCheckUnavailable } from './components/SessionCheckUnavailable';
@@ -11,7 +11,7 @@ import { ActivateInvitation } from './pages/ActivateInvitation';
 import { EmailDeliveries } from './pages/EmailDeliveries';
 import { Media } from './pages/Media';
 import { Members } from './pages/Members';
-import { NoPermission } from './pages/NoPermission';
+import { AdministratorContact, NoPermission } from './pages/NoPermission';
 import { Recovery } from './pages/Recovery';
 import { Settings } from './pages/Settings';
 import { SignIn } from './pages/SignIn';
@@ -146,13 +146,14 @@ function RequireAdministrator({ children }: { children: ReactNode }) {
   }
 }
 
-function SessionUnavailable({ duringSignOut }: { duringSignOut: boolean }) {
+function SessionUnavailable({ duringSignOut, showTitle }: { duringSignOut: boolean; showTitle?: boolean }) {
   const { refresh } = useSession();
   const retry = useAction({ audience: 'public' });
   return (
     <SessionCheckUnavailable
       pending={retry.pending}
       duringSignOut={duringSignOut}
+      showTitle={showTitle ?? true}
       onRetry={() =>
         void retry.run(async () => {
           await refresh();
@@ -164,10 +165,30 @@ function SessionUnavailable({ duringSignOut }: { duringSignOut: boolean }) {
 }
 
 function NotFound() {
+  const { state } = useSession();
   return (
     <>
       <PageTitle title="Page not found" />
-      <p>There is no page at this address. Use the menu to go to a section of club administration.</p>
+      <p>There is no page at this address.</p>
+      {state.kind === 'loading' && <p role="status">Checking session…</p>}
+      {state.kind === 'signed-in' && <p>Use the menu to go to a section of club administration.</p>}
+      {state.kind === 'signed-out' && (
+        <>
+          <p>Sign in to use club administration.</p>
+          <Link className="standalone-link" to="/sign-in">
+            Sign in
+          </Link>
+        </>
+      )}
+      {state.kind === 'no-permission' && (
+        <>
+          <p>Your account doesn’t have administrator access, so you can’t use club administration.</p>
+          <AdministratorContact contact={state.contact} />
+        </>
+      )}
+      {state.kind === 'unavailable' && (
+        <SessionUnavailable duringSignOut={state.duringSignOut === true} showTitle={false} />
+      )}
     </>
   );
 }
