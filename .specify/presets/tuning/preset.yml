@@ -1,0 +1,25 @@
+schema_version: "1.0"
+
+preset:
+  id: "tuning"
+  name: "Spec Kit Tuning"
+  version: "1.0.0"
+  description: "Tightens the prompts of Spec Kit's own commands; converge assesses every requirement once, reports coverage per item and appends tasks only for stated behavior"
+  author: "markusheiliger"
+  repository: "https://github.com/markusheiliger/herberger"
+  license: "MIT"
+
+requires:
+  speckit_version: ">=1.4.8"
+
+provides:
+  templates:
+    - type: "command"
+      name: "speckit.converge"
+      file: "commands/speckit.converge.md"
+      description: "Wrap /converge: breadth-first assessment, a coverage table, stated behavior only"
+      strategy: "wrap"
+
+tags:
+  - "converge"
+  - "tuning"
