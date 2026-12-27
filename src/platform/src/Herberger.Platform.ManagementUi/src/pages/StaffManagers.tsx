@@ -347,8 +347,10 @@ function AttemptSettlement({ manager }: { manager: StaffManager }) {
       {status === undefined || status === null ? '—' : null}
       <span aria-live="assertive">{retry}</span> <span aria-live="assertive">{refreshFailure}</span>
       <ModalFeedback>
-        <FeedbackRegion>
-          {progress && (
+        <FeedbackRegion
+          results={status === 'completed' ? [{ key: id, message: `${manager.displayName}: ${progress}` }] : []}
+        >
+          {status === 'pending' && (
             <p>
               {manager.displayName}: {progress}
             </p>

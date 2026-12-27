@@ -130,15 +130,17 @@ export class DataTable<T> extends Component<DataTableProps<T>, DataTableState> {
           </table>
         )}
         <ModalFeedback>
-          <FeedbackRegion error>
+          <FeedbackRegion
+            error
+            results={
+              list.error !== null && !list.accessDenied
+                ? [{ key: 'list-error', message: `${caption}: ${list.error.message}`, occurrence: list.error }]
+                : []
+            }
+          >
             {list.refreshError && (
               <p>
                 {caption}: {refreshFailure}
-              </p>
-            )}
-            {list.error !== null && !list.accessDenied && (
-              <p>
-                {caption}: {list.error.message}
               </p>
             )}
           </FeedbackRegion>

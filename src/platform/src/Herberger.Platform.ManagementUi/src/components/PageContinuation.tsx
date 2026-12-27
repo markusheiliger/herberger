@@ -44,7 +44,8 @@ export function PageContinuation<T>({
           ? firstPageLoadedLabel
           : firstPageEmptyLabel
         : '';
-  const userPaging = !list.loading || showMore || list.firstPageRetry;
+  const userPaging = showMore || list.firstPageRetry;
+  const feedback = feedbackCaption !== undefined && message ? `${feedbackCaption}: ${message}` : '';
   useLayoutEffect(() => {
     const removed =
       focusedControl.current === 'first' ? !showFirstRetry : focusedControl.current === 'more' && !showMore;
@@ -66,12 +67,8 @@ export function PageContinuation<T>({
       </p>
       {feedbackCaption !== undefined && (
         <ModalFeedback>
-          <FeedbackRegion>
-            {userPaging && message && (
-              <p>
-                {feedbackCaption}: {message}
-              </p>
-            )}
+          <FeedbackRegion results={!list.loading && feedback ? [{ key: 'page', message: feedback }] : []}>
+            {list.loading && userPaging && feedback && <p>{feedback}</p>}
           </FeedbackRegion>
         </ModalFeedback>
       )}

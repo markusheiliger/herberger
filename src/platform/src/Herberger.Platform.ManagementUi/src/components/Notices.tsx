@@ -97,10 +97,34 @@ function ModalNotices({ notices }: { notices: PublishedNotice[] }) {
   );
 }
 
-export function FeedbackRegion({ error, children }: { error?: boolean; children: ReactNode }) {
+interface FeedbackResult {
+  key: string;
+  message: string;
+  occurrence?: object;
+}
+
+export function FeedbackRegion({
+  error,
+  children,
+  results = [],
+}: {
+  error?: boolean;
+  children?: ReactNode;
+  results?: FeedbackResult[];
+}) {
+  // The portal mounts afresh for each dialog. Ignore its opening snapshot until each result changes or clears.
+  const [prior, setPrior] = useState(() => new Map(results.map((item) => [item.key, item.occurrence ?? item.message])));
+  const retained = new Map<string, object | string>();
+  for (const { key, message, occurrence } of results) {
+    const value = occurrence ?? message;
+    if (prior.get(key) === value) retained.set(key, value);
+  }
+  if (retained.size !== prior.size) setPrior(retained);
+
   return (
     <div className="modal-feedback-update" aria-live={error ? 'assertive' : 'polite'} aria-relevant="additions text">
       {children}
+      {results.map(({ key, message }) => (retained.has(key) ? null : <p key={key}>{message}</p>))}
     </div>
   );
 }

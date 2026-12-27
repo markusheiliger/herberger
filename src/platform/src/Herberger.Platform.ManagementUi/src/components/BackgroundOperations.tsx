@@ -393,22 +393,25 @@ function OperationTracker({
   };
 
   const warning = trackingWarning(state.restoreError, state.saveFailed);
+  const reportable = storageKey === null ? [] : state.operations.filter((operation) => operation.denial === undefined);
+  const feedback = (error: boolean, finished: boolean) =>
+    reportable
+      .filter((operation) => operationFailed(operation) === error && Boolean(isFinished(operation)) === finished)
+      .map((operation) => ({ key: operationKey(operation), message: operationMessage(operation) }));
   return (
     <TrackingContext.Provider value={storageKey === null ? null : { operations: state.operations, submit, denyList }}>
       {children}
       <ModalFeedback>
-        <FeedbackRegion>
-          {storageKey !== null &&
-            state.operations
-              .filter((operation) => operation.denial === undefined && !operationFailed(operation))
-              .map((operation) => <p key={operationKey(operation)}>{operationMessage(operation)}</p>)}
+        <FeedbackRegion results={feedback(false, true)}>
+          {feedback(false, false).map(({ key, message }) => (
+            <p key={key}>{message}</p>
+          ))}
         </FeedbackRegion>
-        <FeedbackRegion error>
+        <FeedbackRegion error results={feedback(true, true)}>
           {warning !== null && <p>{warning}</p>}
-          {storageKey !== null &&
-            state.operations
-              .filter((operation) => operation.denial === undefined && operationFailed(operation))
-              .map((operation) => <p key={operationKey(operation)}>{operationMessage(operation)}</p>)}
+          {feedback(true, false).map(({ key, message }) => (
+            <p key={key}>{message}</p>
+          ))}
         </FeedbackRegion>
       </ModalFeedback>
       <div className="visually-hidden" data-testid="background-progress" aria-live="polite">
