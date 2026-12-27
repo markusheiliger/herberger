@@ -397,7 +397,14 @@ function OperationTracker({
   const feedback = (error: boolean, finished: boolean) =>
     reportable
       .filter((operation) => operationFailed(operation) === error && Boolean(isFinished(operation)) === finished)
-      .map((operation) => ({ key: operationKey(operation), message: operationMessage(operation) }));
+      .map((operation) => ({
+        key: operationKey(operation),
+        message: isRetryingCleanup(operation)
+          ? `${operation.label}: ${cleanupRetryGuidance}`
+          : operationMessage(operation),
+      }));
+  const restoreWarning = trackingWarning(state.restoreError, false);
+  const saveWarning = trackingWarning(null, state.saveFailed);
   return (
     <TrackingContext.Provider value={storageKey === null ? null : { operations: state.operations, submit, denyList }}>
       {children}
@@ -406,13 +413,22 @@ function OperationTracker({
           {feedback(false, false).map(({ key, message }) => (
             <p key={key}>{message}</p>
           ))}
-        </FeedbackRegion>
-        <FeedbackRegion error results={feedback(true, true)}>
-          {warning !== null && <p>{warning}</p>}
-          {feedback(true, false).map(({ key, message }) => (
-            <p key={key}>{message}</p>
+          {reportable.filter(isRetryingCleanup).map((operation) => (
+            <p key={operationKey(operation)}>
+              {operation.label}: {cleanupProgress(operation.progress)}
+            </p>
           ))}
         </FeedbackRegion>
+        <FeedbackRegion error results={feedback(true, true)} />
+        <FeedbackRegion
+          error
+          showRetained
+          results={[
+            ...(restoreWarning === null ? [] : [{ key: 'storage-restore', message: restoreWarning }]),
+            ...(saveWarning === null ? [] : [{ key: 'storage-save', message: saveWarning }]),
+            ...feedback(true, false),
+          ]}
+        />
       </ModalFeedback>
       <div className="visually-hidden" data-testid="background-progress" aria-live="polite">
         {storageKey !== null &&
@@ -465,6 +481,12 @@ function cleanupProgress(progress: MediaDeletion | undefined) {
     : `${removed} of ${progress.totalObjects} stored files removed.`;
 }
 
+const cleanupRetryGuidance = 'Retrying after a storage error. If this persists, tell the Platform operator.';
+
+function isRetryingCleanup(operation: Operation): operation is Extract<Operation, { kind: 'media' }> {
+  return operation.kind === 'media' && operation.progress?.status === 'retrying' && operation.unavailable === undefined;
+}
+
 function progressAnnouncement(operation: Operation) {
   // Errors and final results already have their own live notices.
   if (isFinished(operation) || operation.denial !== undefined || operation.unavailable !== undefined) return;
@@ -497,10 +519,7 @@ function operationMessage(operation: Operation) {
     return `Email to ${operation.label}: ${operation.unavailable ?? statuses[operation.status]}`;
   }
   const { progress } = operation;
-  const retry =
-    progress?.status === 'retrying'
-      ? ' Retrying after a storage error. If this persists, tell the Platform operator.'
-      : '';
+  const retry = progress?.status === 'retrying' ? ` ${cleanupRetryGuidance}` : '';
   return `${operation.label}: ${operation.unavailable ?? `${cleanupProgress(progress)}${retry}`}`;
 }
 

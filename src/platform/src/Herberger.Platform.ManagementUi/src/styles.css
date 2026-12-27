@@ -304,7 +304,8 @@ th {
   margin-top: 1rem;
 }
 
-.modal-feedback-update[aria-live='assertive'] {
+.modal-feedback-update[aria-live='assertive'],
+.modal-feedback-error {
   color: var(--danger);
 }
 

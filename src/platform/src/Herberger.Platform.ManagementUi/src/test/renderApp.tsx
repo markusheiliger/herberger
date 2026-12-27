@@ -17,3 +17,10 @@ export function expectModalDenial(dialog: HTMLElement, message: RegExp) {
   expect(notice.closest('[role="alert"]')).toBeNull();
   return within(notice);
 }
+
+export function expectModalFailure(dialog: HTMLElement, message: RegExp, fresh: boolean) {
+  const notice = within(dialog).getByText(message);
+  expect(notice).toBeVisible();
+  expect(notice.closest('[aria-live="assertive"]') !== null).toBe(fresh);
+  return notice;
+}

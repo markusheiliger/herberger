@@ -137,13 +137,12 @@ export class DataTable<T> extends Component<DataTableProps<T>, DataTableState> {
                 ? [{ key: 'list-error', message: `${caption}: ${list.error.message}`, occurrence: list.error }]
                 : []
             }
-          >
-            {list.refreshError && (
-              <p>
-                {caption}: {refreshFailure}
-              </p>
-            )}
-          </FeedbackRegion>
+          />
+          <FeedbackRegion
+            error
+            showRetained
+            results={list.refreshError ? [{ key: 'refresh', message: `${caption}: ${refreshFailure}` }] : []}
+          />
         </ModalFeedback>
         <PageContinuation
           list={list}

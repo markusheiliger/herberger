@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
-import { expectModalDenial, renderApp } from '../../test/renderApp';
+import { expectModalDenial, expectModalFailure, renderApp } from '../../test/renderApp';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -171,6 +171,39 @@ test('Processing announces a refresh failure assertively while keeping its loade
   expect(alert).toBeEmptyDOMElement();
   expect(within(region).getByRole('cell', { name: 'final.mp4' })).toBeInTheDocument();
   expect(calls.filter(({ path }) => path.startsWith('/analyses?'))).toHaveLength(3);
+});
+
+test('Processing retains refresh guidance when opening a dialog and announces only new outages', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const healthy = { path: '/analyses', body: page([completed]) };
+  const outage = { path: '/analyses', status: 503 };
+  const routes: FakeRoute[] = [{ path: '/me', body: administrator }, healthy];
+  fakeApi(routes);
+  await act(async () => renderApp('/analyses'));
+  const tick = () => act(async () => vi.advanceTimersByTimeAsync(1500));
+  const message = /Processing requests of the club: Could not refresh this list/;
+  routes.push(outage);
+  await tick();
+  const open = () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Delete overlay video of final.mp4' }));
+    return screen.getByRole('dialog', { name: 'Delete results' });
+  };
+  const dialog = open();
+  const cancel = within(dialog).getByRole('button', { name: 'Cancel' });
+  const retained = expectModalFailure(dialog, message, false);
+  await tick();
+  expect(expectModalFailure(dialog, message, false)).toBe(retained);
+  routes.push(healthy);
+  await tick();
+  expect(within(dialog).queryByText(message)).not.toBeInTheDocument();
+  routes.push(outage);
+  await tick();
+  const fresh = expectModalFailure(dialog, message, true);
+  await tick();
+  expect(expectModalFailure(dialog, message, true)).toBe(fresh);
+  expect(cancel).toHaveFocus();
+  fireEvent.click(cancel);
+  expectModalFailure(open(), message, false);
 });
 
 test('analysis details announces a newly failed stage assertively and routine stages politely', async () => {

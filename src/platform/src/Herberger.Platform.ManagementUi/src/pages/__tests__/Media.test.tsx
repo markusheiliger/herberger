@@ -2,7 +2,7 @@ import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, assert, expect, test, vi } from 'vitest';
 import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
-import { expectModalDenial, renderApp } from '../../test/renderApp';
+import { expectModalDenial, expectModalFailure, renderApp } from '../../test/renderApp';
 
 const backgroundRegion = { name: 'Background operations' };
 const background = () => within(screen.getByRole('region', backgroundRegion));
@@ -26,6 +26,90 @@ const video = {
   createdAt: '2026-01-01T10:00:00Z',
   version: 4,
 };
+
+test.each([
+  ['receipt check', /prior\.mkv: The receipt check is unavailable/],
+  ['cleanup check', /prior\.mkv: Cleanup status is unavailable/],
+  ['cleanup retry', /prior\.mkv: .*Retrying after a storage error/],
+  ['email retry check', /Email to coach@example.org: Delivery status is unavailable/],
+  ['storage write', /This tab could not save Background operations progress/],
+] as const)('a background %s failure announces only fresh modal updates', async (kind, message) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const receipt = kind === 'receipt check';
+  const email = kind === 'email retry check' || kind === 'storage write';
+  const progress = { status: 'pending', totalObjects: 2, remainingObjects: 2 };
+  const operation = email
+    ? { kind: 'email', id: 'delivery', retryId: 'retry', label: 'coach@example.org', status: 'queued' }
+    : {
+        kind: 'media',
+        id: 'deletion',
+        label: 'prior.mkv',
+        ...(receipt ? { confirmBy: 0, unconfirmed: true } : { progress }),
+      };
+  sessionStorage.setItem(`herberger.management.operations.${administrator.id}`, JSON.stringify([operation]));
+  const path = email ? '/email-deliveries/delivery/retries/retry' : '/media-deletions/deletion';
+  const healthy = { path, body: email ? { status: 'queued' } : progress };
+  const failing =
+    kind === 'cleanup retry' ? { path, body: { ...progress, status: 'retrying' } } : { path, status: 503 };
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/videos', body: page([video]) },
+  ];
+  let storageFailed = false;
+  const setItem = Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+    if (storageFailed) throw new DOMException('Storage is full', 'QuotaExceededError');
+    setItem.call(this, key, value);
+  });
+  const setFailure = (failed: boolean) => {
+    storageFailed = failed && kind === 'storage write';
+    routes.push(failed && kind !== 'storage write' ? failing : healthy);
+  };
+  setFailure(false);
+  fakeApi(routes);
+  await act(async () => renderApp('/media'));
+  const tick = (ms = receipt ? 5000 : 1000) => act(async () => vi.advanceTimersByTimeAsync(ms));
+  const open = () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Delete video game.mkv of Home game' }));
+    return screen.getByRole('dialog', { name: 'Delete video' });
+  };
+  const dialog = open();
+  const cancel = within(dialog).getByRole('button', { name: 'Cancel' });
+  expect(within(dialog).queryByText(message)).not.toBeInTheDocument();
+  setFailure(true);
+  await tick();
+  const fresh = expectModalFailure(dialog, message, true);
+  if (kind === 'cleanup retry') {
+    routes.push({ path, body: { ...progress, status: 'retrying', remainingObjects: 1 } });
+  }
+  const replay = vi.fn();
+  const observer = new MutationObserver(replay);
+  observer.observe(fresh, { childList: true, characterData: true, subtree: true });
+  await tick();
+  observer.disconnect();
+  expect(replay).not.toHaveBeenCalled();
+  expect(expectModalFailure(dialog, message, true)).toBe(fresh);
+  if (kind === 'cleanup retry') {
+    const progress = within(dialog).getByText('prior.mkv: 1 of 2 stored files removed.');
+    expect(progress.closest('[aria-live="polite"]')).not.toBeNull();
+  }
+  expect(cancel).toHaveFocus();
+  fireEvent.click(cancel);
+  const reopened = open();
+  expectModalFailure(reopened, message, false);
+  await tick();
+  expectModalFailure(reopened, message, false);
+  setFailure(false);
+  await tick();
+  expect(within(reopened).queryByText(message)).not.toBeInTheDocument();
+  // A successful receipt check moves the operation into cleanup rather than checking the receipt again.
+  if (!receipt) {
+    setFailure(true);
+    await tick();
+    expectModalFailure(reopened, message, true);
+  }
+  expect(within(reopened).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+});
 
 test('videos list their match, team, status and size', async () => {
   fakeApi([
@@ -72,6 +156,12 @@ test('an unavailable tracking read warns after reload without replaying a video 
   expect(warning).toHaveTextContent(/Check Media.*Platform operator/);
   expect(warning).toHaveTextContent(/does not mean.*failed.*Do not resubmit/);
   expect(background().queryByText(/game\.mkv/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Delete video game.mkv of Home game' }));
+  expectModalFailure(
+    screen.getByRole('dialog', { name: 'Delete video' }),
+    /This tab could not read saved Background operations progress/,
+    false,
+  );
   await act(async () => vi.advanceTimersByTimeAsync(5000));
   expect(calls.filter((call) => call.path === path)).toHaveLength(0);
   expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(1);

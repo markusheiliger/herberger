@@ -127,10 +127,12 @@ export function FeedbackRegion({
   error,
   children,
   results = [],
+  showRetained = false,
 }: {
   error?: boolean;
   children?: ReactNode;
   results?: FeedbackResult[];
+  showRetained?: boolean;
 }) {
   // The portal mounts afresh for each dialog. Ignore its opening snapshot until each result changes or clears.
   const [prior, setPrior] = useState(() => new Map(results.map((item) => [item.key, item.occurrence ?? item.message])));
@@ -142,10 +144,17 @@ export function FeedbackRegion({
   if (retained.size !== prior.size) setPrior(retained);
 
   return (
-    <div className="modal-feedback-update" aria-live={error ? 'assertive' : 'polite'} aria-relevant="additions text">
-      {children}
-      {results.map(({ key, message }) => (retained.has(key) ? null : <p key={key}>{message}</p>))}
-    </div>
+    <>
+      <div className="modal-feedback-update" aria-live={error ? 'assertive' : 'polite'} aria-relevant="additions text">
+        {children}
+        {results.map(({ key, message }) => (retained.has(key) ? null : <p key={key}>{message}</p>))}
+      </div>
+      {showRetained && retained.size > 0 && (
+        <div className={error ? 'modal-feedback-error' : undefined}>
+          {results.map(({ key, message }) => (retained.has(key) ? <p key={key}>{message}</p> : null))}
+        </div>
+      )}
+    </>
   );
 }
 

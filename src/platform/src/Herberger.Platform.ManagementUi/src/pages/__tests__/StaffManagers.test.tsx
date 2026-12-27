@@ -2,7 +2,7 @@ import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, assert, expect, test, vi } from 'vitest';
 import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
-import { expectModalDenial, renderApp } from '../../test/renderApp';
+import { expectModalDenial, expectModalFailure, renderApp } from '../../test/renderApp';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -501,6 +501,48 @@ test('entry into settlement retrying alerts once without interrupting polling', 
   expect(calls.filter((call) => call.path === path)).toHaveLength(3);
 });
 
+test.each(['retrying', 'status check'])('a retained settlement %s failure stays quiet in job history', async (kind) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const revoked = { ...rig, status: 'revoked', settlementStatus: 'pending' };
+  const path = `/staff-managers/${rig.id}`;
+  const healthy = { path, body: revoked };
+  const failure =
+    kind === 'retrying' ? { path, body: { ...revoked, settlementStatus: 'retrying' } } : { path, status: 503 };
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/staff-managers', body: page([revoked]) },
+    { path: `${path}/attempts`, body: page([]) },
+    failure,
+  ];
+  fakeApi(routes);
+  await act(async () => renderApp('/staff-managers'));
+  const tick = () => act(async () => vi.advanceTimersByTimeAsync(1000));
+  const message =
+    kind === 'retrying' ? /Garage rig: Closing attempts failed/ : /Garage rig: Could not refresh settlement status/;
+  await tick();
+  const open = async () => {
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Show jobs of Garage rig' })));
+    return screen.getByRole('dialog', { name: 'Jobs of Garage rig' });
+  };
+  const dialog = await open();
+  const close = within(dialog).getByRole('button', { name: 'Close' });
+  expectModalFailure(dialog, message, false);
+  await tick();
+  expectModalFailure(dialog, message, false);
+  routes.push(healthy);
+  await tick();
+  expect(within(dialog).queryByText(message)).not.toBeInTheDocument();
+  expect(within(dialog).getByText('Garage rig: Closing open attempts.').closest('[aria-live="polite"]')).not.toBeNull();
+  routes.push(failure);
+  await tick();
+  const fresh = expectModalFailure(dialog, message, true);
+  await tick();
+  expect(expectModalFailure(dialog, message, true)).toBe(fresh);
+  expect(close).toHaveFocus();
+  fireEvent.click(close);
+  expectModalFailure(await open(), message, false);
+});
+
 test.each([401, 403])('settlement stops polling when the HTTP %i body stalls', async (status) => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const revoked = { ...rig, status: 'revoked', settlementStatus: 'pending' };
@@ -782,7 +824,8 @@ test('open job attempts refresh through progress, a temporary error and a final 
   expect(signal?.aborted).toBe(false);
   await act(async () => vi.advanceTimersByTimeAsync(5000));
   expect(signal?.aborted).toBe(true);
-  expect(dialog.getByText(/Could not refresh this list/)).toBeInTheDocument();
+  const alert = dialog.getByText(/Could not refresh this list/);
+  expect(alert.closest('[aria-live="assertive"]')).not.toBeNull();
   expect(dialog.getByRole('heading', { name: 'Jobs of Garage rig', hidden: true })).toBeInTheDocument();
   expect(dialog.getByText('65 %')).toBeInTheDocument();
 
@@ -800,6 +843,12 @@ test('open job attempts refresh through progress, a temporary error and a final 
   const before = calls.length;
   await act(async () => vi.advanceTimersByTimeAsync(3000));
   expect(calls).toHaveLength(before);
+  await act(async () => fireEvent.click(showJobs));
+  const reopened = within(screen.getByRole('dialog', { name: 'Jobs of Garage rig' }));
+  expect(reopened.queryByText(/Could not refresh this list/)).not.toBeInTheDocument();
+  routes.push({ path, status: 503 });
+  await act(async () => vi.advanceTimersByTimeAsync(1500));
+  expect(reopened.getByText(/Could not refresh this list/).closest('[aria-live="assertive"]')).not.toBeNull();
 });
 
 test.each([401, 403])(

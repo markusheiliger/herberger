@@ -356,18 +356,14 @@ function AttemptSettlement({ manager }: { manager: StaffManager }) {
             </p>
           )}
         </FeedbackRegion>
-        <FeedbackRegion error>
-          {retry && (
-            <p>
-              {manager.displayName}: {retry}
-            </p>
-          )}
-          {refreshFailure && (
-            <p>
-              {manager.displayName}: {refreshFailure}
-            </p>
-          )}
-        </FeedbackRegion>
+        <FeedbackRegion
+          error
+          showRetained
+          results={[
+            ...(retry ? [{ key: 'retry', message: `${manager.displayName}: ${retry}` }] : []),
+            ...(refreshFailure ? [{ key: 'refresh', message: `${manager.displayName}: ${refreshFailure}` }] : []),
+          ]}
+        />
       </ModalFeedback>
     </>
   );
