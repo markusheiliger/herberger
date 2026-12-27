@@ -4,7 +4,7 @@
     "herberger": {
       "version": "0.6.0",
       "source": "local",
-      "manifest_hash": "sha256:bf200e1374790daf1862bb918b1bd173e29ff8feee7585b9180d29f945a799db",
+      "manifest_hash": "sha256:1dc946f39c72921141c87162a9f646242248405f42ce0415adc1908fb27f2883",
       "enabled": true,
       "priority": 10,
       "registered_commands": {},
@@ -16,7 +16,7 @@
         "speckit-herberger-dispatch",
         "speckit-herberger-complete"
       ],
-      "installed_at": "2026-12-22T21:24:13.086647+00:00"
+      "installed_at": "2026-12-27T15:37:46.598023+00:00"
     }
   }
 }

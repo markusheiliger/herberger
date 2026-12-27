@@ -31,7 +31,7 @@ provides:
       description: "Add or update the spec's Dependencies section."
     - name: "speckit.herberger.readiness"
       file: "commands/readiness.md"
-      description: "Check that a spec is consistent, its dependencies are declared, and it is published as Ready."
+      description: "Before implementation, analyze the spec, set it Ready, and commit and push its folder with approval."
     - name: "speckit.herberger.dispatch"
       file: "commands/dispatch.md"
       description: "Choose where Implement runs: locally or on GitHub, asking when not given."
@@ -64,7 +64,7 @@ hooks:
     - command: "speckit.herberger.readiness"
       optional: false
       priority: 10
-      description: "Block implementation unless the spec is ready and published"
+      description: "Analyze the spec, mark it Ready and publish it before implementation"
     - command: "speckit.herberger.dispatch"
       optional: false
       priority: 20

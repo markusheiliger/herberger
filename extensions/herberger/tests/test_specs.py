@@ -117,6 +117,12 @@ class SpecsTests(unittest.TestCase):
         self.assertFalse(github["ready"])
         self.assertTrue(any("T001" in b for b in github["spec_blockers"]))
 
+    def test_readiness_leaves_an_implemented_spec_to_the_status_step(self):
+        write_spec(self.root, LAYOUT, status="Implemented", tasks="- [X] T001\n", files={"plan.md": ""})
+        result = specs.readiness(self.root, self.root / "specs" / LAYOUT, environ={})
+        self.assertEqual([], result["spec_blockers"])
+        self.assertTrue(any("`Implemented`" in b for b in result["publishing_blockers"]))
+
 
 if __name__ == "__main__":
     unittest.main()
