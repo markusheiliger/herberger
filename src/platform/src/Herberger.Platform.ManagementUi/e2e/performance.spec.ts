@@ -673,7 +673,7 @@ const firstPageRow = (text: string): Signal => ({ selector: `${firstPageTable} t
 const firstPageEmpty: Signal = { selector: `${firstPageTable} .empty`, text: /\S/ };
 const firstPageFailure = { selector: `${firstPageTable}:has([role="alert"]) button:enabled`, text: 'Try again' };
 
-function signInFirstPageRows(id: string, text: string) {
+function firstPageRows(id: string, text: string) {
   const email = `${id}@example.org`;
   return {
     members: {
@@ -789,7 +789,7 @@ for (const { name, entry, path, resource } of [
         expect([signInPosts, sessionChecks, ++reads]).toEqual([1, flow === 'manual session check' ? 3 : 2, 1]);
         await allowPendingPaint(page);
         if (outcome === 'unavailable') return unavailableList(route);
-        const items = outcome === 'loaded' ? [signInFirstPageRows(rowId, rowText)[resource]] : [];
+        const items = outcome === 'loaded' ? [firstPageRows(rowId, rowText)[resource]] : [];
         return route.fulfill({ json: { items, nextCursor: null } });
       },
     );
@@ -1061,6 +1061,196 @@ const timingAnalysis: ManagedAnalysis = {
   createdAt: fixtureDate,
   artifacts: [],
 };
+
+const recoveryAnalysisPath = `/analyses/${timingAnalysis.id}`;
+const recoveryDestinations = [
+  ...navigationLists,
+  { ...navigationLists[0], name: 'default Members landing', entry: '/sign-in' },
+  { name: 'Analysis details', path: recoveryAnalysisPath },
+  { name: 'Settings', path: '/settings' },
+];
+
+for (const destination of recoveryDestinations) {
+  const { name, path } = destination;
+  const list = 'resource' in destination ? destination.resource : undefined;
+  const detail = path === recoveryAnalysisPath;
+  const defaultLanding = 'entry' in destination;
+  const entry = defaultLanding ? destination.entry : path;
+  const resource = list ?? (detail ? path.slice(1) : undefined);
+  const flows = defaultLanding
+    ? (['initial check'] as const)
+    : detail
+      ? (['initial check', 'after sign-out', 'after sign-in', 'manual after sign-in'] as const)
+      : (['initial check', 'after sign-out'] as const);
+  const outcomes = list
+    ? (['loaded', 'empty', 'unavailable'] as const)
+    : detail
+      ? (['loaded', 'not found', 'unavailable'] as const)
+      : (['loaded'] as const);
+
+  test(`session recovery to ${name} meets the restored view budgets`, async ({ page }) => {
+    const main = page.getByRole('main');
+    const retry = main.getByRole('button', { name: 'Try again', exact: true });
+    const signIn = main.getByRole('button', { name: 'Sign in', exact: true });
+    const sessionFailure = (duringSignOut: boolean): Signal => ({
+      selector: 'main:has(button[aria-disabled="false"]) [role="alert"]',
+      text: duringSignOut
+        ? 'Sign-out could not be confirmed. Check your connection and retry the session check.'
+        : 'We couldn’t check your session. Check your connection and try again.',
+    });
+    const preference = (enabled: boolean): Signal => ({
+      selector: 'main form p',
+      text: `Last confirmed preference: ${enabled ? 'On' : 'Off'}.`,
+    });
+    const signedIn = {
+      id: 'timing-admin',
+      displayName: 'Timing administrator',
+      email: administrator.email,
+      isAdministrator: true,
+    };
+    const timings = Object.fromEntries(flows.map((flow) => [flow, [] as Array<Timing & { action: string }>]));
+    const unavailableTimings: Array<Timing & { action: string }> = [];
+    let flow: (typeof flows)[number];
+    let outcome: (typeof outcomes)[number];
+    let rowId: string;
+    let rowText: string;
+    let recoveredPreference: boolean;
+    let sessionChecks = 0;
+    let reads = 0;
+    let mutations: string[] = [];
+    const expectedChecks = () => (flow === 'after sign-out' || flow === 'manual after sign-in' ? 3 : 2);
+
+    await page.route('**/api/management/v1/auth/{sign-in,sign-out}', async (route) => {
+      expect(route.request().method()).toBe('POST');
+      mutations.push(new URL(route.request().url()).pathname.split('/').at(-1) ?? '');
+      await allowPendingPaint(page);
+      return route.fulfill({ status: 502 });
+    });
+    await page.route('**/api/management/v1/me', async (route) => {
+      expect(route.request().method()).toBe('GET');
+      const check = ++sessionChecks;
+      expect(check).toBeLessThanOrEqual(expectedChecks());
+      if (check === 1 && flow !== 'after sign-out') {
+        return route.fulfill({ status: flow === 'initial check' ? 503 : 401 });
+      }
+      if (check > 1) await allowPendingPaint(page);
+      if (check === 2 && expectedChecks() === 3) return route.fulfill({ status: 503 });
+      return route.fulfill({
+        json: { ...signedIn, notificationEmailsEnabled: check === 1 ? !recoveredPreference : recoveredPreference },
+      });
+    });
+    if (resource !== undefined) {
+      await page.route(
+        (url) => url.pathname === `/api/management/v1/${resource}`,
+        async (route) => {
+          expect(route.request().method()).toBe('GET');
+          expect(new URL(route.request().url()).searchParams.has('cursor')).toBe(false);
+          const beforeSignOut = flow === 'after sign-out' && sessionChecks === 1;
+          expect(sessionChecks).toBe(beforeSignOut ? 1 : expectedChecks());
+          expect(++reads).toBe(beforeSignOut || flow !== 'after sign-out' ? 1 : 2);
+          if (!beforeSignOut) await allowPendingPaint(page);
+          const id = beforeSignOut ? 'previous-row' : rowId;
+          const text = beforeSignOut ? 'Previous session data' : rowText;
+          if (list) {
+            if (!beforeSignOut && outcome === 'unavailable') return unavailableList(route);
+            const items = beforeSignOut || outcome === 'loaded' ? [firstPageRows(id, text)[list]] : [];
+            return route.fulfill({ json: { items, nextCursor: null } });
+          }
+          if (!beforeSignOut && outcome !== 'loaded') {
+            return route.fulfill({ status: outcome === 'not found' ? 404 : 503 });
+          }
+          return route.fulfill({ json: { ...timingAnalysis, matchTitle: text } });
+        },
+      );
+    }
+
+    for (let sample = 0; sample < timingSamples; sample++) {
+      for (flow of flows) {
+        for (outcome of outcomes) {
+          rowId = `recovered-${sample}-${flows.indexOf(flow)}`;
+          rowText = `${rowId}@example.org`;
+          recoveredPreference = sample % 2 !== 0;
+          sessionChecks = reads = 0;
+          mutations = [];
+          await page.goto(entry);
+          const afterSignOut = flow === 'after sign-out';
+          const afterSignIn = flow === 'after sign-in' || flow === 'manual after sign-in';
+          const immediate = flow === 'after sign-in';
+          if (afterSignIn) {
+            await expect(page).toHaveURL('/sign-in');
+            await page.getByLabel('Email address').fill(administrator.email);
+            await page.getByLabel('Password').fill(administrator.password);
+          }
+          if (afterSignOut || flow === 'manual after sign-in') {
+            if (afterSignOut) {
+              const previous = list
+                ? firstPageRow('Previous session data')
+                : detail
+                  ? { selector: 'main dd', text: 'Previous session data' }
+                  : preference(!recoveredPreference);
+              await expect(page.locator(previous.selector).filter({ hasText: previous.text })).toBeVisible();
+            }
+            unavailableTimings.push({
+              action: `${flow} on ${name}: session unavailable`,
+              ...(await measure(
+                afterSignOut ? page.getByRole('button', { name: 'Sign out', exact: true }) : signIn,
+                sessionFailure(afterSignOut),
+                { pendingControlText: afterSignOut ? 'Signing out…' : 'Signing in…', requirePending: true },
+              )),
+            });
+          }
+          const expectedMutations = afterSignOut ? ['sign-out'] : afterSignIn ? ['sign-in'] : [];
+          if (!immediate) {
+            await expect(main.getByRole('alert')).toHaveText(sessionFailure(afterSignOut).text);
+            expect([sessionChecks, reads, mutations]).toEqual([
+              expectedChecks() - 1,
+              afterSignOut && resource ? 1 : 0,
+              expectedMutations,
+            ]);
+          }
+
+          const result = list
+            ? outcome === 'loaded'
+              ? firstPageRow(rowText)
+              : outcome === 'empty'
+                ? firstPageEmpty
+                : firstPageFailure
+            : detail
+              ? outcome === 'loaded'
+                ? { selector: 'main dd', text: rowText }
+                : outcome === 'not found'
+                  ? analysisUnavailable
+                  : analysisLoadFailed
+              : preference(recoveredPreference);
+          timings[flow].push({
+            action: `${flow} to ${name}: ${outcome}`,
+            ...(await measure(immediate ? signIn : retry, result, {
+              pendingControlText: immediate ? 'Signing in…' : 'Checking session…',
+              requirePending: true,
+              transition: list ? firstPagePending : detail ? analysisLoading : undefined,
+            })),
+          });
+          await expect(page).toHaveURL(path);
+          if (outcome === 'unavailable') {
+            await expect(main.getByRole('alert')).toHaveText(list ? pagedReadFailure : analysisLoadFailed.text);
+            await expect(retry).toBeEnabled();
+          }
+          if (!resource) {
+            const checkbox = main.getByRole('checkbox', { name: 'Send me notification emails' });
+            await expect(checkbox).toBeChecked({ checked: recoveredPreference });
+          }
+          expect([sessionChecks, reads, mutations]).toEqual([
+            expectedChecks(),
+            resource ? (afterSignOut ? 2 : 1) : 0,
+            expectedMutations,
+          ]);
+        }
+      }
+    }
+    for (const flow of flows) expectWithinBudget(timings[flow]);
+    if (unavailableTimings.length > 0) expectWithinBudget(unavailableTimings);
+  });
+}
 
 test('opening the job failure email link signed out and signing in meet separate read budgets', async ({ page }) => {
   const link = jobFailureEmailLink();
