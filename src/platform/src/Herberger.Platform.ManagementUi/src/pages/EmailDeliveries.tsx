@@ -88,7 +88,9 @@ export function EmailDeliveries() {
         empty={
           status === 'failed'
             ? 'No email has failed. Nothing needs your attention.'
-            : 'There are no email deliveries to show.'
+            : status === 'queued' || status === 'sent'
+              ? `No ${status} email deliveries. Choose All deliveries under Show to view other statuses.`
+              : 'There are no email deliveries yet. Inviting a member, requesting a password reset for an active account, or revoking a Staff Manager registration queues an email.'
         }
         columns={[
           { header: 'Recipient', cell: (d) => d.recipient },

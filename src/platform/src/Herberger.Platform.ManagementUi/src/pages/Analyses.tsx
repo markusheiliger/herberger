@@ -99,7 +99,7 @@ export function Analyses() {
         empty={
           stage === ''
             ? 'Nothing has been processed yet. Coaches request processing in the Client.'
-            : 'Nothing is in this stage.'
+            : 'Nothing is in this stage. Choose Everything under Show to view all stages.'
         }
         columns={[
           { header: 'File', cell: (a) => a.videoFileName },

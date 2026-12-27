@@ -255,6 +255,39 @@ test.describe('feedback inside an unrelated modal', () => {
   });
 });
 
+test('empty email delivery filters explain how to find or generate entries', async ({ page }) => {
+  const management = '**/api/management/v1';
+  await page.route(`${management}/me`, (route) =>
+    route.fulfill({ json: { id: 'email-admin', displayName: 'Admin', isAdministrator: true } }),
+  );
+  let deliveriesExist = false;
+  await page.route(`${management}/email-deliveries?*`, (route) => {
+    const status = new URL(route.request().url()).searchParams.get('status');
+    const items = deliveriesExist && status === null ? [receiptDelivery] : [];
+    return route.fulfill({ json: { items } });
+  });
+  await page.goto('/email-deliveries');
+  const filter = page.getByRole('combobox', { name: 'Show' });
+  await expect(page.getByText('No email has failed. Nothing needs your attention.')).toBeVisible();
+  for (const status of ['queued', 'sent']) {
+    await filter.selectOption(status);
+    await expect(
+      page.getByText(`No ${status} email deliveries. Choose All deliveries under Show to view other statuses.`),
+    ).toBeVisible();
+  }
+  await filter.selectOption({ label: 'All deliveries' });
+  await expect(
+    page.getByText(
+      'There are no email deliveries yet. Inviting a member, requesting a password reset for an active account, or revoking a Staff Manager registration queues an email.',
+    ),
+  ).toBeVisible();
+  deliveriesExist = true;
+  await filter.selectOption('queued');
+  await expect(page.getByText('No queued email deliveries.', { exact: false })).toBeVisible();
+  await filter.selectOption({ label: 'All deliveries' });
+  await expect(page.getByRole('cell', { name: receiptDelivery.recipient })).toBeVisible();
+});
+
 test.describe('reflow at 320 CSS pixels', () => {
   test.use({ viewport: { width: 320, height: 480 } });
 
@@ -861,7 +894,7 @@ for (const focus of ['removed', 'surviving', 'filter', 'last row'] as const) {
     await page.clock.fastForward(1500);
     await expect(leavingAction).toHaveCount(0);
     const caption = page.locator('caption').filter({ hasText: 'Processing requests of the club' });
-    const empty = page.getByText('Nothing is in this stage.');
+    const empty = page.getByText('Nothing is in this stage. Choose Everything under Show to view all stages.');
     const expected = {
       removed: caption,
       surviving: stayingAction,
@@ -1722,7 +1755,9 @@ for (const moveAway of [false, true]) {
     const retry = dialog.getByRole('button', { name: 'Try again' });
     await expect(retry).toBeVisible();
     await keyboardPress(page, retry);
-    const empty = dialog.getByText("This Manager hasn't claimed any jobs yet.");
+    const empty = dialog.getByText(
+      "This Staff Manager hasn't claimed any jobs yet. Jobs appear here after it claims work.",
+    );
     await expect(empty).toBeFocused();
     if (moveAway) await tabTo(page, close);
 

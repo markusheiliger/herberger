@@ -106,7 +106,9 @@ test('processing refreshes loaded pages in place and keeps the filter and keyboa
   });
   routes.push({ path: /stage=detecting/, body: page([]) });
   await act(async () => vi.advanceTimersByTimeAsync(1500));
-  expect(screen.getByText('Nothing is in this stage.')).toBeInTheDocument();
+  expect(
+    screen.getByText('Nothing is in this stage. Choose Everything under Show to view all stages.'),
+  ).toBeInTheDocument();
   expect(filter).toHaveValue('detecting');
   expect(filter).toHaveFocus();
   expect(calls.at(-1)?.path).toContain('stage=detecting');

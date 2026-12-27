@@ -283,7 +283,10 @@ test('opening Staff Manager job history meets the paged read budgets', async ({ 
   const pending = { selector: 'dialog[open] .list-status', text: 'Loading…' };
   const results = {
     loaded: { selector: 'dialog[open] tbody td', text: 'Rendering, attempt 1' },
-    empty: { selector: 'dialog[open] .empty', text: "This Manager hasn't claimed any jobs yet." },
+    empty: {
+      selector: 'dialog[open] .empty',
+      text: "This Staff Manager hasn't claimed any jobs yet. Jobs appear here after it claims work.",
+    },
     unavailable: { selector: 'dialog[open] .table-wrap button:enabled', text: 'Try again' },
   };
   let outcome: keyof typeof results;
@@ -336,7 +339,13 @@ test('switching Processing stages meets the paged read budgets', async ({ page }
   const pending = { selector: `${table} .list-status`, text: 'Loading…' };
   const cases = [
     { value: 'completed', result: { selector: `${table} tbody td`, text: completedFile } },
-    { value: 'waiting', result: { selector: `${table} .empty`, text: 'Nothing is in this stage.' } },
+    {
+      value: 'waiting',
+      result: {
+        selector: `${table} .empty`,
+        text: 'Nothing is in this stage. Choose Everything under Show to view all stages.',
+      },
+    },
     { value: 'failed', result: { selector: `${table} button:enabled`, text: 'Try again' } },
   ];
   await mockPagedReadSession(page);
@@ -1892,10 +1901,13 @@ test('management actions acknowledge within 100 ms and 95% finish within 1 s', a
       await page.getByRole('link', { name: 'Processing', exact: true }).click();
       const filter = page.getByLabel('Show', { exact: true });
       const pending = { selector: '.list-status', text: 'Loading…' };
-      await record('filter processing to waiting', filter, '.empty', 'Nothing is in this stage.', {
-        value: 'waiting',
-        pending,
-      });
+      await record(
+        'filter processing to waiting',
+        filter,
+        '.empty',
+        'Nothing is in this stage. Choose Everything under Show to view all stages.',
+        { value: 'waiting', pending },
+      );
       await record('filter processing to completed', filter, 'tbody td', `timing-${sample}.mkv`, {
         value: 'completed',
         pending,
@@ -2056,7 +2068,10 @@ test('email delivery status filters acknowledge within 100 ms and 95% finish wit
     { value: 'sent', result: { selector: rowSelector, text: sent } },
     {
       value: 'queued',
-      result: { selector: 'main .table-wrap .empty', text: 'There are no email deliveries to show.' },
+      result: {
+        selector: 'main .table-wrap .empty',
+        text: 'No queued email deliveries. Choose All deliveries under Show to view other statuses.',
+      },
     },
     { value: '', result: { selector: 'main .table-wrap [role="alert"]', text: failure } },
     { value: 'failed', result: { selector: rowSelector, text: failed } },
