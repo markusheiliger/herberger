@@ -2380,6 +2380,7 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
   const initialTimings = new Map<string, typeof timings>();
   const retryTimings: typeof timings = [];
   const assignmentTimings: typeof timings = [];
+  const archiveCheckTimings: typeof timings = [];
   const recoveredRegistrationTimings: typeof timings = [];
   const preferenceAcceptanceTimings: typeof timings = [];
   const preferenceSaveTimings: typeof timings = [];
@@ -2740,43 +2741,74 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
     );
     await button('Cancel').click();
 
-    let archivePosts = 0;
-    mock('POST', `${teamPath}/archive`, () => {
-      archivePosts++;
-      return { status: 409 };
-    });
-    mock('GET', teamPath, missing);
-    await button('Archive team Checked Team').click();
-    delayed.add(`POST ${teamPath}/archive`);
-    delayed.add(`GET ${teamPath}`);
-    try {
-      timings.push({
-        action: 'Archive team with stale version',
-        ...(await measure(
-          button('Archive team'),
-          { selector: 'dialog[open] .field-error', text: /The team could not be found.*Use Check current team/ },
-          {
-            requirePending: true,
-            transition: { selector: 'dialog[open] button[aria-busy="true"]', text: 'Checking team…' },
-          },
-        )),
+    for (const isMissing of [true, false]) {
+      const current = isMissing
+        ? { ...team, id: 'missing-archive-team', name: 'Missing Team' }
+        : { ...team, id: 'retry-archive-team', name: 'Retry Team' };
+      const currentPath = `/teams/${current.id}`;
+      const archivePath = `${currentPath}/archive`;
+      const archiveMutation = `POST ${archivePath}`;
+      const archivePostsBefore = writes.get(archiveMutation) ?? 0;
+      let exactReads = 0;
+      mock('GET', '/teams', list([current]));
+      mock('POST', archivePath, { status: 409 });
+      mock('GET', currentPath, () => {
+        exactReads++;
+        return isMissing ? missing : unavailable;
       });
-    } finally {
-      delayed.delete(`POST ${teamPath}/archive`);
-      delayed.delete(`GET ${teamPath}`);
+      await page.reload();
+      const row = page.getByRole('row').filter({ has: page.getByRole('cell', { name: current.name, exact: true }) });
+      await expect(row.getByRole('cell', { name: 'Active', exact: true })).toBeVisible();
+      await row.getByRole('button', { name: `Archive team ${current.name}` }).click();
+      const dialog = page.getByRole('dialog', { name: 'Archive team' });
+
+      delayed.add(`GET ${currentPath}`);
+      try {
+        await initial(
+          isMissing ? 'Archive stale team: exact read finds no team' : 'Archive stale team: exact read unavailable',
+          dialog.getByRole('button', { name: 'Archive team' }),
+          archiveMutation,
+          'Archiving…',
+          isMissing
+            ? {
+                selector: 'body:has(main .table-wrap .empty) dialog[open] [aria-live="assertive"] .field-error',
+                text: 'This team could not be found. Close this dialog to return to the list.',
+              }
+            : {
+                selector: 'dialog[open] [role="alert"]',
+                text: 'The current team could not be checked. Use Check current team to try again.',
+              },
+          { selector: 'dialog[open] button[aria-busy="true"]', text: 'Checking team…' },
+        );
+      } finally {
+        delayed.delete(`GET ${currentPath}`);
+      }
+      expect(exactReads).toBe(1);
+
+      if (isMissing) {
+        await expect(dialog.getByRole('button')).toHaveText(['Close']);
+        await dialog.getByRole('button', { name: 'Close' }).click();
+        await expect(row).toHaveCount(0);
+      } else {
+        const retryCheck = dialog.getByRole('button', { name: 'Check current team' });
+        await expect(retryCheck).toBeEnabled();
+        await check(
+          'Check current team after an unavailable archive read',
+          retryCheck,
+          currentPath,
+          () => {
+            exactReads++;
+            return { json: { ...current, archived: true, version: 2 } };
+          },
+          { selector: status, text: `${current.name} is archived.` },
+          archiveCheckTimings,
+        );
+        await expect(row.getByRole('cell', { name: 'Archived', exact: true })).toBeVisible();
+        expect(exactReads).toBe(2);
+      }
+      await expect(dialog).toHaveCount(0);
+      expect(writes.get(archiveMutation), `${current.name} must not replay the archive`).toBe(archivePostsBefore + 1);
     }
-    await check('Check archived team unavailable', checkTeam, teamPath, unavailable, {
-      selector: 'dialog[open] [role="alert"]',
-      text: /The current team could not be checked.*Use Check current team/,
-    });
-    await check(
-      'Check archived team',
-      checkTeam,
-      teamPath,
-      { json: { ...team, name: 'Checked Team', archived: true, version: 3 } },
-      { selector: status, text: 'Checked Team is archived.' },
-    );
-    expect(archivePosts).toBe(1);
 
     await page.goto('/staff-managers');
     const registered = { ...manager, displayName: 'Timing Registration', contactEmail: 'new-manager@example.org' };
@@ -2948,6 +2980,7 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
   expectWithinBudget(timings);
   expectWithinBudget(retryTimings);
   expectWithinBudget(assignmentTimings);
+  expectWithinBudget(archiveCheckTimings);
   expectWithinBudget(recoveredRegistrationTimings);
   expectWithinBudget(preferenceAcceptanceTimings);
   expectWithinBudget(preferenceSaveTimings);
