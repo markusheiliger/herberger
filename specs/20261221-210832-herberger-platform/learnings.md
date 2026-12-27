@@ -140,6 +140,7 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Sources**: Constitution VIII; FR-015/017; US2/AC6; SC-007; T007; `docs/ux-conventions.md`: Accessibility and Feedback.
 - **Tasks**: T391
 - **Occurrences**: Management UI `src/components/TextField.tsx` and `src/pages/{SignIn,Members,StaffManagers,Teams,PasswordForm}.tsx`: sign-in email and password, member invitation, Staff Manager registration, team creation and rename, coach group selection, invitation activation and password reset.
+- **Additional task and occurrence (T408)**: The reset-link request form in `src/pages/Recovery.tsx` disables native validation and submits blank or malformed email addresses. `Herberger.Platform.Api/Management/AuthEndpoints.cs` deliberately returns account-neutral `202` even when no request is queued; the UI needs to identify and announce input corrections without basing its response on account existence.
 
 ### Assertive Management UI failure announcements
 
@@ -256,3 +257,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 114 · gaps 2 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 115 · gaps 3 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 116 · gaps 2 · settled 3 · new open decisions 0
+- 2026-12-27 · Phase 117 · gaps 1 · settled 2 · new open decisions 0
