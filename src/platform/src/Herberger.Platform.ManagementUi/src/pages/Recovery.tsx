@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router';
 import { api, UnconfirmedMutation } from '../api/client';
+import { useNoticeActions } from '../components/Notices';
 import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
 import { TextField } from '../components/TextField';
@@ -15,9 +16,12 @@ export function Recovery() {
 
 function RequestRecovery() {
   const action = useAction({ audience: 'public' });
+  const { notify, begin } = useNoticeActions('public');
   const [email, setEmail] = useState('');
+  const [emailError, setEmailError] = useState<string>();
   const [accepted, setAccepted] = useState(false);
   const form = useRef<HTMLFormElement>(null);
+  const emailField = useRef<HTMLInputElement>(null);
   const signIn = useRef<HTMLAnchorElement>(null);
   const moveFocus = useRef(false);
   const unconfirmed = action.error instanceof UnconfirmedMutation;
@@ -31,6 +35,16 @@ function RequestRecovery() {
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (action.pending) return;
+    const field = emailField.current;
+    if (field !== null && !field.validity.valid) {
+      const correction = field.validity.valueMissing
+        ? 'Enter your email address.'
+        : 'Enter a valid email address, for example coach@example.org.';
+      setEmailError(correction);
+      notify('error', correction);
+      field.focus();
+      return;
+    }
     void action.run(async () => {
       try {
         await api('/auth/recovery', { method: 'POST', body: { email } });
@@ -54,11 +68,19 @@ function RequestRecovery() {
       ) : (
         <form ref={form} onSubmit={submit} noValidate>
           <TextField
+            ref={emailField}
             label="Email address"
             type="email"
             autoComplete="username"
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              if (emailError !== undefined) {
+                setEmailError(undefined);
+                begin();
+              }
+            }}
+            error={emailError}
             required
           />
           <PendingButton

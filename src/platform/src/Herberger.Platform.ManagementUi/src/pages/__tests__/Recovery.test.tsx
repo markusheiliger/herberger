@@ -6,6 +6,42 @@ import { renderApp } from '../../test/renderApp';
 
 afterEach(() => vi.unstubAllGlobals());
 
+test.each([
+  ['', 'Enter your email address.'],
+  ['not-an-address', 'Enter a valid email address, for example coach@example.org.'],
+])('a keyboard submission with invalid email %j is blocked until corrected', async (address, correction) => {
+  const calls = fakeApi([{ method: 'POST', path: '/auth/recovery', status: 202 }]);
+  const requests = () => calls.filter(({ method }) => method === 'POST');
+  const user = userEvent.setup();
+  renderApp('/recovery');
+  const email = await screen.findByLabelText('Email address');
+  email.focus();
+  if (address === '') {
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Send reset link' })).toHaveFocus();
+  } else {
+    await user.type(email, address);
+  }
+  await user.keyboard('{Enter}');
+
+  expect(email).toHaveFocus();
+  expect(email).toHaveAttribute('aria-invalid', 'true');
+  expect(email).toHaveAccessibleDescription(correction);
+  expect(screen.getByRole('alert')).toHaveTextContent(correction);
+  expect(screen.getByRole('alert')).toHaveAttribute('aria-live', 'assertive');
+  expect(requests()).toHaveLength(0);
+
+  if (address !== '') await user.clear(email);
+  await user.type(email, 'member@example.org{Enter}');
+
+  expect(
+    await screen.findByText(/If an active account uses this address, a password reset email is queued/),
+  ).toBeVisible();
+  expect(requests()).toEqual([
+    expect.objectContaining({ path: '/auth/recovery', body: { email: 'member@example.org' } }),
+  ]);
+});
+
 test.each([false, true])(
   'an accepted recovery request remains account-neutral and respects focus (moved away: %s)',
   async (movedAway) => {
