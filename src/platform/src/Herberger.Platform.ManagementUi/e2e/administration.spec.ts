@@ -2017,6 +2017,9 @@ test('dismissing background results continues at the next result and then the pa
 
   await page.goto('/email-deliveries');
   await keyboardPress(page, page.getByRole('button', { name: `Retry email to ${delivery.recipient}` }));
+  const background = page.getByRole('region', { name: 'Background operations' });
+  await expect(background.getByText(`Email to ${delivery.recipient}: Queued for delivery.`)).toBeVisible();
+  await page.clock.runFor(1000);
   const emailResult = page.getByRole('button', { name: `Dismiss result for ${delivery.recipient}` });
   await expect(emailResult).toBeVisible();
 
