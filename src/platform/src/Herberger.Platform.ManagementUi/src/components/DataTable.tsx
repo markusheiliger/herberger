@@ -86,7 +86,7 @@ export class DataTable<T> extends Component<DataTableProps<T>, DataTableState> {
     const { caption, columns, list, rowKey, empty } = this.props;
     const finalPage = list.appended !== null && !list.hasMore;
     const firstPageFailed = list.error !== null && !list.hasMore;
-    const isEmpty = !list.loading && list.items.length === 0 && !list.hasMore && !finalPage;
+    const isEmpty = !list.loading && list.items.length === 0 && !list.hasMore;
     const regionTabIndex = this.state.scrollable ? 0 : undefined;
     const refreshFailure = 'Could not refresh this list. It will be checked again automatically.';
 

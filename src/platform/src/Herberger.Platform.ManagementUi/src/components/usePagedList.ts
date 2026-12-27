@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { boundedRequest } from '../api/boundedRequest';
-import { ApiError, isAccessDenial, pagePath, type Page } from '../api/client';
+import { ApiError, isAccessDenial, pagePath, withReadDeadline, type Page } from '../api/client';
 
 type FilterResult = 'loaded' | 'empty';
 type FirstPageRetry = 'pending' | 'loaded' | 'empty' | null;
@@ -24,7 +23,6 @@ export interface PagedList<T> {
 }
 
 interface ListState<T> {
-  source: string;
   path: string;
   pages: T[][];
   cursor: string | null;
@@ -36,7 +34,18 @@ interface ListState<T> {
   filterResult: FilterResult | 'pending' | null;
 }
 
-type Loaded<T> = { page: Page<T> } | { error: ApiError };
+type Loaded<T> = { pages: [T[], ...T[][]]; cursor: string | null } | { error: ApiError };
+type ReadIntent = 'first' | 'retry' | 'more' | 'rebase';
+
+interface ActiveList<T> {
+  path: string;
+  cursor: string | null;
+  depth: number;
+  denied: boolean;
+  needsRebase: boolean;
+  foreground: { intent: ReadIntent; controller: AbortController } | null;
+  refresh: Refresh<T> | null;
+}
 
 interface Refresh<T> {
   pages: T[][];
@@ -51,11 +60,29 @@ interface PagedListOptions<T> {
   onAccessDenied?: (error: ApiError) => void;
 }
 
-async function load<T>(path: string, cursor: string | null, controller: AbortController): Promise<Loaded<T>> {
+async function load<T>(
+  path: string,
+  cursor: string | null,
+  controller: AbortController,
+  limit = 1,
+): Promise<Loaded<T>> {
   const timedOut = new ApiError({ type: 'about:blank', status: 0, title: 'Loading the list timed out. Try again.' });
   try {
-    const result = await boundedRequest<Page<T>>(pagePath(path, cursor), controller, timedOut);
-    return { page: result.data };
+    return await withReadDeadline(
+      async (read) => {
+        const { data: first } = await read<Page<T>>(pagePath(path, cursor));
+        const pages: [T[], ...T[][]] = [first.items];
+        let next = first.nextCursor;
+        while (next !== null && pages.length < limit) {
+          const { data } = await read<Page<T>>(pagePath(path, next));
+          pages.push(data.items);
+          next = data.nextCursor;
+        }
+        return { pages, cursor: next };
+      },
+      controller,
+      timedOut,
+    );
   } catch (caught) {
     return {
       error:
@@ -76,17 +103,12 @@ function unique<T>(items: T[], key: (item: T) => string, seen: Set<string>): T[]
 }
 
 function denied<T>(state: ListState<T>, error: ApiError): ListState<T> {
-  return { ...initialList<T>(state.source, state.path), loading: false, error };
+  return { ...initialList<T>(state.path), loading: false, error };
 }
 
-function applied<T>(state: ListState<T>, loaded: Loaded<T>, append: boolean, key?: (item: T) => string): ListState<T> {
-  if ('error' in loaded) {
-    return isAccessDenial(loaded.error)
-      ? denied(state, loaded.error)
-      : { ...state, loading: false, error: loaded.error, firstPageRetry: null, filterResult: null };
-  }
+function applied<T>(state: ListState<T>, page: Page<T>, append: boolean, key?: (item: T) => string): ListState<T> {
   let pages = append ? state.pages : [];
-  let items = loaded.page.items;
+  let items = page.items;
   if (key !== undefined) {
     const incoming = new Map(items.map((item) => [key(item), item]));
     // Keep the existing row in place, but take its data from the authoritative page.
@@ -103,29 +125,28 @@ function applied<T>(state: ListState<T>, loaded: Loaded<T>, append: boolean, key
   return {
     ...state,
     pages: append ? [...pages, items] : [[...(pages[0] ?? []), ...items]],
-    cursor: loaded.page.nextCursor,
+    cursor: page.nextCursor,
     loading: false,
     error: null,
     appended: append ? items.length : null,
     firstPageRetry:
       !append && state.firstPageRetry === 'pending'
-        ? loaded.page.items.length > 0 || loaded.page.nextCursor !== null
+        ? page.items.length > 0 || page.nextCursor !== null
           ? 'loaded'
           : 'empty'
         : null,
     // Snapshot the explicit filter result so background refreshes do not change its announcement.
     filterResult:
       !append && state.filterResult === 'pending'
-        ? items.length > 0 || loaded.page.nextCursor !== null
+        ? items.length > 0 || page.nextCursor !== null
           ? 'loaded'
           : 'empty'
         : null,
   };
 }
 
-function initialList<T>(source: string, path: string, firstPageRetry = false): ListState<T> {
+function initialList<T>(path: string): ListState<T> {
   return {
-    source,
     path,
     pages: [[]],
     cursor: null,
@@ -133,7 +154,7 @@ function initialList<T>(source: string, path: string, firstPageRetry = false): L
     error: null,
     appended: null,
     refreshError: false,
-    firstPageRetry: firstPageRetry ? 'pending' : null,
+    firstPageRetry: null,
     filterResult: null,
   };
 }
@@ -143,58 +164,109 @@ export function usePagedList<T>(
   path: string,
   { key, live = false, announceFilterChanges = false, onAccessDenied }: PagedListOptions<T> = {},
 ): PagedList<T> & { isDenied: () => boolean } {
-  const [generation, setGeneration] = useState({ id: 0, retry: false });
-  const source = `${path}#${generation.id}`;
-  const [state, setState] = useState(() => initialList<T>(source, path));
-  const active = useRef<{
-    source: string;
-    cursor: string | null;
-    depth: number;
-    busy: boolean;
-    denied: boolean;
-    foreground: AbortController;
-    refresh: Refresh<T> | null;
-  } | null>(null);
+  const [state, setState] = useState(() => initialList<T>(path));
+  const active = useRef<ActiveList<T> | null>(null);
 
-  // A new path or a reload starts over; resetting during render avoids showing the previous list's items.
-  if (state.source !== source) {
+  if (state.path !== path) {
     setState({
-      ...initialList<T>(source, path, state.path === path && generation.retry),
-      filterResult:
-        (announceFilterChanges && state.path !== path) || state.filterResult === 'pending' ? 'pending' : null,
+      ...initialList<T>(path),
+      filterResult: announceFilterChanges ? 'pending' : null,
     });
   }
 
+  const read = useCallback(
+    (request: ActiveList<T>, intent: ReadIntent) => {
+      request.foreground?.controller.abort();
+      request.refresh?.controller.abort();
+      request.refresh = null;
+      const foreground = { intent, controller: new AbortController() };
+      request.foreground = foreground;
+      const { path, depth } = request;
+      const append = intent === 'more' || intent === 'rebase';
+      if (!append) {
+        request.cursor = null;
+        request.depth = 0;
+        request.needsRebase = false;
+      }
+      // A reload makes the old cursor suspect. Rebuild the loaded prefix and one more page
+      // from fresh cursors, then publish them together as the result of the original action.
+      void load<T>(
+        path,
+        intent === 'more' ? request.cursor : null,
+        foreground.controller,
+        intent === 'rebase' ? depth + 1 : 1,
+      ).then((loaded) => {
+        if (active.current !== request || request.foreground !== foreground) return;
+        request.foreground = null;
+        if ('error' in loaded) {
+          const { error } = loaded;
+          if (isAccessDenial(error)) {
+            request.denied = true;
+            request.cursor = null;
+            request.depth = 0;
+            onAccessDenied?.(error);
+            setState((current) => (current.path === path ? denied(current, error) : current));
+          } else {
+            request.needsRebase = intent === 'rebase';
+            setState((current) =>
+              current.path === path
+                ? { ...current, loading: false, error, firstPageRetry: null, filterResult: null }
+                : current,
+            );
+          }
+          return;
+        }
+        const { pages, cursor } = loaded;
+        request.cursor = cursor;
+        request.depth = intent === 'more' ? depth + 1 : pages.length;
+        request.needsRebase = false;
+        setState((current) => {
+          if (current.path !== path) return current;
+          if (intent !== 'rebase') {
+            return applied(current, { items: pages[0], nextCursor: cursor }, append, key);
+          }
+          const seen = new Set<string>();
+          const fresh = key === undefined ? pages : pages.map((items) => unique(items, key, seen));
+          return { ...current, pages: fresh, cursor, loading: false, appended: fresh[depth]?.length ?? 0 };
+        });
+      });
+    },
+    [key, onAccessDenied],
+  );
+
+  const startRead = useCallback(
+    (request: ActiveList<T>, intent: ReadIntent) => {
+      setState((current) => ({
+        ...(intent === 'more' || intent === 'rebase' ? current : initialList<T>(request.path)),
+        loading: true,
+        error: null,
+        refreshError: false,
+        appended: null,
+        firstPageRetry: intent === 'retry' ? 'pending' : null,
+        filterResult: intent === 'first' && current.filterResult === 'pending' ? 'pending' : null,
+      }));
+      read(request, intent);
+    },
+    [read],
+  );
+
   useEffect(() => {
-    const request = {
-      source,
-      cursor: null as string | null,
+    const request: ActiveList<T> = {
+      path,
+      cursor: null,
       depth: 0,
-      busy: true,
       denied: false,
-      foreground: new AbortController(),
-      refresh: null as Refresh<T> | null,
+      needsRebase: false,
+      foreground: null,
+      refresh: null,
     };
     active.current = request;
-    void load<T>(path, null, request.foreground).then((loaded) => {
-      if (active.current === request) {
-        request.cursor = 'page' in loaded ? loaded.page.nextCursor : null;
-        if ('page' in loaded) request.depth = 1;
-        else if (isAccessDenial(loaded.error)) {
-          request.denied = true;
-          onAccessDenied?.(loaded.error);
-        }
-        request.busy = false;
-        setState((current) => (current.source === source ? applied(current, loaded, false, key) : current));
-      }
-    });
+    read(request, 'first');
     return () => {
-      if (active.current === request) {
-        active.current = null;
-      }
-      request.foreground.abort();
+      active.current = null;
+      request.foreground?.controller.abort();
     };
-  }, [key, live, onAccessDenied, path, source]);
+  }, [live, path, read]);
 
   useEffect(() => {
     const request = active.current;
@@ -202,16 +274,16 @@ export function usePagedList<T>(
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     const refresh = async () => {
-      if (!request.busy && request.depth === 0) return;
-      if (!request.busy) {
+      if (request.denied) return;
+      if (request.foreground === null && request.depth > 0 && !request.needsRebase) {
         // Walk fresh cursors from the head, one request per tick, and publish the prefix together.
         const draft = (request.refresh ??= { pages: [], cursor: null, controller: new AbortController() });
         const loaded = await load<T>(path, draft.cursor, draft.controller);
         if (stopped || active.current !== request) return;
         if (request.refresh === draft) {
-          if ('page' in loaded) {
-            draft.pages.push(loaded.page.items);
-            draft.cursor = loaded.page.nextCursor;
+          if (!('error' in loaded)) {
+            draft.pages.push(loaded.pages[0]);
+            draft.cursor = loaded.cursor;
             if (draft.cursor === null || draft.pages.length === request.depth) {
               request.refresh = null;
               const cursor = draft.cursor;
@@ -219,7 +291,7 @@ export function usePagedList<T>(
               const seen = new Set<string>();
               const pages = draft.pages.map((items) => unique(items, key, seen));
               setState((current) =>
-                current.source === source
+                current.path === path
                   ? {
                       ...current,
                       pages,
@@ -239,10 +311,10 @@ export function usePagedList<T>(
               request.depth = 0;
               const { error } = loaded;
               onAccessDenied?.(error);
-              setState((current) => (current.source === source ? denied(current, error) : current));
+              setState((current) => (current.path === path ? denied(current, error) : current));
               return;
             }
-            setState((current) => (current.source === source ? { ...current, refreshError: true } : current));
+            setState((current) => (current.path === path ? { ...current, refreshError: true } : current));
           }
         }
       }
@@ -255,56 +327,32 @@ export function usePagedList<T>(
       request.refresh?.controller.abort();
       request.refresh = null;
     };
-  }, [key, live, onAccessDenied, path, source]);
+  }, [key, live, onAccessDenied, path]);
 
   const loadMore = useCallback(() => {
     const request = active.current;
     if (
       request === null ||
-      request.source !== source ||
-      request.busy ||
+      request.path !== path ||
+      request.foreground !== null ||
       request.cursor === null ||
       request.cursor !== state.cursor
     ) {
       return;
     }
-    const cursor = request.cursor;
-    request.busy = true;
-    request.foreground = new AbortController();
-    request.refresh?.controller.abort();
-    request.refresh = null;
-    setState((current) => ({
-      ...current,
-      loading: true,
-      error: null,
-      appended: null,
-      firstPageRetry: null,
-      filterResult: null,
-    }));
-    void load<T>(path, cursor, request.foreground).then((loaded) => {
-      if (active.current === request) {
-        if ('page' in loaded) {
-          request.cursor = loaded.page.nextCursor;
-          request.depth++;
-        } else if (isAccessDenial(loaded.error)) {
-          request.denied = true;
-          request.cursor = null;
-          request.depth = 0;
-          onAccessDenied?.(loaded.error);
-        }
-        request.busy = false;
-        setState((current) => (current.source === source ? applied(current, loaded, true, key) : current));
-      }
-    });
-  }, [key, onAccessDenied, path, source, state.cursor]);
+    startRead(request, request.needsRebase ? 'rebase' : 'more');
+  }, [path, startRead, state.cursor]);
 
-  const restart = useCallback((retry: boolean) => {
-    if (active.current?.denied) return;
-    active.current = null;
-    setGeneration((current) => ({ id: current.id + 1, retry }));
-  }, []);
-  const reload = useCallback(() => restart(false), [restart]);
-  const retryFirstPage = useCallback(() => restart(true), [restart]);
+  const reload = useCallback(() => {
+    const request = active.current;
+    if (request === null || request.denied) return;
+    const intent = request.foreground?.intent;
+    startRead(request, intent === 'more' || intent === 'rebase' ? 'rebase' : intent === 'retry' ? 'retry' : 'first');
+  }, [startRead]);
+  const retryFirstPage = useCallback(() => {
+    const request = active.current;
+    if (request !== null && !request.denied && request.foreground === null) startRead(request, 'retry');
+  }, [startRead]);
   const isDenied = useCallback(() => active.current?.denied === true, []);
 
   return {

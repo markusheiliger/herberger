@@ -45,28 +45,45 @@ function Table({ path = '/items', live = false }: { path?: string; live?: boolea
   );
 }
 
-test.each(['reload', 'filter'])('pending pages cannot duplicate or reappear after a %s', async (change) => {
-  const pending = deferred();
-  const routes: FakeRoute[] = [
-    { path: '/items', body: page(['Original'], 'next') },
-    { path: /cursor=next$/, body: page(['Stale']), delay: pending.promise },
-  ];
-  const calls = fakeApi(routes);
-  const user = userEvent.setup();
-  const { rerender } = render(<Table />);
-  await screen.findByText('Original');
-  await user.click(screen.getByRole('button', { name: 'Request twice' }));
-  expect(calls.filter((call) => call.path.includes('cursor=next'))).toHaveLength(1);
-  routes.push({ path: /limit=50$/, body: page(['Fresh']) });
-  if (change === 'filter') {
-    rerender(<Table path="/items?status=other" />);
-  } else {
-    await user.click(screen.getByRole('button', { name: 'Reload' }));
-  }
-  await screen.findByText('Fresh');
-  await act(async () => pending.resolve());
-  expect(screen.queryByText('Stale')).not.toBeInTheDocument();
-});
+test.each(['reload', 'filter', 'filter during reload'])(
+  'pending pages cannot duplicate or reappear after a %s',
+  async (change) => {
+    const pending = deferred();
+    const reloading = deferred();
+    const routes: FakeRoute[] = [
+      { path: '/items', body: page(['Original'], 'next') },
+      { path: /cursor=next$/, body: page(['Stale']), delay: pending.promise },
+    ];
+    const calls = fakeApi(routes);
+    const user = userEvent.setup();
+    const { rerender } = render(<Table />);
+    await screen.findByText('Original');
+    await user.click(screen.getByRole('button', { name: 'Request twice' }));
+    expect(calls.filter((call) => call.path.includes('cursor=next'))).toHaveLength(1);
+    routes.push({ path: '/items', body: page(['Fresh']), delay: reloading.promise });
+    if (change !== 'filter') {
+      await user.click(screen.getByRole('button', { name: 'Reload' }));
+    }
+    if (change !== 'reload') {
+      routes.push({ path: '/items?status=other&limit=50', body: page(['Filtered']) });
+      rerender(<Table path="/items?status=other" />);
+      await screen.findByText('Filtered');
+    }
+    await act(async () => {
+      pending.resolve();
+      reloading.resolve();
+    });
+    if (change === 'reload') {
+      expect(screen.getByText('Fresh')).toBeInTheDocument();
+      expect(screen.getByText('0 more items loaded. 1 shown. No more items.')).toBeVisible();
+    } else {
+      expect(screen.getByText('Filtered')).toBeInTheDocument();
+      expect(screen.queryByText('Fresh')).not.toBeInTheDocument();
+      expect(screen.queryByText(/more items? loaded/)).not.toBeInTheDocument();
+    }
+    expect(screen.queryByText('Stale')).not.toBeInTheDocument();
+  },
+);
 
 test('a failed next page announces the error and can be retried without losing the first page', async () => {
   const routes: FakeRoute[] = [

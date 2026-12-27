@@ -1073,6 +1073,176 @@ for (const scenario of [
   }
 }
 
+test.describe('explicit list reads overlapping operation reloads', () => {
+  for (const scenario of [
+    {
+      path: '/media',
+      endpoint: '/videos',
+      caption: 'Videos of the club',
+      original: receiptVideo,
+      originalCell: receiptVideo.originalFileName,
+      fresh: { ...receiptVideo, id: 'fresh-video', originalFileName: 'Fresh video.mkv' },
+      freshCell: 'Fresh video.mkv',
+      more: { ...receiptVideo, id: 'more-video', originalFileName: 'More video.mkv' },
+      moreCell: 'More video.mkv',
+      resourceId: receiptVideo.id,
+    },
+    {
+      path: '/analyses',
+      endpoint: '/analyses',
+      caption: 'Processing requests of the club',
+      original: receiptAnalysis,
+      originalCell: receiptAnalysis.videoFileName,
+      fresh: { ...receiptAnalysis, matchTitle: 'Fresh fixture', artifacts: [] },
+      freshCell: 'Fresh fixture',
+      more: { ...receiptAnalysis, id: 'more-analysis', videoFileName: 'More analysis.mkv', artifacts: [] },
+      moreCell: 'More analysis.mkv',
+      resourceId: receiptArtifact.id,
+    },
+    {
+      path: '/email-deliveries',
+      endpoint: '/email-deliveries',
+      caption: 'Email deliveries',
+      original: receiptDelivery,
+      originalCell: receiptDelivery.recipient,
+      fresh: { ...receiptDelivery, id: 'fresh-email', recipient: 'fresh@example.org' },
+      freshCell: 'fresh@example.org',
+      more: { ...receiptDelivery, id: 'more-email', recipient: 'more@example.org' },
+      moreCell: 'more@example.org',
+      resourceId: receiptDelivery.id,
+    },
+  ]) {
+    for (const action of ['Load more', 'Try again'] as const) {
+      test(`${scenario.caption}: ${action} survives a tracked operation reload`, async ({ page }) => {
+        const email = scenario.path === '/email-deliveries';
+        const append = action === 'Load more';
+        const fails = (append && scenario.path === '/media') || (!append && email);
+        const error = 'The list is unavailable. Try again.';
+        const prefix = '/api/management/v1';
+        const operationId = 'tracked-operation';
+        const receipt = email
+          ? `/email-deliveries/${scenario.resourceId}/retries/${operationId}`
+          : `/media-deletions/${operationId}`;
+        const operation = email
+          ? { kind: 'email', id: scenario.resourceId, retryId: operationId, status: 'queued', label: 'Tracked email' }
+          : { kind: 'media', id: operationId, resourceId: scenario.resourceId, label: 'Tracked deletion' };
+        const started = deferred();
+        const stale = deferred();
+        const rebased = deferred();
+        const fresh = deferred();
+        const staleSettled = deferred();
+        let reads = 0;
+        const cursors: (string | null)[] = [];
+        const now = new Date('2026-01-01T00:00:00Z');
+        await page.clock.install({ time: now });
+        await page.clock.pauseAt(new Date(now.getTime() + 1000));
+        await page.addInitScript(
+          ({ operation, confirmBy, email }) =>
+            sessionStorage.setItem(
+              'herberger.management.operations.overlap-admin',
+              JSON.stringify([email ? operation : { ...operation, confirmBy }]),
+            ),
+          { operation, confirmBy: now.getTime() + 10_000, email },
+        );
+        await page.route(`**${prefix}/**`, async (route) => {
+          const url = new URL(route.request().url());
+          const path = url.pathname.slice(prefix.length);
+          if (path === '/me') {
+            return route.fulfill({ json: { id: 'overlap-admin', displayName: 'Admin', isAdministrator: true } });
+          }
+          if (path === receipt) {
+            return route.fulfill({
+              json: email
+                ? { status: 'sent' }
+                : { id: operationId, status: 'completed', totalObjects: 1, remainingObjects: 0 },
+            });
+          }
+          if (path !== scenario.endpoint) throw new Error(`Unexpected overlap request: ${path}`);
+          const cursor = url.searchParams.get('cursor');
+          cursors.push(cursor);
+          switch (++reads) {
+            case 1:
+              return append
+                ? route.fulfill({ json: { items: [scenario.original], nextCursor: 'old' } })
+                : route.fulfill({ status: 503, json: { title: error } });
+            case 2:
+              started.resolve();
+              try {
+                await stale.promise;
+                return await route.fulfill({ json: { items: [scenario.original], nextCursor: null } });
+              } finally {
+                staleSettled.resolve();
+              }
+            case 3:
+              rebased.resolve();
+              await fresh.promise;
+              if (fails && !append) return route.fulfill({ status: 503, json: { title: error } });
+              break;
+            case 4:
+              if (fails && append) return route.fulfill({ status: 503, json: { title: error } });
+              break;
+          }
+          return route.fulfill({
+            json:
+              cursor === 'fresh'
+                ? { items: [scenario.more], nextCursor: null }
+                : { items: [scenario.fresh], nextCursor: append ? 'fresh' : null },
+          });
+        });
+
+        try {
+          await page.goto(scenario.path);
+          const list = page.getByRole('region', { name: scenario.caption });
+          const status = list.locator('.list-status[aria-live="polite"]');
+          const button = list.getByRole('button', { name: action, exact: true });
+          await button.waitFor();
+          await keyboardPress(page, button);
+          await started.promise;
+          const pending = list.getByRole('button', { name: append ? 'Loading…' : 'Retrying…', exact: true });
+          await expect(pending).toBeFocused();
+          await expect(pending).toHaveAttribute('aria-disabled', 'true');
+
+          await page.clock.runFor(1000);
+          await rebased.promise;
+          await expect(pending).toBeFocused();
+          await expect(status).toHaveText('Loading…');
+          fresh.resolve();
+          if (fails) {
+            const retry = list.getByRole('button', { name: append ? 'Retry loading more' : 'Try again' });
+            await expect(list.getByRole('alert')).toHaveText(error);
+            await expect(retry).toBeFocused();
+            await page.keyboard.press('Enter');
+          }
+
+          const completion = append ? '1 more item loaded. 2 shown. No more items.' : 'List loaded.';
+          await expect(status).toHaveText(completion);
+          await expect(status).toBeVisible();
+          await expect(list.getByText(completion, { exact: true })).toHaveCount(1);
+          await expect(list.getByRole('cell', { name: scenario.freshCell, exact: true })).toBeVisible();
+          await expect(
+            append ? list.getByRole('row').filter({ hasText: scenario.moreCell }) : list.locator('caption'),
+          ).toBeFocused();
+
+          stale.resolve();
+          await staleSettled.promise;
+          await expect(status).toHaveText(completion);
+          if (scenario.path === '/analyses') {
+            await expect(list.getByRole('button', { name: /delete overlay video/i })).toHaveCount(0);
+          } else {
+            await expect(list.getByRole('cell', { name: scenario.originalCell, exact: true })).toHaveCount(0);
+          }
+          expect(cursors).toEqual(
+            append ? [null, 'old', null, 'fresh', ...(fails ? [null, 'fresh'] : [])] : Array(fails ? 4 : 3).fill(null),
+          );
+        } finally {
+          stale.resolve();
+          fresh.resolve();
+        }
+      });
+    }
+  }
+});
+
 for (const administratorSession of [true, false]) {
   const heading = administratorSession ? 'Teams' : 'No permission';
   test(`keyboard focus follows an unavailable session check back to ${heading}`, async ({ page }) => {
