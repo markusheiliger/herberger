@@ -97,8 +97,10 @@ test.describe('feedback inside an unrelated modal', () => {
     await page.route(`${management}/me`, (route) =>
       route.fulfill({ json: { id: 'modal-admin', displayName: 'Admin', isAdministrator: true } }),
     );
-    await page.route(`${managers}?*`, (route) => route.fulfill({ json: { items: [manager] } }));
-    await page.route(`${managers}/${manager.id}/attempts?*`, (route) => route.fulfill({ json: { items: [] } }));
+    await page.route(`${managers}?*`, (route) => route.fulfill({ json: { items: [manager], nextCursor: null } }));
+    await page.route(`${managers}/${manager.id}/attempts?*`, (route) =>
+      route.fulfill({ json: { items: [], nextCursor: null } }),
+    );
     const now = new Date('2026-01-01T00:00:00Z');
     await page.clock.install({ time: now });
     await page.clock.pauseAt(new Date(now.getTime() + 1000));
@@ -158,7 +160,7 @@ test.describe('feedback inside an unrelated modal', () => {
       let status: 'unavailable' | 'running' | 'finished' = 'unavailable';
       const initial = { status: 'pending', totalObjects: 3, remainingObjects: 3 };
       await page.route(`${management}${scenario.list}?*`, (route) =>
-        route.fulfill({ json: { items: [scenario.item] } }),
+        route.fulfill({ json: { items: [scenario.item], nextCursor: null } }),
       );
       await page.route(`${management}${scenario.mutation}?*`, async (route) => {
         submissions++;
@@ -231,7 +233,7 @@ test.describe('feedback inside an unrelated modal', () => {
     const revoked = { ...manager, id: 'revoked-runner', displayName: 'Revoked runner', status: 'revoked' };
     let status = 'pending';
     await page.route(`${managers}?*`, (route) =>
-      route.fulfill({ json: { items: [manager, { ...revoked, settlementStatus: 'pending' }] } }),
+      route.fulfill({ json: { items: [manager, { ...revoked, settlementStatus: 'pending' }], nextCursor: null } }),
     );
     await page.route(`${managers}/${revoked.id}`, (route) =>
       route.fulfill({ json: { ...revoked, settlementStatus: status } }),
@@ -266,7 +268,7 @@ test('empty email delivery filters explain how to find or generate entries', asy
   await page.route(`${management}/email-deliveries?*`, (route) => {
     const status = new URL(route.request().url()).searchParams.get('status');
     const items = deliveriesExist && status === null ? [receiptDelivery] : [];
-    return route.fulfill({ json: { items } });
+    return route.fulfill({ json: { items, nextCursor: null } });
   });
   await page.goto('/email-deliveries');
   const filter = page.getByRole('combobox', { name: 'Show' });
@@ -287,7 +289,7 @@ test('empty email delivery filters explain how to find or generate entries', asy
   await filter.selectOption('queued');
   await expect(page.getByText('No queued email deliveries.', { exact: false })).toBeVisible();
   await filter.selectOption({ label: 'All deliveries' });
-  await expect(page.getByRole('cell', { name: receiptDelivery.recipient })).toBeVisible();
+  await expect(page.getByRole('cell', { name: receiptDelivery.recipient, exact: true })).toBeVisible();
 });
 
 test.describe('reflow at 320 CSS pixels', () => {
