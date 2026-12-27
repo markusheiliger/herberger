@@ -109,7 +109,9 @@ function AnalysisDetailsPage({ id }: { id: string }) {
     <>
       <PageTitle title="Analysis details" ref={title} />
       <p>
-        <Link to="/analyses">Back to Processing</Link>
+        <Link className="standalone-link" to="/analyses">
+          Back to Processing
+        </Link>
       </p>
       <div role="status">
         {(state.kind === 'loading' || state.kind === 'retrying') && <p>Loading the analysis…</p>}

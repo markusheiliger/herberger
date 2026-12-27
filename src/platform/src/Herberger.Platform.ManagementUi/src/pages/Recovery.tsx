@@ -72,7 +72,7 @@ function RequestRecovery() {
         </form>
       )}
       <p>
-        <Link ref={signIn} to="/sign-in">
+        <Link className="standalone-link" ref={signIn} to="/sign-in">
           Back to sign in
         </Link>
       </p>

@@ -77,7 +77,9 @@ export function SignIn() {
         </PendingButton>
       </form>
       <p>
-        <Link to="/recovery">Forgot your password?</Link>
+        <Link className="standalone-link" to="/recovery">
+          Forgot your password?
+        </Link>
       </p>
     </>
   );

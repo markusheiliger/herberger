@@ -126,6 +126,44 @@ test.describe('reflow at 320 CSS pixels', () => {
     await expect(dialog).toBeInViewport({ ratio: 1 });
   }
 
+  async function expectPointerTarget(target: Locator) {
+    await target.scrollIntoViewIfNeeded();
+    await expect(target).toBeInViewport({ ratio: 1 });
+    const bounds = await target.boundingBox();
+    expect(bounds?.width).toBeGreaterThanOrEqual(24);
+    expect(bounds?.height).toBeGreaterThanOrEqual(24);
+  }
+
+  test('invitation administrator access has a full-size checkbox and an activatable label', async ({ page }) => {
+    await page.route('**/api/management/v1/members?*', (route) =>
+      route.fulfill({ json: { items: [], nextCursor: null } }),
+    );
+    await page.goto('/members');
+    const checkbox = page.getByRole('checkbox', { name: 'Administrator access' });
+    await expectPointerTarget(checkbox);
+    await page.getByText('Administrator access', { exact: true }).click();
+    await expect(checkbox).toBeChecked();
+    await tabTo(page, checkbox);
+    await page.keyboard.press('Space');
+    await expect(checkbox).not.toBeChecked();
+    await expectNoHorizontalScroll(page.locator('html'));
+  });
+
+  test('password recovery and return links have full-size targets and work by keyboard', async ({ page }) => {
+    await page.route('**/api/management/v1/me', (route) => route.fulfill({ status: 401 }));
+    await page.goto('/sign-in');
+    const recover = page.getByRole('link', { name: 'Forgot your password?' });
+    await expectPointerTarget(recover);
+    await expectNoHorizontalScroll(page.locator('html'));
+    await keyboardPress(page, recover);
+    await expect(page).toHaveURL(/\/recovery$/);
+    const back = page.getByRole('link', { name: 'Back to sign in' });
+    await expectPointerTarget(back);
+    await expectNoHorizontalScroll(page.locator('html'));
+    await keyboardPress(page, back);
+    await expect(page).toHaveURL(/\/sign-in$/);
+  });
+
   test('keeps the full shell identity and Settings form available', async ({ page }) => {
     await page.route('**/api/management/v1/me/notification-settings', (route) =>
       route.fulfill({ json: { ...me, notificationEmailsEnabled: false } }),
@@ -142,6 +180,11 @@ test.describe('reflow at 320 CSS pixels', () => {
     await expectReadable(main.getByText(identity, { exact: true }), identity);
 
     const preference = main.getByRole('checkbox', { name: 'Send me notification emails' });
+    await expectPointerTarget(preference);
+    await main.getByText('Send me notification emails', { exact: true }).click();
+    await expect(preference).not.toBeChecked();
+    await main.getByText('Send me notification emails', { exact: true }).click();
+    await expect(preference).toBeChecked();
     await tabTo(page, preference);
     await page.keyboard.press('Space');
     await expect(preference).not.toBeChecked();
@@ -167,7 +210,14 @@ test.describe('reflow at 320 CSS pixels', () => {
       await expectReadable(main.getByText(value, { exact: true }), value);
     }
     await expect(main.getByRole('listitem')).toHaveText('Overlay video (100 bytes)');
+    const back = main.getByRole('link', { name: 'Back to Processing' });
+    await expectPointerTarget(back);
     await expectNoHorizontalScroll(page.locator('html'));
+    await page.route('**/api/management/v1/analyses?*', (route) =>
+      route.fulfill({ json: { items: [], nextCursor: null } }),
+    );
+    await keyboardPress(page, back);
+    await expect(page).toHaveURL(/\/analyses$/);
   });
 
   test('keeps media confirmation, notices and background results readable and operable', async ({ page }) => {
@@ -297,6 +347,11 @@ test.describe('reflow at 320 CSS pixels', () => {
     const label = `${name} (administrator)`;
     await expectReadable(dialog.getByText(label, { exact: true }), label);
     const checkbox = dialog.getByRole('checkbox', { name: label });
+    await expectPointerTarget(checkbox);
+    await dialog.getByText(label, { exact: true }).click();
+    await expect(checkbox).toBeChecked();
+    await dialog.getByText(label, { exact: true }).click();
+    await expect(checkbox).not.toBeChecked();
     await tabTo(page, checkbox);
     await expect(checkbox).toBeInViewport({ ratio: 1 });
     await page.keyboard.press('Space');
