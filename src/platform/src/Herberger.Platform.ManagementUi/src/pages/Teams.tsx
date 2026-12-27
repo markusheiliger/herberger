@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -37,6 +38,10 @@ const checkingTeam = 'Checking team…';
 
 export function Teams() {
   const list = usePagedList('/teams', { key: teamKey });
+  const [unavailableTeams, setUnavailableTeams] = useState<ReadonlyMap<string, Team | undefined>>(new Map());
+  const markUnavailable = useCallback((id: string, latest: Team | undefined) => {
+    setUnavailableTeams((current) => new Map(current).set(id, latest));
+  }, []);
   const [editor, setEditor] = useState<{ team: Team; kind: 'name' | 'coaches' } | null>(null);
   const [archiving, setArchiving] = useState<{ team: Team; needsCheck: boolean } | null>(null);
   const listHeading = useRef<HTMLHeadingElement>(null);
@@ -52,6 +57,12 @@ export function Teams() {
     setEditor((current) => (current === editor ? null : current));
   };
   const updateTeam = (team: Team) => list.replace(team, teamKey);
+  // A page requested before the edit check can still contain an obsolete active row.
+  const items = list.items.flatMap((team) => {
+    if (!unavailableTeams.has(team.id)) return [team];
+    const latest = unavailableTeams.get(team.id);
+    return latest === undefined ? [] : [latest];
+  });
 
   return (
     <>
@@ -62,7 +73,7 @@ export function Teams() {
       </h2>
       <DataTable
         caption="Teams of the club"
-        list={list}
+        list={{ ...list, items }}
         rowKey={teamKey}
         empty="There are no teams yet. Create one with the form above."
         columns={[
@@ -109,6 +120,7 @@ export function Teams() {
           isDenied={list.isDenied}
           focusFallback={listHeading}
           onCurrent={updateTeam}
+          onUnavailable={markUnavailable}
           onDone={finishEdit}
         />
       ) : editor?.kind === 'coaches' ? (
@@ -118,6 +130,7 @@ export function Teams() {
           isDenied={list.isDenied}
           focusFallback={listHeading}
           onCurrent={updateTeam}
+          onUnavailable={markUnavailable}
           onDone={finishEdit}
         />
       ) : null}
@@ -198,12 +211,16 @@ function CreateTeamForm({
   );
 }
 
-interface TeamEditProps {
+interface TeamDialogActions {
   team: Team;
   isDenied: () => boolean;
   focusFallback: RefObject<HTMLHeadingElement | null>;
   onDone: (team?: Team) => void;
   onCurrent: (team: Team) => void;
+}
+
+interface TeamEditProps extends TeamDialogActions {
+  onUnavailable: (id: string, latest: Team | undefined) => void;
 }
 
 function ArchiveDialog({
@@ -214,7 +231,7 @@ function ArchiveDialog({
   onDone,
   needsCheck,
   onCheckRequired,
-}: TeamEditProps & { needsCheck: boolean; onCheckRequired: (id: string, required: boolean) => void }) {
+}: TeamDialogActions & { needsCheck: boolean; onCheckRequired: (id: string, required: boolean) => void }) {
   const action = useAction({ inlineErrors: true, isDenied });
   const [current, setCurrent] = useState(team);
   const [step, setStep] = useState<'confirm' | 'check' | 'review'>(needsCheck ? 'check' : 'confirm');
@@ -320,6 +337,7 @@ function TeamDialog({
   deniedTitle,
   denial,
   denialContext,
+  unavailable,
   onClose,
   focusFallback,
   children,
@@ -328,23 +346,30 @@ function TeamDialog({
   deniedTitle: string;
   denial: ApiError | null;
   denialContext?: string | undefined;
+  unavailable?: string | null;
   onClose: () => void;
   focusFallback: TeamEditProps['focusFallback'];
   children: ReactNode;
 }) {
   const close = useRef<HTMLButtonElement>(null);
+  const closeOnly = denial !== null || unavailable != null;
   useLayoutEffect(() => {
-    if (denial === null) return;
+    if (!closeOnly) return;
     const focused = document.activeElement;
     if (focused === document.body || focused === close.current?.closest('dialog')) close.current?.focus();
-  }, [denial]);
+  }, [closeOnly]);
   return (
     <Dialog title={denial === null ? title : deniedTitle} open onClose={onClose} focusFallback={focusFallback}>
-      {denial === null ? (
+      {unavailable !== undefined && (
+        <div aria-live="assertive">
+          {denial === null && unavailable !== null && <p className="field-error">{unavailable}</p>}
+        </div>
+      )}
+      {!closeOnly ? (
         children
       ) : (
         <>
-          <AccessDeniedNotice error={denial} resource="team details" context={denialContext} />
+          {denial !== null && <AccessDeniedNotice error={denial} resource="team details" context={denialContext} />}
           <div className="dialog-actions">
             <button ref={close} type="button" onClick={onClose}>
               Close
@@ -379,8 +404,6 @@ async function readCoaches(team: Team, read: ManagementRead) {
       seen.add(cursor);
     }
   } while (cursor !== null);
-  // Roster pages have no version of their own; bracket the traversal with exact team reads.
-  if ((await readTeam(team.id, read))?.version !== team.version) throw new RosterChanged();
   return assignments;
 }
 
@@ -397,15 +420,25 @@ function readTeamState(
         return request(path);
       };
       const latest = await readTeam(id, read);
-      const coaches = includeCoaches && latest !== undefined && !latest.archived ? await readCoaches(latest, read) : [];
-      return { latest, coaches };
+      const coaches: TeamCoach[] = [];
+      if (!includeCoaches || latest === undefined || latest.archived) return { latest, coaches };
+      const assignments = await readCoaches(latest, read).catch((error) => {
+        if (error instanceof ApiError && error.status === 404) return error;
+        throw error;
+      });
+      // Roster pages have no version of their own; bracket the traversal with exact team reads.
+      const checked = await readTeam(id, read);
+      if (checked === undefined || checked.archived) return { latest: checked, coaches };
+      if (assignments instanceof ApiError) throw assignments;
+      if (checked.version !== latest.version) throw new RosterChanged();
+      return { latest, coaches: assignments };
     },
     controller,
     new Error('Checking the team timed out.'),
   );
 }
 
-function useTeamEdit({ team, isDenied, onCurrent, onDone }: TeamEditProps, edit: 'name' | 'coaches') {
+function useTeamEdit({ team, isDenied, onCurrent, onUnavailable, onDone }: TeamEditProps, edit: 'name' | 'coaches') {
   const action = useAction({ inlineErrors: true, isDenied });
   const check = useAction({ inlineErrors: true, isDenied });
   const locked = useRef(false);
@@ -418,23 +451,39 @@ function useTeamEdit({ team, isDenied, onCurrent, onDone }: TeamEditProps, edit:
     saveCheckDenial ??
     (isAccessDenial(check.error) ? check.error : null) ??
     (isMutationAccessDenial(action.error) ? action.error : null);
-  const canCheck = denial === null && (unconfirmed || action.error?.status === 409 || action.error?.status === 412);
+  const unavailable =
+    current === undefined
+      ? 'This team could not be found. Close this dialog to return to the list.'
+      : current.archived
+        ? 'This team is archived. Close this dialog to return to the list.'
+        : null;
+  const canCheck =
+    denial === null &&
+    unavailable === null &&
+    (unconfirmed || action.error?.status === 409 || action.error?.status === 412);
+  const confirmUnavailable = useCallback(
+    (latest: Team | undefined) => {
+      setCurrent(latest);
+      onUnavailable(team.id, latest);
+    },
+    [onUnavailable, team.id],
+  );
 
   const loadCurrent = async () => {
     if (isDenied()) return;
     const { latest, coaches } = await readTeamState(team.id, edit === 'coaches', isDenied);
     if (isDenied()) return;
+    if (latest === undefined || latest.archived) {
+      confirmUnavailable(latest);
+      return;
+    }
     setCurrent(latest);
-    if (latest !== undefined) onCurrent(latest);
+    onCurrent(latest);
     const summary =
       edit === 'name'
-        ? `Current team name: ${latest?.name}.`
+        ? `Current team name: ${latest.name}.`
         : `Current coaches: ${coaches.map((coach) => coach.displayName).join(', ') || 'none'}.`;
-    setReview(
-      latest === undefined || latest.archived
-        ? 'This team is no longer editable. Close this dialog to return to the list.'
-        : `${summary} Your edits are still here. Review them before saving again.`,
-    );
+    setReview(`${summary} Your edits are still here. Review them before saving again.`);
     return { latest, coaches };
   };
 
@@ -462,7 +511,7 @@ function useTeamEdit({ team, isDenied, onCurrent, onDone }: TeamEditProps, edit:
     matches: (latest: Team, coaches: TeamCoach[]) => boolean,
     success: (updated: Team) => string,
   ) => {
-    if (isDenied() || locked.current) return;
+    if (isDenied() || locked.current || unavailable !== null) return;
     locked.current = true;
     try {
       setReview('');
@@ -489,7 +538,7 @@ function useTeamEdit({ team, isDenied, onCurrent, onDone }: TeamEditProps, edit:
             });
             if (result === undefined || isDenied()) return;
             const { latest, coaches } = result;
-            if (latest === undefined || latest.archived || !matches(latest, coaches)) {
+            if (!matches(latest, coaches)) {
               throw new UnconfirmedMutation('The save could not be confirmed. Review the current team and your draft.');
             }
             updated = latest;
@@ -498,7 +547,7 @@ function useTeamEdit({ team, isDenied, onCurrent, onDone }: TeamEditProps, edit:
         },
         { submitted },
       );
-      if (ok && !isDenied()) onDone(updated);
+      if (ok && updated !== undefined && !isDenied()) onDone(updated);
     } finally {
       setReconcilingSave(false);
       locked.current = false;
@@ -507,8 +556,7 @@ function useTeamEdit({ team, isDenied, onCurrent, onDone }: TeamEditProps, edit:
 
   const blocked =
     denial !== null ||
-    current === undefined ||
-    current.archived ||
+    unavailable !== null ||
     check.pending ||
     (unconfirmed && review === '') ||
     (edit === 'coaches' && canCheck && (review === '' || check.error !== null));
@@ -518,8 +566,10 @@ function useTeamEdit({ team, isDenied, onCurrent, onDone }: TeamEditProps, edit:
     checkCurrent,
     canCheck,
     denial,
+    unavailable,
     current,
     setCurrent,
+    confirmUnavailable,
     review,
     save,
     savePendingLabel: reconcilingSave ? checkingTeam : 'Saving…',
@@ -532,7 +582,6 @@ function useTeamEdit({ team, isDenied, onCurrent, onDone }: TeamEditProps, edit:
 function TeamSaveFeedback({ edit }: { edit: ReturnType<typeof useTeamEdit> }) {
   const { requestError, fieldErrors } = edit.action;
   const checkFailed = edit.canCheck && edit.check.error !== null;
-  const noLongerEditable = edit.current === undefined || edit.current.archived;
   return (
     <>
       <div role="alert">
@@ -542,7 +591,6 @@ function TeamSaveFeedback({ edit }: { edit: ReturnType<typeof useTeamEdit> }) {
           <p className="field-error">The current team could not be checked. Try checking again before saving.</p>
         ) : null}
       </div>
-      <div aria-live="assertive">{edit.canCheck && noLongerEditable && edit.review}</div>
       {edit.canCheck ? (
         <>
           <PendingButton
@@ -554,7 +602,7 @@ function TeamSaveFeedback({ edit }: { edit: ReturnType<typeof useTeamEdit> }) {
           >
             Check current team
           </PendingButton>
-          <p role="status">{noLongerEditable ? '' : edit.review}</p>
+          <p role="status">{edit.review}</p>
         </>
       ) : null}
     </>
@@ -585,6 +633,7 @@ function RenameDialog(props: TeamEditProps) {
       title={`Rename ${team.name}`}
       deniedTitle="Rename team"
       denial={edit.denial}
+      unavailable={edit.unavailable}
       onClose={edit.cancel}
       focusFallback={props.focusFallback}
     >
@@ -624,7 +673,7 @@ function RenameDialog(props: TeamEditProps) {
 function CoachesDialog(props: TeamEditProps) {
   const { team, isDenied } = props;
   const edit = useTeamEdit(props, 'coaches');
-  const { setCurrent } = edit;
+  const { confirmUnavailable, setCurrent } = edit;
   const [assignments, setAssignments] = useState<TeamCoach[] | null>(null);
   const [failure, setFailure] = useState<string | ApiError>('');
   const [attempt, setAttempt] = useState(0);
@@ -641,7 +690,7 @@ function CoachesDialog(props: TeamEditProps) {
       const { latest, coaches } = await readTeamState(team.id, true, isDenied, request);
       if (!cancelled && !isDenied()) {
         if (latest === undefined || latest.archived) {
-          setFailure('This team is no longer editable. Close this dialog to return to the list.');
+          confirmUnavailable(latest);
           return;
         }
         restoreCancel.current = document.activeElement === cancel.current;
@@ -663,7 +712,7 @@ function CoachesDialog(props: TeamEditProps) {
       cancelled = true;
       request.abort();
     };
-  }, [attempt, isDenied, setCurrent, team.id]);
+  }, [attempt, confirmUnavailable, isDenied, setCurrent, team.id]);
 
   const denial = typeof failure === 'string' ? edit.denial : failure;
   return (
@@ -671,6 +720,7 @@ function CoachesDialog(props: TeamEditProps) {
       title={`Coaches of ${team.name}`}
       deniedTitle="Edit coaches"
       denial={denial}
+      unavailable={edit.unavailable}
       onClose={edit.cancel}
       focusFallback={props.focusFallback}
     >

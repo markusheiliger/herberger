@@ -28,6 +28,38 @@ const team = {
   coachAssignmentVersion: 2,
 };
 
+const archivedTeam = { ...team, archived: true, version: 3 };
+const teamPath = `/teams/${team.id}`;
+const missingTeam = { path: teamPath, status: 404, body: { title: 'Not found' } };
+
+async function closeUnavailableTeam(dialog: HTMLElement, user: ReturnType<typeof userEvent.setup>, archived: boolean) {
+  const form = within(dialog);
+  const message = archived
+    ? 'This team is archived. Close this dialog to return to the list.'
+    : 'This team could not be found. Close this dialog to return to the list.';
+  expect((await form.findByText(message)).closest('[aria-live="assertive"]')).not.toBeNull();
+  expect(form.getAllByText(message)).toHaveLength(1);
+  expect(
+    form.queryByText(/could not be confirmed|check the current team|review (the current team|them)|team changed/i),
+  ).not.toBeInTheDocument();
+  const close = form.getByRole('button', { name: 'Close' });
+  expect(form.getAllByRole('button')).toEqual([close]);
+  expect(close).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(dialog).not.toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'All teams' })).toHaveFocus();
+  for (const name of ['Rename U17', 'Edit coaches of U17', 'Archive team U17']) {
+    expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+  }
+  if (archived) {
+    expect(
+      within(screen.getByRole('row', { name: /U17/ })).getByRole('cell', { name: 'Archived' }),
+    ).toBeInTheDocument();
+  } else {
+    expect(screen.queryByRole('cell', { name: 'U17' })).not.toBeInTheDocument();
+  }
+}
+
 const verificationProblem = {
   title: 'Forbidden',
   detail: 'The request could not be verified. Reload the page and try again.',
@@ -463,26 +495,94 @@ test('a stale rename keeps the draft and can be retried with the checked version
   ]);
 });
 
-test('checking an archived team alerts that the edit can no longer be saved', async () => {
-  const path = `/teams/${team.id}`;
-  fakeApi([
+test.each([
+  { scenario: 'archived during the roster read', archived: true, readRoster: true },
+  { scenario: 'missing during the roster read', archived: false, readRoster: true },
+  { scenario: 'missing on the first read', archived: false, readRoster: false },
+])('opening the coach editor for a team $scenario offers only Close', async ({ archived, readRoster }) => {
+  const pending = deferred();
+  const routes: FakeRoute[] = [
     { path: '/me', body: administrator },
     { path: '/teams', body: page([team]) },
-    { method: 'PATCH', path, status: 409, body: { title: 'Team changed. Check the current team.' } },
-    { path, body: { ...team, archived: true } },
+    readRoster ? { path: teamPath, body: team } : { ...missingTeam, delay: pending.promise },
+    {
+      path: `${teamPath}/coaches`,
+      delay: pending.promise,
+      ...(archived ? { body: page([]) } : { status: 404, body: { title: 'Not found' } }),
+    },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await user.click(await screen.findByRole('button', { name: 'Edit coaches of U17' }));
+  const dialog = screen.getByRole('dialog', { name: 'Coaches of U17' });
+  expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+  expect(within(dialog).getByRole('button', { name: 'Save coaches' })).toBeDisabled();
+  if (readRoster) {
+    await vi.waitFor(() => expect(calls.some(({ path }) => path.startsWith(`${teamPath}/coaches?`))).toBe(true));
+    routes.push(archived ? { path: teamPath, body: archivedTeam } : missingTeam);
+  }
+  pending.resolve();
+
+  await closeUnavailableTeam(dialog, user, archived);
+  expect(calls.every(({ method }) => method === 'GET')).toBe(true);
+});
+
+test('explicitly checking an archived team removes stale rename guidance and actions', async () => {
+  const calls = fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team], 'later') },
+    { path: '/teams?limit=50&cursor=later', body: page([team, { ...team, id: 'another-team', name: 'U19' }]) },
+    { method: 'PATCH', path: teamPath, status: 409, body: { title: 'Team changed. Check the current team.' } },
+    { path: teamPath, body: archivedTeam },
   ]);
   const user = userEvent.setup();
   renderApp('/teams');
   await user.click(await screen.findByRole('button', { name: 'Rename U17' }));
   const dialog = await screen.findByRole('dialog', { name: 'Rename U17' });
-  const alert = dialog.querySelector('[aria-live="assertive"]');
-  expect(alert).toBeEmptyDOMElement();
   const form = within(dialog);
   await user.click(form.getByRole('button', { name: 'Save name' }));
   await user.click(await form.findByRole('button', { name: 'Check current team' }));
-  await vi.waitFor(() =>
-    expect(alert).toHaveTextContent('This team is no longer editable. Close this dialog to return to the list.'),
+  await closeUnavailableTeam(dialog, user, true);
+  await user.click(screen.getByRole('button', { name: 'Load more' }));
+  expect(await screen.findByRole('cell', { name: 'U19' })).toBeInTheDocument();
+  expect(screen.getByRole('cell', { name: 'Archived' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Rename U17' })).not.toBeInTheDocument();
+  expect(calls.filter(({ method }) => method !== 'GET').map(({ method }) => method)).toEqual(['PATCH']);
+});
+
+test.each([
+  { method: 'PATCH', opener: 'Rename U17', title: 'Rename U17', save: 'Save name', archived: true },
+  { method: 'PUT', opener: 'Edit coaches of U17', title: 'Coaches of U17', save: 'Save coaches', archived: false },
+])('a team confirmed unavailable after an unconfirmed $method offers only Close', async (operation) => {
+  const roster = `${teamPath}/coaches`;
+  const pending = deferred();
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team]) },
+    { path: teamPath, body: team },
+    { path: '/members', body: page([coach]) },
+    { path: roster, body: page([]) },
+    { method: operation.method, path: operation.method === 'PUT' ? roster : teamPath, failure: 'transport' },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await user.click(await screen.findByRole('button', { name: operation.opener }));
+  const dialog = screen.getByRole('dialog', { name: operation.title });
+  const form = within(dialog);
+  if (operation.method === 'PUT') await user.click(await form.findByLabelText(coach.displayName));
+  routes.push(
+    operation.archived
+      ? { path: teamPath, body: archivedTeam, delay: pending.promise }
+      : { ...missingTeam, delay: pending.promise },
   );
+  await user.click(form.getByRole('button', { name: operation.save }));
+  expect(await form.findByRole('button', { name: 'Checking team…' })).toHaveFocus();
+  pending.resolve();
+
+  await closeUnavailableTeam(dialog, user, operation.archived);
+  expect(calls.filter(({ method }) => method !== 'GET').map(({ method }) => method)).toEqual([operation.method]);
 });
 
 test('a rejected coach save is announced in the dialog without losing the selection or focus', async () => {
