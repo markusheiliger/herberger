@@ -309,6 +309,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T434
 - **Occurrences**: `Herberger.Platform.Api/Management/AuthEndpoints.cs` returns the standard 404 directly in `ActivateAsync` and `ResetPasswordAsync` after rejecting the link, bypassing the existing `AccessDenialRecorder` path.
 
+### Deterministic Management session timing fixtures
+
+- **Rule**: Each timed session action must establish its intended initial state before measuring that action. Isolated passes do not replace a passing full suite, and a setup failure is not evidence that the action missed its feedback budget.
+- **Sources**: Constitution VII/IX; plan: testing; FR-016; US2/AC5; SC-006; T060/T127.
+- **Tasks**: T435
+- **Occurrences**: `Herberger.Platform.ManagementUi/e2e/performance.spec.ts`, unknown-address session retries on entry. The full suite timed out at the initial session-unavailable alert before measuring a retry (197 passed, 1 failed). The entry and unconfirmed-sign-out variants share the setup and both passed three isolated repetitions.
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -345,6 +352,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Requirement**: SC-002/007/008, FR-015, US2/AC6, Constitution VI–VIII, `quickstart.md`: §7.
 - **Open question**: What evidence from a first-time operator, club administrator, accessibility reviewer and independent reviewer will establish the human acceptance criteria for this revision?
 - **Evidence**: The quickstart defines the manual checks and supplies blank result tables. The runner can exercise automated startup, keyboard and axe checks but cannot supply a first-time operator or administrator, a full manual WCAG and assistive-technology review, or independent review evidence.
+
+### OD6: Meaning of optional Staff report text
+
+- **Quality word**: optional progress message and failure reason.
+- **Requirement**: FR-029, FR-031, FR-033; `contracts/staff-api.md`: Job endpoints.
+- **Open question**: Are the request fields `message` and `failureReason` accepted for compatibility only, or should the Staff contract promise a bounded, safe use of caller-supplied context? Untrusted diagnostic text must not become a raw user-facing reason.
+- **Evidence**: The Staff contract and `src/shared/platform-api/staff.v1.openapi.yaml` accept both fields without saying how they affect the stored report. In `Herberger.Platform.Api/Staff/JobEndpoints.cs`, `ProgressAsync` forwards only the progress percentage, and `ReportOutcomeAsync` derives a Platform-authored reason with `JobAttempt.FailureReasonOf` without using the supplied text. Claim renewal, failure status and idempotent outcome replay do not depend on that text.
 
 ## Round log
 
@@ -405,3 +419,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 141 · gaps 1 · settled 4 · new open decisions 1
 - 2026-12-27 · no tasks · gaps 0 · settled 3 · new open decisions 1
 - 2026-12-27 · Phase 142 · gaps 2 · settled 1 · new open decisions 1
+- 2026-12-27 · Phase 143 · gaps 1 · settled 2 · new open decisions 1
