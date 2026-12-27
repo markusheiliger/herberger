@@ -328,7 +328,9 @@ public sealed class ComposeStampSmokeTests
         await WaitUntilAsync(async ct => Guid.TryParse(await SqlAsync(directory, $$"""
             SELECT j.id FROM app.analysis a JOIN wfc."Workflow" w ON w."InstanceId"::text = a.workflow_instance_id
             JOIN app.job j ON j.analysis_id = a.id AND j.id = (w."Data"::jsonb->>'JobId')::uuid
-            WHERE a.id = '{{analysis}}' AND a.stage = 'detecting' AND j.kind = 'detection' AND j.state = 'available';
+            JOIN wfc."Subscription" s ON s."WorkflowId" = w."InstanceId"
+                AND s."EventName" = 'job-attempt-ended' AND s."EventKey" = replace(j.id::text, '-', '')
+            WHERE a.id = '{{analysis}}' AND a.stage = 'waiting' AND j.kind = 'detection' AND j.state = 'available';
             """, ct), out job) && job != Guid.Empty, cancellation);
 
         AssertSucceeded(await RunDockerAsync(directory, ["pause", init], cancellation));
