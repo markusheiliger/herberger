@@ -13,6 +13,7 @@ public sealed partial class SecretRedactor(IReadOnlyList<string> secretValues)
     public string Redact(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
+        text = AccountLinkPattern().Replace(text, "${path}" + Mask);
         text = UrlCredentialsPattern().Replace(text, m =>
             m.Groups["scheme"].Value +
             (m.Groups["userinfo"].Success ? Mask + "@" : string.Empty) +
@@ -28,6 +29,9 @@ public sealed partial class SecretRedactor(IReadOnlyList<string> secretValues)
 
     [GeneratedRegex(@"(?<prefix>\b(?:hm_|hj_|Bearer\s+|Password=))(?:""[^""]*""|'[^']*'|[^\s;,""']+)", RegexOptions.IgnoreCase)]
     private static partial Regex CredentialPattern();
+
+    [GeneratedRegex(@"(?<path>/(?:api/management/v1/auth/)?(?:invitations|recovery)/)(?:[a-z0-9_-]|%[0-9a-f]{2})+", RegexOptions.IgnoreCase)]
+    private static partial Regex AccountLinkPattern();
 
     [GeneratedRegex(@"(?<scheme>https?://)(?:(?<userinfo>[^\s/?#@""'<>]+)@)?(?<location>[^\s?#""'<>]+)(?:(?<delimiter>[?#])[^\s""'<>]*)?", RegexOptions.IgnoreCase)]
     private static partial Regex UrlCredentialsPattern();
