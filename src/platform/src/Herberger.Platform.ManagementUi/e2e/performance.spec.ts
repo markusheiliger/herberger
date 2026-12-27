@@ -319,6 +319,56 @@ test('rejected Staff Manager secret copies meet the feedback budgets', async ({ 
   expectWithinBudget(timings);
 });
 
+for (const failure of ['missing Clipboard API', 'synchronous writeText error'] as const) {
+  test(`immediate Staff Manager secret copy failure (${failure}) shows fresh feedback on each attempt`, async ({
+    page,
+  }) => {
+    const dialog = await openClipboardDialog(page);
+    await page.evaluate((failure) => {
+      if (failure === 'missing Clipboard API') {
+        Object.defineProperty(navigator, 'clipboard', { value: undefined });
+      } else {
+        navigator.clipboard.writeText = () => {
+          throw new DOMException('Clipboard unavailable', 'NotAllowedError');
+        };
+      }
+    }, failure);
+
+    const copy = dialog.getByRole('button', { name: 'Copy secret', exact: true });
+    const alert = dialog.getByRole('alert');
+    const timings: Array<Timing & { action: string }> = [];
+    await expect(alert).toBeEmpty();
+    for (const attempt of [1, 2]) {
+      timings.push({
+        action: `${failure}, attempt ${attempt}`,
+        ...(await measure(
+          copy,
+          { selector: 'dialog[open] [role="alert"]', text: clipboardRejected },
+          {
+            pending: clipboardPending,
+            pendingControlText: 'Copying…',
+            requirePending: true,
+            allowRepeatedResult: attempt === 2,
+          },
+        )),
+      });
+      await expect(alert).toHaveText(clipboardRejected);
+      await expect(copy).toBeFocused();
+      await expect(copy).toBeEnabled();
+      await expect(dialog).not.toContainText(clipboardRegistration.secret);
+    }
+    expectWithinBudget(timings);
+
+    const secret = dialog.getByLabel('Secret', { exact: true });
+    await secret.focus();
+    expect(await secret.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd])).toEqual([
+      0,
+      clipboardRegistration.secret.length,
+    ]);
+    await expect(secret).toHaveValue(clipboardRegistration.secret);
+  });
+}
+
 for (const lateOutcome of ['success', 'rejection'] as const) {
   test(`a stalled Staff Manager secret copy keeps manual guidance after late ${lateOutcome}`, async ({ page }) => {
     await page.clock.install({ time: new Date(fixtureDate) });
