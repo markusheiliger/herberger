@@ -82,6 +82,234 @@ const receiptDelivery = {
   createdAt: receiptCreatedAt,
 };
 
+test.describe('reflow at 320 CSS pixels', () => {
+  test.use({ viewport: { width: 320, height: 480 } });
+
+  const name = 'LongDisplayName'.repeat(8);
+  const email = `${'a'.repeat(64)}@${'b'.repeat(63)}.example.org`;
+  const fileName = `${'MatchRecording'.repeat(12)}.mkv`;
+  const teamName = 'JuniorFootball'.repeat(8);
+  const matchTitle = 'ChampionshipMatch'.repeat(10);
+  const me = { id: randomUUID(), displayName: name, email, isAdministrator: true, notificationEmailsEnabled: true };
+
+  test.beforeEach(async ({ page }) => {
+    await page.route('**/api/management/v1/me', (route) => route.fulfill({ json: me }));
+  });
+
+  async function expectNoHorizontalScroll(container: Locator) {
+    await expect
+      .poll(() => container.evaluate((element) => element.scrollWidth - element.clientWidth))
+      .toBeLessThanOrEqual(0);
+  }
+
+  async function expectReadable(text: Locator, contents: string) {
+    await expect(text).toHaveText(contents);
+    await text.scrollIntoViewIfNeeded();
+    await expect(text).toBeInViewport();
+    expect(
+      await text.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const clip = element.closest('dialog, [role="region"].table-wrap');
+        const { left, right } = clip?.getBoundingClientRect() ?? {
+          left: 0,
+          right: document.documentElement.clientWidth,
+        };
+        return [...range.getClientRects()].every((rect) => rect.left >= left && rect.right <= right);
+      }),
+    ).toBe(true);
+  }
+
+  async function expectDialogReflows(dialog: Locator) {
+    await expect(dialog).toBeVisible();
+    await expectNoHorizontalScroll(dialog);
+    await expect(dialog).toBeInViewport({ ratio: 1 });
+  }
+
+  test('keeps the full shell identity and Settings form available', async ({ page }) => {
+    await page.route('**/api/management/v1/me/notification-settings', (route) =>
+      route.fulfill({ json: { ...me, notificationEmailsEnabled: false } }),
+    );
+    await page.goto('/settings');
+    const header = page.getByRole('banner');
+    const signOut = header.getByRole('button', { name: 'Sign out' });
+    await expectReadable(header.locator('p').filter({ has: signOut }), `Signed in as ${name} Sign out`);
+    await tabTo(page, signOut);
+    await expect(signOut).toBeInViewport({ ratio: 1 });
+    const main = page.getByRole('main');
+    const identity = `Signed in as ${name} (${email}).`;
+    await expectReadable(main.getByText(identity, { exact: true }), identity);
+
+    const preference = main.getByRole('checkbox', { name: 'Send me notification emails' });
+    await tabTo(page, preference);
+    await page.keyboard.press('Space');
+    await expect(preference).not.toBeChecked();
+    await keyboardPress(page, main.getByRole('button', { name: 'Save settings' }));
+    await expect(main.getByText('Last confirmed preference: Off.')).toBeVisible();
+    await expectNoHorizontalScroll(page.locator('html'));
+  });
+
+  test('keeps long filenames and analysis metadata readable outside tables', async ({ page }) => {
+    const analysis = {
+      ...receiptAnalysis,
+      videoFileName: fileName,
+      matchTitle,
+      teamName,
+      requestedByName: name,
+    };
+    await page.route(`**/api/management/v1/analyses/${analysis.id}`, (route) => route.fulfill({ json: analysis }));
+    await page.goto(`/analyses/${analysis.id}`);
+
+    const main = page.getByRole('main');
+    await expectReadable(main.getByRole('heading', { name: fileName }), fileName);
+    for (const value of [matchTitle, teamName, name]) {
+      await expectReadable(main.getByText(value, { exact: true }), value);
+    }
+    await expect(main.getByRole('listitem')).toHaveText('Overlay video (100 bytes)');
+    await expectNoHorizontalScroll(page.locator('html'));
+  });
+
+  test('keeps media confirmation, notices and background results readable and operable', async ({ page }) => {
+    const video = { ...receiptVideo, originalFileName: fileName, matchTitle, teamName };
+    let removed = false;
+    await page.route('**/api/management/v1/videos?*', (route) =>
+      route.fulfill({ json: { items: removed ? [] : [video], nextCursor: null } }),
+    );
+    await page.route(`**/api/management/v1/videos/${video.id}?*`, (route) => {
+      removed = true;
+      return route.fulfill({
+        status: 202,
+        json: { status: 'completed', totalObjects: 1, remainingObjects: 0, discovering: false },
+      });
+    });
+    await page.goto('/media');
+
+    await keyboardPress(page, page.getByRole('button', { name: `Delete video ${fileName} of ${matchTitle}` }));
+    const dialog = page.getByRole('dialog', { name: 'Delete video' });
+    const message = `Delete ${fileName} of ${matchTitle} (${teamName})? Coaches lose access immediately. Any active analyses are withdrawn, and their jobs lose Platform access immediately. The video, its prepared copy and its processing results are removed from storage in the background. This can't be undone.`;
+    await expectDialogReflows(dialog);
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await page.keyboard.press('PageUp');
+    await expect(dialog.getByRole('heading')).toBeInViewport({ ratio: 1 });
+    await expectReadable(dialog.getByText(message, { exact: true }), message);
+    const confirm = dialog.getByRole('button', { name: 'Delete video' });
+    await tabTo(page, confirm);
+    await expect(confirm).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Enter');
+    await expect(dialog).toBeHidden();
+
+    await expectReadable(
+      page.getByRole('status'),
+      `${fileName} was removed from coach access. Storage cleanup is queued.`,
+    );
+    const operations = page.getByRole('region', { name: 'Background operations' });
+    const cleanup = `${fileName}: Storage cleanup complete.`;
+    await expectReadable(operations.getByText(cleanup, { exact: true }), cleanup);
+    const dismiss = operations.getByRole('button', { name: `Dismiss result for ${fileName}` });
+    await tabTo(page, dismiss);
+    await expect(dismiss).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Enter');
+    await expect(operations).toBeHidden();
+    await expectNoHorizontalScroll(page.locator('html'));
+  });
+
+  test('confines Staff Manager job history scrolling to a keyboard-accessible table', async ({ page }) => {
+    const collection = '**/api/management/v1/staff-managers';
+    const manager = {
+      id: randomUUID(),
+      displayName: name,
+      contactEmail: email,
+      status: 'active',
+      registeredAt: receiptCreatedAt,
+    };
+    const attempt = {
+      id: randomUUID(),
+      jobId: randomUUID(),
+      jobKind: 'detection',
+      attemptNumber: 1,
+      claimedAt: receiptCreatedAt,
+      progressPercent: 40,
+      result: 'failed',
+      failureReason: 'The input video could not be read.',
+    };
+    const secret = 'a'.repeat(64);
+    await page.route(`${collection}?*`, (route) => route.fulfill({ json: { items: [manager], nextCursor: null } }));
+    await page.route(collection, (route) => route.fulfill({ status: 201, json: { ...manager, secret } }));
+    await page.route(`${collection}/${manager.id}/attempts?*`, (route) =>
+      route.fulfill({ json: { items: [attempt], nextCursor: null } }),
+    );
+    await page.goto('/staff-managers');
+
+    await page.getByLabel('Name', { exact: true }).fill(name);
+    await page.getByLabel('Contact email').fill(email);
+    await keyboardPress(page, page.getByRole('button', { name: 'Register Staff Manager' }));
+    const credentials = page.getByRole('dialog', { name: `Secret for ${name}` });
+    await expectDialogReflows(credentials);
+    await expectReadable(credentials.getByRole('heading'), `Secret for ${name}`);
+    const secretField = credentials.getByRole('textbox', { name: 'Secret' });
+    await expect(secretField).toHaveValue(secret);
+    await tabTo(page, secretField);
+    await expect(secretField).toBeInViewport({ ratio: 1 });
+    await keyboardPress(page, credentials.getByRole('button', { name: 'I have stored the secret' }));
+
+    const opener = page.getByRole('button', { name: `Show jobs of ${name}` });
+    await keyboardPress(page, opener);
+    const jobs = page.getByRole('dialog', { name: `Jobs of ${name}` });
+    await expectDialogReflows(jobs);
+    await expectReadable(jobs.getByRole('heading'), `Jobs of ${name}`);
+    const region = jobs.getByRole('region', { name: `Jobs claimed by ${name}` });
+    const reason = region.getByRole('cell', { name: attempt.failureReason });
+    await expect(reason).toHaveText(attempt.failureReason);
+    await tabTo(page, region);
+    await expect.poll(() => region.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeGreaterThan(0);
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(() => region.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+    await expectReadable(reason, attempt.failureReason);
+    await expectNoHorizontalScroll(jobs);
+    await expectNoHorizontalScroll(page.locator('html'));
+    const close = jobs.getByRole('button', { name: 'Close' });
+    await tabTo(page, close);
+    await expect(close).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Enter');
+    await expect(opener).toBeFocused();
+  });
+
+  test('wraps long coach picker labels without losing the checkbox or form actions', async ({ page }) => {
+    const team = { id: randomUUID(), name: teamName, archived: false, version: 1, coachAssignmentVersion: 1 };
+    const member = { id: randomUUID(), displayName: name, email, status: 'active', isAdministrator: true, version: 1 };
+    const collection = '**/api/management/v1/teams';
+    await page.route(`${collection}?*`, (route) => route.fulfill({ json: { items: [team], nextCursor: null } }));
+    await page.route(`${collection}/${team.id}/coaches?*`, (route) =>
+      route.fulfill({ json: { items: [], nextCursor: null } }),
+    );
+    await page.route('**/api/management/v1/members?*', (route) =>
+      route.fulfill({ json: { items: [member], nextCursor: null } }),
+    );
+    await page.goto('/teams');
+    const opener = page.getByRole('button', { name: `Edit coaches of ${teamName}` });
+    await keyboardPress(page, opener);
+
+    const dialog = page.getByRole('dialog', { name: `Coaches of ${teamName}` });
+    await expectDialogReflows(dialog);
+    await expectReadable(dialog.getByRole('heading'), `Coaches of ${teamName}`);
+    const label = `${name} (administrator)`;
+    await expectReadable(dialog.getByText(label, { exact: true }), label);
+    const checkbox = dialog.getByRole('checkbox', { name: label });
+    await tabTo(page, checkbox);
+    await expect(checkbox).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Space');
+    await expect(checkbox).toBeChecked();
+    const save = dialog.getByRole('button', { name: 'Save coaches' });
+    await expect(save).toBeEnabled();
+    await tabTo(page, save);
+    await expect(save).toBeInViewport({ ratio: 1 });
+    await expectNoHorizontalScroll(dialog);
+    await expectNoHorizontalScroll(page.locator('html'));
+    await keyboardPress(page, dialog.getByRole('button', { name: 'Cancel' }));
+    await expect(opener).toBeFocused();
+  });
+});
+
 for (const scenario of [
   {
     page: '/media',

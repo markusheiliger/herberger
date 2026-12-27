@@ -15,6 +15,7 @@
 
 body {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 :focus-visible {
@@ -81,6 +82,7 @@ body {
 
 .signed-in-as {
   margin: 0 0 0 auto;
+  min-inline-size: 0;
 }
 
 main {
@@ -97,6 +99,8 @@ select,
 input {
   font: inherit;
   min-height: 2rem;
+  max-inline-size: 100%;
+  min-inline-size: 0;
 }
 
 button {
@@ -188,6 +192,7 @@ button[aria-busy='true'] {
 }
 
 .checkbox input {
+  flex: none;
   width: 1.25rem;
   height: 1.25rem;
   min-height: 0;
@@ -197,6 +202,11 @@ fieldset {
   border: 1px solid var(--border);
   border-radius: 4px;
   margin: 0 0 1rem;
+  min-inline-size: 0;
+}
+
+legend {
+  max-inline-size: 100%;
 }
 
 .notices .notice {
@@ -232,6 +242,10 @@ fieldset {
   overflow-x: auto;
 }
 
+.table-wrap:focus-visible {
+  outline-offset: -3px;
+}
+
 table {
   border-collapse: collapse;
   width: 100%;
@@ -252,6 +266,10 @@ td {
   border-bottom: 1px solid #d0d7de;
 }
 
+th {
+  overflow-wrap: normal;
+}
+
 .row-actions {
   display: flex;
   flex-wrap: wrap;
@@ -263,19 +281,22 @@ td {
   color: var(--muted);
 }
 
-dialog {
+.app-dialog {
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 1.25rem 1.5rem;
-  max-width: 32rem;
+  max-inline-size: min(32rem, calc(100% - 2rem));
+  max-block-size: calc(100% - 2rem);
+  overflow: auto;
 }
 
-dialog::backdrop {
+.app-dialog::backdrop {
   background: rgb(0 0 0 / 40%);
 }
 
 .dialog-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 0.75rem;
   margin-top: 1rem;

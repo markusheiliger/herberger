@@ -20,6 +20,7 @@ interface DataTableProps<T> {
 /** An accessible table of one paged list, with "Load more" and an empty state that says what to do. */
 export class DataTable<T> extends Component<DataTableProps<T>> {
   private readonly firstNewRow = createRef<HTMLTableRowElement>();
+  private readonly tableRegion = createRef<HTMLDivElement>();
   private readonly tableCaption = createRef<HTMLTableCaptionElement>();
   private readonly body = createRef<HTMLTableSectionElement>();
   private readonly emptyState = createRef<HTMLParagraphElement>();
@@ -28,7 +29,8 @@ export class DataTable<T> extends Component<DataTableProps<T>> {
   getSnapshotBeforeUpdate(): Element | null {
     const focused = document.activeElement;
     if ((!this.props.preserveRowFocus && !this.props.list.accessDenied) || focused === null) return null;
-    return focused === this.tableCaption.current ||
+    return focused === this.tableRegion.current ||
+      focused === this.tableCaption.current ||
       focused === this.emptyState.current ||
       this.body.current?.contains(focused)
       ? focused
@@ -48,43 +50,45 @@ export class DataTable<T> extends Component<DataTableProps<T>> {
     const isEmpty = !list.loading && list.items.length === 0 && !list.hasMore && !finalPage;
 
     return (
-      <div className="table-wrap">
+      <>
         {firstPageFailed || (list.firstPageRetry && list.loading && !list.hasMore) ? null : isEmpty ? (
           <p className="empty" ref={this.emptyState} tabIndex={-1}>
             {empty}
           </p>
         ) : (
-          <table>
-            <caption ref={this.tableCaption} tabIndex={-1}>
-              {caption}
-            </caption>
-            <thead>
-              <tr>
-                {columns.map((column) => (
-                  <th key={column.header} scope="col">
-                    {column.header}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody ref={this.body}>
-              {list.items.map((item, index) => {
-                const firstOnFinalPage =
-                  finalPage && list.appended !== null && index === list.items.length - list.appended;
-                return (
-                  <tr
-                    key={rowKey(item)}
-                    ref={firstOnFinalPage ? this.firstNewRow : undefined}
-                    tabIndex={firstOnFinalPage ? -1 : undefined}
-                  >
-                    {columns.map((column) => (
-                      <td key={column.header}>{column.cell(item)}</td>
-                    ))}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <div className="table-wrap" role="region" aria-label={caption} tabIndex={0} ref={this.tableRegion}>
+            <table>
+              <caption ref={this.tableCaption} tabIndex={-1}>
+                {caption}
+              </caption>
+              <thead>
+                <tr>
+                  {columns.map((column) => (
+                    <th key={column.header} scope="col">
+                      {column.header}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody ref={this.body}>
+                {list.items.map((item, index) => {
+                  const firstOnFinalPage =
+                    finalPage && list.appended !== null && index === list.items.length - list.appended;
+                  return (
+                    <tr
+                      key={rowKey(item)}
+                      ref={firstOnFinalPage ? this.firstNewRow : undefined}
+                      tabIndex={firstOnFinalPage ? -1 : undefined}
+                    >
+                      {columns.map((column) => (
+                        <td key={column.header}>{column.cell(item)}</td>
+                      ))}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
         <PageContinuation
           list={list}
@@ -105,7 +109,7 @@ export class DataTable<T> extends Component<DataTableProps<T>> {
               <p role="alert">{list.error.message}</p>
             ))}
         </PageContinuation>
-      </div>
+      </>
     );
   }
 }

@@ -45,6 +45,7 @@ export function Dialog({ title, open, onClose, children, focusFallback, focusOpe
 
   return (
     <dialog
+      className="app-dialog"
       ref={ref}
       aria-labelledby={titleId}
       onCancel={(event) => {
