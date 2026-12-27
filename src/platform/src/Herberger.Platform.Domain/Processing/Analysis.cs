@@ -21,8 +21,12 @@ public enum AnalysisStage
 /// </summary>
 public sealed class Analysis
 {
-    public const string DetectionFailedReason = "Detection didn't succeed after 3 attempts. Contact a club administrator before requesting another analysis.";
-    public const string RenderingFailedReason = "Rendering didn't succeed after 3 attempts. Contact a club administrator before requesting another analysis.";
+    private const string DetectionFailure = "Detection didn't succeed after 3 attempts.";
+    private const string RenderingFailure = "Rendering didn't succeed after 3 attempts.";
+    private const string FailureNextStep = "Contact a club administrator before requesting another analysis.";
+
+    public const string DetectionFailedReason = $"{DetectionFailure} {FailureNextStep}";
+    public const string RenderingFailedReason = $"{RenderingFailure} {FailureNextStep}";
 
     public required Guid Id { get; init; }
 
@@ -73,7 +77,14 @@ public sealed class Analysis
     public Result Withdraw(DateTimeOffset now) => Change(AnalysisStage.Withdrawn, null, now);
 
     /// <summary>The user-safe reason for an analysis whose job of this kind ran out of attempts.</summary>
-    public static string FailureReasonFor(JobKind kind) => kind == JobKind.Detection ? DetectionFailedReason : RenderingFailedReason;
+    public static string FailureReasonFor(JobKind kind, string? storedCause = null)
+    {
+        var failure = kind == JobKind.Detection ? DetectionFailure : RenderingFailure;
+        var safeCause = JobAttempt.PublicFailureReason(storedCause);
+        return safeCause is not null && string.Equals(safeCause, storedCause, StringComparison.Ordinal)
+            ? $"{failure} Reason: {safeCause}. {FailureNextStep}"
+            : $"{failure} {FailureNextStep}";
+    }
 
     private Result Change(AnalysisStage target, string? reason, DateTimeOffset now)
     {

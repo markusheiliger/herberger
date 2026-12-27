@@ -141,7 +141,7 @@ public sealed class SettleJobStep(PlatformDatabase database, IEmailOutbox outbox
                 return null;
 
             case JobState.Failed:
-                var reason = Analysis.FailureReasonFor(kind);
+                var reason = Analysis.FailureReasonFor(kind, job.FailureReason);
                 if (await AdvanceAsync(session, AnalysisStage.Failed, reason, now, cancellationToken).ConfigureAwait(false))
                 {
                     await NotifyAsync(session, EmailTemplate.AnalysisFailed, reason, cancellationToken).ConfigureAwait(false);

@@ -2,7 +2,9 @@ using System.Net;
 using System.Text;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.Domain.Processing;
+using Herberger.Platform.Email.Dispatch;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.Processing.Jobs;
 using Herberger.Platform.Processing.Workflows;
 using Microsoft.Extensions.DependencyInjection;
 using WorkflowCore.Interface;
@@ -74,24 +76,88 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
         Assert.Equal(0L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.email_delivery"));
     }
 
-    [Fact]
-    public async Task A_final_job_failure_fails_the_analysis_with_a_user_safe_reason()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_final_job_failure_preserves_its_safe_cause_for_both_roles_and_the_requester_email(bool render)
     {
-        await using var factory = await CreateAsync(postgres, objectStore);
+        await using var relay = new SmtpCaptureServer();
+        await using var factory = await CreateAsync(postgres, objectStore, relay.Port);
         using var club = await AnalysisDriver.ClubAsync(factory);
         var analysisId = await club.RequestAsync();
         var jobId = await club.WaitForJobAsync(analysisId, "detection");
+        if (render)
+        {
+            var (_, detection) = await club.Manager.ClaimAsync(jobId);
+            await AnalysisDriver.SucceedAsync(factory, detection, "detection-results", "{}"u8.ToArray());
+            jobId = await club.WaitForJobAsync(analysisId, "render");
+        }
 
         await club.FailAsync(jobId, 2);
-        Assert.Equal("waiting", await club.StageAsync(analysisId));
-        await club.FailAsync(jobId, 1);
+        Assert.Equal(render ? "rendering" : "waiting", await club.StageAsync(analysisId));
+        var (_, credential) = await club.Manager.ClaimAsync(jobId);
+        if (render)
+        {
+            factory.Time.Advance(JobAttempt.ClaimLifetime);
+            var coordinator = factory.Services.GetRequiredService<JobCoordinator>();
+            Assert.Equal(1, await coordinator.ExpireStaleClaimsAsync(TestContext.Current.CancellationToken));
+        }
+        else
+        {
+            using var job = StaffSession.For(factory, credential);
+            using var response = await job.SendAsync(HttpMethod.Post, "/job/outcome",
+                new { result = "failed", resourceNeedsUnmet = true, failureReason = "model crashed" });
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
 
         await club.WaitForStageAsync(analysisId, "failed");
-        var analysis = await ManagementSession.JsonAsync(await club.Coach.GetAsync($"/analyses/{analysisId}"));
-        Assert.Equal(Analysis.DetectionFailedReason, analysis.GetProperty("failureReason").GetString());
-        Assert.Contains("Contact", analysis.GetProperty("failureReason").GetString(), StringComparison.Ordinal);
-        Assert.DoesNotContain("model crashed", analysis.GetRawText(), StringComparison.Ordinal);
-        Assert.Equal(0L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.job WHERE kind = 'render'"));
+        var stage = render ? "Rendering" : "Detection";
+        var cause = render ? "no progress for 5 minutes" : "the Staff Manager couldn't provide the declared resources";
+        await AssertVisibleFailureAsync(factory, club, analysisId, relay,
+            $"{stage} didn't succeed after 3 attempts. Reason: {cause}. Contact a club administrator before requesting another analysis.");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("model crashed")]
+    public async Task Missing_or_unrecognized_job_causes_use_the_safe_fallback(string? storedCause)
+    {
+        await using var relay = new SmtpCaptureServer();
+        await using var factory = await CreateAsync(postgres, objectStore, relay.Port);
+        using var club = await AnalysisDriver.ClubAsync(factory);
+        var (analysisId, jobId) = await StaffSeed.JobAsync(factory, club.VideoId, club.CoachMember.Id);
+        await Seed.ExecuteAsync(factory, """
+            UPDATE app.job SET state = 'failed', attempt_count = 3, failure_reason = @storedCause WHERE id = @jobId;
+            """, new { jobId, storedCause });
+        var step = factory.Services.GetRequiredService<SettleJobStep>();
+        step.Data = new AnalysisData { AnalysisId = analysisId, JobId = jobId };
+        await step.RunAsync(new StepExecutionContext());
+
+        await AssertVisibleFailureAsync(factory, club, analysisId, relay,
+            "Detection didn't succeed after 3 attempts. Contact a club administrator before requesting another analysis.");
+    }
+
+    private static async Task AssertVisibleFailureAsync(
+        PlatformFactory factory, AnalysisDriver club, Guid analysisId, SmtpCaptureServer relay, string reason)
+    {
+        using var admin = await ManagementSession.SignInAsync(factory, club.Administrator);
+        var path = $"/analyses/{analysisId}";
+        using var clientResponse = await club.Coach.GetAsync(path);
+        using var managementResponse = await admin.GetAsync(path);
+        foreach (var response in new[] { clientResponse, managementResponse })
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var analysis = await ManagementSession.JsonAsync(response);
+            Assert.Equal("failed", analysis.GetProperty("stage").GetString());
+            Assert.Equal(reason, analysis.GetProperty("failureReason").GetString());
+        }
+
+        var dispatcher = factory.Services.GetRequiredService<EmailDispatcher>();
+        await dispatcher.DispatchDueAsync(TestContext.Current.CancellationToken);
+        var email = Assert.Single(relay.Messages, message => message.Subject.StartsWith("Analysis failed:", StringComparison.Ordinal));
+        Assert.Equal(club.CoachMember.Email, Assert.Single(email.To.Mailboxes).Address);
+        Assert.Contains(reason, email.TextBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("model crashed", email.TextBody, StringComparison.Ordinal);
     }
 
     [Theory]
