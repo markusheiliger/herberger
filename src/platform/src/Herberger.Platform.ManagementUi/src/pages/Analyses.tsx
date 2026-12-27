@@ -111,10 +111,10 @@ export function Analyses() {
           { header: 'Last change', cell: (a) => formatDateTime(a.stageChangedAt) },
           { header: 'Reason', cell: (a) => a.failureReason ?? '—' },
           {
-            header: 'Results',
+            header: 'Artifacts',
             cell: (a) =>
               a.artifacts.length === 0 ? (
-                '—'
+                'No artifacts'
               ) : (
                 <ul className="plain">
                   {a.artifacts.map((artifact) => {
@@ -144,9 +144,9 @@ export function Analyses() {
       <ConfirmDialog
         open={deleting !== null}
         focusFallback={heading}
-        title="Delete results"
-        message={`Delete the ${artifactKindLabel(deleting?.artifact.kind ?? '').toLowerCase()} of ${deleting?.analysis.videoFileName ?? ''} (${deleting?.analysis.matchTitle ?? ''})? Coaches lose access immediately. An active analysis is withdrawn immediately and its jobs lose access to the Platform. A remote Staff Container may still be running. The stored file is removed in the background. This can't be undone.`}
-        confirmLabel="Delete results"
+        title="Delete artifact"
+        message={`Delete the ${artifactKindLabel(deleting?.artifact.kind ?? '').toLowerCase()} of ${deleting?.analysis.videoFileName ?? ''} (${deleting?.analysis.matchTitle ?? ''})? Coaches lose access immediately. An active analysis is withdrawn immediately and its jobs lose access to the Platform. A remote Staff Container may still be running. Only this artifact's stored file is removed in the background. This can't be undone.`}
+        confirmLabel="Delete artifact"
         pendingLabel="Deleting…"
         onConfirm={confirmDelete}
         onCancel={() => setDeleting(null)}

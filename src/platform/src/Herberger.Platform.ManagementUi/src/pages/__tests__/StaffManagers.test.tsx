@@ -146,6 +146,7 @@ test.each([
   await user.click(screen.getByRole('button', { name: 'Register Staff Manager' }));
 
   const dialog = await screen.findByRole('dialog', { name: 'Secret for Attic rig', hidden: true });
+  expect(dialog).toHaveTextContent('register the Staff Manager again');
   expect(within(dialog).getByDisplayValue('hm_secret-value')).toBeInTheDocument();
   expect(dialog).toHaveTextContent('It is shown only once');
   expect(calls.find((c) => c.method === 'POST')?.body).toEqual({

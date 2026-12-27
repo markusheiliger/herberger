@@ -65,8 +65,8 @@ test('an artifact receipt denial is announced in a different deletion dialog wit
   ]);
   await act(async () => renderApp('/analyses'));
   fireEvent.click(screen.getByRole('button', { name: 'Delete overlay video of final.mp4' }));
-  const dialog = () => screen.getByRole('dialog', { name: 'Delete results' });
-  await act(async () => fireEvent.click(within(dialog()).getByRole('button', { name: 'Delete results' })));
+  const dialog = () => screen.getByRole('dialog', { name: 'Delete artifact' });
+  await act(async () => fireEvent.click(within(dialog()).getByRole('button', { name: 'Delete artifact' })));
   const openOther = () => fireEvent.click(screen.getByRole('button', { name: 'Delete overlay video of other.mp4' }));
   openOther();
   await act(async () => vi.advanceTimersByTimeAsync(5000));
@@ -96,6 +96,8 @@ test('processing lists the stage, last change and failure reason of every reques
   expect(await screen.findByRole('cell', { name: "Detection didn't succeed after 3 attempts." })).toBeInTheDocument();
   expect(screen.getByRole('cell', { name: 'Failed' })).toBeInTheDocument();
   expect(screen.getByRole('cell', { name: 'Completed' })).toBeInTheDocument();
+  expect(screen.getByRole('columnheader', { name: 'Artifacts' })).toBeVisible();
+  expect(screen.getByRole('cell', { name: 'No artifacts' })).toBeVisible();
 
   await user.selectOptions(screen.getByLabelText('Show'), 'failed');
   await waitFor(() => expect(screen.queryByRole('cell', { name: 'final.mp4' })).not.toBeInTheDocument());
@@ -188,7 +190,7 @@ test('Processing retains refresh guidance when opening a dialog and announces on
   await tick();
   const open = () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete overlay video of final.mp4' }));
-    return screen.getByRole('dialog', { name: 'Delete results' });
+    return screen.getByRole('dialog', { name: 'Delete artifact' });
   };
   const dialog = open();
   const cancel = within(dialog).getByRole('button', { name: 'Cancel' });
@@ -206,6 +208,22 @@ test('Processing retains refresh guidance when opening a dialog and announces on
   expect(cancel).toHaveFocus();
   fireEvent.click(cancel);
   expectModalFailure(open(), message, false);
+});
+
+test.each([false, true])('analysis details names its artifacts (present: %s)', async (hasArtifacts) => {
+  const path = `/analyses/${completed.id}`;
+  fakeApi([
+    { path: '/me', body: administrator },
+    { path, body: { ...completed, artifacts: hasArtifacts ? [{ ...artifact, kind: 'detection-results' }] : [] } },
+  ]);
+  renderApp(path);
+  expect(await screen.findByRole('heading', { name: 'Artifacts' })).toBeVisible();
+  if (hasArtifacts) {
+    const artifacts = screen.getByRole('list', { name: 'Artifacts' });
+    expect(within(artifacts).getByRole('listitem')).toHaveTextContent('Detection results');
+  } else {
+    expect(screen.getByText('There are no artifacts for this analysis.')).toBeVisible();
+  }
 });
 
 test('analysis details announces a newly failed stage assertively and routine stages politely', async () => {
@@ -283,7 +301,7 @@ test('a denied live list refresh withdraws an open first-time deletion', async (
   const opener = screen.getByRole('button', { name: 'Delete overlay video of final.mp4' });
   opener.focus();
   fireEvent.click(opener);
-  const dialog = () => screen.queryByRole('dialog', { name: 'Delete results', hidden: true });
+  const dialog = () => screen.queryByRole('dialog', { name: 'Delete artifact', hidden: true });
 
   routes.push({ path: '/analyses', status: 503 });
   await act(async () => vi.advanceTimersByTimeAsync(1500));
@@ -358,15 +376,15 @@ test('deleting results needs confirmation and sends If-Match', async () => {
   const user = userEvent.setup();
   renderApp('/analyses');
   await user.click(await screen.findByRole('button', { name: 'Delete overlay video of final.mp4' }));
-  const dialog = await screen.findByRole('dialog', { name: 'Delete results', hidden: true });
+  const dialog = await screen.findByRole('dialog', { name: 'Delete artifact', hidden: true });
   expect(dialog).toHaveTextContent('Coaches lose access immediately.');
   expect(dialog).toHaveTextContent(/active analysis is withdrawn immediately and its jobs lose access to the Platform/);
   expect(dialog).toHaveTextContent('A remote Staff Container may still be running.');
-  expect(dialog).toHaveTextContent('The stored file is removed in the background.');
+  expect(dialog).toHaveTextContent("Only this artifact's stored file is removed in the background.");
   expect(dialog).toHaveTextContent("This can't be undone.");
   expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
 
-  await user.click(within(dialog).getByRole('button', { name: 'Delete results', hidden: true }));
+  await user.click(within(dialog).getByRole('button', { name: 'Delete artifact', hidden: true }));
 
   expect(await screen.findByRole('status')).toHaveTextContent(
     'Overlay video of final.mp4 was removed from coach access. Storage cleanup is queued.',
@@ -410,9 +428,9 @@ test('a missing artifact deletion receipt enables a contextual retry', async () 
   ]);
   await act(async () => renderApp('/analyses'));
   fireEvent.click(screen.getByRole('button', { name: 'Delete overlay video of final.mp4' }));
-  const dialog = screen.getByRole('dialog', { name: 'Delete results', hidden: true });
+  const dialog = screen.getByRole('dialog', { name: 'Delete artifact', hidden: true });
   await act(async () => {
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete results', hidden: true }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete artifact', hidden: true }));
   });
   await act(async () => vi.advanceTimersByTimeAsync(5000));
 
@@ -438,7 +456,7 @@ test.each([200, 403, 503])(
     ];
     const calls = fakeApi(routes);
     await act(async () => renderApp('/analyses'));
-    const dialogName = { name: 'Delete results', hidden: true };
+    const dialogName = { name: 'Delete artifact', hidden: true };
     const dialog = () => within(screen.getByRole('dialog', dialogName));
     fireEvent.click(screen.getByRole('button', { name: 'Delete overlay video of final.mp4' }));
     await act(async () => fireEvent.click(dialog().getByRole('button', dialogName)));
@@ -493,8 +511,8 @@ test.each(['in place', 'after reload'])(
     const user = userEvent.setup();
     const started = renderApp('/analyses');
     await user.click(await screen.findByRole('button', { name: 'Delete overlay video of final.mp4' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Delete results', hidden: true });
-    await user.click(within(dialog).getByRole('button', { name: 'Delete results', hidden: true }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete artifact', hidden: true });
+    await user.click(within(dialog).getByRole('button', { name: 'Delete artifact', hidden: true }));
     const id = calls.find((call) => call.method === 'DELETE')?.path.split('operationId=')[1];
     expect(id).toBeTruthy();
     const path = `/media-deletions/${id}`;
@@ -512,7 +530,7 @@ test.each(['in place', 'after reload'])(
     await vi.waitFor(() => expect(calls.some((call) => call.path === path)).toBe(true), { timeout: 3000 });
     routes.push({ path, body: { id, status: 'retrying', discovering: false, totalObjects: 1, remainingObjects: 1 } });
     expect(await screen.findByText(/Retrying after a storage error/, {}, { timeout: 3000 })).toBeInTheDocument();
-    expect(screen.queryByRole('dialog', { name: 'Delete results', hidden: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Delete artifact', hidden: true })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Delete overlay video of final.mp4' })).not.toBeInTheDocument();
     expect(calls.filter((call) => call.method === 'GET' && call.path.startsWith('/analyses?')).length).toBeGreaterThan(
       1,

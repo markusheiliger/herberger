@@ -222,7 +222,7 @@ test.describe('feedback inside an unrelated modal', () => {
       item: receiptAnalysis,
       next: { videoFileName: 'Next.mkv' },
       opener: `Delete overlay video of ${receiptVideo.originalFileName}`,
-      dialog: 'Delete results',
+      dialog: 'Delete artifact',
     },
     {
       page: '/staff-managers',
@@ -434,7 +434,7 @@ test.describe('feedback inside an unrelated modal', () => {
       item: receiptAnalysis,
       mutation: `/artifacts/${receiptArtifact.id}`,
       opener: 'Delete overlay video of Receipt.mkv',
-      confirm: 'Delete results',
+      confirm: 'Delete artifact',
       label: 'Overlay video of Receipt.mkv',
     },
     {
@@ -881,7 +881,7 @@ test.describe('reflow at 320 CSS pixels', () => {
 
     await keyboardPress(page, await mediaDeleteButton(page, video));
     const dialog = page.getByRole('dialog', { name: 'Delete video' });
-    const message = `Delete ${fileName} of ${matchTitle} (${teamName})? Coaches lose access immediately. Any active analyses are withdrawn, and their jobs lose Platform access immediately. The video, its prepared copy and its processing results are removed from storage in the background. This can't be undone.`;
+    const message = `Delete ${fileName} of ${matchTitle} (${teamName})? Coaches lose access immediately. Any active analyses are withdrawn, and their jobs lose Platform access immediately. The video, its prepared copy and its artifacts are removed from storage in the background. This can't be undone.`;
     await expectDialogReflows(dialog);
     await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
     await page.keyboard.press('PageUp');
@@ -1029,7 +1029,7 @@ for (const scenario of [
     mutation: `/artifacts/${receiptArtifact.id}`,
     opener: 'Delete overlay video of Receipt.mkv',
     retry: 'Retry deletion overlay video of Receipt.mkv',
-    confirm: 'Delete results',
+    confirm: 'Delete artifact',
     caption: 'Processing requests of the club',
   },
   {
@@ -1379,8 +1379,8 @@ for (const trigger of ['tracked receipt', 'rejected deletion'] as const) {
       await page.clock.runFor(1000);
     } else {
       await keyboardPress(page, list.getByRole('button', { name: 'Delete overlay video of Receipt.mkv' }));
-      const dialog = page.getByRole('dialog', { name: 'Delete results' });
-      await keyboardPress(page, dialog.getByRole('button', { name: 'Delete results' }));
+      const dialog = page.getByRole('dialog', { name: 'Delete artifact' });
+      await keyboardPress(page, dialog.getByRole('button', { name: 'Delete artifact' }));
       await expect(dialog).toBeHidden();
       await expect(page.getByText(rejection, { exact: true })).toBeVisible();
     }
@@ -1512,8 +1512,8 @@ for (const trigger of ['tracked receipt', 'rejected deletion'] as const) {
         await page.clock.runFor(1000);
       } else {
         await keyboardPress(page, list.getByRole('button', { name: `Delete overlay video of ${first.videoFileName}` }));
-        const dialog = page.getByRole('dialog', { name: 'Delete results' });
-        await keyboardPress(page, dialog.getByRole('button', { name: 'Delete results' }));
+        const dialog = page.getByRole('dialog', { name: 'Delete artifact' });
+        await keyboardPress(page, dialog.getByRole('button', { name: 'Delete artifact' }));
         await expect(dialog).toBeHidden();
         await expect(page.getByText(rejection, { exact: true })).toBeVisible();
         await tabTo(page, pending);

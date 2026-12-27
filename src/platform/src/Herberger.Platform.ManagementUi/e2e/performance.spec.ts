@@ -2246,7 +2246,7 @@ test('management actions acknowledge within 100 ms and 95% finish within 1 s', a
       await page.getByRole('button', { name: `Delete overlay video of timing-${sample}.mkv` }).click();
       await submit(
         'delete artifact',
-        page.getByRole('dialog').getByRole('button', { name: 'Delete results' }),
+        page.getByRole('dialog').getByRole('button', { name: 'Delete artifact' }),
         'Deleting…',
         status,
         `Overlay video of timing-${sample}.mkv was removed from coach access. Storage cleanup is queued.`,
@@ -3101,7 +3101,7 @@ test('background resubmissions acknowledge within 100 ms and 95% finish within 1
       mutation: `/artifacts/${artifact.id}`,
       opener: `Delete overlay video of ${video.originalFileName}`,
       retry: `Retry deletion overlay video of ${video.originalFileName}`,
-      confirm: 'Delete results',
+      confirm: 'Delete artifact',
       label: `Overlay video of ${video.originalFileName}`,
       rejection: 412,
     },

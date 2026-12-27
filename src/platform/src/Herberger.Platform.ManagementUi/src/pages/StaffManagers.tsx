@@ -519,7 +519,7 @@ function SecretDialog({
     <Dialog title={`Secret for ${registered.displayName}`} open {...dialog}>
       <p>
         Copy this secret into the Staff Manager&apos;s configuration now. It is shown only once; if it is lost, revoke
-        the registration and register the Manager again.
+        the registration and register the Staff Manager again.
       </p>
       <TextField label="Secret" value={registered.secret} readOnly onFocus={(e) => e.target.select()} />
       <p role="status" className="hint">

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { Link, useParams } from 'react-router';
 import { boundedRequest } from '../api/boundedRequest';
 import { ApiError, isAccessDenial } from '../api/client';
@@ -145,6 +145,7 @@ function AnalysisDetailsPage({ id }: { id: string }) {
 }
 
 function AnalysisSummary({ analysis, headingRef }: { analysis: ManagedAnalysis; headingRef: Ref<HTMLHeadingElement> }) {
+  const artifactsHeading = useId();
   return (
     <>
       <h2 ref={headingRef} tabIndex={-1}>
@@ -171,11 +172,11 @@ function AnalysisSummary({ analysis, headingRef }: { analysis: ManagedAnalysis; 
           </>
         )}
       </dl>
-      <h2>Results</h2>
+      <h2 id={artifactsHeading}>Artifacts</h2>
       {analysis.artifacts.length === 0 ? (
-        <p>There are no results for this analysis.</p>
+        <p>There are no artifacts for this analysis.</p>
       ) : (
-        <ul>
+        <ul aria-labelledby={artifactsHeading}>
           {analysis.artifacts.map((artifact) => (
             <li key={artifact.id}>
               {artifactKindLabel(artifact.kind)} ({formatBytes(artifact.sizeBytes)})

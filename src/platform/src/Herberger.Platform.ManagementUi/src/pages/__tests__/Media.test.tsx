@@ -192,7 +192,7 @@ test('deleting a video hides it immediately and resumes retry and cleanup tracki
     'Any active analyses are withdrawn, and their jobs lose Platform access immediately.',
   );
   expect(dialog).toHaveTextContent(
-    'The video, its prepared copy and its processing results are removed from storage in the background.',
+    'The video, its prepared copy and its artifacts are removed from storage in the background.',
   );
   expect(dialog).toHaveTextContent("This can't be undone.");
   expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
