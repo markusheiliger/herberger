@@ -1456,69 +1456,69 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
             return id;
         }
 
-        private sealed class PartWriteObserver : HttpClientFactory
-        {
-            private readonly TaskCompletionSource _firstByte = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-            public Task FirstByte => _firstByte.Task;
-
-            public override HttpClient CreateHttpClient(IClientConfig clientConfig) => new(new Handler(_firstByte));
-
-            private sealed class Handler(TaskCompletionSource firstByte) : DelegatingHandler(new SocketsHttpHandler())
-            {
-                protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-                {
-                    if (request.Method == HttpMethod.Put && request.RequestUri?.Query.Contains("partNumber=", StringComparison.Ordinal) == true &&
-                        request.Content is { } part)
-                    {
-                        using var observed = new ObservedContent(part, firstByte);
-                        request.Content = observed;
-                        try
-                        {
-                            return await base.SendAsync(request, cancellationToken);
-                        }
-                        finally
-                        {
-                            request.Content = part;
-                        }
-                    }
-
-                    return await base.SendAsync(request, cancellationToken);
-                }
-            }
-
-            private sealed class ObservedContent(HttpContent part, TaskCompletionSource firstByte) : HttpContent
-            {
-                protected override bool TryComputeLength(out long length)
-                {
-                    length = part.Headers.ContentLength.GetValueOrDefault();
-                    return part.Headers.ContentLength.HasValue;
-                }
-
-                protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
-                    SerializeToStreamAsync(stream, context, CancellationToken.None);
-
-                protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken cancellationToken) =>
-                    part.CopyToAsync(new ObservedStream(stream, firstByte), context, cancellationToken);
-            }
-
-            private sealed class ObservedStream(Stream stream, TaskCompletionSource firstByte) : WrapperStream(stream)
-            {
-                public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
-                {
-                    await stream.WriteAsync(buffer, cancellationToken);
-                    if (!buffer.IsEmpty)
-                    {
-                        firstByte.TrySetResult();
-                    }
-                }
-            }
-        }
-
         public void Dispose()
         {
             _staff?.Dispose();
             video.Client.Dispose();
+        }
+    }
+
+    private sealed class PartWriteObserver : HttpClientFactory
+    {
+        private readonly TaskCompletionSource _firstByte = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task FirstByte => _firstByte.Task;
+
+        public override HttpClient CreateHttpClient(IClientConfig clientConfig) => new(new Handler(_firstByte));
+
+        private sealed class Handler(TaskCompletionSource firstByte) : DelegatingHandler(new SocketsHttpHandler())
+        {
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                if (request.Method == HttpMethod.Put && request.RequestUri?.Query.Contains("partNumber=", StringComparison.Ordinal) == true &&
+                    request.Content is { } part)
+                {
+                    using var observed = new ObservedContent(part, firstByte);
+                    request.Content = observed;
+                    try
+                    {
+                        return await base.SendAsync(request, cancellationToken);
+                    }
+                    finally
+                    {
+                        request.Content = part;
+                    }
+                }
+
+                return await base.SendAsync(request, cancellationToken);
+            }
+        }
+
+        private sealed class ObservedContent(HttpContent part, TaskCompletionSource firstByte) : HttpContent
+        {
+            protected override bool TryComputeLength(out long length)
+            {
+                length = part.Headers.ContentLength.GetValueOrDefault();
+                return part.Headers.ContentLength.HasValue;
+            }
+
+            protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+                SerializeToStreamAsync(stream, context, CancellationToken.None);
+
+            protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken cancellationToken) =>
+                part.CopyToAsync(new ObservedStream(stream, firstByte), context, cancellationToken);
+        }
+
+        private sealed class ObservedStream(Stream stream, TaskCompletionSource firstByte) : WrapperStream(stream)
+        {
+            public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                await BaseStream.WriteAsync(buffer, cancellationToken);
+                if (!buffer.IsEmpty)
+                {
+                    firstByte.TrySetResult();
+                }
+            }
         }
     }
 
