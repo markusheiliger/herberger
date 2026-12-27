@@ -1082,7 +1082,9 @@ for (const scenario of [
           }
           throw new Error(`Unexpected receipt request: ${route.request().method()} ${path}`);
         });
-        await page.clock.install();
+        const now = new Date('2026-01-01T00:00:00Z');
+        await page.clock.install({ time: now });
+        await page.clock.pauseAt(new Date(now.getTime() + 1000));
         await page.goto(scenario.page);
         const opener = page.getByRole('button', { name: scenario.opener, exact: true });
         await opener.waitFor();
@@ -1092,7 +1094,7 @@ for (const scenario of [
         }
         await expect(page.getByText(/The Platform did not confirm the request/)).toBeVisible();
         if (!email) await expect(opener).toBeVisible();
-        await page.clock.fastForward(5000);
+        await page.clock.runFor(5000);
         const retry = page.getByRole('button', { name: scenario.retry, exact: true });
         await expect(retry).toBeEnabled();
         expect(checks).toBeGreaterThanOrEqual(1);
@@ -1102,7 +1104,7 @@ for (const scenario of [
         if (moveAway) await tabTo(page, elsewhere);
         await expect(moveAway ? elsewhere : retry).toBeFocused();
         settle = true;
-        await page.clock.fastForward(5000);
+        await page.clock.runFor(5000);
 
         const background = page.getByRole('region', { name: 'Background operations' });
         await expect(
