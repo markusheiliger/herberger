@@ -2374,7 +2374,7 @@ test('the job failure email opens the named analysis after administrator sign-in
   }
 });
 
-test('every page has no WCAG 2.2 AA violations', async ({ page }) => {
+test('static administration pages and the revoke dialog have no WCAG 2.2 AA violations', async ({ page }) => {
   for (const path of ['/sign-in', '/recovery', '/recovery/unknown-token', '/invitations/unknown-token']) {
     await page.goto(path);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
@@ -2382,27 +2382,118 @@ test('every page has no WCAG 2.2 AA violations', async ({ page }) => {
   }
 
   await signIn(page, administrator.email, administrator.password);
-  for (const [path, title] of [
-    ['/members', 'Members'],
-    ['/teams', 'Teams'],
-    ['/media', 'Media'],
-    ['/analyses', 'Processing status'],
-    ['/staff-managers', 'Staff Managers'],
-    ['/email-deliveries', 'Email deliveries'],
-    ['/access-denials', 'Access denials'],
-    ['/settings', 'Settings'],
-  ] as const) {
-    await page.goto(path);
-    await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
-    await expect(page).toHaveTitle(`${title} – Herberger club administration`);
-    await expectAccessible(page);
-  }
+  await page.goto('/settings');
+  await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
+  await expect(page).toHaveTitle('Settings – Herberger club administration');
+  await expectAccessible(page);
 
   await page.goto('/members');
   await page.getByRole('button', { name: 'Revoke access for Casey Coach' }).click();
   await expect(page.getByRole('dialog', { name: 'Revoke access' })).toBeVisible();
   await expectAccessible(page);
 });
+
+for (const scenario of [
+  {
+    path: '/members',
+    title: 'Members',
+    item: {
+      id: 'axe-member',
+      displayName: 'Sample member',
+      email: 'member@example.org',
+      status: 'active',
+      isAdministrator: false,
+      invitedAt: receiptCreatedAt,
+      version: 1,
+    },
+    cell: 'Sample member',
+    action: 'Revoke access for Sample member',
+  },
+  {
+    path: '/teams',
+    title: 'Teams',
+    item: { id: 'axe-team', name: 'Sample team', archived: false, version: 1 },
+    cell: 'Sample team',
+    action: 'Archive team Sample team',
+  },
+  {
+    path: '/media',
+    list: '/videos',
+    title: 'Media',
+    item: receiptVideo,
+    cell: receiptVideo.originalFileName,
+    action: `Delete video ${receiptVideo.originalFileName} of ${receiptVideo.matchTitle}`,
+  },
+  {
+    path: '/analyses',
+    title: 'Processing status',
+    item: receiptAnalysis,
+    cell: receiptAnalysis.videoFileName,
+    action: `Delete overlay video of ${receiptAnalysis.videoFileName}`,
+  },
+  {
+    path: '/staff-managers',
+    title: 'Staff Managers',
+    item: {
+      id: 'axe-manager',
+      displayName: 'Sample Staff Manager',
+      contactEmail: 'manager@example.org',
+      status: 'active',
+      registeredAt: receiptCreatedAt,
+    },
+    cell: 'Sample Staff Manager',
+    action: 'Show jobs of Sample Staff Manager',
+  },
+  {
+    path: '/email-deliveries',
+    title: 'Email deliveries',
+    item: receiptDelivery,
+    cell: receiptDelivery.recipient,
+    action: `Retry email to ${receiptDelivery.recipient}`,
+  },
+  {
+    path: '/access-denials',
+    title: 'Access denials',
+    item: {
+      id: 'axe-denial',
+      occurredAt: receiptCreatedAt,
+      callerKind: 'member',
+      operation: 'GET /api/management/v1/teams',
+      reason: 'forbidden',
+    },
+    cell: 'GET /api/management/v1/teams',
+  },
+]) {
+  test(`${scenario.title} first-page results have no WCAG 2.2 AA violations`, async ({ page }) => {
+    const { promise: requested, resolve: markRequested } = deferred();
+    const { promise: released, resolve: release } = deferred();
+    const management = '**/api/management/v1';
+    await page.route(`${management}/me`, (route) => route.fulfill({ json: redirectAdmin }));
+    await page.route(`${management}${scenario.list ?? scenario.path}?*`, async (route) => {
+      markRequested();
+      await released;
+      await route.fulfill({ json: { items: [scenario.item], nextCursor: null } });
+    });
+    const main = page.getByRole('main');
+    const cell = page.getByRole('cell', { name: scenario.cell, exact: true });
+    const row = main.getByRole('row').filter({ has: cell });
+    try {
+      await page.goto(scenario.path);
+      await expect(main.getByRole('heading', { level: 1, name: scenario.title })).toBeVisible();
+      await expect(page).toHaveTitle(`${scenario.title} – Herberger club administration`);
+      await requested;
+      await expect(main.getByText('Loading…', { exact: true })).toBeVisible();
+      await expect(row).toHaveCount(0);
+    } finally {
+      release();
+    }
+    await expect(row).toBeVisible();
+    if (scenario.action !== undefined) {
+      await expect(row.getByRole('button', { name: scenario.action, exact: true })).toBeVisible();
+    }
+    await expectAccessible(page);
+  });
+}
 
 for (const [session, status] of [
   ['signed out', 401],
