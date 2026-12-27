@@ -172,7 +172,7 @@ test('a fresh list denial gives the open dialog keyboard access to sign-in witho
   const dialog = () => screen.getByRole('dialog', { name: 'Details' });
   const close = within(dialog()).getByRole('button', { name: 'Close' });
   await act(async () => pending.resolve());
-  const feedback = expectModalDenial(dialog(), /Items: Your session is no longer valid/);
+  const feedback = expectModalDenial(dialog(), /^Your session is no longer valid\./);
   expect(close).toHaveFocus();
   await user.tab();
   const signIn = feedback.getByRole('link', { name: 'Sign in again' });
