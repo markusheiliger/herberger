@@ -147,6 +147,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T392
 - **Occurrences**: Management UI `src/pages/StaffManagers.tsx` (`SecretDialog` rejected and unconfirmed copy; `AttemptSettlement` retrying, timeout and unavailable states) and `src/components/DataTable.tsx` (`RefreshError` on Processing and Staff Manager job history).
 
+### Confirmation before revoking administrator access
+
+- **Rule**: Revoking a member's administrator access requires the same named, consequence-specific confirmation as other revocations, with Cancel initially focused. Granting administrator access is not a revocation.
+- **Sources**: Constitution VIII; FR-008/012/015; T007/T068; `docs/ux-conventions.md`: Destructive actions.
+- **Tasks**: T393
+- **Occurrences**: Management UI `src/pages/Members.tsx` (Remove administrator access on a member row calls the administrator-access PATCH directly; Revoke access on the same row already confirms). `src/pages/__tests__/Members.test.tsx` and `e2e/performance.spec.ts` currently exercise direct removal.
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -180,3 +187,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 107 · gaps 1 · settled 1 · new open decisions 0
 - 2026-12-27 · Phase 108 · gaps 2 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 109 · gaps 2 · settled 4 · new open decisions 0
+- 2026-12-27 · Phase 110 · gaps 1 · settled 2 · new open decisions 0
