@@ -43,6 +43,7 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Sources**: Constitution VIII, FR-017, `contracts/http-conventions.md`: Errors, T028
 - **Tasks**: T374
 - **Occurrences**: `DenialResultHandler` (Staff Manager and job challenges, write-time inactive job claim), `ManagerEndpoints` (missing job claim, unknown or foreign claim release), `JobEndpoints` (wrong artifact kind), `EmailDeliveriesEndpoints` (non-failed delivery retry), and `Member.Reinvite` → `MembersEndpoints` (member still has access).
+- **Additional task and occurrences (T432)**: `Herberger.Platform.Domain/Media/MediaAcceptance.cs` rounds the configured duration to one decimal in hours, and `Herberger.Platform.Api/Uploads/UploadSessionService.cs` rounds the effective upload limit to one decimal in GiB; 90 seconds becomes 0 hours and 1000 bytes becomes 0 GiB. The shared upload message also tells Staff to split its artifact, although the Staff outcome contract requires exactly one. Report the actual bound and a next step applicable to the caller.
 
 ### Validation problem error maps
 
@@ -316,6 +317,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Open question**: Should an email be marked failed after three total automatic attempts, or after the initial send and three retries at 1, 5 and 15 minutes?
 - **Evidence**: The data model caps `attempt_count` at three automatic attempts, and T039 expects terminal failure after three attempts. R11 and T032 specify all three delays. `Herberger.Platform.Email/Dispatch/EmailDispatcher.cs` implements those delays, and `EmailOutboxTests.cs` asserts four attempts including the initial send. This is separate from OD1: it applies even when each relay failure is confirmed.
 
+### OD3: Management sign-out session and antiforgery policy
+
+- **Quality word**: authenticated; unsafe methods.
+- **Requirement**: FR-002/003, US2/AC4, `contracts/management-api.md`: Account flows; `contracts/http-conventions.md`: Authentication.
+- **Open question**: Should sign-out remain a session-independent cookie-clearing operation, or should it require a member session and antiforgery validation? If a session is required, clarify how members without administrator access and stale sessions should sign out.
+- **Evidence**: The Management contract prose omits sign-out from the session exceptions and the shared HTTP conventions require an antiforgery header on unsafe Management methods. The Management account-flow table and committed OpenAPI list sign-out as requiring no session, `Management/AuthEndpoints.cs` implements it that way, and `NoPermission.tsx` offers sign-out to a signed-in non-administrator.
+
 ## Round log
 
 - 2026-12-26 · Phase 88 · gaps 2 · settled 0 · new open decisions 0
@@ -372,3 +380,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 139 · gaps 1 · settled 3 · new open decisions 0
 - 2026-12-27 · Phase 140 · gaps 1 · settled 38 · new open decisions 0
 - 2026-12-27 · no tasks · gaps 0 · settled 2 · new open decisions 1
+- 2026-12-27 · Phase 141 · gaps 1 · settled 4 · new open decisions 1
