@@ -25,6 +25,15 @@ async function keyboardPress(page: Page, button: Locator): Promise<void> {
   await page.keyboard.press('Enter');
 }
 
+/** A promise that a test can settle from outside, e.g. to hold a routed response. */
+function deferred(): { promise: Promise<unknown>; resolve: () => void } {
+  let resolve: () => void = () => undefined;
+  const promise = new Promise<unknown>((settle) => {
+    resolve = () => settle(undefined);
+  });
+  return { promise, resolve };
+}
+
 async function signIn(page: Page, email: string, password: string): Promise<void> {
   await page.goto('/sign-in');
   await submitSignIn(page, email, password);
@@ -159,6 +168,7 @@ test.describe('feedback inside an unrelated modal', () => {
       list: '/analyses',
       caption: 'Processing requests of the club',
       item: receiptAnalysis,
+      next: { videoFileName: 'Next.mkv' },
       opener: `Delete overlay video of ${receiptVideo.originalFileName}`,
       dialog: 'Delete results',
     },
@@ -173,15 +183,24 @@ test.describe('feedback inside an unrelated modal', () => {
   ]) {
     test(`${scenario.caption} announces pagination in an unrelated modal`, async ({ page }) => {
       const nextRow = 'Second page row';
-      const { promise: requested, resolve: markRequested } = Promise.withResolvers<void>();
-      const { promise: released, resolve: release } = Promise.withResolvers<void>();
+      const { promise: requested, resolve: markRequested } = deferred();
+      const { promise: released, resolve: release } = deferred();
       await page.route(`${management}${scenario.list}?*`, async (route) => {
         if (new URL(route.request().url()).searchParams.has('cursor')) {
           markRequested();
           await released;
           await route.fulfill({
             json: {
-              items: [{ ...scenario.item, id: 'next-row', name: nextRow, displayName: nextRow, matchTitle: nextRow }],
+              items: [
+                {
+                  ...scenario.item,
+                  id: 'next-row',
+                  name: nextRow,
+                  displayName: nextRow,
+                  matchTitle: nextRow,
+                  ...('next' in scenario ? scenario.next : {}),
+                },
+              ],
               nextCursor: null,
             },
           });
@@ -226,7 +245,7 @@ test.describe('feedback inside an unrelated modal', () => {
       attemptNumber: 1,
       claimedAt: receiptCreatedAt,
     };
-    const { promise: released, resolve: release } = Promise.withResolvers<void>();
+    const { promise: released, resolve: release } = deferred();
     await page.route(`${managers}/${manager.id}/attempts?*`, async (route) => {
       const more = new URL(route.request().url()).searchParams.has('cursor');
       if (more) await released;
