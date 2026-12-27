@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import type { ManagedAnalysis } from '../src/api/types';
+import type { ManagedAnalysis, ManagedVideo } from '../src/api/types';
 import { administrator, baseURL, coach, failedAnalysisLinkVariable } from './environment';
 
 const managementApi = '**/api/management/v1';
@@ -80,6 +80,7 @@ async function expectAccessible(page: Page): Promise<void> {
 const receiptCreatedAt = '2026-01-01T10:00:00Z';
 const receiptVideo = {
   id: 'receipt-video',
+  matchId: 'receipt-match',
   originalFileName: 'Receipt.mkv',
   matchTitle: 'Home game',
   teamName: 'Juniors',
@@ -88,6 +89,33 @@ const receiptVideo = {
   createdAt: receiptCreatedAt,
   version: 1,
 };
+
+async function stubMediaList(page: Page, video: ManagedVideo, isRemoved: () => boolean): Promise<void> {
+  const now = new Date('2026-01-01T00:00:00Z');
+  await page.clock.install({ time: now });
+  // Fixture setup must not spend the app's read deadlines waiting for Playwright to service its routes.
+  await page.clock.pauseAt(new Date(now.getTime() + 1000));
+  await page.route(`${managementApi}/videos?*`, (route) =>
+    route.fulfill({ json: { items: isRemoved() ? [] : [video], nextCursor: null } }),
+  );
+}
+
+async function mediaDeleteButton(page: Page, video: ManagedVideo): Promise<Locator> {
+  await expect(page.getByRole('heading', { level: 1, name: 'Media' })).toBeVisible();
+  const row = page
+    .getByRole('table', { name: 'Videos of the club' })
+    .getByRole('row')
+    .filter({ has: page.getByRole('cell', { name: video.originalFileName, exact: true }) });
+  await expect(row).toBeVisible();
+  const button = row.getByRole('button', {
+    name: `Delete video ${video.originalFileName} of ${video.matchTitle}`,
+    exact: true,
+  });
+  await expect(button).toBeEnabled();
+  await page.clock.resume();
+  return button;
+}
+
 const receiptArtifact = {
   id: 'receipt-artifact',
   kind: 'overlay-video',
@@ -841,9 +869,7 @@ test.describe('reflow at 320 CSS pixels', () => {
   test('keeps media confirmation, notices and background results readable and operable', async ({ page }) => {
     const video = { ...receiptVideo, originalFileName: fileName, matchTitle, teamName };
     let removed = false;
-    await page.route('**/api/management/v1/videos?*', (route) =>
-      route.fulfill({ json: { items: removed ? [] : [video], nextCursor: null } }),
-    );
+    await stubMediaList(page, video, () => removed);
     await page.route(`**/api/management/v1/videos/${video.id}?*`, (route) => {
       removed = true;
       return route.fulfill({
@@ -853,7 +879,7 @@ test.describe('reflow at 320 CSS pixels', () => {
     });
     await page.goto('/media');
 
-    await keyboardPress(page, page.getByRole('button', { name: `Delete video ${fileName} of ${matchTitle}` }));
+    await keyboardPress(page, await mediaDeleteButton(page, video));
     const dialog = page.getByRole('dialog', { name: 'Delete video' });
     const message = `Delete ${fileName} of ${matchTitle} (${teamName})? Coaches lose access immediately. Any active analyses are withdrawn, and their jobs lose Platform access immediately. The video, its prepared copy and its processing results are removed from storage in the background. This can't be undone.`;
     await expectDialogReflows(dialog);
@@ -1961,18 +1987,16 @@ test('dismissing background results continues at the next result and then the pa
     createdAt: '2026-01-01T10:00:00Z',
   };
   const video = {
+    ...receiptVideo,
     id: randomUUID(),
     originalFileName: 'dismiss.mp4',
-    matchTitle: 'Home game',
     teamName: 'U17',
-    sizeBytes: 100,
     createdAt: delivery.createdAt,
-    inspectionState: 'accepted',
-    version: 1,
   };
   let queued = false;
   let removed = false;
   await stubAdministrator(page);
+  await stubMediaList(page, video, () => removed);
   await page.route('**/api/management/v1/email-deliveries?*', (route) =>
     route.fulfill({ json: { items: queued ? [] : [delivery], nextCursor: null } }),
   );
@@ -1982,9 +2006,6 @@ test('dismissing background results continues at the next result and then the pa
   });
   await page.route(`**/api/management/v1/email-deliveries/${delivery.id}/retries/*`, (route) =>
     route.fulfill({ json: { status: 'sent' } }),
-  );
-  await page.route('**/api/management/v1/videos?*', (route) =>
-    route.fulfill({ json: { items: removed ? [] : [video], nextCursor: null } }),
   );
   await page.route(`**/api/management/v1/videos/${video.id}?*`, (route) => {
     removed = true;
@@ -2001,7 +2022,7 @@ test('dismissing background results continues at the next result and then the pa
 
   await keyboardPress(page, page.getByRole('link', { name: 'Media' }));
   await expect(page.getByRole('heading', { level: 1, name: 'Media' })).toBeFocused();
-  await keyboardPress(page, page.getByRole('button', { name: `Delete video ${video.originalFileName} of Home game` }));
+  await keyboardPress(page, await mediaDeleteButton(page, video));
   const dialog = page.getByRole('dialog', { name: 'Delete video' });
   await keyboardPress(page, dialog.getByRole('button', { name: 'Delete video' }));
   const videoResult = page.getByRole('button', { name: `Dismiss result for ${video.originalFileName}` });
@@ -2025,9 +2046,7 @@ test('a pending video deletion is announced inside its confirmation dialog witho
   });
   let submissions = 0;
   let deleted = false;
-  await page.route('**/api/management/v1/videos?*', (route) =>
-    route.fulfill({ json: { items: deleted ? [] : [receiptVideo], nextCursor: null } }),
-  );
+  await stubMediaList(page, receiptVideo, () => deleted);
   await page.route('**/api/management/v1/media-deletions/*', (route) => route.fulfill({ status: 404 }));
   const deletion = `**/api/management/v1/videos/${receiptVideo.id}?*`;
   await page.route(deletion, async (route) => {
@@ -2040,7 +2059,7 @@ test('a pending video deletion is announced inside its confirmation dialog witho
 
   try {
     await page.goto('/media');
-    await keyboardPress(page, page.getByRole('button', { name: 'Delete video Receipt.mkv of Home game' }));
+    await keyboardPress(page, await mediaDeleteButton(page, receiptVideo));
     const dialog = page.getByRole('dialog', { name: 'Delete video' });
     const announcement = dialog.locator('[aria-live="polite"][aria-atomic="true"]');
     await expect(announcement).toBeEmpty();
