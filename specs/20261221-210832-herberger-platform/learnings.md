@@ -288,9 +288,10 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 
 - **Rule**: A transient error reading pages after an operation reload must not stop a live list from updating. Resume bounded reads from fresh cursors without turning a background refresh into a successful explicit paging action.
 - **Sources**: Constitution VIII; FR-011/015/016/033; US2/AC5–6; T068/T115; `docs/ux-conventions.md`: Feedback and Accessibility.
-- **Tasks**: T427, T428
+- **Tasks**: T427, T428, T430
 - **Occurrences**: Management UI `src/components/usePagedList.ts` sets `needsRebase` on failure and skips every subsequent poll while that flag is set. In `src/pages/Analyses.tsx`, both `useMediaDeletions(list.reload)` (tracked artifact deletion receipt) and `confirmDelete`'s unsuccessful-submission reconciliation can trigger that rebuild while **Load more** is pending. A controlled Chromium receipt scenario returned one 503 during the rebuild; no list read followed in six poll intervals, so stale rows remained despite the server being ready to answer.
 - **Additional occurrences (T428)**: With no explicit paged read in progress, the same two Processing reload triggers select the ordinary first-page path. `src/components/usePagedList.ts` clears `depth` and `cursor` before fetching, and a transient failure leaves `depth` at zero while the polling loop requires positive depth to issue a read. This is separate from the recovered paged-rebuild path. Staff Manager job history also polls but does not subscribe to operation reloads.
+- **Additional occurrences (T430)**: The same polling gate in `src/components/usePagedList.ts` skips a transient initial or explicit first-page retry error because neither read sets `reloadFailed`. Chromium observed no new read across two poll intervals after the endpoint recovered, both after the first error and after a failed keyboard retry, on Processing entry, after a Processing stage change (`src/pages/Analyses.tsx`), and on opening Staff Manager job history (`src/pages/StaffManagers.tsx`).
 
 ## Open spec decisions
 
@@ -354,3 +355,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 136 · gaps 1 · settled 1 · new open decisions 0
 - 2026-12-27 · Phase 137 · gaps 1 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 138 · gaps 1 · settled 2 · new open decisions 0
+- 2026-12-27 · Phase 139 · gaps 1 · settled 3 · new open decisions 0
