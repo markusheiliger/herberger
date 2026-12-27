@@ -1,4 +1,5 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { FeedbackSurface, useRegisterModalFeedback } from './Notices';
 import { PendingButton } from './PendingButton';
 
 interface DialogProps {
@@ -13,7 +14,14 @@ interface DialogProps {
 /** A modal dialog that restores focus to its opener or a nearby landmark. */
 export function Dialog({ title, open, onClose, children, focusFallback, focusOpener }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
+  const feedback = useRef<HTMLDivElement>(null);
+  const [surface, setSurface] = useState<HTMLDivElement | null>(null);
+  const attachFeedback = useCallback((node: HTMLDivElement | null) => {
+    feedback.current = node;
+    setSurface(node);
+  }, []);
   const titleId = useId();
+  const registerFeedback = useRegisterModalFeedback();
 
   useLayoutEffect(() => {
     const dialog = ref.current;
@@ -24,7 +32,10 @@ export function Dialog({ title, open, onClose, children, focusFallback, focusOpe
     const fallback = focusFallback?.current;
     dialog.showModal();
     dialog.querySelector<HTMLElement>('[data-initial-focus]')?.focus();
+    const target = feedback.current;
+    const unregister = target === null ? undefined : registerFeedback?.(target);
     return () => {
+      unregister?.();
       dialog.close();
       // Wait for the commit to finish: the action may have removed the opener's row button.
       queueMicrotask(() => {
@@ -41,7 +52,7 @@ export function Dialog({ title, open, onClose, children, focusFallback, focusOpe
         if (fallback?.isConnected) fallback.focus();
       });
     };
-  }, [open, focusFallback, focusOpener]);
+  }, [open, focusFallback, focusOpener, registerFeedback]);
 
   return (
     <dialog
@@ -56,7 +67,8 @@ export function Dialog({ title, open, onClose, children, focusFallback, focusOpe
       {open ? (
         <>
           <h2 id={titleId}>{title}</h2>
-          {children}
+          <FeedbackSurface.Provider value={surface}>{children}</FeedbackSurface.Provider>
+          <div className="modal-feedback" ref={attachFeedback} />
         </>
       ) : null}
     </dialog>

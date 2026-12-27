@@ -82,6 +82,179 @@ const receiptDelivery = {
   createdAt: receiptCreatedAt,
 };
 
+test.describe('feedback inside an unrelated modal', () => {
+  const manager = {
+    id: 'history-runner',
+    displayName: 'History runner',
+    contactEmail: 'history@example.org',
+    status: 'active',
+    registeredAt: receiptCreatedAt,
+  };
+  const management = '**/api/management/v1';
+  const managers = `${management}/staff-managers`;
+
+  test.beforeEach(async ({ page }) => {
+    await page.route(`${management}/me`, (route) =>
+      route.fulfill({ json: { id: 'modal-admin', displayName: 'Admin', isAdministrator: true } }),
+    );
+    await page.route(`${managers}?*`, (route) => route.fulfill({ json: { items: [manager] } }));
+    await page.route(`${managers}/${manager.id}/attempts?*`, (route) => route.fulfill({ json: { items: [] } }));
+    const now = new Date('2026-01-01T00:00:00Z');
+    await page.clock.install({ time: now });
+    await page.clock.pauseAt(new Date(now.getTime() + 1000));
+  });
+
+  async function openHistory(page: Page) {
+    const opener = page.getByRole('button', { name: `Show jobs of ${manager.displayName}` });
+    await keyboardPress(page, opener);
+    const dialog = page.getByRole('dialog', { name: `Jobs of ${manager.displayName}` });
+    const close = dialog.getByRole('button', { name: 'Close' });
+    await expect(close).toBeFocused();
+    return { dialog, close, opener };
+  }
+
+  async function expectFeedback(dialog: Locator, priority: 'polite' | 'assertive', text: string) {
+    const message = dialog.locator(`[aria-live="${priority}"]`).getByText(text, { exact: true });
+    await expect(message).toBeVisible();
+    return message;
+  }
+
+  for (const scenario of [
+    {
+      name: 'video deletion',
+      page: '/media',
+      list: '/videos',
+      item: receiptVideo,
+      mutation: `/videos/${receiptVideo.id}`,
+      opener: 'Delete video Receipt.mkv of Home game',
+      confirm: 'Delete video',
+      label: 'Receipt.mkv',
+    },
+    {
+      name: 'artifact deletion',
+      page: '/analyses',
+      list: '/analyses',
+      item: receiptAnalysis,
+      mutation: `/artifacts/${receiptArtifact.id}`,
+      opener: 'Delete overlay video of Receipt.mkv',
+      confirm: 'Delete results',
+      label: 'Overlay video of Receipt.mkv',
+    },
+    {
+      name: 'email retry',
+      page: '/email-deliveries',
+      list: '/email-deliveries',
+      item: receiptDelivery,
+      mutation: `/email-deliveries/${receiptDelivery.id}/retry`,
+      opener: 'Retry email to receipt@example.org',
+      confirm: null,
+      label: 'Email to receipt@example.org',
+    },
+  ]) {
+    test(`${scenario.name} keeps progress, failure and outcome available without taking focus`, async ({ page }) => {
+      const email = scenario.confirm === null;
+      let polls = 0;
+      let submissions = 0;
+      let status: 'unavailable' | 'running' | 'finished' = 'unavailable';
+      const initial = { status: 'pending', totalObjects: 3, remainingObjects: 3 };
+      await page.route(`${management}${scenario.list}?*`, (route) =>
+        route.fulfill({ json: { items: [scenario.item] } }),
+      );
+      await page.route(`${management}${scenario.mutation}?*`, async (route) => {
+        submissions++;
+        const id = new URL(route.request().url()).searchParams.get('operationId');
+        const receipt = email ? `${scenario.mutation.slice(0, -6)}/retries/${id}` : `/media-deletions/${id}`;
+        await page.route(`${management}${receipt}`, (poll) => {
+          polls++;
+          if (status === 'unavailable') return poll.fulfill({ status: 503 });
+          return poll.fulfill({
+            json: email
+              ? { status: status === 'finished' ? 'sent' : 'queued' }
+              : status === 'finished'
+                ? { ...initial, status: 'completed', remainingObjects: 0 }
+                : { ...initial, remainingObjects: 1 },
+          });
+        });
+        return route.fulfill({ status: 202, json: email ? {} : initial });
+      });
+      await page.goto(scenario.page);
+      await keyboardPress(page, page.getByRole('button', { name: scenario.opener, exact: true }));
+      if (scenario.confirm !== null) {
+        await keyboardPress(
+          page,
+          page.getByRole('dialog').getByRole('button', { name: scenario.confirm, exact: true }),
+        );
+      }
+      const progress = `${scenario.label}: ${email ? 'Queued for delivery.' : '0 of 3 stored files removed.'}`;
+      const background = page.getByRole('region', { name: 'Background operations' });
+      await expect(background.getByText(progress, { exact: true })).toBeVisible();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await keyboardPress(page, page.getByRole('link', { name: 'Staff Managers' }));
+      const { dialog, close, opener } = await openHistory(page);
+      await expectFeedback(dialog, 'polite', progress);
+      const failureText = `${scenario.label}: ${email ? 'Delivery' : 'Cleanup'} status is unavailable. It will be checked again automatically.`;
+
+      await page.clock.runFor(1000);
+      const failure = await expectFeedback(dialog, 'assertive', failureText);
+      const firstAlert = await failure.elementHandle();
+      const observer = await failure.evaluateHandle((element) => {
+        const changes: MutationRecord[] = [];
+        const observer = new MutationObserver((records) => changes.push(...records));
+        observer.observe(element.parentElement!, { childList: true, characterData: true, subtree: true });
+        return changes;
+      });
+      await page.clock.runFor(1000);
+      await expect.poll(() => polls).toBe(2);
+      expect(await firstAlert?.evaluate((element) => element.isConnected)).toBe(true);
+      expect(await observer.evaluate((changes) => changes.length)).toBe(0);
+      await expect(close).toBeFocused();
+
+      status = 'running';
+      await page.clock.runFor(1000);
+      await expectFeedback(dialog, 'polite', email ? progress : `${scenario.label}: 2 of 3 stored files removed.`);
+      status = 'finished';
+      await page.clock.runFor(1000);
+      const result = `${scenario.label}: ${email ? 'Sent.' : 'Storage cleanup complete.'}`;
+      await expectFeedback(dialog, 'polite', result);
+      await expect(close).toBeFocused();
+      await expect(dialog.getByRole('button', { name: /Dismiss/ })).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await expect(opener).toBeFocused();
+      await expect(background.getByText(result, { exact: true })).toBeVisible();
+      expect(submissions).toBe(1);
+    });
+  }
+
+  test('revocation settlement reports failures and completion in a different job history', async ({ page }) => {
+    const revoked = { ...manager, id: 'revoked-runner', displayName: 'Revoked runner', status: 'revoked' };
+    let status = 'pending';
+    await page.route(`${managers}?*`, (route) =>
+      route.fulfill({ json: { items: [manager, { ...revoked, settlementStatus: 'pending' }] } }),
+    );
+    await page.route(`${managers}/${revoked.id}`, (route) =>
+      route.fulfill({ json: { ...revoked, settlementStatus: status } }),
+    );
+    await page.goto('/staff-managers');
+    const { dialog, close, opener } = await openHistory(page);
+    await expectFeedback(dialog, 'polite', 'Revoked runner: Closing open attempts.');
+    status = 'retrying';
+    await page.clock.runFor(1000);
+    await expectFeedback(
+      dialog,
+      'assertive',
+      'Revoked runner: Closing attempts failed. The Platform will retry automatically.',
+    );
+    await expect(close).toBeFocused();
+    status = 'completed';
+    await page.clock.runFor(1000);
+    await expectFeedback(dialog, 'polite', 'Revoked runner: All open attempts closed.');
+    await expect(close).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(opener).toBeFocused();
+    await expect(page.getByRole('cell', { name: 'All open attempts closed.' })).toBeVisible();
+  });
+});
+
 test.describe('reflow at 320 CSS pixels', () => {
   test.use({ viewport: { width: 320, height: 480 } });
 

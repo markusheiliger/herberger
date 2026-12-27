@@ -4,18 +4,36 @@ import {
   useCallback,
   useContext,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { useSession } from '../session';
 
 type NoticeKind = 'success' | 'error';
 type Notify = (kind: NoticeKind, message: string) => void;
-type Notice = { kind: NoticeKind; message: string; scope: AbortSignal | undefined };
+type Notice = { kind: NoticeKind; message: string; scope: AbortSignal | undefined; pageOnly: boolean };
 type PublishedNotice = Notice & { id: number };
 
 const NoticeContext = createContext<(notice: Notice | null) => void>(() => undefined);
+const ModalContext = createContext<{
+  target: HTMLElement | undefined;
+  register: (target: HTMLElement) => () => void;
+} | null>(null);
+export const FeedbackSurface = createContext<HTMLElement | null>(null);
+
+export function useRegisterModalFeedback() {
+  return useContext(ModalContext)?.register;
+}
+
+/** Mirror feedback without moving its page DOM or placing actions from the page in the dialog. */
+export function ModalFeedback({ children }: { children: ReactNode }) {
+  const target = useContext(ModalContext)?.target;
+  const surface = useContext(FeedbackSurface);
+  return target === undefined || target === surface ? null : createPortal(children, target);
+}
 
 /**
  * The final-state notices of every action (docs/ux-conventions.md § Feedback). Both live regions are always in
@@ -23,6 +41,13 @@ const NoticeContext = createContext<(notice: Notice | null) => void>(() => undef
  */
 export function NoticeProvider({ children }: { children: ReactNode }) {
   const { noticeScope } = useSession();
+  const [dialogs, setDialogs] = useState<HTMLElement[]>([]);
+  const register = useCallback((target: HTMLElement) => {
+    setDialogs((current) => [...current, target]);
+    return () => setDialogs((current) => current.filter((dialog) => dialog !== target));
+  }, []);
+  const target = dialogs.at(-1);
+  const modal = useMemo(() => ({ target, register }), [target, register]);
   const [notices, setNotices] = useState<PublishedNotice[]>([]);
   const nextId = useRef(0);
   const presented = useRef(0);
@@ -46,12 +71,37 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
 
   return (
     <NoticeContext.Provider value={publish}>
-      <div className="notices">
-        <NoticeRegion kind="success" notices={successes} />
-        <NoticeRegion kind="error" notices={errors} />
-      </div>
-      {children}
+      <ModalContext.Provider value={modal}>
+        <div className="notices">
+          <NoticeRegion kind="success" notices={successes} />
+          <NoticeRegion kind="error" notices={errors} />
+        </div>
+        <ModalFeedback>
+          <ModalNotices notices={visible} />
+        </ModalFeedback>
+        {children}
+      </ModalContext.Provider>
     </NoticeContext.Provider>
+  );
+}
+
+function ModalNotices({ notices }: { notices: PublishedNotice[] }) {
+  // Notices already present when the dialog opened are not new updates.
+  const [previous] = useState(() => new Set(notices.map(({ id }) => id)));
+  const updates = notices.filter(({ id, pageOnly }) => !pageOnly && !previous.has(id));
+  return (
+    <div className="notices">
+      <NoticeRegion kind="success" notices={updates.filter(({ kind }) => kind === 'success')} />
+      <NoticeRegion kind="error" notices={updates.filter(({ kind }) => kind === 'error')} />
+    </div>
+  );
+}
+
+export function FeedbackRegion({ error, children }: { error?: boolean; children: ReactNode }) {
+  return (
+    <div className="modal-feedback-update" aria-live={error ? 'assertive' : 'polite'} aria-relevant="additions text">
+      {children}
+    </div>
   );
 }
 
@@ -75,16 +125,16 @@ function NoticeRegion({ kind, notices }: { kind: NoticeKind; notices: PublishedN
 
 type NoticeAudience = 'administrator' | 'public';
 
-export function useNoticeActions(audience: NoticeAudience = 'administrator') {
+export function useNoticeActions(audience: NoticeAudience = 'administrator', pageOnly = false) {
   const publish = useContext(NoticeContext);
   const { noticeScope } = useSession();
   const scope = audience === 'public' ? undefined : noticeScope;
   const notify = useCallback<Notify>(
     (kind, message) => {
       if (scope === null || scope?.aborted) return;
-      publish({ kind, message, scope });
+      publish({ kind, message, scope, pageOnly });
     },
-    [publish, scope],
+    [publish, scope, pageOnly],
   );
   const begin = useCallback(() => {
     if (scope === null || scope?.aborted) return;
@@ -93,6 +143,6 @@ export function useNoticeActions(audience: NoticeAudience = 'administrator') {
   return { notify, begin };
 }
 
-export function useNotify(audience?: NoticeAudience): Notify {
-  return useNoticeActions(audience).notify;
+export function useNotify(audience?: NoticeAudience, placement?: 'page'): Notify {
+  return useNoticeActions(audience, placement === 'page').notify;
 }

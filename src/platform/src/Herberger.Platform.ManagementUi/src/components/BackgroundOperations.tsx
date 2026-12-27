@@ -10,7 +10,7 @@ import {
 import type { EmailDelivery, ManagedAnalysis, ManagedVideo, MediaDeletion } from '../api/types';
 import { useSession } from '../session';
 import { AccessDeniedNotice } from './AccessDeniedNotice';
-import { useNotify } from './Notices';
+import { FeedbackRegion, ModalFeedback, useNotify } from './Notices';
 
 type Operation = {
   id: string;
@@ -219,7 +219,7 @@ function OperationTracker({
   const current = useRef(state.operations);
   const activeScope = useRef<AbortSignal | null>(null);
   const pending = useRef(new Map<string, () => void>());
-  const notify = useNotify();
+  const notify = useNotify(undefined, 'page');
   if (state.storageKey !== storageKey) setState({ storageKey, ...readOperations(storageKey), saveFailed: false });
   useEffect(() => {
     const submissions = pending.current;
@@ -396,6 +396,21 @@ function OperationTracker({
   return (
     <TrackingContext.Provider value={storageKey === null ? null : { operations: state.operations, submit, denyList }}>
       {children}
+      <ModalFeedback>
+        <FeedbackRegion>
+          {storageKey !== null &&
+            state.operations
+              .filter((operation) => operation.denial === undefined && !operationFailed(operation))
+              .map((operation) => <p key={operationKey(operation)}>{operationMessage(operation)}</p>)}
+        </FeedbackRegion>
+        <FeedbackRegion error>
+          {warning !== null && <p>{warning}</p>}
+          {storageKey !== null &&
+            state.operations
+              .filter((operation) => operation.denial === undefined && operationFailed(operation))
+              .map((operation) => <p key={operationKey(operation)}>{operationMessage(operation)}</p>)}
+        </FeedbackRegion>
+      </ModalFeedback>
       <div className="visually-hidden" data-testid="background-progress" aria-live="polite">
         {storageKey !== null &&
           state.operations.map((operation) => {
@@ -454,6 +469,38 @@ function progressAnnouncement(operation: Operation) {
   if (operation.kind === 'media') return `${operation.label}: ${cleanupProgress(operation.progress)}`;
 }
 
+function operationFailed(operation: Operation) {
+  return (
+    operation.unavailable !== undefined ||
+    operation.targetUnavailable === true ||
+    (operation.kind === 'media'
+      ? operation.progress?.status === 'retrying'
+      : operation.status === 'failed' || operation.status === 'missing')
+  );
+}
+
+function operationMessage(operation: Operation) {
+  if (operation.targetUnavailable) return `${operation.label}: ${targetUnavailableMessage(operation)}`;
+  if (operation.confirmBy !== undefined) {
+    return `${operation.label}: ${operation.unavailable ?? receiptProgress(operation)}`;
+  }
+  if (operation.kind === 'email') {
+    const statuses = {
+      queued: 'Queued for delivery.',
+      sent: 'Sent.',
+      failed: 'Delivery failed again. Check the last error before retrying.',
+      missing: 'No longer listed. Check the delivery list.',
+    };
+    return `Email to ${operation.label}: ${operation.unavailable ?? statuses[operation.status]}`;
+  }
+  const { progress } = operation;
+  const retry =
+    progress?.status === 'retrying'
+      ? ' Retrying after a storage error. If this persists, tell the Platform operator.'
+      : '';
+  return `${operation.label}: ${operation.unavailable ?? `${cleanupProgress(progress)}${retry}`}`;
+}
+
 function OperationProgress({
   operation,
   update,
@@ -461,7 +508,7 @@ function OperationProgress({
   operation: Operation;
   update: (previous: Operation, next: Operation) => boolean;
 }) {
-  const notify = useNotify();
+  const notify = useNotify(undefined, 'page');
   useEffect(() => {
     if (isFinished(operation) || operation.denial !== undefined) return;
     let stopped = false;
@@ -635,41 +682,9 @@ function OperationProgress({
           ? 'storage cleanup status'
           : 'the deletion receipt'
         : 'email retry status';
-    return <AccessDeniedNotice error={operation.denial} resource={resource} context={context} />;
-  }
-  if (operation.targetUnavailable) {
     return (
-      <p>
-        {operation.label}: {targetUnavailableMessage(operation)}
-      </p>
+      <AccessDeniedNotice error={operation.denial} resource={resource} context={context} modalLabel={operation.label} />
     );
   }
-  if (operation.confirmBy !== undefined) {
-    return (
-      <p>
-        {operation.label}: {operation.unavailable ?? receiptProgress(operation)}
-      </p>
-    );
-  }
-  if (operation.kind === 'email') {
-    const statuses = {
-      queued: 'Queued for delivery.',
-      sent: 'Sent.',
-      failed: 'Delivery failed again. Check the last error before retrying.',
-      missing: 'No longer listed. Check the delivery list.',
-    };
-    return (
-      <p>
-        Email to {operation.label}: {operation.unavailable ?? statuses[operation.status]}
-      </p>
-    );
-  }
-
-  const { progress } = operation;
-  const retry = progress?.status === 'retrying' ? ' Retrying after a storage error.' : '';
-  return (
-    <p>
-      {operation.label}: {operation.unavailable ?? `${cleanupProgress(progress)}${retry}`}
-    </p>
-  );
+  return <p>{operationMessage(operation)}</p>;
 }

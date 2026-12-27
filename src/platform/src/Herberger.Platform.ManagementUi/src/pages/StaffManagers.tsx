@@ -6,7 +6,7 @@ import { AccessDeniedNotice } from '../components/AccessDeniedNotice';
 import { CreationButtons } from '../components/CreationButtons';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog, Dialog } from '../components/Dialog';
-import { useNoticeActions, useNotify } from '../components/Notices';
+import { FeedbackRegion, ModalFeedback, useNoticeActions, useNotify } from '../components/Notices';
 import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
 import { TextField } from '../components/TextField';
@@ -328,24 +328,45 @@ function AttemptSettlement({ manager }: { manager: StaffManager }) {
     };
   }, [checking, id]);
 
-  if (denial !== undefined) return <AccessDeniedNotice error={denial} resource="attempt settlement status" />;
+  if (denial !== undefined)
+    return <AccessDeniedNotice error={denial} resource="attempt settlement status" modalLabel={manager.displayName} />;
+
+  const progress =
+    status === 'pending' ? 'Closing open attempts.' : status === 'completed' ? 'All open attempts closed.' : '';
+  const retry = status === 'retrying' ? 'Closing attempts failed. The Platform will retry automatically.' : '';
+  const refreshFailure =
+    refreshError === 'timeout'
+      ? 'The settlement status check timed out. Access remains revoked. Checking again automatically.'
+      : refreshError === 'unavailable'
+        ? 'Could not refresh settlement status. Checking again automatically.'
+        : '';
 
   return (
     <>
-      <span aria-live="polite">
-        {status === 'pending' ? 'Closing open attempts.' : status === 'completed' ? 'All open attempts closed.' : ''}
-      </span>
+      <span aria-live="polite">{progress}</span>
       {status === undefined || status === null ? '—' : null}
-      <span aria-live="assertive">
-        {status === 'retrying' && 'Closing attempts failed. The Platform will retry automatically.'}
-      </span>{' '}
-      <span aria-live="assertive">
-        {refreshError === 'timeout'
-          ? 'The settlement status check timed out. Access remains revoked. Checking again automatically.'
-          : refreshError === 'unavailable'
-            ? 'Could not refresh settlement status. Checking again automatically.'
-            : null}
-      </span>
+      <span aria-live="assertive">{retry}</span> <span aria-live="assertive">{refreshFailure}</span>
+      <ModalFeedback>
+        <FeedbackRegion>
+          {progress && (
+            <p>
+              {manager.displayName}: {progress}
+            </p>
+          )}
+        </FeedbackRegion>
+        <FeedbackRegion error>
+          {retry && (
+            <p>
+              {manager.displayName}: {retry}
+            </p>
+          )}
+          {refreshFailure && (
+            <p>
+              {manager.displayName}: {refreshFailure}
+            </p>
+          )}
+        </FeedbackRegion>
+      </ModalFeedback>
     </>
   );
 }

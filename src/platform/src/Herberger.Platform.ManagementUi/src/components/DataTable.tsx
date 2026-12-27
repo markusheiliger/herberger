@@ -1,5 +1,6 @@
 import { Component, createRef, type ReactNode } from 'react';
 import { AccessDeniedNotice } from './AccessDeniedNotice';
+import { FeedbackRegion, ModalFeedback } from './Notices';
 import { PageContinuation } from './PageContinuation';
 import type { PagedList } from './usePagedList';
 
@@ -87,6 +88,7 @@ export class DataTable<T> extends Component<DataTableProps<T>, DataTableState> {
     const firstPageFailed = list.error !== null && !list.hasMore;
     const isEmpty = !list.loading && list.items.length === 0 && !list.hasMore && !finalPage;
     const regionTabIndex = this.state.scrollable ? 0 : undefined;
+    const refreshFailure = 'Could not refresh this list. It will be checked again automatically.';
 
     return (
       <div className="table-wrap" role="region" aria-label={caption} tabIndex={regionTabIndex} ref={this.tableRegion}>
@@ -127,6 +129,20 @@ export class DataTable<T> extends Component<DataTableProps<T>, DataTableState> {
             </tbody>
           </table>
         )}
+        <ModalFeedback>
+          <FeedbackRegion error>
+            {list.refreshError && (
+              <p>
+                {caption}: {refreshFailure}
+              </p>
+            )}
+            {list.error !== null && !list.accessDenied && (
+              <p>
+                {caption}: {list.error.message}
+              </p>
+            )}
+          </FeedbackRegion>
+        </ModalFeedback>
         <PageContinuation
           list={list}
           focusAfterLastPage={() =>
@@ -138,9 +154,7 @@ export class DataTable<T> extends Component<DataTableProps<T>, DataTableState> {
             )?.focus()
           }
         >
-          <div aria-live="assertive">
-            {list.refreshError && <p>Could not refresh this list. It will be checked again automatically.</p>}
-          </div>
+          <div aria-live="assertive">{list.refreshError && <p>{refreshFailure}</p>}</div>
           {list.error !== null &&
             (list.accessDenied ? (
               <AccessDeniedNotice ref={this.accessNotice} error={list.error} resource="this list" />

@@ -1,4 +1,5 @@
 import type { ComponentPropsWithRef } from 'react';
+import { FeedbackRegion, ModalFeedback } from './Notices';
 
 type PendingButtonProps = ComponentPropsWithRef<'button'> & {
   pending: boolean;
@@ -43,8 +44,13 @@ export function PendingButton({
 
 export function PendingAnnouncement({ message }: { message: string }) {
   return (
-    <span className="visually-hidden" aria-live="polite" aria-atomic="true">
-      {message}
-    </span>
+    <>
+      <span className="visually-hidden" aria-live="polite" aria-atomic="true">
+        {message}
+      </span>
+      <ModalFeedback>
+        <FeedbackRegion>{message && <p>{message}</p>}</FeedbackRegion>
+      </ModalFeedback>
+    </>
   );
 }

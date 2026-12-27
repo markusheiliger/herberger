@@ -299,6 +299,15 @@ th {
   background: rgb(0 0 0 / 40%);
 }
 
+.modal-feedback:has(p:not(:empty)) {
+  border-top: 1px solid var(--border);
+  margin-top: 1rem;
+}
+
+.modal-feedback-update[aria-live='assertive'] {
+  color: var(--danger);
+}
+
 .dialog-actions {
   display: flex;
   flex-wrap: wrap;
