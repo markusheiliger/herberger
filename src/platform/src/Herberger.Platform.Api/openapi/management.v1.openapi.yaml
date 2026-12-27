@@ -147,6 +147,8 @@ paths:
     post:
       operationId: inviteMember
       summary: Invite a member; the invitation email is queued (FR-008).
+      parameters:
+        - $ref: "#/components/parameters/AntiforgeryToken"
       requestBody:
         required: true
         content:
@@ -203,6 +205,7 @@ paths:
       operationId: updateMember
       summary: Grant or remove administrator access; rotates the member's security stamp.
       parameters:
+        - $ref: "#/components/parameters/AntiforgeryToken"
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"
       requestBody:
@@ -240,6 +243,7 @@ paths:
       operationId: revokeMember
       summary: Revoke access; the member's next request is rejected.
       parameters:
+        - $ref: "#/components/parameters/AntiforgeryToken"
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"
       responses:
@@ -267,6 +271,7 @@ paths:
       operationId: reinviteMember
       summary: Invite a revoked member again; a new invitation email is queued.
       parameters:
+        - $ref: "#/components/parameters/AntiforgeryToken"
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"
       responses:
@@ -312,6 +317,8 @@ paths:
     post:
       operationId: createTeam
       summary: Create a team.
+      parameters:
+        - $ref: "#/components/parameters/AntiforgeryToken"
       requestBody:
         required: true
         content:
@@ -368,6 +375,7 @@ paths:
       operationId: renameTeam
       summary: Rename an active team.
       parameters:
+        - $ref: "#/components/parameters/AntiforgeryToken"
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"
       requestBody:
@@ -405,6 +413,7 @@ paths:
       operationId: archiveTeam
       summary: Archive a team, which hides it from coaches.
       parameters:
+        - $ref: "#/components/parameters/AntiforgeryToken"
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"
       responses:
@@ -455,6 +464,7 @@ paths:
       summary: Replace the members who coach a team. Any member who isn't revoked can be assigned, administrators included.
       description: The JSON body is limited to 32 KiB (32768 bytes) and 500 member ID entries, including duplicates. A rejected request leaves the roster and team version unchanged.
       parameters:
+        - $ref: "#/components/parameters/AntiforgeryToken"
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"
       requestBody:
@@ -530,6 +540,7 @@ paths:
       operationId: retryEmailDelivery
       summary: Queue a failed delivery again.
       parameters:
+        - $ref: "#/components/parameters/AntiforgeryToken"
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/OperationId"
       responses:
@@ -614,6 +625,8 @@ paths:
     patch:
       operationId: updateNotificationSettings
       summary: Turn notification emails on or off (FR-038b).
+      parameters:
+        - $ref: "#/components/parameters/AntiforgeryToken"
       requestBody:
         required: true
         content:
@@ -672,6 +685,7 @@ paths:
       operationId: deleteVideo
       summary: Delete a video, its stored objects and all uploaded processing results for it (FR-026).
       parameters:
+        - $ref: "#/components/parameters/AntiforgeryToken"
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"
         - $ref: "#/components/parameters/OperationId"
@@ -716,6 +730,8 @@ paths:
       operationId: registerStaffManager
       summary: Register a Staff Manager. The secret is returned only in this response.
       description: Supply a fresh registrationId to check the exact registration with GET /staff-managers/{id} if this response is lost.
+      parameters:
+        - $ref: "#/components/parameters/AntiforgeryToken"
       requestBody:
         required: true
         content:
@@ -764,6 +780,7 @@ paths:
       operationId: revokeStaffManager
       summary: Revoke a registration; ends its open attempts and emails its contact address (FR-038a).
       parameters:
+        - $ref: "#/components/parameters/AntiforgeryToken"
         - $ref: "#/components/parameters/Id"
       responses:
         "200":
@@ -808,6 +825,7 @@ paths:
       operationId: deleteArtifact
       summary: Delete an artifact and its stored object; an analysis still running is withdrawn (FR-026).
       parameters:
+        - $ref: "#/components/parameters/AntiforgeryToken"
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"
         - $ref: "#/components/parameters/OperationId"
@@ -1437,6 +1455,13 @@ components:
         enabled:
           type: boolean
   parameters:
+    AntiforgeryToken:
+      name: X-XSRF-TOKEN
+      in: header
+      required: true
+      description: Copy the value of the XSRF-TOKEN cookie issued on a safe Management request.
+      schema:
+        type: string
     Limit:
       name: limit
       in: query

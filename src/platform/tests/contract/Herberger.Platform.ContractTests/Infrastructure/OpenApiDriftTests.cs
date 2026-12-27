@@ -16,6 +16,29 @@ public sealed class OpenApiDriftTests(ContractTestFactory factory) : IClassFixtu
         { "management", nameof(RepositoryPaths.ManagementDocument) },
     };
 
+    [Fact]
+    public async Task Management_declares_the_required_antiforgery_header_only_on_protected_mutations()
+    {
+        using var client = factory.CreateClient();
+        var document = JsonNode.Parse(await client.GetStringAsync("/openapi/management.json", TestContext.Current.CancellationToken))!;
+        var component = document["components"]!["parameters"]!["AntiforgeryToken"]!;
+        Assert.Equal("X-XSRF-TOKEN", (string?)component["name"]);
+        Assert.Equal("header", (string?)component["in"]);
+        Assert.True((bool?)component["required"]);
+        Assert.Equal("string", (string?)component["schema"]?["type"]);
+
+        var operations = document["paths"]!.AsObject().SelectMany(path => path.Value!.AsObject())
+            .Where(entry => entry.Key is "get" or "head" or "post" or "put" or "patch" or "delete")
+            .Where(entry => (entry.Value?["parameters"]?.AsArray() ?? [])
+                .Any(parameter => (string?)parameter?["$ref"] == "#/components/parameters/AntiforgeryToken"))
+            .Select(entry => (string?)entry.Value?["operationId"])
+            .Order(StringComparer.Ordinal);
+        Assert.Equal(
+            ["archiveTeam", "createTeam", "deleteArtifact", "deleteVideo", "inviteMember", "registerStaffManager", "reinviteMember",
+                "renameTeam", "retryEmailDelivery", "revokeMember", "revokeStaffManager", "setTeamCoaches", "updateMember", "updateNotificationSettings"],
+            operations);
+    }
+
     [Theory]
     [MemberData(nameof(Documents))]
     public async Task Generated_document_matches_committed_contract(string documentName, string committedPathProperty)

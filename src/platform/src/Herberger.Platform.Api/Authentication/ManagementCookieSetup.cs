@@ -14,6 +14,10 @@ public static class ManagementCookieSetup
     public const string AntiforgeryHeader = "X-XSRF-TOKEN";
     public const string AntiforgeryCookie = "XSRF-TOKEN";
 
+    internal sealed record AntiforgeryHeaderMetadata(string Name);
+
+    internal static bool IssuesToken(string method) => HttpMethods.IsGet(method) || HttpMethods.IsHead(method);
+
     public static AuthenticationBuilder AddManagementCookie(this AuthenticationBuilder builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
@@ -54,11 +58,12 @@ public static class ManagementCookieSetup
     public static RouteGroupBuilder RequireManagementAntiforgery(this RouteGroupBuilder group)
     {
         ArgumentNullException.ThrowIfNull(group);
+        group.WithMetadata(new AntiforgeryHeaderMetadata(AntiforgeryHeader));
         group.AddEndpointFilter(async (context, next) =>
         {
             var http = context.HttpContext;
             var antiforgery = http.RequestServices.GetRequiredService<IAntiforgery>();
-            if (HttpMethods.IsGet(http.Request.Method) || HttpMethods.IsHead(http.Request.Method))
+            if (IssuesToken(http.Request.Method))
             {
                 var tokens = antiforgery.GetAndStoreTokens(http);
                 http.Response.Cookies.Append(AntiforgeryCookie, tokens.RequestToken!, new CookieOptions

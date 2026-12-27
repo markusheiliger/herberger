@@ -72,6 +72,7 @@ internal static class OpenApiSetup
 
             var context = $"{api.HttpMethod} {fullPath}";
             await CheckSecurityAsync(contract, operation, api, policies, context).ConfigureAwait(false);
+            CheckAntiforgery(contract, item, operation, api, context);
             CheckParameters(contract, item, operation, api, jsonOptions.Value, context);
             CheckBodies(contract, operation, api, jsonOptions.Value, context);
 
@@ -125,6 +126,23 @@ internal static class OpenApiSetup
                 || requirement[pair.Second] is not JsonArray { Count: 0 }))
         {
             throw contract.Drift($"{context} has different authentication requirements");
+        }
+    }
+
+    private static void CheckAntiforgery(OpenApiContract contract, JsonObject item, JsonObject operation, ApiDescription api, string context)
+    {
+        var requirement = api.ActionDescriptor.EndpointMetadata.OfType<ManagementCookieSetup.AntiforgeryHeaderMetadata>().SingleOrDefault();
+        var header = requirement?.Name ?? ManagementCookieSetup.AntiforgeryHeader;
+        var declared = (item["parameters"]?.AsArray() ?? []).Concat(operation["parameters"]?.AsArray() ?? [])
+            .Select(contract.Resolve)
+            .Where(parameter => string.Equals((string?)parameter?["name"], header, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        var required = requirement is not null && !ManagementCookieSetup.IssuesToken(api.HttpMethod!);
+        if (declared.Length != (required ? 1 : 0) ||
+            (required && ((string?)declared[0]?["in"] != "header" || (bool?)declared[0]?["required"] != true ||
+                (string?)contract.Resolve(declared[0]?["schema"])?["type"] != "string")))
+        {
+            throw contract.Drift($"{context} has a different {header} requirement");
         }
     }
 
