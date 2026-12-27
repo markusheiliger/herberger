@@ -262,7 +262,7 @@ test.each(['committed', 'unavailable', 'late'])(
   },
 );
 
-test('field errors appear next to their fields', async () => {
+test('a rejected registration announces and associates the field correction', async () => {
   fakeApi([
     { path: '/me', body: administrator },
     { path: '/staff-managers', body: page([]) },
@@ -275,10 +275,12 @@ test('field errors appear next to their fields', async () => {
   ]);
   const user = userEvent.setup();
   renderApp('/staff-managers');
-  await user.type(await screen.findByLabelText(/^Name/), 'Rig');
-  await user.click(screen.getByRole('button', { name: 'Register Staff Manager' }));
-  expect(await screen.findByText('Enter a valid email address.')).toBeInTheDocument();
-  expect(screen.getByLabelText(/^Contact email/)).toHaveAttribute('aria-invalid', 'true');
+  await user.type(await screen.findByLabelText(/^Name/), 'Rig{Enter}');
+  await vi.waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Enter a valid email address.'));
+  const email = screen.getByLabelText(/^Contact email/);
+  expect(email).toHaveAttribute('aria-invalid', 'true');
+  expect(email).toHaveAccessibleDescription(/Enter a valid email address\./);
+  expect(screen.getByLabelText(/^Name/)).toHaveValue('Rig');
 });
 
 test('a new Staff Manager is reconciled without losing the cursor to later registrations', async () => {

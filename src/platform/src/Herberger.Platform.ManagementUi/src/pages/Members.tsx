@@ -337,6 +337,8 @@ export function Members() {
 
 const emptyInvitation = { email: '', displayName: '', isAdministrator: false };
 
+const invitationFields = ['email', 'displayName'];
+
 function InviteForm({
   onInvited,
   isDenied,
@@ -358,6 +360,7 @@ function InviteForm({
     onCreated: invited,
     onRecovered: invited,
     isDenied,
+    validationFields: invitationFields,
   });
 
   const submit = (event: FormEvent) => {

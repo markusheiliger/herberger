@@ -6,7 +6,7 @@ interface TextFieldProps extends Omit<ComponentPropsWithRef<'input'>, 'id'> {
   hint?: string;
 }
 
-/** A labelled input whose error is tied to the field and announced (docs/ux-conventions.md § Accessibility). */
+/** A labelled input with its hint and error available as a description on focus. */
 export function TextField({ label, error, hint, ...input }: TextFieldProps) {
   const id = useId();
   const hintId = `${id}-hint`;

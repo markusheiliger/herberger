@@ -71,6 +71,34 @@ test('submitting a mismatched password reset from the password field focuses the
   expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
 });
 
+test.each([
+  ['/invitations/abc', '/auth/invitations/abc/activate'],
+  ['/recovery/abc', '/auth/recovery/abc'],
+])('a password rejected on %s announces and associates the correction', async (page, endpoint) => {
+  const correction = 'Choose a password with at least 12 characters.';
+  fakeApi([
+    { path: '/me', status: 401 },
+    {
+      method: 'POST',
+      path: endpoint,
+      status: 400,
+      body: { title: 'Validation failed', errors: { password: [correction] } },
+    },
+  ]);
+  const user = userEvent.setup();
+  renderApp(page);
+  const password = await screen.findByLabelText(/^New password/);
+  const confirmation = screen.getByLabelText('Repeat the new password');
+  await user.type(password, 'short');
+  await user.type(confirmation, 'short{Enter}');
+
+  await vi.waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(correction));
+  expect(password).toHaveAttribute('aria-invalid', 'true');
+  expect(password).toHaveAccessibleDescription(expect.stringContaining(correction));
+  expect(password).toHaveValue('short');
+  expect(confirmation).toHaveValue('short');
+});
+
 test.each([false, true])('a submitted password reset provides a sign-in continuation (lost: %s)', async (lost) => {
   const calls = fakeApi([
     { path: '/me', status: 401 },

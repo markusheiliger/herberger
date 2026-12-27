@@ -8,12 +8,15 @@ import { TextField } from '../components/TextField';
 import { useAction } from '../components/useAction';
 import { useSession } from '../session';
 
+const signInFields = ['email', 'password'];
+
 export function SignIn() {
   const { state, refresh } = useSession();
   const location = useLocation();
-  const action = useAction({ audience: 'public' });
+  const action = useAction({ audience: 'public', validationFields: signInFields });
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const validation = action.error?.status === 400 ? action.error : undefined;
   const returnTo = (location.state as { returnTo?: string } | null)?.returnTo ?? '/members';
 
   const check = async () => {
@@ -57,6 +60,7 @@ export function SignIn() {
           autoComplete="username"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
+          error={validation?.fieldError('email')}
           required
         />
         <TextField
@@ -65,6 +69,7 @@ export function SignIn() {
           autoComplete="current-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
+          error={validation?.fieldError('password')}
           required
         />
         <PendingButton

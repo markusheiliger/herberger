@@ -17,6 +17,7 @@ export function useCreation<TDraft extends object, TRecord, TCreated = TRecord>(
   onCreated,
   onRecovered,
   isDenied,
+  validationFields,
   unavailable = 'The check is unavailable. Check your connection and try checking again.',
 }: {
   path: string;
@@ -25,12 +26,14 @@ export function useCreation<TDraft extends object, TRecord, TCreated = TRecord>(
   onCreated: (record: TCreated, draft: TDraft) => string;
   onRecovered: (record: TRecord, draft: TDraft) => string | undefined;
   isDenied?: () => boolean;
+  validationFields?: readonly string[];
   unavailable?: string;
 }) {
   const checking = useRef(false);
   const action = useAction({
     inlineErrors: (error) => (checking.current ? isAccessDenial(error) : isMutationAccessDenial(error)),
     isDenied,
+    validationFields,
   });
   type Submission = { id: string; draft: TDraft };
   const [recovery, setRecovery] = useState<{

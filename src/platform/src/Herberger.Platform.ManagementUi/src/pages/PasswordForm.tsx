@@ -5,6 +5,8 @@ import { PendingButton } from '../components/PendingButton';
 import { TextField } from '../components/TextField';
 import { useAction } from '../components/useAction';
 
+const passwordFields = ['password'];
+
 interface PasswordFormProps {
   submitLabel: string;
   endpoint: string;
@@ -25,7 +27,7 @@ export function PasswordForm({
   requestAnotherLink,
   instructions,
 }: PasswordFormProps) {
-  const action = useAction({ audience: 'public' });
+  const action = useAction({ audience: 'public', validationFields: passwordFields });
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [mismatch, setMismatch] = useState(false);

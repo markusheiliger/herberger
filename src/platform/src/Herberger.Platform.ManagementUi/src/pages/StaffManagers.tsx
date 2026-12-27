@@ -350,6 +350,8 @@ function AttemptSettlement({ manager }: { manager: StaffManager }) {
   );
 }
 
+const registrationFields = ['displayName', 'contactEmail'];
+
 function RegisterForm({
   onRegistered,
   onRecovered,
@@ -378,6 +380,7 @@ function RegisterForm({
     lookup: async (id, read) => (await read<StaffManager>(`/staff-managers/${id}`)).data,
     unavailable: 'Registration could not be confirmed. Use Check new registration to try again.',
     isDenied,
+    validationFields: registrationFields,
     onCreated: (data) => {
       onRegistered(data);
       resetFields();

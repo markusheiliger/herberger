@@ -38,7 +38,35 @@ test('signing in shows pending feedback, then opens administration', async () =>
   expect(screen.queryByText('Signing in…', { selector: '[aria-live="polite"]' })).not.toBeInTheDocument();
 });
 
-test('a wrong password is announced as an error', async () => {
+test.each([
+  ['email', 'Email address', 'Enter your email address.'],
+  ['password', 'Password', 'Enter your password.'],
+])('sign-in announces and associates the %s correction', async (field, label, correction) => {
+  fakeApi([
+    { path: '/me', status: 401 },
+    {
+      method: 'POST',
+      path: '/auth/sign-in',
+      status: 400,
+      body: { title: 'Validation failed', errors: { [field]: [correction] } },
+    },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/sign-in');
+  const email = await screen.findByLabelText('Email address');
+  const password = screen.getByLabelText('Password');
+  await user.type(email, 'ada@example.org');
+  await user.type(password, 'entered password{Enter}');
+
+  await vi.waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(correction));
+  const invalid = screen.getByLabelText(label);
+  expect(invalid).toHaveAttribute('aria-invalid', 'true');
+  expect(invalid).toHaveAccessibleDescription(correction);
+  expect(email).toHaveValue('ada@example.org');
+  expect(password).toHaveValue('entered password');
+});
+
+test('a wrong password is announced as an account-neutral error', async () => {
   fakeApi([
     { path: '/me', status: 401, body: { title: 'Sign in', status: 401 } },
     {
@@ -58,6 +86,8 @@ test('a wrong password is announced as an error', async () => {
   await user.type(screen.getByLabelText('Password'), 'wrong password here');
   await user.click(screen.getByRole('button', { name: 'Sign in' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('The email address or password is wrong');
+  expect(screen.getByLabelText('Email address')).not.toHaveAttribute('aria-invalid', 'true');
+  expect(screen.getByLabelText('Password')).not.toHaveAttribute('aria-invalid', 'true');
 });
 
 test('a failed sign-out is announced without discarding the live session', async () => {

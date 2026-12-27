@@ -1,4 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import {
   api,
   ApiError,
@@ -25,6 +34,8 @@ import { usePagedList } from '../components/usePagedList';
 
 const teamKey = (team: Team) => team.id;
 const checkingTeam = 'Checking team…';
+const teamNameFields = ['name'];
+const coachFields = ['memberIds'];
 
 export function Teams() {
   const list = usePagedList('/teams', { key: teamKey });
@@ -151,6 +162,7 @@ function CreateTeamForm({
     onCreated: created,
     onRecovered: created,
     isDenied,
+    validationFields: teamNameFields,
   });
 
   const submit = (event: FormEvent) => {
@@ -511,19 +523,21 @@ function useTeamEdit({ team, isDenied, onCurrent, onDone }: TeamEditProps, edit:
   };
 }
 
-function TeamSaveFeedback({ edit }: { edit: ReturnType<typeof useTeamEdit> }) {
+function TeamSaveFeedback({ edit, fields }: { edit: ReturnType<typeof useTeamEdit>; fields: readonly string[] }) {
+  const error = edit.action.error;
   const checkFailed = edit.canCheck && edit.check.error !== null;
   return (
     <>
-      {/* Prime the save alert during an edit request, not during unrelated picker reads. */}
-      {edit.busy || edit.action.error !== null || checkFailed ? (
-        <div role="alert">
-          {edit.action.error !== null ? <p className="field-error">{edit.action.error.message}</p> : null}
-          {checkFailed ? (
-            <p className="field-error">The current team could not be checked. Try checking again before saving.</p>
-          ) : null}
-        </div>
-      ) : null}
+      <div role="alert">
+        {error !== null ? (
+          <p className={fields.some((field) => error.fieldError(field)) ? 'visually-hidden' : 'field-error'}>
+            {error.formMessage(fields)}
+          </p>
+        ) : null}
+        {checkFailed ? (
+          <p className="field-error">The current team could not be checked. Try checking again before saving.</p>
+        ) : null}
+      </div>
       {edit.canCheck ? (
         <>
           <PendingButton
@@ -591,7 +605,7 @@ function RenameDialog(props: TeamEditProps) {
             Save name
           </PendingButton>
         </div>
-        <TeamSaveFeedback edit={edit} />
+        <TeamSaveFeedback edit={edit} fields={teamNameFields} />
       </form>
     </TeamDialog>
   );
@@ -697,6 +711,8 @@ function CoachesForm({
   cancelRef: RefObject<HTMLButtonElement | null>;
 }) {
   const { action, current } = edit;
+  const errorId = useId();
+  const selectionError = action.error?.fieldError('memberIds');
   const members = usePagedList<Member>('/members?eligibleForCoaching=true');
   const [selected, setSelected] = useState(new Set(assignments.map((assignment) => assignment.memberId)));
   const firstNewMember = useRef<HTMLInputElement>(null);
@@ -751,8 +767,19 @@ function CoachesForm({
 
   return (
     <form onSubmit={(event) => void submit(event)} noValidate>
-      <fieldset ref={picker} tabIndex={-1} disabled={action.pending}>
+      <fieldset
+        ref={picker}
+        tabIndex={-1}
+        disabled={action.pending}
+        aria-invalid={selectionError !== undefined}
+        aria-describedby={selectionError === undefined ? undefined : errorId}
+      >
         <legend>Choose the members who coach this team. Administrators can coach too.</legend>
+        {selectionError !== undefined && (
+          <p id={errorId} className="field-error">
+            {selectionError}
+          </p>
+        )}
         {!members.loading && members.error === null && members.items.length === 0 ? (
           <p ref={emptyPicker} tabIndex={-1}>
             There are no members to choose from. Invite members on the Members page first.
@@ -801,9 +828,6 @@ function CoachesForm({
             <p role="alert">Eligible members could not be loaded. Try again to continue choosing coaches.</p>
           ))}
       </PageContinuation>
-      {action.error?.fieldError('memberIds') === undefined ? null : (
-        <p className="field-error">{action.error.fieldError('memberIds')}</p>
-      )}
       <div className="dialog-actions">
         <button ref={cancelRef} type="button" disabled={edit.busy} onClick={edit.cancel}>
           Cancel
@@ -819,7 +843,7 @@ function CoachesForm({
           Save coaches
         </PendingButton>
       </div>
-      <TeamSaveFeedback edit={edit} />
+      <TeamSaveFeedback edit={edit} fields={coachFields} />
     </form>
   );
 }

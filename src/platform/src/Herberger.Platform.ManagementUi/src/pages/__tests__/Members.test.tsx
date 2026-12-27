@@ -355,7 +355,7 @@ test.each([
   },
 );
 
-test('a field error is shown next to its field', async () => {
+test('a rejected invitation announces and associates the email correction', async () => {
   fakeApi([
     { path: '/me', body: administrator },
     { path: '/members', body: page([]) },
@@ -374,11 +374,12 @@ test('a field error is shown next to its field', async () => {
   const user = userEvent.setup();
   renderApp('/members');
   await user.type(await screen.findByLabelText('Email address'), 'taken@example.org');
-  await user.type(screen.getByLabelText('Name'), 'Someone');
-  await user.click(screen.getByRole('button', { name: 'Send invitation' }));
-  const field = await screen.findByLabelText('Email address');
-  await vi.waitFor(() => expect(field).toHaveAttribute('aria-invalid', 'true'));
+  await user.type(screen.getByLabelText('Name'), 'Someone{Enter}');
+  await vi.waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Use another address.'));
+  const field = screen.getByLabelText('Email address');
+  expect(field).toHaveAttribute('aria-invalid', 'true');
   expect(field).toHaveAccessibleDescription(/Use another address/);
+  expect(field).toHaveValue('taken@example.org');
 });
 
 test('revoking asks for confirmation with Cancel focused, then sends If-Match', async () => {

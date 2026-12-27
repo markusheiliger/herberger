@@ -14,10 +14,12 @@ export function useAction({
   inlineErrors = false,
   audience,
   isDenied,
+  validationFields,
 }: {
   inlineErrors?: boolean | ((error: ApiError) => boolean);
   audience?: Parameters<typeof useNoticeActions>[0];
   isDenied?: (() => boolean) | undefined;
+  validationFields?: readonly string[] | undefined;
 } = {}): ActionState {
   const { notify, begin } = useNoticeActions(audience);
   const [pending, setPending] = useState(false);
@@ -47,14 +49,14 @@ export function useAction({
               });
         setError(apiError);
         if (!(typeof inlineErrors === 'function' ? inlineErrors(apiError) : inlineErrors)) {
-          notify('error', apiError.message);
+          notify('error', validationFields === undefined ? apiError.message : apiError.formMessage(validationFields));
         }
         return false;
       } finally {
         setPending(false);
       }
     },
-    [begin, inlineErrors, isDenied, notify],
+    [begin, inlineErrors, isDenied, notify, validationFields],
   );
 
   return { pending, error, run };

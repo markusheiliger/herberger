@@ -151,6 +151,35 @@ test('a verification rejection on retry preserves the original team submission f
   random.mockRestore();
 });
 
+test.each(['create', 'rename'])('a rejected team %s announces and associates the name correction', async (form) => {
+  const renaming = form === 'rename';
+  const correction = 'Enter a team name with at most 120 characters.';
+  fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team]) },
+    { path: `/teams/${team.id}`, body: team },
+    {
+      method: renaming ? 'PATCH' : 'POST',
+      path: renaming ? `/teams/${team.id}` : '/teams',
+      status: 400,
+      body: { title: 'Validation failed', errors: { name: [correction] } },
+    },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  if (renaming) await user.click(await screen.findByRole('button', { name: 'Rename U17' }));
+  const surface = renaming ? within(await screen.findByRole('dialog')) : screen;
+  const name = await surface.findByLabelText(renaming ? 'New team name' : 'Team name');
+  const alert = surface.getByRole('alert');
+  await user.clear(name);
+  await user.type(name, 'Draft team{Enter}');
+
+  await vi.waitFor(() => expect(alert).toHaveTextContent(correction));
+  expect(name).toHaveAttribute('aria-invalid', 'true');
+  expect(name).toHaveAccessibleDescription(correction);
+  expect(name).toHaveValue('Draft team');
+});
+
 test('creating a team with a taken name shows the conflict at the field', async () => {
   fakeApi([
     { path: '/me', body: administrator },
@@ -396,6 +425,40 @@ test('a rejected coach save is announced in the dialog without losing the select
     { memberIds: [coach.id] },
     { memberIds: [coach.id] },
   ]);
+});
+
+test('a coach validation error is announced in the dialog and describes the checkbox group', async () => {
+  const path = `/teams/${team.id}/coaches`;
+  const correction = 'Choose only members who are eligible to coach.';
+  fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team]) },
+    { path: `/teams/${team.id}`, body: team },
+    { path: '/members', body: page([coach]) },
+    { path, body: page([]) },
+    {
+      method: 'PUT',
+      path,
+      status: 400,
+      body: { title: 'Validation failed', errors: { memberIds: [correction] } },
+    },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await user.click(await screen.findByRole('button', { name: 'Edit coaches of U17' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Coaches of U17' }));
+  const choice = await dialog.findByRole('checkbox', { name: coach.displayName });
+  const group = dialog.getByRole('group', { name: /Choose the members/ });
+  const alert = dialog.getByRole('alert');
+  choice.focus();
+  await user.keyboard(' ');
+  dialog.getByRole('button', { name: 'Save coaches' }).focus();
+  await user.keyboard('{Enter}');
+
+  await vi.waitFor(() => expect(alert).toHaveTextContent(correction));
+  expect(group).toHaveAttribute('aria-invalid', 'true');
+  expect(group).toHaveAccessibleDescription(correction);
+  expect(choice).toBeChecked();
 });
 
 test('archiving needs confirmation', async () => {
