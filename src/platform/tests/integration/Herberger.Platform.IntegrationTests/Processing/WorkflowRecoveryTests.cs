@@ -221,10 +221,12 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
     public async Task Analyses_keep_their_stage_and_results_and_continue_after_a_restart()
     {
         Guid waiting, claimed, completed, stale, rendering, failed, withdrawn;
-        Guid claimedJob, staleJob, overlayId, renderingJob;
+        Guid claimedJob, staleJob, renderingJob;
+        (Guid Detections, Guid Overlay) completedArtifacts;
         string claimedCredential, rendererCredential;
         string renderingBefore, failedBefore, withdrawnBefore;
         byte[] overlayContent = [0, 0, 0, 24, 102, 116, 121, 112];
+        var ct = TestContext.Current.CancellationToken;
         PlatformDependencies dependencies;
         SeededMember coach;
 
@@ -256,8 +258,7 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
             var (_, render) = await club.Manager.ClaimAsync(await club.WaitForJobAsync(completed, "render"));
             await AnalysisDriver.SucceedAsync(before, render, "overlay-video", overlayContent);
             await club.WaitForStageAsync(completed, "completed");
-            overlayId = await Seed.QueryAsync<Guid>(
-                before, "SELECT id FROM app.artifact WHERE analysis_id = @completed AND kind = 'overlay-video'", new { completed });
+            completedArtifacts = await ReadCompletedArtifactsAsync(club.Coach);
 
             failed = await club.RequestAsync();
             await club.FailAsync(await club.WaitForJobAsync(failed, "detection"), 3);
@@ -287,7 +288,6 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
 
         await using var after = Restart(dependencies);
         using var client = after.CreateClient();
-        var ct = TestContext.Current.CancellationToken;
         using var ready = await client.GetAsync("/health/ready", ct);
         Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
         var clock = Stopwatch.StartNew();
@@ -301,9 +301,7 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
         Assert.Equal(renderingBefore, await AnalysisResultsAsync(after, rendering));
         Assert.Equal(failedBefore, await AnalysisResultsAsync(after, failed));
         Assert.Equal(withdrawnBefore, await AnalysisResultsAsync(after, withdrawn));
-        using var overlay = await coachClient.GetAsync($"/artifacts/{overlayId}");
-        Assert.Equal(HttpStatusCode.OK, overlay.StatusCode);
-        Assert.Equal("video/mp4", overlay.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(completedArtifacts, await ReadCompletedArtifactsAsync(coachClient));
 
         // Managers holding either kind of claim can report after the restart.
         await AnalysisDriver.SucceedAsync(after, claimedCredential, "detection-results", _detections);
@@ -328,6 +326,30 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
         await AnalysisDriver.WaitForAsync(async () => await AnalysisDriver.WorkflowStatusAsync(after, withdrawn) == WorkflowStatus.Complete);
         Assert.Equal(failedBefore, await AnalysisResultsAsync(after, failed));
         Assert.Equal(withdrawnBefore, await AnalysisResultsAsync(after, withdrawn));
+
+        async Task<(Guid Detections, Guid Overlay)> ReadCompletedArtifactsAsync(ClientSession session)
+        {
+            using var analysis = await session.GetAsync($"/analyses/{completed}");
+            Assert.Equal(HttpStatusCode.OK, analysis.StatusCode);
+            var artifacts = (await ManagementSession.JsonAsync(analysis)).GetProperty("artifacts");
+            Assert.Equal(2, artifacts.GetArrayLength());
+
+            var detections = await ReadArtifactAsync("detection-results", "application/json", _detections);
+            var overlay = await ReadArtifactAsync("overlay-video", "video/mp4", overlayContent);
+            return (detections, overlay);
+
+            async Task<Guid> ReadArtifactAsync(string kind, string contentType, byte[] expected)
+            {
+                var artifact = Assert.Single(artifacts.EnumerateArray(), item => item.GetProperty("kind").GetString() == kind);
+                var id = artifact.GetProperty("id").GetGuid();
+                using var response = await session.Client.GetAsync(
+                    $"{ClientSession.Prefix}/artifacts/{id}", HttpCompletionOption.ResponseHeadersRead, ct);
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                Assert.Equal(contentType, response.Content.Headers.ContentType?.MediaType);
+                Assert.Equal(expected, await response.Content.ReadAsByteArrayAsync(ct));
+                return id;
+            }
+        }
     }
 
     [Fact]
