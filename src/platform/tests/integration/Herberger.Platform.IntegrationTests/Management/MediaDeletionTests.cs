@@ -22,7 +22,7 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         using var client = await ClientSession.SignInAsync(factory, coach);
         var store = factory.Services.GetRequiredService<ObjectStore>();
 
-        var list = await administrator.GetAsync("/videos");
+        var list = await administrator.GetAsync($"/videos?videoId={video.Id}");
         await _contract.AssertMatchesAsync(list);
         var listed = Assert.Single((await ManagementSession.JsonAsync(list)).GetProperty("items").EnumerateArray());
         Assert.Equal("Home game", listed.GetProperty("matchTitle").GetString());
@@ -37,15 +37,16 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         await _contract.AssertMatchesAsync(stale);
 
         var deleted = await administrator.SendAsync(HttpMethod.Delete, $"/videos/{video.Id}", ifMatch: version);
+        Assert.Equal(HttpStatusCode.Accepted, deleted.StatusCode);
         await _contract.AssertMatchesAsync(deleted);
-        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
-
-        Assert.Null(await store.GetInfoAsync(video.SourceKey, TestContext.Current.CancellationToken));
-        Assert.Null(await store.GetInfoAsync(video.PlaybackKey, TestContext.Current.CancellationToken));
+        Assert.NotNull(deleted.Headers.Location);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/videos/{video.Id}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/videos/{video.Id}/playback")).StatusCode);
         Assert.Empty((await ManagementSession.JsonAsync(await client.GetAsync($"/matches/{matchId}/videos"))).GetProperty("items").EnumerateArray());
         Assert.Empty((await ManagementSession.JsonAsync(await administrator.GetAsync("/videos"))).GetProperty("items").EnumerateArray());
+        await AssertCleanupAsync(administrator, factory, deleted.Headers.Location, 2);
+        Assert.Null(await store.GetInfoAsync(video.SourceKey, TestContext.Current.CancellationToken));
+        Assert.Null(await store.GetInfoAsync(video.PlaybackKey, TestContext.Current.CancellationToken));
 
         var again = await administrator.SendAsync(HttpMethod.Delete, $"/videos/{video.Id}", ifMatch: version);
         await _contract.AssertMatchesAsync(again);
@@ -67,7 +68,10 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
 
         var version = Assert.Single((await ManagementSession.JsonAsync(await administrator.GetAsync("/videos"))).GetProperty("items").EnumerateArray())
             .GetProperty("version").GetInt32();
-        Assert.Equal(HttpStatusCode.NoContent, (await administrator.SendAsync(HttpMethod.Delete, $"/videos/{video.Id}", ifMatch: version)).StatusCode);
+        var deleted = await administrator.SendAsync(HttpMethod.Delete, $"/videos/{video.Id}", ifMatch: version);
+        Assert.Equal(HttpStatusCode.Accepted, deleted.StatusCode);
+        Assert.NotNull(deleted.Headers.Location);
+        await AssertCleanupAsync(administrator, factory, deleted.Headers.Location, 3);
 
         Assert.Null(await store.GetInfoAsync(overlayKey, TestContext.Current.CancellationToken));
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/artifacts/{artifactId}")).StatusCode);
@@ -100,7 +104,7 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         var video = await MediaSeed.AcceptedVideoAsync(factory, matchId, coach.Id, [1, 2, 3]);
         using var client = await ClientSession.SignInAsync(factory, coach);
 
-        Assert.Equal(HttpStatusCode.NoContent, (await client.SendAsync(HttpMethod.Post, $"/matches/{matchId}/archive")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.SendAsync(HttpMethod.Post, $"/matches/{matchId}/archive", ifMatch: 1)).StatusCode);
 
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/videos/{video.Id}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/videos/{video.Id}/playback")).StatusCode);
@@ -138,4 +142,29 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
 
     private static Task<(SeededMember Coach, Guid MatchId)> CoachAndMatchAsync(PlatformFactory factory) =>
         Media.UploadSessionTests.CoachAndMatchAsync(factory);
+
+    private static async Task AssertCleanupAsync(ManagementSession administrator, PlatformFactory factory, Uri location, int total)
+    {
+        var path = location.OriginalString["/api/management/v1".Length..];
+        var cancellationToken = TestContext.Current.CancellationToken;
+        for (var i = 0; i < 50; i++)
+        {
+            factory.Time.Advance(TimeSpan.FromSeconds(5));
+            var response = await administrator.GetAsync(path);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            await _contract.AssertMatchesAsync(response);
+            var status = await ManagementSession.JsonAsync(response);
+            if (status.GetProperty("status").GetString() == "completed")
+            {
+                Assert.Equal(total, status.GetProperty("totalObjects").GetInt32());
+                Assert.Equal(0, status.GetProperty("remainingObjects").GetInt32());
+                Assert.False(status.GetProperty("discovering").GetBoolean());
+                return;
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(50), cancellationToken);
+        }
+
+        Assert.Fail("The media deletion did not complete.");
+    }
 }
