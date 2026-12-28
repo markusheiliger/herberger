@@ -2,10 +2,6 @@ using System.Net;
 using System.Text.Json;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
-using Herberger.Platform.Persistence.Paging;
-using Herberger.Platform.Persistence.Sql;
-using Herberger.Platform.Persistence.Teams;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Herberger.Platform.IntegrationTests.Management;
 
@@ -42,6 +38,37 @@ public sealed class MembersEndpointsTests(PostgresFixture postgres, RustFsFixtur
         using var newSession = await ManagementSession.SignInAsync(factory, newMember);
         var members = await newSession.GetAsync("/members");
         Assert.Equal(isAdministrator ? HttpStatusCode.OK : HttpStatusCode.Forbidden, members.StatusCode);
+    }
+
+    [Fact]
+    public async Task Creation_id_is_used_once_and_the_revoked_member_remains_readable()
+    {
+        await using var factory = await CreateAsync();
+        using var session = await ManagementSession.SignInAsync(factory, await Seed.MemberAsync(factory, "Ada Admin", true));
+        var creationId = Guid.NewGuid();
+        var path = $"/members/{creationId}";
+        var created = await session.SendAsync(HttpMethod.Post, "/members/invitations", new { creationId, email = "first@example.org", displayName = "First" });
+        await _contract.AssertMatchesAsync(created);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        Assert.Equal($"{ManagementSession.Prefix}{path}", created.Headers.Location?.OriginalString);
+        Assert.Equal(creationId, (await ManagementSession.JsonAsync(created)).GetProperty("id").GetGuid());
+
+        var duplicate = await session.SendAsync(HttpMethod.Post, "/members/invitations", new { creationId, email = "second@example.org", displayName = "Second" });
+        await _contract.AssertMatchesAsync(duplicate);
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await session.SendAsync(HttpMethod.Post, $"{path}/revoke", ifMatch: 1)).StatusCode);
+
+        var record = await session.GetAsync(path);
+        await _contract.AssertMatchesAsync(record);
+        Assert.Equal(HttpStatusCode.OK, record.StatusCode);
+        Assert.Equal("\"2\"", record.Headers.ETag?.Tag);
+        var member = await ManagementSession.JsonAsync(record);
+        Assert.Equal("first@example.org", member.GetProperty("email").GetString());
+        Assert.Equal("revoked", member.GetProperty("status").GetString());
+
+        var eligible = await session.GetAsync("/members?eligibleForCoaching=true");
+        await _contract.AssertMatchesAsync(eligible);
+        Assert.Single((await ManagementSession.JsonAsync(eligible)).GetProperty("items").EnumerateArray());
     }
 
     [Fact]
@@ -87,6 +114,7 @@ public sealed class MembersEndpointsTests(PostgresFixture postgres, RustFsFixtur
 
         var next = await otherSession.GetAsync("/members");
         Assert.Equal(HttpStatusCode.Unauthorized, next.StatusCode);
+        Assert.False((await ManagementSession.JsonAsync(next)).TryGetProperty("items", out _));
         var signIn = await ManagementSession.Anonymous(factory).SendAsync(HttpMethod.Post, "/auth/sign-in", new { email = other.Email, password = other.Password });
         Assert.Equal(HttpStatusCode.Unauthorized, signIn.StatusCode);
     }
@@ -145,8 +173,10 @@ public sealed class MembersEndpointsTests(PostgresFixture postgres, RustFsFixtur
         Assert.Equal(1, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.member WHERE is_administrator AND status = 'active'"));
     }
 
-    [Fact]
-    public async Task Concurrent_demotions_keep_one_active_administrator()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Concurrent_changes_keep_one_active_administrator(bool revoke)
     {
         await using var factory = await CreateAsync();
         var first = await Seed.MemberAsync(factory, "Ada Admin", true);
@@ -154,11 +184,17 @@ public sealed class MembersEndpointsTests(PostgresFixture postgres, RustFsFixtur
         using var firstSession = await ManagementSession.SignInAsync(factory, first);
         using var secondSession = await ManagementSession.SignInAsync(factory, second);
 
-        await Task.WhenAll(
-            firstSession.SendAsync(HttpMethod.Patch, $"/members/{second.Id}", new { isAdministrator = false }, await VersionAsync(factory, second.Id)),
-            secondSession.SendAsync(HttpMethod.Patch, $"/members/{first.Id}", new { isAdministrator = false }, await VersionAsync(factory, first.Id)));
+        var results = await Task.WhenAll(ChangeAsync(firstSession, first.Id), ChangeAsync(secondSession, second.Id));
+        Assert.Single(results, response => response.StatusCode == HttpStatusCode.OK);
+        var conflict = Assert.Single(results, response => response.StatusCode == HttpStatusCode.Conflict);
+        await _contract.AssertMatchesAsync(conflict);
+        Assert.Equal("https://herberger.app/problems/last-administrator", await ManagementSession.ProblemTypeAsync(conflict));
 
         Assert.Equal(1, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.member WHERE is_administrator AND status = 'active'"));
+
+        Task<HttpResponseMessage> ChangeAsync(ManagementSession session, Guid id) => revoke
+            ? session.SendAsync(HttpMethod.Post, $"/members/{id}/revoke", ifMatch: 2)
+            : session.SendAsync(HttpMethod.Patch, $"/members/{id}", new { isAdministrator = false }, ifMatch: 2);
     }
 
     [Fact]
@@ -212,6 +248,43 @@ public sealed class MembersEndpointsTests(PostgresFixture postgres, RustFsFixtur
     }
 
     [Fact]
+    public async Task Sign_out_does_not_require_a_session_or_antiforgery_header()
+    {
+        await using var factory = await CreateAsync();
+        using var admin = await ManagementSession.SignInAsync(factory, await Seed.MemberAsync(factory, "Ada Admin", true));
+        using var raw = factory.CreateDefaultClient(new Uri("https://localhost"));
+        var cookies = admin.Cookies.GetCookieHeader(new Uri("https://localhost"));
+        foreach (var cookie in new[] { string.Empty, cookies })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{ManagementSession.Prefix}/auth/sign-out");
+            if (cookie.Length > 0)
+            {
+                request.Headers.Add("Cookie", cookie);
+            }
+
+            var response = await raw.SendAsync(request, TestContext.Current.CancellationToken);
+            await _contract.AssertMatchesAsync(response);
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+            Assert.Contains(response.Headers.GetValues("Set-Cookie"), value => value.Contains("expires=", StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    [Theory]
+    [InlineData("/auth/invitations/invalid/activate")]
+    [InlineData("/auth/recovery/invalid")]
+    public async Task Rejected_account_links_are_recorded_as_denials(string path)
+    {
+        await using var factory = await CreateAsync();
+        using var anonymous = ManagementSession.Anonymous(factory);
+
+        var response = await anonymous.SendAsync(HttpMethod.Post, path, new { password = ManagementSession.DefaultPassword });
+
+        await _contract.AssertMatchesAsync(response);
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(1, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.access_denial"));
+    }
+
+    [Fact]
     public async Task Recovery_always_returns_202_and_only_known_members_get_an_email()
     {
         await using var factory = await CreateAsync();
@@ -259,12 +332,11 @@ public sealed class MembersEndpointsTests(PostgresFixture postgres, RustFsFixtur
         await session.SendAsync(
             HttpMethod.Put, $"/teams/{assigned.GetProperty("id").GetGuid()}/coaches", new { memberIds = new[] { administrator.Id } }, assigned.GetProperty("version").GetInt32());
 
-        // Client endpoints arrive with User Story 3 (T077); they use this query for team scope.
-        var teams = await factory.Services.GetRequiredService<PlatformDatabase>().ReadAsync(
-            s => new ListTeamsQuery(administrator.Id, new PageRequest(50, null)).ExecuteAsync(s, TestContext.Current.CancellationToken),
-            TestContext.Current.CancellationToken);
-
-        Assert.Equal(["Under 12"], teams.Items.Select(t => t.Name));
+        using var client = await ClientSession.SignInAsync(factory, administrator);
+        var response = await client.GetAsync("/teams");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var teams = (await ManagementSession.JsonAsync(response)).GetProperty("items").EnumerateArray();
+        Assert.Equal(assigned.GetProperty("id").GetGuid(), Assert.Single(teams).GetProperty("id").GetGuid());
     }
 
     private Task<PlatformFactory> CreateAsync() => PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
