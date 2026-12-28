@@ -16,6 +16,9 @@ host operating systems, CPU architectures or hardware (Principle IV; FR-045).
 - `platform` starts after PostgreSQL and RustFS are healthy. `init` watches for each new Platform
   startup, including Docker's automatic restarts. The listener can diagnose failures before serving
   ordinary requests; a prior startup's initialization result cannot make the Platform ready.
+- After each `initialize` process exits, `init` writes the startup marker (see
+  [data model: Startup Marker](../data-model.md#startup-marker)) to a volume shared only with
+  `platform`, which reads it for readiness. The volume holds no club data and needs no backup.
 - No other service exists: no UI container, workflow server, broker or cache.
 - **Direct HTTPS (default)**: the Compose stamp publishes the Platform's TLS listener.
   Kestrel terminates TLS with the operator-supplied certificate. API and Management Web UI

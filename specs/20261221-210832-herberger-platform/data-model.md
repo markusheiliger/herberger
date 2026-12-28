@@ -394,9 +394,10 @@ status file on a volume shared with `platform`, and the readiness gate reads it 
 | `failed_step` | text | Required when `failed`; the step named in contracts/operations.md `initialize` command |
 | `written_at` | timestamptz | |
 
-Only `succeeded` for the current `startup_id` can open readiness. A missing or unreadable marker
-reports `dependency-unavailable` with `check: bootstrap`; `failed` and `exited` report
-`initialization-failed`.
+Only `succeeded` for the current `startup_id` can open readiness. A missing marker, or one that is
+`running` or belongs to another startup, reports `initializing` with `check: bootstrap`; an
+unreadable or malformed marker reports `dependency-unavailable` with `check: bootstrap`; `failed`
+and `exited` report `initialization-failed`.
 
 ## Relationships
 
