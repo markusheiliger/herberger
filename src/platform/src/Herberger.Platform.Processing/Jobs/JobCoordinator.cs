@@ -161,10 +161,10 @@ public sealed partial class JobCoordinator(
     }
 
     /// <summary>
-    /// Revokes a registration immediately, schedules settlement and queues the revocation email. Returns false
+    /// Revokes a registration immediately, schedules settlement and queues the revocation email. Returns null
     /// when the registration doesn't exist or was already revoked.
     /// </summary>
-    public async Task<bool> RevokeManagerAsync(Guid managerId, Guid revokedBy, CancellationToken cancellationToken)
+    public async Task<StaffManagerRow?> RevokeManagerAsync(Guid managerId, Guid revokedBy, CancellationToken cancellationToken)
     {
         var now = time.GetUtcNow();
         return await database.WriteAsync(
@@ -173,7 +173,7 @@ public sealed partial class JobCoordinator(
                 var manager = await new GetManagerQuery(managerId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
                 if (manager is null || !await new RevokeManagerCommand(managerId, revokedBy, now).ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
                 {
-                    return false;
+                    return null;
                 }
 
                 await notifications.ManagerRevokedAsync(
@@ -181,7 +181,7 @@ public sealed partial class JobCoordinator(
                     NotificationRules.ManagerRevokedRecipient(manager.ContactEmail),
                     manager.DisplayName,
                     cancellationToken).ConfigureAwait(false);
-                return true;
+                return manager with { Status = "revoked", RevokedAt = now, RevokedBy = revokedBy, SettlementStatus = "pending" };
             },
             cancellationToken).ConfigureAwait(false);
     }

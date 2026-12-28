@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { api } from '../api/client';
 import type { ManagerAttempt, StaffManager, StaffManagerRegistered } from '../api/types';
+import { CreationRecovery } from '../components/CreationRecovery';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog, Dialog } from '../components/Dialog';
 import { PageTitle } from '../components/PageTitle';
@@ -9,6 +10,13 @@ import { TextField } from '../components/TextField';
 import { useAction } from '../components/useAction';
 import { usePagedList } from '../components/usePagedList';
 import { attemptResultLabel, formatDateTime, jobKindLabel, managerStatusLabel } from '../format';
+import { useCreation } from '../operations/useCreation';
+
+const settlementLabels = {
+  pending: 'Closing open attempts',
+  retrying: 'Retrying settlement',
+  completed: 'Settlement complete',
+};
 
 /**
  * Staff Manager registrations (FR-010): register a trusted contributor's Manager, show its secret once, see the
@@ -20,6 +28,14 @@ export function StaffManagers() {
   const [revoking, setRevoking] = useState<StaffManager | null>(null);
   const [inspecting, setInspecting] = useState<StaffManager | null>(null);
   const revoke = useAction();
+  const check = useAction();
+
+  const checkSettlement = (manager: StaffManager) =>
+    check.run(async () => {
+      const { data } = await api<StaffManager>(`/staff-managers/${manager.id}`);
+      list.replace(data, (m) => m.id);
+      return data.settlementStatus ? `${manager.displayName}: ${settlementLabels[data.settlementStatus]}.` : undefined;
+    });
 
   const confirmRevoke = async () => {
     const manager = revoking;
@@ -29,7 +45,7 @@ export function StaffManagers() {
     const ok = await revoke.run(async () => {
       const { data } = await api<StaffManager>(`/staff-managers/${manager.id}/revoke`, { method: 'POST' });
       list.replace(data, (m) => m.id);
-      return `${manager.displayName} is revoked. Its running jobs were stopped and its contact was emailed.`;
+      return `${manager.displayName} is revoked. Closing its open attempts and emailing its contact were queued.`;
     });
     setRevoking(null);
     if (!ok) {
@@ -44,12 +60,7 @@ export function StaffManagers() {
         Staff Managers are computers of trusted contributors that run processing jobs for the club. They see only the
         jobs they claim, never members, teams or other club data.
       </p>
-      <RegisterForm
-        onRegistered={(registered) => {
-          list.prepend({ ...registered, revokedAt: null, lastSeenAt: null });
-          setSecret(registered);
-        }}
-      />
+      <RegisterForm onRegistered={(registered) => list.prepend(registered)} onSecret={setSecret} />
       <h2>All registrations</h2>
       <DataTable
         caption="Staff Manager registrations"
@@ -60,6 +71,10 @@ export function StaffManagers() {
           { header: 'Name', cell: (m) => m.displayName },
           { header: 'Contact email', cell: (m) => m.contactEmail },
           { header: 'Status', cell: (m) => managerStatusLabel(m.status) },
+          {
+            header: 'Attempt settlement',
+            cell: (m) => (m.settlementStatus ? settlementLabels[m.settlementStatus] : '—'),
+          },
           { header: 'Last seen', cell: (m) => (m.lastSeenAt ? formatDateTime(m.lastSeenAt) : 'Not yet') },
           { header: 'Registered', cell: (m) => formatDateTime(m.registeredAt) },
           {
@@ -78,6 +93,15 @@ export function StaffManagers() {
                   >
                     Revoke
                   </button>
+                ) : m.settlementStatus !== 'completed' ? (
+                  <PendingButton
+                    type="button"
+                    pending={check.pending}
+                    pendingLabel="Checking…"
+                    onClick={() => void checkSettlement(m)}
+                  >
+                    Check settlement
+                  </PendingButton>
                 ) : null}
               </div>
             ),
@@ -89,7 +113,7 @@ export function StaffManagers() {
       <ConfirmDialog
         open={revoking !== null}
         title="Revoke Staff Manager"
-        message={`Revoke ${revoking?.displayName ?? ''}? Its secret stops working at once, the jobs it is running are stopped and offered to other Managers, and ${revoking?.contactEmail ?? ''} is emailed. This can't be undone; register it again to continue.`}
+        message={`Revoke ${revoking?.displayName ?? ''}? Its secret stops working at once. The Platform closes its open attempts in the background and queues an email to ${revoking?.contactEmail ?? ''}. This can't be undone; register it again to continue.`}
         confirmLabel="Revoke"
         pending={revoke.pending}
         pendingLabel="Revoking…"
@@ -100,24 +124,35 @@ export function StaffManagers() {
   );
 }
 
-function RegisterForm({ onRegistered }: { onRegistered: (registered: StaffManagerRegistered) => void }) {
-  const action = useAction();
+function RegisterForm({
+  onRegistered,
+  onSecret,
+}: {
+  onRegistered: (registered: StaffManager) => void;
+  onSecret: (registered: StaffManagerRegistered) => void;
+}) {
   const [displayName, setDisplayName] = useState('');
   const [contactEmail, setContactEmail] = useState('');
+  const action = useCreation<{ displayName: string; contactEmail: string }, StaffManager & { secret?: string }>(
+    '/staff-managers',
+    (id) => `/staff-managers/${id}`,
+    ({ secret, ...registered }) => {
+      onRegistered(registered);
+      setDisplayName('');
+      setContactEmail('');
+      if (secret !== undefined) {
+        onSecret({ ...registered, secret });
+        return `${registered.displayName} is registered. Copy its secret now.`;
+      }
+      return `${registered.displayName} is registered, but its secret cannot be recovered. Revoke this registration and register a replacement.`;
+    },
+    'registrationId',
+  );
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const registered = await action.run(async () => {
-      const { data } = await api<StaffManagerRegistered>('/staff-managers', {
-        method: 'POST',
-        body: { displayName, contactEmail },
-      });
-      onRegistered(data);
-      return `${data.displayName} is registered. Copy its secret now.`;
-    });
-    if (registered) {
-      setDisplayName('');
-      setContactEmail('');
+    if (!action.pending && !action.unconfirmed) {
+      await action.create({ displayName, contactEmail });
     }
   };
 
@@ -144,10 +179,11 @@ function RegisterForm({ onRegistered }: { onRegistered: (registered: StaffManage
           error={action.error?.fieldError('contactEmail')}
           required
         />
-        <PendingButton type="submit" pending={action.pending} pendingLabel="Registering…">
+        <PendingButton type="submit" pending={action.pending} disabled={action.unconfirmed} pendingLabel="Registering…">
           Register Staff Manager
         </PendingButton>
       </form>
+      <CreationRecovery {...action} />
     </section>
   );
 }

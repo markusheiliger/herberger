@@ -70,6 +70,7 @@ export interface StaffManager {
   registeredAt: string;
   revokedAt?: string | null;
   lastSeenAt?: string | null;
+  settlementStatus?: 'pending' | 'retrying' | 'completed';
 }
 
 export interface StaffManagerRegistered {

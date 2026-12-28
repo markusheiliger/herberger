@@ -12,12 +12,13 @@ namespace Herberger.Platform.Api.Management;
 public sealed record StaffManagerRequest(string? DisplayName, string? ContactEmail, Guid? RegistrationId);
 
 public sealed record StaffManagerResponse(
-    Guid Id, string DisplayName, string ContactEmail, string Status, DateTimeOffset RegisteredAt, DateTimeOffset? RevokedAt, DateTimeOffset? LastSeenAt)
+    Guid Id, string DisplayName, string ContactEmail, string Status, DateTimeOffset RegisteredAt, DateTimeOffset? RevokedAt,
+    DateTimeOffset? LastSeenAt, string? SettlementStatus)
 {
     public static StaffManagerResponse From(StaffManagerRow row)
     {
         ArgumentNullException.ThrowIfNull(row);
-        return new(row.Id, row.DisplayName, row.ContactEmail, row.Status, row.RegisteredAt, row.RevokedAt, row.LastSeenAt);
+        return new(row.Id, row.DisplayName, row.ContactEmail, row.Status, row.RegisteredAt, row.RevokedAt, row.LastSeenAt, row.SettlementStatus);
     }
 }
 
@@ -37,8 +38,7 @@ public sealed record ManagerAttemptResponse(
 }
 
 /// <summary>
-/// Staff Manager registrations (contracts/management-api.md § Staff Managers, FR-010). Revoking ends every open
-/// attempt and queues the revocation email to the contact address (FR-038a).
+/// Staff Manager registrations (FR-010). Revoking removes access immediately and schedules attempt settlement.
 /// </summary>
 public static class StaffManagersEndpoints
 {
@@ -47,9 +47,16 @@ public static class StaffManagersEndpoints
         ArgumentNullException.ThrowIfNull(group);
         group.MapGet("/staff-managers", ListAsync).Produces<PageResponse<StaffManagerResponse>>();
         group.MapPost("/staff-managers", RegisterAsync).Produces<StaffManagerRegisteredResponse>(StatusCodes.Status201Created);
+        group.MapGet("/staff-managers/{id:guid}", GetAsync).Produces<StaffManagerResponse>();
         group.MapPost("/staff-managers/{id:guid}/revoke", RevokeAsync).Produces<StaffManagerResponse>();
         group.MapGet("/staff-managers/{id:guid}/attempts", ListAttemptsAsync).Produces<PageResponse<ManagerAttemptResponse>>();
         return group;
+    }
+
+    private static async Task<IResult> GetAsync(Guid id, PlatformDatabase database, CancellationToken cancellationToken)
+    {
+        var row = await database.ReadAsync(s => new GetManagerQuery(id).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        return row is null ? MissingRegistration() : TypedResults.Ok(StaffManagerResponse.From(row));
     }
 
     private static async Task<IResult> ListAsync([AsParameters] PageParameters paging, PlatformDatabase database, CancellationToken cancellationToken)
@@ -96,17 +103,20 @@ public static class StaffManagersEndpoints
         var existing = await database.ReadAsync(s => new GetManagerQuery(id).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
         if (existing is null)
         {
-            return ProblemMapping.Problem(ProblemTypes.NotFound, "This Staff Manager registration doesn't exist. Reload the list to see the current state.");
+            return MissingRegistration();
         }
 
-        if (!await coordinator.RevokeManagerAsync(id, http.GetCurrentMember().Id, cancellationToken).ConfigureAwait(false))
+        var row = await coordinator.RevokeManagerAsync(id, http.GetCurrentMember().Id, cancellationToken).ConfigureAwait(false);
+        if (row is null)
         {
             return ProblemMapping.Problem(ProblemTypes.Conflict, "This registration is already revoked. Register the Manager again if it needs access.");
         }
 
-        var row = await database.ReadAsync(s => new GetManagerQuery(id).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
-        return TypedResults.Ok(StaffManagerResponse.From(row!));
+        return TypedResults.Ok(StaffManagerResponse.From(row));
     }
+
+    private static IResult MissingRegistration() =>
+        ProblemMapping.Problem(ProblemTypes.NotFound, "This Staff Manager registration doesn't exist. Reload the list to see the current state.");
 
     private static async Task<IResult> ListAttemptsAsync(
         Guid id, [AsParameters] PageParameters paging, PlatformDatabase database, CancellationToken cancellationToken)

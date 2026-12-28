@@ -43,6 +43,7 @@ test('registering shows the secret once with a copy button', async () => {
   expect(calls.find((c) => c.method === 'POST')?.body).toEqual({
     displayName: 'Attic rig',
     contactEmail: 'attic@example.net',
+    registrationId: expect.stringMatching(/^[0-9a-f-]{36}$/),
   });
 
   await user.click(within(dialog).getByRole('button', { name: 'Copy secret', hidden: true }));
@@ -73,6 +74,38 @@ test('field errors appear next to their fields', async () => {
   expect(screen.getByLabelText(/^Contact email/)).toHaveAttribute('aria-invalid', 'true');
 });
 
+test('a lost response checks the exact registration without resubmitting or showing a secret', async () => {
+  const calls = fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/staff-managers', body: page([]) },
+    {
+      method: 'POST',
+      path: '/staff-managers',
+      reply: () => {
+        throw new TypeError('Connection lost');
+      },
+    },
+    {
+      path: /^\/staff-managers\/[0-9a-f-]+$/,
+      reply: ({ path }) => ({ ...rig, id: path.split('/').at(-1) }),
+    },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/staff-managers');
+  await user.type(await screen.findByLabelText(/^Name/), 'Garage rig');
+  await user.type(screen.getByLabelText(/^Contact email/), 'rig@example.net');
+  await user.click(screen.getByRole('button', { name: 'Register Staff Manager' }));
+
+  expect(await screen.findByText(/its secret cannot be recovered/)).toBeInTheDocument();
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  const posts = calls.filter((c) => c.method === 'POST');
+  expect(posts).toHaveLength(1);
+  const body = posts[0].body as { registrationId: string };
+  expect(calls.some(({ path, method }) => method === 'GET' && path === `/staff-managers/${body.registrationId}`)).toBe(
+    true,
+  );
+});
+
 test('revoking needs confirmation that names the consequences', async () => {
   const calls = fakeApi([
     { path: '/me', body: administrator },
@@ -80,14 +113,15 @@ test('revoking needs confirmation that names the consequences', async () => {
     {
       method: 'POST',
       path: `/staff-managers/${rig.id}/revoke`,
-      body: { ...rig, status: 'revoked', revokedAt: '2026-01-02T10:00:00Z' },
+      body: { ...rig, status: 'revoked', revokedAt: '2026-01-02T10:00:00Z', settlementStatus: 'pending' },
     },
+    { path: `/staff-managers/${rig.id}`, body: { ...rig, status: 'revoked', settlementStatus: 'completed' } },
   ]);
   const user = userEvent.setup();
   renderApp('/staff-managers');
   await user.click(await screen.findByRole('button', { name: 'Revoke Garage rig' }));
   const dialog = await screen.findByRole('dialog', { name: 'Revoke Staff Manager', hidden: true });
-  expect(dialog).toHaveTextContent('rig@example.net is emailed');
+  expect(dialog).toHaveTextContent('queues an email to rig@example.net');
   expect(calls.some((c) => c.method === 'POST')).toBe(false);
 
   await user.click(within(dialog).getByRole('button', { name: 'Revoke', hidden: true }));
@@ -95,6 +129,9 @@ test('revoking needs confirmation that names the consequences', async () => {
   expect(await screen.findByRole('status')).toHaveTextContent('Garage rig is revoked.');
   expect(screen.getByRole('cell', { name: 'Revoked' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Revoke Garage rig' })).not.toBeInTheDocument();
+  expect(screen.getByRole('cell', { name: 'Closing open attempts' })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Check settlement' }));
+  expect(await screen.findByRole('cell', { name: 'Settlement complete' })).toBeInTheDocument();
 });
 
 test('a registration lists the jobs it claimed', async () => {

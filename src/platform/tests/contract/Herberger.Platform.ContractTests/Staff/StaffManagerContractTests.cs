@@ -14,6 +14,36 @@ public sealed class StaffManagerContractTests(PostgresFixture postgres, RustFsFi
     private static readonly ResponseSchemaValidator _management = ResponseSchemaValidator.Management;
 
     [Fact]
+    public async Task Management_can_reconcile_a_registration_by_its_exact_id_without_revealing_the_secret()
+    {
+        await using var factory = await CreateAsync();
+        var administrator = await Seed.MemberAsync(factory, "Ada Admin", true);
+        using var session = await ManagementSession.SignInAsync(factory, administrator);
+        var registrationId = Guid.NewGuid();
+        var created = await session.SendAsync(HttpMethod.Post, "/staff-managers",
+            new { registrationId, displayName = "Original rig", contactEmail = "rig@example.net" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var registration = await ManagementSession.JsonAsync(created);
+        Assert.Equal(registrationId, registration.GetProperty("id").GetGuid());
+        var secret = registration.GetProperty("secret").GetString()!;
+
+        var duplicate = await session.SendAsync(HttpMethod.Post, "/staff-managers",
+            new { registrationId, displayName = "Replacement rig", contactEmail = "other@example.net" });
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+        await _management.AssertMatchesAsync(duplicate);
+        Assert.DoesNotContain(secret, await duplicate.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
+
+        var found = await session.GetAsync($"/staff-managers/{registrationId}");
+        Assert.Equal(HttpStatusCode.OK, found.StatusCode);
+        await _management.AssertMatchesAsync(found);
+        var status = await ManagementSession.JsonAsync(found);
+        Assert.Equal("Original rig", status.GetProperty("displayName").GetString());
+        Assert.False(status.TryGetProperty("secret", out _));
+        using var manager = StaffSession.For(factory, secret);
+        Assert.Equal(HttpStatusCode.OK, (await manager.GetAsync("/manager/me")).StatusCode);
+    }
+
+    [Fact]
     public async Task Manager_discovers_claims_and_releases_jobs_without_seeing_club_data()
     {
         await using var factory = await CreateAsync();

@@ -9,6 +9,7 @@ export function useCreation<T, TRecord>(
   createPath: string,
   recordPath: (id: string) => string,
   onCreated: (record: TRecord) => string,
+  idField: 'creationId' | 'registrationId' = 'creationId',
 ) {
   const action = useAction();
   const [unconfirmed, setUnconfirmed] = useState<Unconfirmed<T> | null>(null);
@@ -39,7 +40,7 @@ export function useCreation<T, TRecord>(
       try {
         ({ data } = await api<TRecord>(createPath, {
           method: 'POST',
-          body: { ...attempt.values, creationId: attempt.creationId },
+          body: { ...attempt.values, [idField]: attempt.creationId },
         }));
       } catch (error) {
         if (error instanceof ApiError && (error.status === 0 || (retry && error.status === 409))) {

@@ -266,9 +266,18 @@ internal static class ManagementApiContract
                 {
                     [201] = R.Code("Registered"),
                 },
-                Problems = [400, 401, 403],
+                Problems = [400, 401, 403, 409],
             },
-            ["POST /staff-managers/{id}/revoke"] = new("revokeStaffManager", "Revoke a registration; ends its open attempts and emails its contact address (FR-038a).")
+            ["GET /staff-managers/{id}"] = new("getStaffManager", "Read the registration and its settlement status, without its secret.")
+            {
+                Parameters = [P.Ref("Id")],
+                Responses =
+                {
+                    [200] = R.Code("OK"),
+                },
+                Problems = [401, 403, 404],
+            },
+            ["POST /staff-managers/{id}/revoke"] = new("revokeStaffManager", "Revoke access immediately; queue attempt settlement and email the contact address (FR-038a).")
             {
                 Parameters = [P.Ref("Id")],
                 Responses =
@@ -357,6 +366,10 @@ internal static class ManagementApiContract
                         NotNull = true,
                         Format = "email",
                     },
+                    ["registrationId"] = new()
+                    {
+                        Description = "Optional caller-selected ID for checking an unconfirmed registration.",
+                    },
                 },
             },
             ["StaffManager"] = new()
@@ -366,6 +379,12 @@ internal static class ManagementApiContract
                     ["status"] = new()
                     {
                         Enum = ["active", "revoked"],
+                    },
+                    ["settlementStatus"] = new()
+                    {
+                        Description = "Open attempt settlement, independent of email delivery. Present for revoked registrations.",
+                        Enum = ["pending", "retrying", "completed"],
+                        NotNull = true,
                     },
                 },
             },

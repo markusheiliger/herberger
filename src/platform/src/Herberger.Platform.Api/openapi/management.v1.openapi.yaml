@@ -728,10 +728,31 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /staff-managers/{id}:
+    get:
+      operationId: getStaffManager
+      summary: Read the registration and its settlement status, without its secret.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffManager"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /staff-managers/{id}/revoke:
     post:
       operationId: revokeStaffManager
-      summary: Revoke a registration; ends its open attempts and emails its contact address (FR-038a).
+      summary: Revoke access immediately; queue attempt settlement and email the contact address (FR-038a).
       parameters:
         - $ref: "#/components/parameters/Id"
       responses:
@@ -921,6 +942,10 @@ components:
         contactEmail:
           type: string
           format: email
+        registrationId:
+          type: ["null", string]
+          format: uuid
+          description: Optional caller-selected ID for checking an unconfirmed registration.
     StaffManager:
       type: object
       required: [id, displayName, contactEmail, status, registeredAt]
@@ -944,6 +969,10 @@ components:
         lastSeenAt:
           type: ["null", string]
           format: date-time
+        settlementStatus:
+          type: string
+          enum: [pending, retrying, completed]
+          description: Open attempt settlement, independent of email delivery. Present for revoked registrations.
     StaffManagerRegistered:
       type: object
       required: [id, displayName, contactEmail, status, registeredAt, secret]
