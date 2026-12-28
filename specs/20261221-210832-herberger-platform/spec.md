@@ -12,6 +12,10 @@
 
 - [Source Layout by Building Block](../20261221-190308-src-building-blocks/spec.md): source layout in place before implementation begins
 
+## Supersedes
+
+- [Deterministic Keyboard Administration Regressions](../20261228-144758-deterministic-keyboard-regressions/spec.md): written against the unmerged first implementation; the keyboard-only walkthrough now runs in the default browser suite with deterministic fixtures, without retries or quarantine (research R18)
+
 ## Sources and Scope
 
 This specification is derived from the
