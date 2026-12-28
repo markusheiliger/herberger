@@ -29,13 +29,21 @@ secret() {
 secret postgres_password 24
 secret s3_access_key 10
 secret s3_secret_key 20
-cp "$bundle/smtp_password" "$stamp/secrets/smtp_password"
-chmod 644 "$stamp"/secrets/*
 
 set -a
 # shellcheck source=/dev/null
 . "$stamp/operator.env"
 set +a
+if [[ ${HERBERGER_SMTP_USERNAME:-} =~ [^[:space:]] ]]; then
+  if [ ! -s "$bundle/smtp_password" ]; then
+    echo "The smtp_password secret is required for an authenticated relay." >&2
+    exit 1
+  fi
+  cp "$bundle/smtp_password" "$stamp/secrets/smtp_password"
+else
+  rm -f "$stamp/secrets/smtp_password"
+fi
+chmod 644 "$stamp"/secrets/*
 
 echo "Loading $HERBERGER_PLATFORM_IMAGE"
 # curl doesn't send the token on to the storage host the artifact URL redirects to.
@@ -60,6 +68,9 @@ handle /mail/* {
 }
 EOF
   fi
+fi
+if [[ ${HERBERGER_SMTP_USERNAME:-} =~ [^[:space:]] ]]; then
+  files+=(-f compose.smtp-auth.yaml)
 fi
 
 cd "$stamp"
