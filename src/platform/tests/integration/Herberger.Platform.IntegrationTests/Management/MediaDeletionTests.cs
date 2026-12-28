@@ -21,6 +21,7 @@ namespace Herberger.Platform.IntegrationTests.Management;
 public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture objectStore)
 {
     private static readonly ResponseSchemaValidator _contract = ResponseSchemaValidator.Management;
+    private static readonly byte[] _overlay = [4, 5, 6];
 
     [Fact]
     public async Task Administrator_deletes_a_video_and_its_stored_objects()
@@ -85,18 +86,63 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         using var administrator = await ManagementSession.SignInAsync(factory, admin);
         using var client = await ClientSession.SignInAsync(factory, coach);
         var store = await MediaSeed.StoreAsync(factory);
-        var (analysisId, artifactId, overlayKey) = await CompletedAnalysisAsync(factory, store, video.Id, coach.Id, admin.Id);
-        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/artifacts/{artifactId}")).StatusCode);
+        var (analysisId, overlayId, overlayKey) = await CompletedAnalysisAsync(factory, store, video.Id, coach.Id, admin.Id);
+        var detectionJobId = Guid.NewGuid();
+        var managerId = await Seed.QueryAsync<Guid>(factory, """
+            SELECT ja.manager_id FROM app.artifact ar
+            JOIN app.job_attempt ja ON ja.id = ar.job_attempt_id
+            WHERE ar.id = @overlayId
+            """, new { overlayId });
+        await Seed.ExecuteAsync(factory, """
+            INSERT INTO app.job (id, analysis_id, kind, required_cpu_cores, required_memory_mib, requires_gpu, state, created_at)
+            VALUES (@detectionJobId, @analysisId, 'detection', 2, 4096, false, 'available', @now);
+            """, new { detectionJobId, analysisId, now = PlatformFactory.Start });
+        var detections = "{}"u8.ToArray();
+        var (detectionsId, detectionsKey) = await SeedCompletedArtifactAsync(
+            factory, store, analysisId, detectionJobId, managerId, "detection-results", "application/json", detections);
+        var analysisPath = $"/analyses/{analysisId}";
+        var listPath = $"/matches/{matchId}/analyses";
+        var artifacts = new[] { (Id: detectionsId, Key: detectionsKey, Bytes: detections), (Id: overlayId, Key: overlayKey, Bytes: _overlay) };
+
+        using var listed = await client.GetAsync(listPath);
+        Assert.Equal(HttpStatusCode.OK, listed.StatusCode);
+        Assert.Equal(analysisId, Assert.Single((await ManagementSession.JsonAsync(listed)).GetProperty("items").EnumerateArray())
+            .GetProperty("id").GetGuid());
+        using var detail = await client.GetAsync(analysisPath);
+        Assert.Equal(HttpStatusCode.OK, detail.StatusCode);
+        foreach (var artifact in artifacts)
+        {
+            using var response = await client.GetAsync($"/artifacts/{artifact.Id}");
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal(artifact.Bytes, await response.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+        }
 
         var version = Assert.Single((await ManagementSession.JsonAsync(await administrator.GetAsync("/videos"))).GetProperty("items").EnumerateArray())
             .GetProperty("version").GetInt32();
-        Assert.Equal(HttpStatusCode.Accepted, (await administrator.SendAsync(HttpMethod.Delete, $"/videos/{video.Id}", ifMatch: version)).StatusCode);
+        using var deleted = await administrator.SendAsync(HttpMethod.Delete, $"/videos/{video.Id}", ifMatch: version);
+        Assert.Equal(HttpStatusCode.Accepted, deleted.StatusCode);
+        var operation = await ManagementSession.JsonAsync(deleted);
+        var cleanupPath = $"/media-deletions/{operation.GetProperty("id").GetGuid()}";
 
-        await WaitForDeletionAsync(store, overlayKey);
-        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/artifacts/{artifactId}")).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/analyses/{analysisId}")).StatusCode);
-        Assert.Empty((await ManagementSession.JsonAsync(await client.GetAsync($"/matches/{matchId}/analyses"))).GetProperty("items").EnumerateArray());
-        Assert.True(await Seed.QueryAsync<bool>(factory, "SELECT deleted_at IS NOT NULL FROM app.artifact WHERE id = @artifactId", new { artifactId }));
+        using var hiddenDetail = await client.GetAsync(analysisPath);
+        Assert.Equal(HttpStatusCode.NotFound, hiddenDetail.StatusCode);
+        using var hiddenList = await client.GetAsync(listPath);
+        Assert.Equal(HttpStatusCode.OK, hiddenList.StatusCode);
+        Assert.Empty((await ManagementSession.JsonAsync(hiddenList)).GetProperty("items").EnumerateArray());
+        foreach (var artifact in artifacts)
+        {
+            using var hidden = await client.GetAsync($"/artifacts/{artifact.Id}");
+            Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+            Assert.True(await Seed.QueryAsync<bool>(factory,
+                "SELECT deleted_at IS NOT NULL FROM app.artifact WHERE id = @artifactId", new { artifactId = artifact.Id }));
+        }
+
+        await AnalysisDriver.WaitForAsync(async () =>
+            (await ReadCleanupAsync(administrator, cleanupPath)).GetProperty("status").GetString() == "completed");
+        foreach (var artifact in artifacts)
+        {
+            Assert.Null(await store.GetInfoAsync(artifact.Key, TestContext.Current.CancellationToken));
+        }
     }
 
     [Fact]
@@ -403,22 +449,31 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
     {
         var manager = await StaffSeed.ManagerAsync(factory, administratorId);
         var (analysisId, jobId) = await StaffSeed.JobAsync(factory, videoId, coachId, kind: "render");
+        var (artifactId, objectKey) = await SeedCompletedArtifactAsync(
+            factory, store, analysisId, jobId, manager.Id, "overlay-video", "video/mp4", _overlay);
+        await Seed.ExecuteAsync(factory, "UPDATE app.analysis SET stage = 'completed' WHERE id = @analysisId", new { analysisId });
+        return (analysisId, artifactId, objectKey);
+    }
+
+    private static async Task<(Guid ArtifactId, string ObjectKey)> SeedCompletedArtifactAsync(
+        PlatformFactory factory, ObjectStore store, Guid analysisId, Guid jobId, Guid managerId, string kind, string contentType, byte[] bytes)
+    {
         var attemptId = Guid.NewGuid();
         var artifactId = Guid.NewGuid();
         var objectKey = $"artifacts/{artifactId:N}";
-        await store.PutAsync(objectKey, new MemoryStream([4, 5, 6]), "video/mp4", TestContext.Current.CancellationToken);
+        using var content = new MemoryStream(bytes);
+        await store.PutAsync(objectKey, content, contentType, TestContext.Current.CancellationToken);
         await Seed.ExecuteAsync(
             factory,
             """
-            UPDATE app.analysis SET stage = 'completed' WHERE id = @analysisId;
-            UPDATE app.job SET state = 'succeeded' WHERE id = @jobId;
+            UPDATE app.job SET state = 'succeeded', attempt_count = 1 WHERE id = @jobId;
             INSERT INTO app.job_attempt (id, job_id, attempt_number, manager_id, credential_hash, claimed_at, ended_at, result)
             VALUES (@attemptId, @jobId, 1, @managerId, @hash, @now, @now, 'succeeded');
             INSERT INTO app.artifact (id, analysis_id, job_attempt_id, kind, object_key, content_type, size_bytes, created_at)
-            VALUES (@artifactId, @analysisId, @attemptId, 'overlay-video', @objectKey, 'video/mp4', 3, @now);
+            VALUES (@artifactId, @analysisId, @attemptId, @kind, @objectKey, @contentType, @size, @now);
             """,
-            new { analysisId, jobId, attemptId, managerId = manager.Id, hash = Guid.NewGuid().ToByteArray(), artifactId, objectKey, now = PlatformFactory.Start });
-        return (analysisId, artifactId, objectKey);
+            new { analysisId, jobId, attemptId, managerId, hash = Guid.NewGuid().ToByteArray(), artifactId, objectKey, kind, contentType, size = bytes.LongLength, now = PlatformFactory.Start });
+        return (artifactId, objectKey);
     }
 
     private Task<PlatformFactory> CreateAsync() => PlatformFactory.CreateAsync(
