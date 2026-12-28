@@ -91,23 +91,29 @@ against the same database). To run it by hand:
 ## 5. Compose stamp smoke test (User Story 1)
 
 The integration suite automates this check (`ComposeStampSmokeTests` starts the stamp with test
-secrets). To run it by hand:
+secrets). To run it by hand, prepare `src/platform/deploy/workload/operator.env`, the image,
+and the secret files as described in the [workload runbook](../../src/platform/deploy/workload/README.md).
+From the repository root, run these commands for direct TLS and authenticated SMTP, as configured
+in `operator.env.example`:
 
 ```powershell
-docker compose -f src/platform/deploy/workload/compose.yaml --env-file <operator.env> up -d
-docker compose -f src/platform/deploy/workload/compose.yaml ps
+docker compose --env-file src/platform/deploy/workload/operator.env -f src/platform/deploy/workload/compose.yaml -f src/platform/deploy/workload/compose.smtp-auth.yaml up -d --no-build
+docker compose --env-file src/platform/deploy/workload/operator.env -f src/platform/deploy/workload/compose.yaml -f src/platform/deploy/workload/compose.smtp-auth.yaml ps -a
 ```
+
+Keep the same `--env-file` and ordered `-f` options for startup, status, and logs. For a relay
+without authentication, clear `HERBERGER_SMTP_USERNAME` in `operator.env` and omit the SMTP
+override and password file. If a proxy terminates TLS, add
+`-f src/platform/deploy/workload/compose.reverse-proxy.yaml` or
+`-f src/platform/deploy/workload/compose.caddy.yaml` after the base file and before the SMTP
+override, if used.
 
 **Expected**:
 - `init` logs successful completion of the one-shot process before `platform` becomes healthy,
   including when Docker restarts only `platform`.
 - `postgres` and `rustfs` publish no host ports.
-- With an omitted or blank `HERBERGER_SMTP_USERNAME`, omit `secrets/smtp_password` and start
-  without the SMTP auth override. With a nonblank username, provide a readable
-  `secrets/smtp_password` and include `-f compose.smtp-auth.yaml` after the base file and any
-  proxy override on every Compose command. Removing the password file then makes the next
-  start fail with a message naming the secret (see the [operator runbook](../../src/platform/deploy/workload/README.md)
-  and [operations contract](contracts/operations.md)).
+- With a nonblank `HERBERGER_SMTP_USERNAME`, removing `secrets/smtp_password` makes the next
+  start fail with a message naming the secret (see the [operations contract](contracts/operations.md)).
 
 Whether an operator gets a fresh stamp to ready in under 30 minutes (SC-002) is a manual
 acceptance check (§7.1).

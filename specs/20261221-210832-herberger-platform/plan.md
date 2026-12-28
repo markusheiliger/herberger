@@ -150,8 +150,9 @@ src/
     │   │                                        # FluentMigrator migrations, Data Protection keys
     │   └── Herberger.Platform.Storage/          # AWSSDK.S3: multipart uploads, presigning, bucket
     ├── deploy/
-    │   ├── compose.yaml                         # platform, init, postgres, rustfs
-    │   └── README.md                            # Operator steps, secrets, configuration
+    │   └── workload/
+    │       ├── compose.yaml                     # platform, init, postgres, rustfs
+    │       └── README.md                        # Operator steps, secrets, configuration
     └── tests/
         ├── unit/Herberger.Platform.UnitTests/
         ├── integration/Herberger.Platform.IntegrationTests/   # + performance/ k6 scripts
