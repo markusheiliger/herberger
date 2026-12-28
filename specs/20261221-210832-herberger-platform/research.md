@@ -273,9 +273,12 @@ integration test before it is relied on (constitution Principle IV).
 
 - **Decision**: Every Platform HTTP error response with a body uses an RFC 9457 problem
   document with a stable `type`, a user-safe `title` and `detail`, and a `traceId`; it never
-  contains stack traces or internal identifiers (FR-017). HEAD errors have no body, as
-  specified in [HTTP conventions](contracts/http-conventions.md#errors); see R6 for media
-  error statuses and headers. A denied request returns 404 when revealing that the resource exists
+  contains stack traces or internal identifiers (FR-017). The exception is the `503`
+  status report from `GET /health/ready`: it uses `application/json` with string `status`
+  and `check` fields (FR-039). Ordinary requests rejected by the readiness gate still receive
+  `503 not-ready` with `Retry-After` (FR-035). HEAD errors have no body, as specified in
+  [HTTP conventions](contracts/http-conventions.md#errors); see R6 for media error statuses
+  and headers. A denied request returns 404 when revealing that the resource exists
   would leak data, and 403 otherwise (FR-005). Each denial is written to an `access_denial`
   audit table that administrators can view; entries are kept 90 days by default. Aspire
   service defaults provide OpenTelemetry logs, metrics and traces, plus `/health/live` and

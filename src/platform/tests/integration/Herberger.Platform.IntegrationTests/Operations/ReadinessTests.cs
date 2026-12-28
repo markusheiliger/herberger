@@ -546,9 +546,24 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
 
     internal static async Task<(HttpStatusCode Status, (string Status, string? Check) Body)> GetReadyAsync(HttpClient client)
     {
-        var response = await client.GetAsync("/health/ready", TestContext.Current.CancellationToken);
-        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
-        var check = json.RootElement.TryGetProperty("check", out var c) ? c.GetString() : null;
-        return (response.StatusCode, (json.RootElement.GetProperty("status").GetString()!, check));
+        var ct = TestContext.Current.CancellationToken;
+        using var response = await client.GetAsync("/health/ready", ct);
+        Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        var body = json.RootElement;
+        Assert.Equal(JsonValueKind.Object, body.ValueKind);
+        var status = body.GetProperty("status");
+        Assert.Equal(JsonValueKind.String, status.ValueKind);
+
+        if (response.StatusCode == HttpStatusCode.ServiceUnavailable)
+        {
+            Assert.Equal(2, body.GetPropertyCount());
+            var check = body.GetProperty("check");
+            Assert.Equal(JsonValueKind.String, check.ValueKind);
+            return (response.StatusCode, (status.GetString()!, check.GetString()));
+        }
+
+        Assert.Equal(1, body.GetPropertyCount());
+        return (response.StatusCode, (status.GetString()!, null));
     }
 }

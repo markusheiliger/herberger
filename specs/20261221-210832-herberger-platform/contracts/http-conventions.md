@@ -30,8 +30,10 @@ These rules apply to every Platform HTTP interface: [Client](client-api.md),
 
 ## Errors
 
-Every error with a body is an RFC 9457 problem document (`application/problem+json`). HEAD
-responses have no body.
+Every error with a body is an RFC 9457 problem document (`application/problem+json`), except
+for the `503` status report from `GET /health/ready` (see [Health](#health)). Ordinary
+requests rejected by the readiness gate get `503 not-ready` with `Retry-After`, not the
+probe's status report. HEAD responses have no body.
 
 ```json
 {
@@ -107,4 +109,4 @@ These endpoints need no authentication and contain no club data:
 | Endpoint | Returns |
 |---|---|
 | `GET /health/live` | `200` while the process is running |
-| `GET /health/ready` | `200` with `{ "status": "ready" }`. Otherwise `503` with `status` set to `initializing`, `initialization-failed` or `dependency-unavailable`, plus the failed check's name (FR-039) |
+| `GET /health/ready` | `200` with `{ "status": "ready" }`, or `503` with an `application/json` status report (not a problem document). The report contains two strings: `status` (`initializing`, `initialization-failed` or `dependency-unavailable`) and `check` (the name of the check) (FR-039). See [Operations: Readiness](operations.md#readiness). |
