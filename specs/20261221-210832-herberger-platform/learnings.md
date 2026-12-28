@@ -36,6 +36,7 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Rule**: Failed media GET preconditions and unsatisfiable ranges use Platform-authored problem documents without changing the HTTP statuses or required headers. HEAD remains bodyless; upstream error bodies never leave the Platform.
 - **Sources**: `contracts/http-conventions.md` (Errors and Media reads), FR-017/023/041, SC-009
 - **Tasks**: T370
+- **Additional task and occurrences (T467)**: `research.md` R13 omits the bodyless HEAD exception. R6 and the HTTP conventions already describe it; `HeadProblemDetailsWriter.cs` and `MediaReadForwarder.cs` enforce it, and `MediaHeadContract.cs` verifies the Client video, Client artifact and Staff input paths.
 
 ### Actionable API error details
 
@@ -483,6 +484,20 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T464.
 - **Occurrences**: The Email row in `contracts/management-api.md` describes only lookup by delivery ID. `EmailDeliveriesEndpoints.cs` returns a receipt `Location` for a supplied operation ID, and Management `src/components/BackgroundOperations.tsx` follows the distinct per-retry route. `management.v1.openapi.yaml` declares the ID and route but not the conditional 202 `Location`; `AdministrationContractTests.cs` constructs the expected path instead of asserting the response header.
 
+### Durable final-job-failure notification documentation
+
+- **Rule**: Describe final job failure as atomic capture of eligible recipients at failure time, then bounded, restart-safe outbox enqueueing. It is not one immediate email insert per recipient in the terminal write transaction.
+- **Sources**: Plan: email outbox (research R11), FR-038a/038b, US4/AC7.
+- **Tasks**: T465
+- **Occurrences**: `research.md` R11, `data-model.md` Job and Email Delivery notes, `quickstart.md` §2 claim expiry row, and `JobCoordinator.cs` summary. The implemented path is `JobCoordinator.SettleAsync` → `JobFailureNotifications.CaptureAsync.sql` → `JobCoordinator.AnnounceJobFailuresAsync`, covered by `ClaimExpiryTests.cs`.
+
+### Completed results survive restart
+
+- **Rule**: Verify restart preserves both artifacts of an already completed analysis; checking only overlay status and media type does not establish that the saved results remain intact.
+- **Sources**: SC-004, US6/AC1, original T116.
+- **Tasks**: T466
+- **Occurrences**: `WorkflowRecoveryTests.Analyses_keep_their_stage_and_results_and_continue_after_a_restart` checks overlay status and media type for the pre-existing analysis, but not its bytes or the existing detection result. A separate assertion checks overlay bytes only for the analysis that finishes after restart.
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -664,3 +679,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-28 · Phase 154 · gaps 1 · settled 3 · new open decisions 1
 - 2026-12-28 · Phase 155 · gaps 1 · settled 3 · new open decisions 0
 - 2026-12-28 · Phase 156 · gaps 2 · settled 3 · new open decisions 1
+- 2026-12-28 · Phase 157 · gaps 3 · settled 2 · new open decisions 0
