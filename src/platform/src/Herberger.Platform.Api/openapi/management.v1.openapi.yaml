@@ -851,6 +851,7 @@ paths:
   /analyses/{id}:
     get:
       operationId: getAnalysis
+      summary: Read the analysis stage, its last change, any final failure and artifact metadata, not content.
       parameters:
         - $ref: "#/components/parameters/Id"
       responses:

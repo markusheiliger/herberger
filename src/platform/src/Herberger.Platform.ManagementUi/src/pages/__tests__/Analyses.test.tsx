@@ -50,6 +50,9 @@ test('processing lists the stage, last change and failure reason of every reques
   expect(await screen.findByRole('cell', { name: "Detection didn't succeed after 3 attempts." })).toBeInTheDocument();
   expect(screen.getByRole('cell', { name: 'Failed' })).toBeInTheDocument();
   expect(screen.getByRole('cell', { name: 'Completed' })).toBeInTheDocument();
+  const completedRow = screen.getByRole('row', { name: /final\.mp4/ });
+  expect(within(completedRow).getByRole('time')).toHaveAttribute('datetime', completed.stageChangedAt);
+  expect(within(completedRow).getByText(/Overlay video \(2 MB\)/)).toBeInTheDocument();
 
   await user.selectOptions(screen.getByLabelText('Show'), 'failed');
   await waitFor(() => expect(screen.queryByRole('cell', { name: 'final.mp4' })).not.toBeInTheDocument());
