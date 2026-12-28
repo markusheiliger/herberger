@@ -47,13 +47,41 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal(HttpStatusCode.Accepted, again.StatusCode);
         var videoId = (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid();
         Assert.Equal(videoId, (await ManagementSession.JsonAsync(again)).GetProperty("videoId").GetGuid());
+        Assert.Equal("pending", (await ManagementSession.JsonAsync(again)).GetProperty("inspectionState").GetString());
         Assert.Equal(1, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.video"));
         Assert.Equal("pending", await Seed.QueryAsync<string>(factory, "SELECT inspection_state FROM app.video WHERE id = @videoId", new { videoId }));
-        Assert.Equal(HttpStatusCode.Conflict, (await client.PutPartAsync(matchId, uploadId, 2, second)).StatusCode);
+        var closed = await client.PutPartAsync(matchId, uploadId, 2, second);
+        Assert.Equal(HttpStatusCode.Conflict, closed.StatusCode);
+        Assert.Contains("upload", (await ManagementSession.JsonAsync(closed)).GetProperty("detail").GetString(), StringComparison.OrdinalIgnoreCase);
 
         var sourceKey = await Seed.QueryAsync<string>(factory, "SELECT source_key FROM app.video WHERE id = @videoId", new { videoId });
         var stored = await ReadObjectAsync(factory, sourceKey);
         Assert.Equal(first.Concat(second), stored);
+    }
+
+    [Fact]
+    public async Task Out_of_sync_part_must_be_resent_before_completion_publishes_video()
+    {
+        await using var factory = await CreateAsync();
+        var (client, matchId) = await CoachWithMatchAsync(factory);
+        using var _ = client;
+        var path = $"/matches/{matchId}/videos/uploads";
+        var created = await client.SendAsync(HttpMethod.Post, path, new { fileName = "game.mkv", sizeBytes = 100, contentType = "video/x-matroska" });
+        var uploadId = (await ManagementSession.JsonAsync(created)).GetProperty("uploadId").GetGuid();
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PutPartAsync(matchId, uploadId, 1, Bytes(100, 1))).StatusCode);
+
+        var key = await Seed.QueryAsync<string>(factory, "SELECT target_key FROM app.upload_session WHERE id = @uploadId", new { uploadId });
+        var s3Id = await Seed.QueryAsync<string>(factory, "SELECT s3_upload_id FROM app.upload_session WHERE id = @uploadId", new { uploadId });
+        var store = factory.Services.GetRequiredService<ObjectStore>();
+        using var replacement = new MemoryStream(Bytes(100, 2));
+        await store.UploadPartAsync(key, s3Id, 1, replacement, replacement.Length, TestContext.Current.CancellationToken);
+
+        var conflict = await client.SendAsync(HttpMethod.Post, $"{path}/{uploadId}/complete");
+        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+        Assert.Contains("1", (await ManagementSession.JsonAsync(conflict)).GetProperty("detail").GetString(), StringComparison.Ordinal);
+        Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.video"));
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PutPartAsync(matchId, uploadId, 1, Bytes(100, 2))).StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, (await client.SendAsync(HttpMethod.Post, $"{path}/{uploadId}/complete")).StatusCode);
     }
 
     [Fact]
