@@ -4,6 +4,7 @@ using Herberger.Platform.Domain.Processing;
 using Herberger.Platform.Persistence.Analyses;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Staff;
+using Herberger.Platform.Persistence.Uploads;
 using Microsoft.Extensions.Logging;
 using WorkflowCore.Interface;
 
@@ -107,21 +108,35 @@ public sealed partial class JobCoordinator(
     /// the stored outcome (FR-031). Returns null when the attempt ended without an outcome.
     /// </summary>
     public async Task<string?> ReportOutcomeAsync(
-        Guid attemptId, AttemptResult result, string? failureReason, string payloadJson, CancellationToken cancellationToken)
+        JobAttemptRow attempt, AttemptResult result, string? failureReason, string payloadJson, UploadSessionRow? artifact,
+        CancellationToken cancellationToken)
     {
         var now = time.GetUtcNow();
         var (stored, ended) = await database.WriteAsync<(string? Stored, IReadOnlyList<EndedAttempt> Ended)>(
             async session =>
             {
-                var attempt = await new RecordOutcomeCommand(attemptId, EnumText.ToText(result), failureReason, payloadJson, now)
+                var endedAttempt = await new RecordOutcomeCommand(attempt.Id, EnumText.ToText(result), failureReason, payloadJson, now)
                     .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-                if (attempt is null)
+                if (endedAttempt is null)
                 {
-                    var existing = await new GetJobAttemptQuery(attemptId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+                    var existing = await new GetJobAttemptQuery(attempt.Id).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
                     return (existing?.OutcomePayload, []);
                 }
 
-                var settled = await SettleAsync(session, [attempt], result, failureReason, cancellationToken).ConfigureAwait(false);
+                var settled = await SettleAsync(session, [endedAttempt], result, failureReason, cancellationToken).ConfigureAwait(false);
+                if (result == AttemptResult.Succeeded)
+                {
+                    if (artifact is not { ResultId: { } artifactId })
+                    {
+                        throw new InvalidOperationException("A successful outcome must include its completed upload.");
+                    }
+
+                    var kind = Job.ArtifactKindOf(EnumText.Parse<JobKind>(attempt.JobKind));
+                    await new CreateArtifactCommand(
+                        artifactId, attempt.AnalysisId, attempt.Id, kind, artifact.TargetKey, artifact.ContentType, artifact.DeclaredSize, now)
+                        .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+                }
+
                 return (payloadJson, settled);
             },
             cancellationToken).ConfigureAwait(false);

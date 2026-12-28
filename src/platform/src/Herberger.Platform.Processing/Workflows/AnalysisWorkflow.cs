@@ -1,10 +1,8 @@
-using System.Text.Json;
 using Herberger.Platform.Domain.Common;
 using Herberger.Platform.Domain.Processing;
 using Herberger.Platform.Persistence.Analyses;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Staff;
-using Herberger.Platform.Persistence.Uploads;
 using Herberger.Platform.Processing.Jobs;
 using Microsoft.Extensions.Options;
 using WorkflowCore.Interface;
@@ -94,8 +92,6 @@ public sealed class CreateDetectionJobStep(PlatformDatabase database, IOptions<J
 public sealed class SettleJobStep(PlatformDatabase database, IProcessingNotifications notifications, IOptions<JobResourceDefaults> resources, TimeProvider time)
     : StepBodyAsync
 {
-    private static readonly JsonSerializerOptions _payloadJson = new(JsonSerializerDefaults.Web);
-
     public AnalysisData Data { get; set; } = new();
 
     public override async Task<ExecutionResult> RunAsync(IStepExecutionContext context)
@@ -123,7 +119,6 @@ public sealed class SettleJobStep(PlatformDatabase database, IProcessingNotifica
         switch (EnumText.Parse<JobState>(job.State))
         {
             case JobState.Succeeded:
-                await CreateArtifactsAsync(session, job.AnalysisId, kind, cancellationToken).ConfigureAwait(false);
                 if (kind == JobKind.Detection)
                 {
                     if (await AdvanceAsync(session, AnalysisStage.Rendering, null, now, cancellationToken).ConfigureAwait(false))
@@ -174,31 +169,6 @@ public sealed class SettleJobStep(PlatformDatabase database, IProcessingNotifica
         new AdvanceAnalysisStageCommand(Data.AnalysisId, [.. Analysis.SourcesOf(stage).Select(EnumText.ToText)], EnumText.ToText(stage), reason, now)
             .ExecuteAsync(session, cancellationToken);
 
-    /// <summary>Stores the succeeded attempt's reported uploads as the analysis's artifacts (FR-031).</summary>
-    private async Task CreateArtifactsAsync(DbSession session, Guid analysisId, JobKind kind, CancellationToken cancellationToken)
-    {
-        var attempt = await new GetSucceededAttemptQuery(Data.JobId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-        if (attempt?.OutcomePayload is null)
-        {
-            return;
-        }
-
-        var outcome = JsonSerializer.Deserialize<StoredOutcome>(attempt.OutcomePayload, _payloadJson);
-        foreach (var uploadId in outcome?.ArtifactUploadIds ?? [])
-        {
-            var upload = await new GetUploadSessionQuery(uploadId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-            if (upload is not { Session: { Status: "completed", ResultId: { } artifactId } found } || found.OwnerJobAttemptId != attempt.Id)
-            {
-                continue;
-            }
-
-            await new CreateArtifactCommand(
-                artifactId, analysisId, attempt.Id, Job.ArtifactKindOf(kind), found.TargetKey, found.ContentType, found.DeclaredSize, time.GetUtcNow())
-                .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-        }
-    }
-
-    private sealed record StoredOutcome(IReadOnlyList<Guid>? ArtifactUploadIds);
 }
 
 internal static class JobFactory

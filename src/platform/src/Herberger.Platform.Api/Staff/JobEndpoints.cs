@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Herberger.Platform.Api.Authentication;
 using Herberger.Platform.Api.Authorization;
 using Herberger.Platform.Api.Configuration;
@@ -25,13 +26,15 @@ public sealed record ResourceNeedsResponse(decimal CpuCores, int MemoryMib, bool
 public sealed record JobDescriptorResponse(
     Guid JobId, string Kind, int AttemptNumber, DateTimeOffset ClaimExpiresAt, IReadOnlyList<JobInputResponse> Inputs, ResourceNeedsResponse ResourceNeeds);
 
-public sealed record ProgressRequest(int? Percent, string? Message);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ProgressRequest(int? Percent);
 
 public sealed record ProgressResponse(DateTimeOffset ClaimExpiresAt);
 
 public sealed record ArtifactUploadCreateRequest(string? FileName, long? SizeBytes, string? ContentType, string? Kind);
 
-public sealed record OutcomeRequest(string? Result, IReadOnlyList<Guid>? ArtifactUploadIds, string? FailureReason, bool? ResourceNeedsUnmet);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record OutcomeRequest(string? Result, IReadOnlyList<Guid>? ArtifactUploadIds, bool? ResourceNeedsUnmet);
 
 /// <summary>The stored outcome of an attempt; a repeated report returns it unchanged (FR-031).</summary>
 public sealed record OutcomeResponse(string Result, IReadOnlyList<Guid> ArtifactUploadIds, string? FailureReason, bool ResourceNeedsUnmet, DateTimeOffset ReportedAt);
@@ -78,10 +81,14 @@ public static class JobEndpoints
         var described = new List<JobInputResponse>(inputs.Count);
         foreach (var input in inputs)
         {
-            var size = input.SizeBytes
-                ?? (await objectStore.GetInfoAsync(input.ObjectKey, cancellationToken).ConfigureAwait(false))?.SizeBytes
-                ?? 0;
-            described.Add(new JobInputResponse(input.InputId, input.Kind, input.ContentType, size));
+            var size = input.SizeBytes ?? (await objectStore.GetInfoAsync(input.ObjectKey, cancellationToken).ConfigureAwait(false))?.SizeBytes;
+            if (size is null)
+            {
+                http.Response.Headers.RetryAfter = "5";
+                return ProblemMapping.Problem(ProblemTypes.DependencyUnavailable, "A job input is unavailable. Try again in a moment.");
+            }
+
+            described.Add(new JobInputResponse(input.InputId, input.Kind, input.ContentType, size.Value));
         }
 
         return TypedResults.Ok(new JobDescriptorResponse(
@@ -167,7 +174,6 @@ public static class JobEndpoints
             return await Denials.NotFoundAsync(http).ConfigureAwait(false);
         }
 
-        // The artifact record is created by the analysis workflow from the reported outcome.
         var completion = await uploads.CompleteAsync(uploadId, (_, _, _) => Task.CompletedTask, cancellationToken).ConfigureAwait(false);
         if (completion.Problem is not null)
         {
@@ -187,7 +193,8 @@ public static class JobEndpoints
     }
 
     private static async Task<IResult> ReportOutcomeAsync(
-        OutcomeRequest request, HttpContext http, UploadSessionService uploads, JobCoordinator coordinator, TimeProvider time, CancellationToken cancellationToken)
+        OutcomeRequest request, HttpContext http, UploadSessionService uploads, JobCoordinator coordinator,
+        AccessDenialRecorder denials, TimeProvider time, CancellationToken cancellationToken)
     {
         var attempt = http.GetCurrentAttempt();
         if (attempt.EndedAt is not null)
@@ -200,28 +207,33 @@ public static class JobEndpoints
             return Management.FieldErrors.ForField("result", "Report succeeded or failed.");
         }
 
-        var uploadIds = request.ArtifactUploadIds?.Distinct().ToList() ?? [];
-        foreach (var uploadId in uploadIds)
+        var unmet = request.ResourceNeedsUnmet ?? false;
+        var result = JobAttempt.ResultOf(request.Result == "succeeded", unmet);
+        UploadSessionRow? artifact = null;
+        if (result == AttemptResult.Succeeded)
         {
-            var found = await uploads.GetAsync(uploadId, cancellationToken).ConfigureAwait(false);
-            if (found is not { } upload
-                || upload.Session.Purpose != EnumText.ToText(UploadPurpose.Artifact)
-                || upload.Session.OwnerJobAttemptId != attempt.Id)
+            if (request.ArtifactUploadIds is [var uploadId])
             {
-                return ProblemMapping.Problem(ProblemTypes.Conflict, "An artifact upload doesn't belong to this job attempt. Report only uploads this attempt created.");
+                var owned = await OwnedUploadAsync(uploadId, http, uploads, cancellationToken).ConfigureAwait(false);
+                var kind = Job.ArtifactKindOf(EnumText.Parse<JobKind>(attempt.JobKind));
+                if (owned is { Session: { Status: "completed", ResultId: not null } completed }
+                    && string.Equals(completed.ContentType, Job.ArtifactContentTypeOf(kind), StringComparison.OrdinalIgnoreCase))
+                {
+                    artifact = completed;
+                }
             }
 
-            if (upload.Session.Status != "completed")
+            if (artifact is null)
             {
-                return ProblemMapping.Problem(ProblemTypes.Conflict, "An artifact upload isn't complete. Complete it before reporting the outcome.");
+                await denials.RecordAsync(http, Domain.Authorization.DenialReason.OutOfScope).ConfigureAwait(false);
+                return ProblemMapping.Problem(ProblemTypes.Conflict, "A successful outcome requires exactly one completed artifact upload for this attempt.");
             }
         }
 
-        var unmet = request.ResourceNeedsUnmet ?? false;
-        var result = JobAttempt.ResultOf(request.Result == "succeeded", unmet);
         var failureReason = result == AttemptResult.Succeeded ? null : JobAttempt.FailureReasonOf(unmet);
-        var outcome = new OutcomeResponse(EnumText.ToText(result), uploadIds, failureReason, unmet, time.GetUtcNow());
-        var stored = await coordinator.ReportOutcomeAsync(attempt.Id, result, failureReason, JsonSerializer.Serialize(outcome, _payloadJson), cancellationToken)
+        var outcome = new OutcomeResponse(EnumText.ToText(result), artifact is null ? [] : [artifact.Id], failureReason, unmet, time.GetUtcNow());
+        var stored = await coordinator.ReportOutcomeAsync(
+            attempt, result, failureReason, JsonSerializer.Serialize(outcome, _payloadJson), artifact, cancellationToken)
             .ConfigureAwait(false);
         return Stored(stored);
     }

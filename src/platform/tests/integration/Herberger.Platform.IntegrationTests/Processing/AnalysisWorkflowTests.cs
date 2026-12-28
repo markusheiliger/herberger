@@ -176,7 +176,7 @@ internal sealed class AnalysisDriver : IDisposable
         {
             var (_, credential) = await Manager.ClaimAsync(jobId);
             using var job = StaffSession.For(Factory, credential);
-            Assert.Equal(HttpStatusCode.OK, (await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "failed", failureReason = "model crashed" })).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "failed" })).StatusCode);
         }
     }
 
