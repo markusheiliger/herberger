@@ -1,20 +1,24 @@
 """Route Spec Kit slash commands in pull request comments to their handlers.
 
-Every line of a comment that starts with a slash command begins a command; the lines after it, up
-to the next command line, belong to its argument. Text before the first command is plain comment
-text. Commands run in order and stop at the first failure. Each command lists the events it accepts:
+Every line of a comment that starts with one of the commands below begins a command; the lines
+after it, up to the next command line, belong to its argument as written (blank lines and
+indentation kept, so an argument can carry Markdown). Separate commands with a blank line for
+readability. Text before the first command is plain comment text, and lines starting with any other
+`/word` are argument text. Commands run in order and stop at the first failure. Each command lists
+the events it accepts:
 
-  /issue [note]  pull request conversation comment (issue_comment)                         -> issue.py
-  /retry [note]  pull request conversation comment (issue_comment)                         -> retry.py
+  /issue <title>  pull request conversation comment (issue_comment)                        -> issue.py
+                  the lines below the title are the issue body
+  /retry [note]   pull request conversation comment (issue_comment)                        -> retry.py
 
-`/issue` followed by `/retry` in one comment creates the tracking issue a stop comment previews and
+`/issue` followed by `/retry` in one comment creates the tracking issue a stop comment suggests and
 continues with its number in place of the note's `#<issue>` placeholder.
 
 Review findings need no command: the Review workflow turns unresolved review threads into tasks.
 
 Comments are handled only on open pull requests from a `specs/<spec-id>` branch of this repository,
-and only from authors with write access. Unknown commands are ignored. A comment with a command gets
-an 👀 reaction and a reply per command. Standard library only.
+and only from authors with write access. A comment with a command gets an 👀 reaction and a reply
+per command. Standard library only.
 
 Environment: GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_EVENT_NAME, GITHUB_EVENT_PATH, DEFAULT_BRANCH.
 """
@@ -37,19 +41,21 @@ COMMANDS = {
     "/retry": {"events": ["issue_comment"], "handler": retry.handle},
 }
 WRITERS = ("admin", "maintain", "write")
-COMMAND_LINE = re.compile(r"^\s*(/[A-Za-z][\w-]*)(?:\s+(.*))?$")
+COMMAND_LINE = re.compile(r"^[ \t]*(/[A-Za-z][\w-]*)(?:[ \t]+(.*))?$")
 
 
 def parse(body):
-    """Return [(command, argument text)] for each command line of a comment body, in order."""
+    """Return [(command, argument text)] for each command line of a comment body, in order. An
+    argument is the rest of its command line plus the following lines as written, trimmed of
+    surrounding blank lines."""
     found = []
     for line in (body or "").splitlines():
         match = COMMAND_LINE.match(line)
-        if match:
-            found.append([match.group(1).lower(), (match.group(2) or "").strip()])
+        if match and match.group(1).lower() in COMMANDS:
+            found.append((match.group(1).lower(), [(match.group(2) or "").strip()]))
         elif found:
-            found[-1][1] = (found[-1][1] + "\n" + line.strip()).strip()
-    return [tuple(item) for item in found]
+            found[-1][1].append(line.rstrip())
+    return [(command, "\n".join(lines).strip("\n").strip()) for command, lines in found]
 
 
 class Context:

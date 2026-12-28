@@ -48,7 +48,6 @@ emits a warning annotation and links its comment at the top of the run summary. 
 branches call agent.yml.
 """
 
-import html
 import json
 import os
 import re
@@ -372,30 +371,28 @@ class Run:
 
 
 ISSUE_PLACEHOLDER = re.compile(r"#<[^<>]+>")
-
-
-def issue_preview(issue, retry):
-    """The tracking issue the commands workflow's `/issue` creates, as a collapsed preview between
-    hidden markers it reads back (title and suggested note are hidden attributes)."""
-    hide = lambda text: " ".join(text.split()).replace("--", "- -")
-    return ("<details><summary>Tracking issue preview: " + html.escape(issue["title"]) + "</summary>\n\n"
-            f"<!-- speckit-issue-title: {hide(issue['title'])} -->\n<!-- speckit-retry: {hide(retry)} -->\n"
-            "<!-- speckit-issue-body -->\n" + issue["body"] + "\n<!-- /speckit-issue-body -->\n\n</details>")
+# A body line that starts with a command would split the comment's commands.
+COMMAND_START = re.compile(r"^([ \t]*)/(issue|retry)\b", re.IGNORECASE | re.MULTILINE)
 
 
 def issue_steps(issue, retry):
-    """Commands that create the tracking issue a suggested note refers to with `#<...>`, then continue."""
-    return ("**Recommended:** comment this on the pull request. `/issue` creates the tracking issue "
-            "previewed below; `/retry` then continues with your note as your decision for the stopped "
-            "work, with `#<issue>` replaced by the new issue's number. The issue's `## Spec input` "
-            "section can later start a new spec with `/speckit-specify #<number>`.\n\n"
-            + command_block(f"/issue\n/retry {retry}") + "\n\n" + issue_preview(issue, retry))
+    """Commands that create the tracking issue a suggested note refers to with `#<...>`, then continue.
+    The `/issue` command carries the whole issue: its title on the command line, its body below."""
+    body = COMMAND_START.sub(r"\1\\/\2", issue["body"])
+    return ("**Recommended:** comment this on the pull request. It holds two commands, separated by a "
+            "blank line:\n\n"
+            "1. `/issue <title>` creates the tracking issue; the lines below the title are its body. "
+            "Review or edit both before posting: the issue's `## Spec input` section is the input "
+            "for a later `/speckit-specify #<number>`.\n"
+            "2. `/retry <note>` continues with your note as your decision for the stopped work, with "
+            "`#<issue>` replaced by the new issue's number.\n\n"
+            + command_block(f"/issue {issue['title']}\n{body}\n\n/retry {retry}"))
 
 
 def stop_comment(reason, url, branch, retry="", issue=None):
     """The comment of a stopped implementation: one recommended `/retry` to continue, with the others
     collapsed. `retry` is the note the agent suggests; without one, fixing the cause comes first.
-    `issue` ({title, body}) adds `/issue` and its preview when the note needs the issue's number."""
+    `issue` ({title, body}) adds an `/issue` command first when the note needs the issue's number."""
     head = f"Implement stopped: {reason}\n\nRun: {url}\n\n"
     fix = f"Fix the cause yourself on `{branch}`, then continue with a plain `/retry`."
     decide = ("Decide how the agent should finish the stopped work, then continue with "

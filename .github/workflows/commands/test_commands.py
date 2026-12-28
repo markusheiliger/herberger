@@ -40,20 +40,18 @@ class FakeContext:
 
 
 RETRY = "T480: quarantine the test, tracked in #<issue>"
-STOP = {"id": 55, "user": {"type": "Bot"}, "body": (
-    "Implement stopped.\n\n<details><summary>Tracking issue preview: Flaky</summary>\n\n"
-    f"<!-- speckit-issue-title: Flaky sign-in tests -->\n<!-- speckit-retry: {RETRY} -->\n"
-    "<!-- speckit-issue-body -->\n## Tracking\n\n## Spec input\n<!-- /speckit-issue-body -->\n\n</details>")}
+BODY = "## Tracking\n\n- **Deferred**: the walkthrough.\n  - nested `code`\n\n## Spec input\n\n### Problem\nSee /tmp/x."
+COMMENT = f"/issue  Flaky sign-in tests \n{BODY}\n\n/retry {RETRY}\n"
 
 
 class CommandsTests(unittest.TestCase):
-    def test_parse_reads_one_command_per_line_with_its_continuation_lines(self):
+    def test_parse_keeps_each_commands_lines_as_written(self):
         self.assertEqual([("/retry", "now")], commands.parse(" /Retry now"))
         self.assertEqual([("/retry", "")], commands.parse("/retry"))
         self.assertEqual([], commands.parse("Looks good /retry"))
-        self.assertEqual([("/issue", ""), ("/retry", "T480: quarantine it,\ntracked in #<issue>")],
-                         commands.parse("Thanks!\n/issue\r\n/retry T480: quarantine it,\n  tracked in #<issue>\n"))
-        self.assertEqual([("/retry", "see\n/tmp/x")], commands.parse("/retry see\n/tmp/x"))
+        self.assertEqual([("/issue", f"Flaky sign-in tests\n{BODY}"), ("/retry", RETRY)],
+                         commands.parse("Thanks!\r\n" + COMMENT.replace("\n", "\r\n")))
+        self.assertEqual([("/retry", "see\n/tmp/x\n/unknown y")], commands.parse("/retry see\n/tmp/x\n/unknown y"))
 
     def test_issue_and_retry_are_the_commands(self):
         self.assertEqual({"/issue": ["issue_comment"], "/retry": ["issue_comment"]},
@@ -90,30 +88,37 @@ class CommandsTests(unittest.TestCase):
         retry.handle(context, "x" * (retry.MAX_NOTE + 1))
         self.assertFalse(any(p.endswith("/dispatches") for _, p, _ in context.github.calls))
 
-    def test_issue_creates_the_previewed_issue_once_and_retry_uses_its_number(self):
-        context = FakeContext(["speckit:spec", "speckit:status:failed"], [STOP])
+    def test_issue_creates_the_issue_from_its_lines_and_retry_uses_its_number(self):
+        (_, issue_text), (_, retry_text) = commands.parse(COMMENT)
+        context = FakeContext(["speckit:spec", "speckit:status:failed"])
         context.following = ["/retry"]
-        issue.handle(context, "Owner: alice")
+        issue.handle(context, issue_text)
         created = next(d for m, p, d in context.github.calls if (m, p) == ("POST", "issues"))
-        self.assertEqual("Flaky sign-in tests", created["title"])
-        self.assertEqual("## Tracking\n\n## Spec input\n\n## Maintainer note\n\nOwner: alice", created["body"])
-        self.assertTrue(context.replies[0].startswith("<!-- speckit-issue-created: 55 #42 -->"))
-        self.assertNotIn("Continue with", context.replies[0])
-        retry.handle(context, RETRY)
+        self.assertEqual({"title": "Flaky sign-in tests", "body": BODY}, created)
+        self.assertEqual(["Created the tracking issue #42."], context.replies)
+        retry.handle(context, retry_text)
         dispatch = next(d for m, p, d in context.github.calls if p.endswith("/dispatches"))
         self.assertEqual("T480: quarantine the test, tracked in #42", dispatch["inputs"]["note"])
 
-        again = FakeContext(["speckit:spec"], [STOP, {"id": 56, "body": context.replies[0]}])
-        issue.handle(again, "")
-        self.assertFalse(any(p == "issues" for _, p, _ in again.github.calls))
-        self.assertEqual(42, again.issue_number)
-        self.assertIn("/retry T480: quarantine the test, tracked in #42", again.replies[0])
-
-    def test_issue_trusts_only_bot_previews_and_retry_refuses_a_placeholder(self):
-        forged = dict(STOP, user={"type": "User"})
-        context = FakeContext(["speckit:spec", "speckit:status:failed"], [forged])
-        issue.handle(context, "")
+    def test_issue_reuses_only_an_open_issue_with_the_same_title_and_body(self):
+        context = FakeContext(["speckit:spec"], [
+            {"number": 8, "title": "Flaky sign-in tests", "body": "body", "pull_request": {}},
+            {"number": 9, "title": "Flaky sign-in tests", "body": "## Spec\r\n\r\nbody  \r\n"}])
+        issue.handle(context, "Flaky sign-in tests\n## Spec\n\nbody")
         self.assertFalse(any(p == "issues" for _, p, _ in context.github.calls))
+        self.assertEqual(9, context.issue_number)
+        self.assertIn("Use `#9` in your `/retry` note", context.replies[0])
+        context = FakeContext(["speckit:spec"], [{"number": 9, "title": "Flaky sign-in tests", "body": "old"}])
+        issue.handle(context, "Flaky sign-in tests\nedited body")
+        self.assertIn(("POST", "issues", {"title": "Flaky sign-in tests", "body": "edited body"}),
+                      context.github.calls)
+        self.assertEqual(42, context.issue_number)
+        context = FakeContext(["speckit:spec"])
+        issue.handle(context, "\nbody only")
+        self.assertFalse(any(p == "issues" for _, p, _ in context.github.calls))
+
+    def test_retry_refuses_a_placeholder_without_a_created_issue(self):
+        context = FakeContext(["speckit:spec", "speckit:status:failed"])
         retry.handle(context, RETRY)
         self.assertFalse(any(p.endswith("/dispatches") for _, p, _ in context.github.calls))
         self.assertIn("placeholder", context.replies[-1])

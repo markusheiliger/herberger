@@ -66,13 +66,13 @@ jobs:
       retry: ${{ steps.agent.outputs.retry }}
       issue: ${{ steps.agent.outputs.issue }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.branch }}
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.workflow_sha }}
           path: workflow-source
@@ -81,7 +81,7 @@ jobs:
 
       # The runner re-reads a local composite action for its post steps, so running the prepare
       # actions from the checkout the agent edits breaks the job when a task changes their steps.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.branch }}
           path: actions-source
@@ -90,9 +90,10 @@ jobs:
           sparse-checkout: src/*/actions
           sparse-checkout-cone-mode: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 'lts/*'
+          package-manager-cache: false
 
       - name: Install Copilot CLI
         run: npm install --global @github/copilot
@@ -101,7 +102,7 @@ jobs:
       - uses: ./actions-source/src/platform/actions/prepare
       - uses: ./actions-source/src/staff/actions/prepare
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
 
@@ -121,7 +122,7 @@ jobs:
           COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
           GH_TOKEN: ${{ github.token }}
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: speckit-agent-${{ inputs.mode }}
@@ -147,30 +148,30 @@ jobs:
         id: app
         if: vars.SPECKIT_APP_ID != '' && inputs.mode == 'merge'
         continue-on-error: true
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@v3
         with:
           app-id: ${{ vars.SPECKIT_APP_ID }}
           private-key: ${{ secrets.SPECKIT_APP_PRIVATE_KEY }}
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.branch }}
           fetch-depth: 0
           token: ${{ steps.app.outputs.token || github.token }}
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.workflow_sha }}
           path: workflow-source
           fetch-depth: 1
           persist-credentials: false
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: speckit-agent-${{ inputs.mode }}
           path: ${{ runner.temp }}/speckit-agent
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
 

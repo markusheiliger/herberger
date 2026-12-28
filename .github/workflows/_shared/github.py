@@ -54,8 +54,10 @@ def comment_text(body):
 
 
 def command_block(command):
-    """A fenced block for a comment, so GitHub shows a copy button for the command."""
-    return f"```\n{command}\n```"
+    """A fenced block for a comment, so GitHub shows a copy button for the command. The fence is
+    longer than any backtick run inside, so a command carrying Markdown code stays in one block."""
+    fence = "`" * max(3, 1 + max((len(run) for run in re.findall(r"`+", command)), default=0))
+    return f"{fence}\n{command}\n{fence}"
 
 
 def label_group(name):

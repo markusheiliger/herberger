@@ -4,12 +4,12 @@ description: Install the Platform toolchains and dependencies (.NET, Node, FFmpe
 runs:
   using: composite
   steps:
-    - uses: actions/setup-dotnet@v4
+    - uses: actions/setup-dotnet@v6
       if: env.HERBERGER_PLATFORM_PREPARED != 'true'
       with:
         global-json-file: global.json
 
-    - uses: actions/setup-node@v4
+    - uses: actions/setup-node@v7
       if: env.HERBERGER_PLATFORM_PREPARED != 'true'
       with:
         node-version: 'lts/*'
@@ -25,7 +25,7 @@ runs:
     - name: Restore FFmpeg packages
       if: env.HERBERGER_PLATFORM_PREPARED != 'true'
       id: ffmpeg-cache
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v6
       with:
         path: ${{ runner.temp }}/ffmpeg-cache
         key: ${{ steps.ffmpeg-key.outputs.key }}
@@ -37,7 +37,7 @@ runs:
 
     - name: Save FFmpeg packages
       if: env.HERBERGER_PLATFORM_PREPARED != 'true' && steps.ffmpeg-cache.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@v6
       with:
         path: ${{ runner.temp }}/ffmpeg-cache
         key: ${{ steps.ffmpeg-key.outputs.key }}
