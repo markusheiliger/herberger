@@ -731,9 +731,22 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
     PreconditionFailed:
-      description: "If-Range or If-Match didn't match"
+      description: "precondition-failed: a conditional media read failed"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
     RangeNotSatisfiable:
-      description: The requested range is outside the content
+      description: "range-not-satisfiable: the requested range is outside the content"
+      headers:
+        Content-Range:
+          description: The unsatisfied range (`bytes */length`), when supplied by storage.
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
     DependencyUnavailable:
       description: "dependency-unavailable: a backing service is unavailable; retry after the Retry-After interval"
       content:

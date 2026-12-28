@@ -425,9 +425,9 @@ paths:
         "304":
           description: Not modified (If-None-Match or If-Modified-Since)
         "412":
-          description: A conditional header didn't match; no body
+          $ref: "#/components/responses/PreconditionFailed"
         "416":
-          description: The range is outside the video; Content-Range gives its size and there is no body
+          $ref: "#/components/responses/RangeNotSatisfiable"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -545,9 +545,9 @@ paths:
         "304":
           description: Not modified (If-None-Match or If-Modified-Since)
         "412":
-          description: A conditional header didn't match; no body
+          $ref: "#/components/responses/PreconditionFailed"
         "416":
-          description: The range is outside the artifact; Content-Range gives its size and there is no body
+          $ref: "#/components/responses/RangeNotSatisfiable"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -1014,6 +1014,23 @@ components:
             $ref: "#/components/schemas/Problem"
     PreconditionRequired:
       description: "precondition-required: If-Match is missing"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    PreconditionFailed:
+      description: "precondition-failed: a conditional media read failed"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    RangeNotSatisfiable:
+      description: "range-not-satisfiable: the requested range is outside the content"
+      headers:
+        Content-Range:
+          description: The unsatisfied range (`bytes */length`), when supplied by storage.
+          schema:
+            type: string
       content:
         application/problem+json:
           schema:

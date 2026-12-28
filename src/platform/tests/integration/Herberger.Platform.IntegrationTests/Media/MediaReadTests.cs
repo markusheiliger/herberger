@@ -63,9 +63,18 @@ public sealed class MediaReadTests(PostgresFixture postgres, RustFsFixture objec
 
         var unsatisfiable = await PlaybackAsync(client, videoId, r => r.Headers.Range = new RangeHeaderValue(Size + 10, null));
         Assert.Equal(HttpStatusCode.RequestedRangeNotSatisfiable, unsatisfiable.StatusCode);
-        Assert.Empty(await unsatisfiable.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("https://herberger.app/problems/range-not-satisfiable", await ManagementSession.ProblemTypeAsync(unsatisfiable));
+        await ResponseSchemaValidator.Client.AssertMatchesAsync(unsatisfiable);
 
-        foreach (var response in new[] { head, current, changed, notModified, unsatisfiable })
+        var unsatisfiableHead = await PlaybackAsync(client, videoId, r =>
+        {
+            r.Method = HttpMethod.Head;
+            r.Headers.Range = new RangeHeaderValue(Size + 10, null);
+        });
+        Assert.Equal(HttpStatusCode.RequestedRangeNotSatisfiable, unsatisfiableHead.StatusCode);
+        Assert.Empty(await unsatisfiableHead.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+
+        foreach (var response in new[] { head, current, changed, notModified, unsatisfiable, unsatisfiableHead })
         {
             AssertNoStoreDetails(factory, response);
         }
