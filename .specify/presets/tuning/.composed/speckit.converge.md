@@ -54,9 +54,9 @@ scripts:
      appends no task. In the coverage table a requirement the code meets stays `met`; an inventory
      item taken from the drifting document itself is `needs spec decision`. Record it as one open
      spec decision per document, `Design drift: <document>`, listing each section and what the
-     code does instead, with the recommended answer: reconcile the document with
-     `/speckit-analyze` and `/speckit-herberger-remediate` (or `/speckit-plan`), or name the code
-     change when the document is right. A known drift decision is not recorded again.
+     code does instead, with the recommended answer: correct the document by requesting changes on
+     it in the pull request review, which becomes a `Review fixes` task, or name the code change
+     when the document is right. A known drift decision is not recorded again.
 8. **Converged (step 7).** In addition to any other condition for the converged outcome in this
    command, it requires that no coverage row is `not assessed`. A round without actionable
    findings that still has `not assessed` rows leaves `tasks.md` unchanged and reports

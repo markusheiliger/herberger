@@ -198,6 +198,16 @@ class AgentTests(unittest.TestCase):
                           else "- [ ] T001 A\n"):
             self.assertTrue(agent.mode_problems("task", SPEC, [tasks_md], "base", "tip"))
 
+    def test_review_fixes_may_correct_the_spec_documents(self):
+        tasks_md, research = f"specs/{SPEC}/tasks.md", f"specs/{SPEC}/research.md"
+        for title, allowed in (("Review fixes", True), ("Convergence", False)):
+            before = f"## Phase 1: Setup\n\n- [X] T001 A\n\n## Phase 2: {title}\n\n- [ ] T002 B\n"
+            after = before.replace("[ ] T002", "[X] T002")
+            with patch.object(agent, "show", side_effect=lambda commit, path: before if commit == "base" else after):
+                problems = agent.mode_problems("task", SPEC, [tasks_md, research, "specs/other/plan.md"], "base", "tip")
+            self.assertEqual(1 if allowed else 2, len(problems), title)
+            self.assertIn("other/plan.md", problems[-1])
+
     def test_converge_may_only_append_tasks_and_keep_learnings(self):
         tasks_md, learnings = f"specs/{SPEC}/tasks.md", f"specs/{SPEC}/learnings.md"
         ledger = f"specs/{SPEC}/ledger.md"

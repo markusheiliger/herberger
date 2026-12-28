@@ -270,19 +270,38 @@ def mode_problems(mode, spec, files, base="", tip=""):
 
 
 TASK_CHECKBOX = re.compile(r"^(\s*- \[)[ xX](\] T\d+\b)", re.MULTILINE)
+PHASE_HEADING = re.compile(r"^## Phase \d+: (.+?)\s*$")
+# Tasks a human requested by reviewing the pull request; they may correct the spec's own documents.
+REVIEW_PHASE = "Review fixes"
 
 
 def implement_problems(spec, files, base, tip):
     """Design artifacts (spec, plan, research, data model, contracts, quickstart) are inputs that
     /speckit-plan writes and /speckit-implement only reads; drift between them and the code is
-    reconciled through /speckit-analyze, never by an implementation run."""
+    reconciled through review, never on an implementation run's own initiative. Only tasks of a
+    `Review fixes` phase, which a reviewer requested, may change the spec's documents."""
     tasks_md = f"specs/{spec}/tasks.md"
+    before, after = (show(base, tasks_md), show(tip, tasks_md)) if base and tip and tasks_md in files else ("", "")
+    review = bool(after) and checked_off_phases(before, after) == {REVIEW_PHASE}
+    folder = f"specs/{spec}/"
     problems = [f"`{path}` must not be changed by implementation; spec artifacts are its input, and it "
-                f"only checks off tasks in `{tasks_md}`." for path in sorted(files)
-                if path.startswith("specs/") and path != tasks_md]
-    if base and tip and tasks_md in files and not checks_off_only(show(base, tasks_md), show(tip, tasks_md)):
+                f"only checks off tasks in `{tasks_md}` (except in a `{REVIEW_PHASE}` phase)."
+                for path in sorted(files)
+                if path.startswith("specs/") and path != tasks_md and not (review and path.startswith(folder))]
+    if after and not checks_off_only(before, after):
         problems.append(f"Implementation changed `{tasks_md}` beyond checking off tasks.")
     return problems
+
+
+def checked_off_phases(before, after):
+    """Titles of the phases whose tasks `after` checks off."""
+    phases, title = set(), ""
+    for line, changed in zip(before.splitlines(), after.splitlines()):
+        heading = PHASE_HEADING.match(line)
+        title = heading.group(1) if heading else title
+        if line != changed:
+            phases.add(title)
+    return phases
 
 
 def checks_off_only(before, after):

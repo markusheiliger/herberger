@@ -19,12 +19,13 @@ in that phase, in file order, then stop before the next phase. Do not start task
    body is the task's full line from `tasks.md` without the checkbox.
 3. The spec folder is your input, not your output: `spec.md`, `plan.md`, `research.md`,
    `data-model.md`, `contracts/`, `quickstart.md` and the spec's other files are written by
-   `/speckit-plan` and reconciled by `/speckit-analyze`, never by implementation. In
-   `specs/{{spec}}/` change only the checkboxes of `tasks.md`; the workflow rejects any other change
-   under `specs/`. When a task asks you to edit one of those documents, do the task's code and test
-   work, leave the document unchanged, mark the task done and say in the commit body which document
-   change you left for `/speckit-analyze`. A task that only edits documents is then a commit of its
-   checkbox alone.
+   `/speckit-plan` and corrected only when a reviewer asks for it. In `specs/{{spec}}/` change only
+   the checkboxes of `tasks.md`; the workflow rejects any other change under `specs/`. When a task
+   asks you to edit one of those documents, do the task's code and test work, leave the document
+   unchanged, mark the task done and say in the commit body which document change you left for
+   review. A task that only edits documents is then a commit of its checkbox alone. Only in a
+   `Review fixes` phase, whose tasks a reviewer requested, do a task's edits to this spec's documents
+   (never the `**Status**` line).
 4. After every open task in the phase is done, build the affected code and run the tests that cover
    the phase. Do not fix failures in this session: a fresh session fixes them, so report them.
 
