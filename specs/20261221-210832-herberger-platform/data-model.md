@@ -219,14 +219,16 @@ One claim of a job by a Staff Manager.
 | `claimed_at` | timestamptz | |
 | `last_progress_at` | timestamptz | Each progress report renews the claim |
 | `progress_percent` | smallint | 0–100, optional |
-| `ended_at` | timestamptz | Once set, the credential is invalid |
+| `ended_at` | timestamptz | Once set, ordinary job access ends; only stored-outcome replay may remain |
 | `result` | enum `succeeded` \| `failed` \| `expired` \| `withdrawn` | Null while running |
 | `outcome_payload` | jsonb | The first reported outcome; a duplicate report returns it (FR-031) |
 
 **Rules**: A claim expires when `last_progress_at` (or `claimed_at` before the first report)
-is 5 minutes old (FR-030). The credential works only while `ended_at` is null, and only for
-this attempt's job. After the attempt ends, it works only for a repeated outcome report, which
-returns `outcome_payload` (FR-031).
+is 5 minutes old (FR-030). Ordinary access requires an open, unexpired attempt and is scoped
+to that attempt's job (FR-029). After the attempt ends, only the mapped `POST /api/staff/v1/job/outcome`
+can accept the credential to replay an existing `outcome_payload`. Replay returns the stored
+outcome unchanged and does not advance the workflow (FR-031). See the
+[Staff credential lifetime contract](contracts/staff-api.md#credential-lifetime).
 
 ## Artifact
 
@@ -337,4 +339,5 @@ write in the same transaction.
 | Member on Client endpoints (coach) | Teams they are assigned to that aren't archived, and those teams' matches, videos, analyses and artifacts that aren't archived or deleted. Their own notification setting. |
 | Staff Manager (active) | Job discovery (kind and resource needs only), claiming, and releasing its own claims. |
 | Job credential (open attempt) | That job's descriptor and input media, progress and outcome reports, and artifact uploads for that attempt. |
+| Job credential (ended attempt with a stored outcome) | Only the mapped `POST /api/staff/v1/job/outcome` can replay that attempt's stored outcome unchanged; no ordinary job access. |
 | Anyone else | Health endpoints and the sign-in, invitation and recovery flows. |
