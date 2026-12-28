@@ -189,10 +189,17 @@ integration test before it is relied on (constitution Principle IV).
   supervisor runs a separate one-shot `initialize` process for each Platform start, including
   automatic restarts. Readiness requires that process to exit with code 0 for the current
   startup attempt and that the database schema version match the latest migration the Platform
-  ships. Until this gate passes, readiness reports `initializing` or `initialization-failed`,
-  and every non-health request receives HTTP 503 with the problem type `not-ready`
-  (FR-035, FR-039). In local Aspire development, `WaitForCompletion(initialize)` instead holds
-  Platform startup until the separate initialization resource finishes successfully.
+  ships. The `/health/ready` JSON probe reports `initializing` when initialization is incomplete
+  and `initialization-failed` for a mismatched schema or failed startup step. It instead reports
+  `dependency-unavailable` with `check: bootstrap` when it cannot read the current startup
+  marker, `check: postgres` when the PostgreSQL probe fails, or `check: object-store` when the
+  object-store probe fails. Ordinary requests rejected by the gate receive `503 not-ready` with
+  `Retry-After` instead, regardless of the probe status. An unreadable startup marker closes the
+  gate even after readiness; once readiness is established, ordinary operations handle PostgreSQL
+  and object-store outages themselves (FR-035, FR-039; see
+  [Operations: Readiness](contracts/operations.md#readiness)). In local Aspire development,
+  `WaitForCompletion(initialize)` instead holds Platform startup until the separate initialization
+  resource finishes successfully.
 - **Rationale**: Starting the Compose listener before initialization completes makes failures
   diagnosable through health endpoints without serving ordinary requests or accepting a prior
   startup's result. Already-applied migrations do nothing, which meets FR-036.
