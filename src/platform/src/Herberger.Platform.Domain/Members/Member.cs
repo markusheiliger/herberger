@@ -111,7 +111,7 @@ public sealed class Member
     {
         if (Status != MemberStatus.Revoked)
         {
-            return Result.Failure(DomainError.Conflict("This member still has access. Only members whose access was revoked can be invited again."));
+            return Result.Failure(DomainError.Conflict("This member still has access. Ask them to sign in or use password recovery; only members whose access was revoked can be invited again."));
         }
 
         Status = MemberStatus.Invited;

@@ -35,7 +35,10 @@ public sealed class ClientAuthContractTests(PostgresFixture postgres, RustFsFixt
         using var client = await ClientSession.SignInAsync(factory, member);
         using var anonymous = ClientSession.Anonymous(factory);
         factory.Time.Advance(TimeSpan.FromMinutes(61));
-        await AssertResponseAsync(client.GetAsync("/me"), HttpStatusCode.Unauthorized);
+        var expiredAccess = client.GetAsync("/me");
+        await AssertResponseAsync(expiredAccess, HttpStatusCode.Unauthorized);
+        Assert.Contains("access token is missing or not accepted. Refresh the session or sign in again",
+            (await ManagementSession.JsonAsync(await expiredAccess)).GetProperty("detail").GetString(), StringComparison.Ordinal);
 
         var request = new { refreshToken = client.RefreshToken };
         await AssertResponseAsync(anonymous.SendAsync(HttpMethod.Post, "/auth/logout", request), HttpStatusCode.NoContent);

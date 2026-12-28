@@ -44,7 +44,7 @@ public static class EmailDeliveriesEndpoints
             ? ProblemMapping.Problem(ProblemTypes.NotFound, "This email delivery doesn't exist. Reload the list to see the current state.")
             : retried
                 ? TypedResults.Accepted(operationId is null ? null : $"{Routing.ApiRoutes.Management}/email-deliveries/{id}/retries/{operationId}")
-                : ProblemMapping.Problem(ProblemTypes.Conflict, "Only failed deliveries can be retried. This one is queued or already sent.");
+                : ProblemMapping.Problem(ProblemTypes.Conflict, "Only failed deliveries can be retried. This one is queued or already sent. Refresh Email deliveries to check its current status.");
     }
 
     private static async Task<IResult> GetReceiptAsync(Guid id, Guid operationId, PlatformDatabase database, CancellationToken cancellationToken)

@@ -105,6 +105,8 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
         {
             await _contract.AssertMatchesAsync(ended);
             Assert.Equal(HttpStatusCode.Unauthorized, ended.StatusCode);
+            Assert.Contains("job credential is missing or no longer valid. Use the credential from an active claim",
+                (await ManagementSession.JsonAsync(ended)).GetProperty("detail").GetString(), StringComparison.Ordinal);
         }
 
         var repeated = await a.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "failed" });

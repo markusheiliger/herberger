@@ -226,7 +226,7 @@ public static class JobEndpoints
             if (artifact is null)
             {
                 await denials.RecordAsync(http, Domain.Authorization.DenialReason.OutOfScope).ConfigureAwait(false);
-                return ProblemMapping.Problem(ProblemTypes.Conflict, "A successful outcome requires exactly one completed artifact upload for this attempt.");
+                return ProblemMapping.Problem(ProblemTypes.Conflict, "A successful outcome requires exactly one completed artifact upload for this attempt. Complete the upload, then report success using only its upload ID.");
             }
         }
 
@@ -242,7 +242,7 @@ public static class JobEndpoints
         payload is null ? Ended() : TypedResults.Ok(JsonSerializer.Deserialize<OutcomeResponse>(payload, _payloadJson));
 
     private static IResult Ended() =>
-        ProblemMapping.Problem(ProblemTypes.Unauthenticated, "This job attempt has ended. The job credential is no longer valid.");
+        ProblemMapping.Problem(ProblemTypes.Unauthenticated, "This job attempt has ended. Stop work on this attempt and ask the Staff Manager for a new claim.");
 
     private static async Task<(UploadSessionRow Session, IReadOnlyList<UploadPartRow> Parts)?> OwnedUploadAsync(
         Guid uploadId, HttpContext http, UploadSessionService uploads, CancellationToken cancellationToken)

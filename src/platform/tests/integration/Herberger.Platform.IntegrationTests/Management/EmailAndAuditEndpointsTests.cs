@@ -60,6 +60,8 @@ public sealed class EmailAndAuditEndpointsTests(PostgresFixture postgres, RustFs
         var again = await session.SendAsync(HttpMethod.Post, $"/email-deliveries/{failedId}/retry");
         await _contract.AssertMatchesAsync(again);
         Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+        Assert.Contains("queued or already sent. Refresh Email deliveries",
+            (await ManagementSession.JsonAsync(again)).GetProperty("detail").GetString(), StringComparison.Ordinal);
 
         var db = factory.Services.GetRequiredService<PlatformDatabase>();
         var ct = TestContext.Current.CancellationToken;
@@ -90,7 +92,10 @@ public sealed class EmailAndAuditEndpointsTests(PostgresFixture postgres, RustFs
         await using var factory = await CreateAsync();
         using var session = await AdministratorAsync(factory);
         using var anonymous = ManagementSession.Anonymous(factory);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/members")).StatusCode);
+        var rejected = await anonymous.GetAsync("/members");
+        Assert.Equal(HttpStatusCode.Unauthorized, rejected.StatusCode);
+        Assert.Contains("Management session is missing or no longer valid. Sign in again",
+            (await ManagementSession.JsonAsync(rejected)).GetProperty("detail").GetString(), StringComparison.Ordinal);
 
         var response = await session.GetAsync("/access-denials");
 

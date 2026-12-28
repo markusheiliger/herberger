@@ -92,7 +92,7 @@ public static class StaffManagersEndpoints
                     ?? throw new InvalidOperationException("The inserted Staff Manager registration is missing.");
             },
             cancellationToken).ConfigureAwait(false);
-        return row is null ? ProblemMapping.Problem(ProblemTypes.Conflict, "This registration ID is already in use.") : TypedResults.Created(
+        return row is null ? ProblemMapping.Problem(ProblemTypes.Conflict, "This registration ID is already in use. Check the existing registration before registering a replacement.") : TypedResults.Created(
             new Uri($"{Routing.ApiRoutes.Management}/staff-managers/{id}", UriKind.Relative),
             new StaffManagerRegisteredResponse(row.Id, row.DisplayName, row.ContactEmail, row.Status, row.RegisteredAt, secret));
     }

@@ -1,5 +1,6 @@
 using Herberger.Platform.Api.Authentication;
 using Herberger.Platform.Api.Problems;
+using Herberger.Platform.Api.Routing;
 using Herberger.Platform.Domain.Authorization;
 using Herberger.Platform.Persistence.Members;
 using Herberger.Platform.Persistence.Sql;
@@ -36,8 +37,28 @@ public sealed class DenialResultHandler(AccessDenialRecorder recorder) : IAuthor
         await recorder.RecordAsync(context, reason).ConfigureAwait(false);
         var result = reason == DenialReason.Forbidden
             ? await ForbiddenAsync(context).ConfigureAwait(false)
-            : ProblemMapping.Problem(ProblemTypes.Unauthenticated, "Sign in again to continue.");
+            : ProblemMapping.Problem(ProblemTypes.Unauthenticated, CredentialGuidance(context.Request.Path));
         await result.ExecuteAsync(context).ConfigureAwait(false);
+    }
+
+    private static string CredentialGuidance(PathString path)
+    {
+        if (path.StartsWithSegments(ApiRoutes.StaffJob, StringComparison.Ordinal))
+        {
+            return "The job credential is missing or no longer valid. Use the credential from an active claim; ask the Staff Manager for a new claim if this attempt ended.";
+        }
+
+        if (path.StartsWithSegments(ApiRoutes.StaffManager, StringComparison.Ordinal))
+        {
+            return "The Staff Manager secret is missing or not accepted. Check the configured secret or ask a club administrator for a new registration.";
+        }
+
+        if (path.StartsWithSegments(ApiRoutes.Client, StringComparison.Ordinal))
+        {
+            return "The Client access token is missing or not accepted. Refresh the session or sign in again.";
+        }
+
+        return "Your Management session is missing or no longer valid. Sign in again to continue.";
     }
 
     /// <summary>
@@ -46,7 +67,7 @@ public sealed class DenialResultHandler(AccessDenialRecorder recorder) : IAuthor
     /// </summary>
     private static async Task<IResult> ForbiddenAsync(HttpContext context)
     {
-        if (!context.Request.Path.StartsWithSegments(Routing.ApiRoutes.Management, StringComparison.Ordinal))
+        if (!context.Request.Path.StartsWithSegments(ApiRoutes.Management, StringComparison.Ordinal))
         {
             return ProblemMapping.Problem(ProblemTypes.Forbidden, "Your account doesn't have access to this. Ask one of the club's administrators.");
         }

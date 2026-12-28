@@ -78,7 +78,8 @@ export function EmailDeliveries() {
             cell: (d) =>
               d.lastError === 'Delivery uncertain' ? (
                 <>
-                  <strong>Delivery uncertain</strong>. The mail relay may have accepted it.
+                  <strong>Delivery uncertain</strong>. The mail relay may have accepted it. Check with the recipient
+                  before retrying to avoid sending a duplicate.
                 </>
               ) : (
                 (d.lastError ?? '—')

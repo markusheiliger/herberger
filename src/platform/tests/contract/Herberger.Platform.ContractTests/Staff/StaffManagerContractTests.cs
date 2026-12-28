@@ -31,6 +31,8 @@ public sealed class StaffManagerContractTests(PostgresFixture postgres, RustFsFi
             new { registrationId, displayName = "Replacement rig", contactEmail = "other@example.net" });
         Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
         await _management.AssertMatchesAsync(duplicate);
+        Assert.Contains("registration ID is already in use. Check the existing registration before registering",
+            (await ManagementSession.JsonAsync(duplicate)).GetProperty("detail").GetString(), StringComparison.Ordinal);
         Assert.DoesNotContain(secret, await duplicate.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
 
         var found = await session.GetAsync($"/staff-managers/{registrationId}");
@@ -100,11 +102,18 @@ public sealed class StaffManagerContractTests(PostgresFixture postgres, RustFsFi
         var missing = await manager.SendAsync(HttpMethod.Post, $"/manager/jobs/{Guid.NewGuid()}/claims");
         await _contract.AssertMatchesAsync(missing);
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.Contains("job doesn't exist. Refresh the available jobs",
+            (await ManagementSession.JsonAsync(missing)).GetProperty("detail").GetString(), StringComparison.Ordinal);
         Assert.Empty((await ManagementSession.JsonAsync(await manager.GetAsync("/manager/jobs/available"))).GetProperty("items").EnumerateArray());
 
         var released = await manager.SendAsync(HttpMethod.Delete, $"/manager/claims/{claim.GetProperty("attemptId").GetGuid()}");
         await _contract.AssertMatchesAsync(released);
         Assert.Equal(HttpStatusCode.NoContent, released.StatusCode);
+        var releaseAgain = await manager.SendAsync(HttpMethod.Delete, $"/manager/claims/{claim.GetProperty("attemptId").GetGuid()}");
+        Assert.Equal(HttpStatusCode.NotFound, releaseAgain.StatusCode);
+        await _contract.AssertMatchesAsync(releaseAgain);
+        Assert.Contains("no open claim with this ID. Check the attempt ID from the claim response",
+            (await ManagementSession.JsonAsync(releaseAgain)).GetProperty("detail").GetString(), StringComparison.Ordinal);
         var retry = Assert.Single((await ManagementSession.JsonAsync(await manager.GetAsync("/manager/jobs/available"))).GetProperty("items").EnumerateArray());
         Assert.Equal(2, retry.GetProperty("attemptNumber").GetInt32());
 
@@ -154,6 +163,8 @@ public sealed class StaffManagerContractTests(PostgresFixture postgres, RustFsFi
         var unknownMe = await unknown.GetAsync("/manager/me");
         await _contract.AssertMatchesAsync(unknownMe);
         Assert.Equal(HttpStatusCode.Unauthorized, unknownMe.StatusCode);
+        Assert.Contains("secret is missing or not accepted. Check the configured secret",
+            (await ManagementSession.JsonAsync(unknownMe)).GetProperty("detail").GetString(), StringComparison.Ordinal);
         using var anonymous = StaffSession.For(factory, "not-a-secret");
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/manager/jobs/available")).StatusCode);
         using var coach = await ClientSession.SignInAsync(factory, club.Coach);

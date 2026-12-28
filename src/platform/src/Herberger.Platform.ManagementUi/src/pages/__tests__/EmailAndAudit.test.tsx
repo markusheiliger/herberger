@@ -86,6 +86,7 @@ test('failed deliveries are listed by default and can be retried', async () => {
   const user = userEvent.setup();
   renderApp('/email-deliveries');
   expect(await screen.findByText('Delivery uncertain')).toBeInTheDocument();
+  expect(screen.getByText(/Check with the recipient before retrying/)).toBeVisible();
   expect(calls[1]?.path).toContain('status=failed');
   await user.click(screen.getByRole('button', { name: 'Retry email to new@example.org' }));
   expect(await screen.findByRole('status')).toHaveTextContent('The email to new@example.org is queued again.');

@@ -227,6 +227,10 @@ public sealed class MembersEndpointsTests(PostgresFixture postgres, RustFsFixtur
         await _contract.AssertMatchesAsync(response);
         Assert.Equal("invited", (await ManagementSession.JsonAsync(response)).GetProperty("status").GetString());
         Assert.NotNull(await InvitationTokenAsync(factory, coach.Email));
+        var again = await session.SendAsync(HttpMethod.Post, $"/members/{coach.Id}/reinvite", ifMatch: await VersionAsync(factory, coach.Id));
+        Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+        Assert.Contains("member still has access. Ask them to sign in or use password recovery",
+            (await ManagementSession.JsonAsync(again)).GetProperty("detail").GetString(), StringComparison.Ordinal);
     }
 
     [Fact]
