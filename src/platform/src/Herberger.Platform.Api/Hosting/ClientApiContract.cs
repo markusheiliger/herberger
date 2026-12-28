@@ -210,7 +210,7 @@ internal static class ClientApiContract
                 },
                 Problems = [401, 403, 404, 409],
             },
-            ["GET /matches/{matchId}/analyses"] = new("listMatchAnalyses")
+            ["GET /matches/{matchId}/analyses"] = new("listMatchAnalyses", "List analyses of visible videos in the match.")
             {
                 PathParameters = [P.Ref("MatchId")],
                 Parameters = [P.Ref("Limit"), P.Ref("Cursor")],
@@ -220,7 +220,7 @@ internal static class ClientApiContract
                 },
                 Problems = [400, 401, 403, 404],
             },
-            ["GET /analyses/{analysisId}"] = new("getAnalysis")
+            ["GET /analyses/{analysisId}"] = new("getAnalysis", "Read the current stage, its last change and the available artifacts.")
             {
                 PathParameters = [P.Ref("AnalysisId")],
                 Responses =
@@ -241,7 +241,7 @@ internal static class ClientApiContract
                 },
                 Problems = [412, 416, 401, 403, 404, 503],
             },
-            ["HEAD /artifacts/{artifactId}"] = new("probeArtifact")
+            ["HEAD /artifacts/{artifactId}"] = new("probeArtifact", "Get the same status and headers as a GET of the artifact, without streaming its body.")
             {
                 PathParameters = [P.Ref("ArtifactId")],
                 Parameters = [P.Ref("Range")],
@@ -409,6 +409,10 @@ internal static class ClientApiContract
                     ["stage"] = new()
                     {
                         Enum = ["waiting", "detecting", "rendering", "completed", "failed", "withdrawn"],
+                    },
+                    ["stageChangedAt"] = new()
+                    {
+                        Description = "The time the current stage was entered; a retried attempt returns to waiting.",
                     },
                     ["failureReason"] = new()
                     {
