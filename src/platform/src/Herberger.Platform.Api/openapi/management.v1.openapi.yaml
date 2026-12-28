@@ -934,7 +934,7 @@ components:
           description: The value the ETag holds; send it as If-Match.
     MemberPage:
       type: object
-      required: [items]
+      required: [items, nextCursor]
       properties:
         items:
           type: array
@@ -968,7 +968,7 @@ components:
           type: integer
     TeamPage:
       type: object
-      required: [items]
+      required: [items, nextCursor]
       properties:
         items:
           type: array
@@ -1005,7 +1005,7 @@ components:
           type: integer
     ManagedVideoPage:
       type: object
-      required: [items]
+      required: [items, nextCursor]
       properties:
         items:
           type: array
@@ -1039,7 +1039,7 @@ components:
           format: date-time
     EmailDeliveryPage:
       type: object
-      required: [items]
+      required: [items, nextCursor]
       properties:
         items:
           type: array
@@ -1068,7 +1068,7 @@ components:
           type: string
     AccessDenialPage:
       type: object
-      required: [items]
+      required: [items, nextCursor]
       properties:
         items:
           type: array
