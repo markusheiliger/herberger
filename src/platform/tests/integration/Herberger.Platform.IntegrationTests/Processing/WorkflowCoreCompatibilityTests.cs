@@ -9,7 +9,7 @@ using WorkflowCore.Models;
 namespace Herberger.Platform.IntegrationTests.Processing;
 
 /// <summary>
-/// Research R7 risk: Workflow Core must persist to PostgreSQL in the <c>workflow</c> schema on .NET 10
+/// Research R7 risk: Workflow Core must persist to PostgreSQL in the <c>wfc</c> schema on .NET 10
 /// and resume a waiting workflow in a new host. If this fails, record an architecture change under
 /// constitution Principle V instead of choosing a replacement.
 /// </summary>
@@ -28,7 +28,8 @@ public sealed class WorkflowCoreCompatibilityTests(PostgresFixture postgres)
         {
             var host = first.GetRequiredService<IWorkflowHost>();
             workflowId = await host.StartWorkflow(nameof(CompatibilityWorkflow), new CompatibilityData { Key = key });
-            await WaitUntilAsync(first, workflowId, data => data.BeforeRestart, cancellation);
+            await WaitUntilAsync(first, workflowId, (instance, data) =>
+                data.BeforeRestart && instance.NextExecution is null, cancellation);
             host.Stop();
         }
 
@@ -36,8 +37,8 @@ public sealed class WorkflowCoreCompatibilityTests(PostgresFixture postgres)
         var resumedHost = second.GetRequiredService<IWorkflowHost>();
         await resumedHost.PublishEvent("go", key, "resumed");
 
-        var instance = await WaitUntilAsync(second, workflowId, data => data.AfterRestart == "resumed", cancellation);
-        Assert.Equal(WorkflowStatus.Complete, instance.Status);
+        await WaitUntilAsync(second, workflowId, (instance, data) =>
+            instance.Status == WorkflowStatus.Complete && data.AfterRestart == "resumed", cancellation);
         resumedHost.Stop();
     }
 
@@ -53,8 +54,8 @@ public sealed class WorkflowCoreCompatibilityTests(PostgresFixture postgres)
         return provider;
     }
 
-    private static async Task<WorkflowInstance> WaitUntilAsync(
-        IServiceProvider provider, string workflowId, Func<CompatibilityData, bool> condition, CancellationToken cancellation)
+    private static async Task WaitUntilAsync(
+        IServiceProvider provider, string workflowId, Func<WorkflowInstance, CompatibilityData, bool> condition, CancellationToken cancellation)
     {
         var persistence = provider.GetRequiredService<IPersistenceProvider>();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -62,9 +63,9 @@ public sealed class WorkflowCoreCompatibilityTests(PostgresFixture postgres)
         while (true)
         {
             var instance = await persistence.GetWorkflowInstance(workflowId, timeout.Token);
-            if (instance.Data is CompatibilityData data && condition(data))
+            if (instance.Data is CompatibilityData data && condition(instance, data))
             {
-                return instance;
+                return;
             }
 
             await Task.Delay(200, timeout.Token);
