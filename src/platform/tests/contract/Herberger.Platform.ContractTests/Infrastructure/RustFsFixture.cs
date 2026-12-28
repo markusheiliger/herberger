@@ -5,14 +5,15 @@ using DotNet.Testcontainers.Containers;
 
 namespace Herberger.Platform.ContractTests.Infrastructure;
 
-/// <summary>A real RustFS object store in a _container, shared by a test collection (FR-044).</summary>
+/// <summary>A real RustFS object store in a container, shared by a test collection (FR-044).</summary>
 public sealed class RustFsFixture : IAsyncLifetime
 {
     public const string AccessKey = "herberger-test";
     public const string SecretKey = "herberger-test-secret";
     private const int Port = 9000;
 
-    private readonly IContainer _container = new ContainerBuilder("rustfs/rustfs:latest")
+    private readonly IContainer _container = new ContainerBuilder(
+        "rustfs/rustfs@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620")
         .WithEnvironment("RUSTFS_ACCESS_KEY", AccessKey)
         .WithEnvironment("RUSTFS_SECRET_KEY", SecretKey)
         .WithEnvironment("RUSTFS_VOLUMES", "/data")
