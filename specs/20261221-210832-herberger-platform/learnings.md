@@ -462,6 +462,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T461
 - **Occurrences**: `plan.md` puts `compose.yaml` directly under `deploy/` rather than `deploy/workload/`; `quickstart.md` §5 drops `--env-file` from the `ps` command. Bare `ps` failed required interpolation from the repository root; the same command with the documented example environment succeeded.
 
+### Distinct startup failure verification
+
+- **Rule**: The startup verification guide distinguishes a process that exits before listening from a running Platform that withholds readiness.
+- **Sources**: US1/AC2–3/5; FR-043; SC-001; `contracts/operations.md`: Secrets and Readiness; original T042/T127.
+- **Tasks**: T462.
+- **Occurrences**: `quickstart.md` §2 expects an HTTP 503 for missing secrets together with migration failures and older schemas. `SecretsTests.cs` checks named process failure and no readiness; `ReadinessTests.cs` and `ComposeStampSmokeTests.cs` check the running-but-not-ready response. The operations contract and workload runbook already distinguish the two outcomes.
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -634,3 +641,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-28 · Phase 152 · gaps 3 · settled 4 · new open decisions 0
 - 2026-12-28 · Phase 153 · gaps 2 · settled 4 · new open decisions 0
 - 2026-12-28 · Phase 154 · gaps 1 · settled 3 · new open decisions 1
+- 2026-12-28 · Phase 155 · gaps 1 · settled 3 · new open decisions 0
