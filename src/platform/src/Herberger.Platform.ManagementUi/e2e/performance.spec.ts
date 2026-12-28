@@ -6,6 +6,7 @@ import type {
   ManagedAnalysis,
   ManagedVideo,
   ManagerAttempt,
+  Me,
   Member,
   StaffManager,
   StaffManagerRegistered,
@@ -1369,9 +1370,14 @@ async function readDocumentNavigationTiming(page: Page, fromLinkActivation = fal
     const activation = fromLinkActivation ? sessionStorage.getItem('timed-link-activation') : null;
     if (fromLinkActivation && activation === null) throw new Error('Link activation was not recorded.');
     const offset = activation === null ? 0 : performance.timeOrigin - Number(activation);
+    const originPending = fromLinkActivation ? sessionStorage.getItem('timed-link-pending') : null;
     return {
       acknowledgement:
-        offset + (performance.getEntriesByName('navigation-pending')[0]?.startTime ?? Number.POSITIVE_INFINITY),
+        activation === null
+          ? (performance.getEntriesByName('navigation-pending')[0]?.startTime ?? Number.POSITIVE_INFINITY)
+          : originPending === null
+            ? Number.POSITIVE_INFINITY
+            : Number(originPending) - Number(activation),
       result: offset + performance.getEntriesByName('navigation-result')[0].startTime,
     };
   }, fromLinkActivation);
@@ -1437,6 +1443,34 @@ const timingAnalysis: ManagedAnalysis = {
 
 const recoveryAnalysisPath = `/analyses/${timingAnalysis.id}`;
 
+async function observeSignInAgainActivation(link: Locator) {
+  await link.evaluate((element) => {
+    sessionStorage.removeItem('timed-link-activation');
+    sessionStorage.removeItem('timed-link-pending');
+    element.addEventListener(
+      'click',
+      () => {
+        sessionStorage.setItem('timed-link-activation', String(performance.timeOrigin + performance.now()));
+        const scope = element.parentElement;
+        if (!scope) throw new Error('The sign-in link has no feedback container.');
+        const observer = new MutationObserver(() => {
+          const pending = scope.querySelector('[role="status"]');
+          if (
+            pending?.textContent?.trim() === 'Checking session…' &&
+            pending.getClientRects().length > 0 &&
+            getComputedStyle(pending).visibility === 'visible'
+          ) {
+            sessionStorage.setItem('timed-link-pending', String(performance.timeOrigin + performance.now()));
+            observer.disconnect();
+          }
+        });
+        observer.observe(scope, { childList: true, subtree: true });
+      },
+      { capture: true, once: true },
+    );
+  });
+}
+
 for (const status of [401, 403, 503, 200]) {
   test(`sign in again measures the reload through the session result (${status})`, async ({ page }) => {
     const timings: Array<Timing & { action: string }> = [];
@@ -1454,7 +1488,10 @@ for (const status of [401, 403, 503, 200]) {
           text: 'Sign in',
         },
       ],
-      403: [{ selector: 'main p', text: 'Ask one of the club’s administrators if you need access.' }],
+      403: [
+        { selector: 'main h1', text: 'No permission' },
+        { selector: 'main p', text: 'Ask one of the club’s administrators if you need access.' },
+      ],
       503: [
         {
           selector: 'main [role="alert"]',
@@ -1470,12 +1507,22 @@ for (const status of [401, 403, 503, 200]) {
     await page.route('**/api/management/v1/me', async (route) => {
       const check = ++sessionChecks;
       if (check === 2) {
-        await allowPendingPaint(page);
+        await page.waitForFunction(() => performance.getEntriesByName('navigation-pending').length > 0, null, {
+          timeout: 5000,
+        });
         earlyForm = await signInForm.isVisible();
-        if (status !== 200) return route.fulfill({ status });
+        if (status !== 200) {
+          return route.fulfill({ status, json: { type: 'about:blank', title: 'Session check failed', status } });
+        }
       }
       return route.fulfill({
-        json: { ...firstPageRows('timing-admin', 'Timing administrator').members, isAdministrator: true },
+        json: {
+          id: 'timing-admin',
+          displayName: 'Timing administrator',
+          email: 'timing-admin@example.org',
+          isAdministrator: true,
+          notificationEmailsEnabled: true,
+        } satisfies Me,
       });
     });
     await page.route('**/api/management/v1/members?*', async (route) => {
@@ -1492,15 +1539,8 @@ for (const status of [401, 403, 503, 200]) {
       const link = page.getByRole('link', { name: 'Sign in again' });
       await expect(link).toBeVisible();
       expect([sessionChecks, memberReads]).toEqual([1, 1]);
-      await link.evaluate((element) => {
-        sessionStorage.removeItem('timed-link-activation');
-        element.addEventListener(
-          'click',
-          () => sessionStorage.setItem('timed-link-activation', String(performance.timeOrigin + performance.now())),
-          { capture: true, once: true },
-        );
-      });
-      await link.click();
+      await observeSignInAgainActivation(link);
+      await Promise.all([page.waitForURL(signInUrl.href, { waitUntil: 'commit' }), link.click()]);
       timings.push({ action: `sign in again: ${status}`, ...(await readDocumentNavigationTiming(page, true)) });
       expect(earlyForm).toBe(false);
       await expect(page).toHaveURL(status === 200 || status === 403 ? '/members' : '/sign-in');
