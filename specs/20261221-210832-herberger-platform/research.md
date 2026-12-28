@@ -327,8 +327,21 @@ integration test before it is relied on (constitution Principle IV).
   - **Resource budget**: the Platform container stays under 1 GiB of memory with 2 FFmpeg
     processes and 10 active Managers.
 
-  A load test with k6 covers these targets against a Compose stamp, run automatically by the
-  test action with thresholds that fail the run. They are planning baselines, not support claims.
+  - [Playwright `e2e/performance.spec.ts`](../../src/platform/src/Herberger.Platform.ManagementUi/e2e/performance.spec.ts)
+    gates visible Management acknowledgement and completion (quickstart §6).
+  - [`src/platform/actions/test/performance.sh`](../../src/platform/actions/test/performance.sh)
+    runs k6 against a disposable Compose stamp: Management HTTP reads complete within 1 s
+    at p95, the first byte of a range read arrives within 500 ms, and authenticated playback
+    and seek each start within 2 s. The script also gates cgroup peak memory, OOMs and
+    restarts, and requires two live FFmpeg or ffprobe processes to overlap an authenticated
+    batch from ten distinct Staff Managers (quickstart §6).
+  - [`WorkflowRecoveryTests.cs`](../../src/platform/tests/integration/Herberger.Platform.IntegrationTests/Processing/WorkflowRecoveryTests.cs)
+    and [`ComposeStampSmokeTests.cs`](../../src/platform/tests/integration/Herberger.Platform.IntegrationTests/Deployment/ComposeStampSmokeTests.cs)
+    enforce the 60-second readiness-to-recovery budget on a restarted host and Compose stamp,
+    respectively (quickstart §4).
+
+  These thresholds fail the corresponding automated checks when missed. They are planning
+  baselines, not support claims.
 - **Rationale**: These turn the spec's success criteria into budgets the Platform can measure
   (Principle IX).
 - **Alternatives considered**: No resource budget: rejected because stamps run on modest
