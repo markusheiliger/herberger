@@ -1,5 +1,6 @@
 using System.Net;
 using Herberger.Platform.ContractTests.Infrastructure;
+using Herberger.Platform.Email.Outbox;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Processing.Jobs;
 using Microsoft.Extensions.DependencyInjection;
@@ -19,6 +20,7 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
     {
         await using var factory = await CreateAsync();
         var (jobId, manager) = await JobAndManagerAsync(factory);
+        using var session = manager;
         var (attemptId, credential) = await manager.ClaimAsync(jobId);
 
         factory.Time.Advance(TimeSpan.FromMinutes(4) + TimeSpan.FromSeconds(59));
@@ -39,10 +41,14 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
     {
         await using var factory = await CreateAsync(sweep: false);
         var (jobId, manager) = await JobAndManagerAsync(factory);
+        using var session = manager;
         var (_, credential) = await manager.ClaimAsync(jobId);
         using var job = StaffSession.For(factory, credential);
 
         factory.Time.Advance(TimeSpan.FromMinutes(4));
+        var externalClock = await job.SendAsync(
+            HttpMethod.Post, "/job/progress", new { percent = 20, lastProgressAt = factory.Time.GetUtcNow().AddDays(1) });
+        Assert.Equal(HttpStatusCode.BadRequest, externalClock.StatusCode);
         var progress = await job.SendAsync(HttpMethod.Post, "/job/progress", new { percent = 10 });
         Assert.Equal(PlatformFactory.Start.AddMinutes(9), (await ManagementSession.JsonAsync(progress)).GetProperty("claimExpiresAt").GetDateTimeOffset());
         factory.Time.Advance(TimeSpan.FromMinutes(4));
@@ -57,8 +63,14 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
     [Fact]
     public async Task Third_failed_or_expired_attempt_fails_the_job_and_emails_notifiable_administrators()
     {
-        await using var factory = await CreateAsync(sweep: false);
+        var settings = new Dictionary<string, string?>
+        {
+            ["Herberger:Jobs:ExpirySweepEnabled"] = "false",
+            ["Herberger:Email:JobFailureRecipientsEnabled"] = "false",
+        };
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(), settings);
         var (jobId, manager) = await JobAndManagerAsync(factory);
+        using var session = manager;
         var notified = await Seed.MemberAsync(factory, "Nora Notified", true);
         var muted = await Seed.MemberAsync(factory, "Mia Muted", true);
         await Seed.ExecuteAsync(factory, "UPDATE app.member SET notification_emails_enabled = false WHERE id = @Id", new { muted.Id });
@@ -71,7 +83,7 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
         var (_, second) = await manager.ClaimAsync(jobId);
         using (var job = StaffSession.For(factory, second))
         {
-            Assert.Equal(HttpStatusCode.OK, (await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "failed", failureReason = "model crashed" })).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "failed" })).StatusCode);
         }
 
         Assert.Equal("available", await StateAsync(factory, jobId));
@@ -90,14 +102,43 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
             await Seed.QueryAsync<string>(factory, "SELECT failure_reason FROM app.job WHERE id = @jobId", new { jobId }));
         Assert.Equal(HttpStatusCode.Conflict, (await manager.SendAsync(HttpMethod.Post, $"/manager/jobs/{jobId}/claims")).StatusCode);
 
-        var recipients = await Seed.QueryAsync<string[]>(
-            factory, "SELECT array_agg(recipient::text) FROM app.email_delivery WHERE template = 'job-failed'");
+        Assert.Equal(0L, await EmailsAsync(factory));
+        var captured = await Seed.QueryAsync<string[]>(
+            factory,
+            """
+            SELECT array_agg(m.email::text)
+            FROM app.job_failure_recipient r JOIN app.member m ON m.id = r.member_id
+            WHERE r.job_id = @jobId AND r.captured_at = @now AND r.enqueued_at IS NULL
+            """,
+            new { jobId, now = factory.Time.GetUtcNow() });
         var administrator = await Seed.QueryAsync<string>(factory, "SELECT email::text FROM app.member WHERE display_name = 'Ada Admin'");
         Assert.Equal(
             new[] { administrator, notified.Email }.Order(StringComparer.OrdinalIgnoreCase),
+            captured.Order(StringComparer.OrdinalIgnoreCase),
+            StringComparer.OrdinalIgnoreCase);
+        await Seed.ExecuteAsync(factory,
+            "UPDATE app.member SET notification_emails_enabled = NOT notification_emails_enabled WHERE id IN (@onId, @offId)",
+            new { onId = notified.Id, offId = muted.Id });
+
+        Assert.Equal(1, await EnqueuePageAsync(factory));
+        Assert.Equal(1L, await EmailsAsync(factory));
+        var dependencies = factory.Dependencies;
+        await factory.DisposeAsync();
+
+        await using var restarted = new PlatformFactory(dependencies, settings);
+        restarted.Time.SetUtcNow(PlatformFactory.Start.AddMinutes(6));
+        Assert.Equal(1, await EnqueuePageAsync(restarted));
+        Assert.Equal(0, await EnqueuePageAsync(restarted));
+        var recipients = await Seed.QueryAsync<string[]>(
+            restarted, "SELECT array_agg(recipient::text) FROM app.email_delivery WHERE template = 'job-failed'");
+        Assert.Equal(
+            captured.Order(StringComparer.OrdinalIgnoreCase),
             recipients.Order(StringComparer.OrdinalIgnoreCase),
             StringComparer.OrdinalIgnoreCase);
     }
+
+    private static Task<int> EnqueuePageAsync(PlatformFactory factory) =>
+        factory.Services.GetRequiredService<JobFailureRecipientsEnqueuer>().EnqueuePageAsync(1, TestContext.Current.CancellationToken);
 
     private static Task<int> ExpireAsync(PlatformFactory factory) =>
         factory.Services.GetRequiredService<JobCoordinator>().ExpireStaleClaimsAsync(TestContext.Current.CancellationToken);
