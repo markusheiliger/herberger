@@ -165,14 +165,17 @@ integration test before it is relied on (constitution Principle IV).
     non-zero on failure.
   - The default mode serves requests.
 
-  In Compose, the Platform service depends on the `init` service with
-  `condition: service_completed_successfully`. When it starts, the Platform also checks that
-  the database's migration version matches the latest migration it ships. Until it does,
-  readiness reports `initializing` or `initialization-failed`, and every non-health request
-  receives HTTP 503 with the problem type `not-ready` (FR-035, FR-039).
-- **Rationale**: Gating twice covers both Compose ordering and manual misuse, such as starting
-  the Platform without the `init` service. Migrations that are already applied do nothing,
-  which meets FR-036.
+  In Compose, the Platform listener starts after PostgreSQL and RustFS are healthy. The `init`
+  supervisor runs a separate one-shot `initialize` process for each Platform start, including
+  automatic restarts. Readiness requires that process to exit with code 0 for the current
+  startup attempt and that the database schema version match the latest migration the Platform
+  ships. Until this gate passes, readiness reports `initializing` or `initialization-failed`,
+  and every non-health request receives HTTP 503 with the problem type `not-ready`
+  (FR-035, FR-039). In local Aspire development, `WaitForCompletion(initialize)` instead holds
+  Platform startup until the separate initialization resource finishes successfully.
+- **Rationale**: Starting the Compose listener before initialization completes makes failures
+  diagnosable through health endpoints without serving ordinary requests or accepting a prior
+  startup's result. Already-applied migrations do nothing, which meets FR-036.
 - **Alternatives considered**: Migrating when the Platform starts: rejected because the
   architecture requires a separate one-shot gate. A separate migration image: rejected in R1.
 
