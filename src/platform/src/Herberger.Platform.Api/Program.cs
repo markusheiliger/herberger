@@ -133,6 +133,15 @@ internal static class PlatformHost
     private static void Configure(WebApplication app, HerbergerOptions herberger)
     {
         app.UsePlatformTransport(herberger);
+        app.Use(async (context, next) =>
+        {
+            if (HttpMethods.IsHead(context.Request.Method))
+            {
+                context.Response.Body = Stream.Null;
+            }
+
+            await next(context).ConfigureAwait(false);
+        });
         app.UseExceptionHandler();
         app.UseStatusCodePages();
         app.UsePlatformSecurityHeaders();

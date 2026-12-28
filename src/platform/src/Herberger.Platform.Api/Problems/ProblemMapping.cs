@@ -53,8 +53,13 @@ public static class ProblemMapping
             Type = type.Type,
             Title = type.Title,
             Status = type.Status,
-            Detail = detail,
+            Detail = detail ?? type.Detail,
         };
+        if (type == ProblemTypes.ValidationFailed)
+        {
+            problem.Extensions["errors"] = new Dictionary<string, string[]> { ["request"] = [problem.Detail] };
+        }
+
         if (Activity.Current?.Id is { } traceId)
         {
             problem.Extensions["traceId"] = traceId;
@@ -77,16 +82,21 @@ public static class ProblemMapping
                 403 => ProblemTypes.Forbidden,
                 404 => ProblemTypes.NotFound,
                 409 => ProblemTypes.Conflict,
+                412 => ProblemTypes.PreconditionFailed,
                 413 => ProblemTypes.TooLarge,
+                415 => ProblemTypes.UnsupportedMediaType,
+                416 => ProblemTypes.RangeNotSatisfiable,
                 428 => ProblemTypes.PreconditionRequired,
                 503 => ProblemTypes.DependencyUnavailable,
                 _ => ProblemTypes.Unexpected,
             };
             problem.Type = type.Type;
             problem.Title = type.Title;
-            problem.Detail = type == ProblemTypes.Unexpected
-                ? "Try again. If it keeps happening, tell the club's administrators and include the trace ID."
-                : null;
+            problem.Detail = type.Detail;
+            if (type == ProblemTypes.ValidationFailed)
+            {
+                problem.Extensions["errors"] = new Dictionary<string, string[]> { ["request"] = [type.Detail] };
+            }
         }
 
         problem.Instance = null;
