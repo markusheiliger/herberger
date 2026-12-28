@@ -98,6 +98,14 @@ internal static class OpenApiConventions
             Description = "The record's current ETag. Missing returns 428; stale returns 409.",
             Schema = new OpenApiSchema { Type = JsonSchemaType.String },
         },
+        "Antiforgery" => new OpenApiParameter
+        {
+            Name = Authentication.ManagementCookieSetup.AntiforgeryHeader,
+            In = ParameterLocation.Header,
+            Required = true,
+            Description = "Copy the value of the XSRF-TOKEN cookie issued by a safe Management request.",
+            Schema = new OpenApiSchema { Type = JsonSchemaType.String },
+        },
         _ => throw new InvalidOperationException($"No convention parameter is named {name}."),
     };
 

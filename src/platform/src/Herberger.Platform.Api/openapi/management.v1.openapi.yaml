@@ -37,7 +37,7 @@ paths:
   /auth/sign-out:
     post:
       operationId: signOut
-      summary: Sign out and remove the session cookie.
+      summary: Remove the session cookie with or without a valid session or antiforgery header.
       security: []
       responses:
         "204":
@@ -129,6 +129,13 @@ paths:
       responses:
         "201":
           description: Invited
+            Antiforgery:
+              name: X-XSRF-TOKEN
+              in: header
+              required: true
+              description: Copy the value of the XSRF-TOKEN cookie issued by a safe Management request.
+              schema:
+                type: string
           headers:
             ETag:
               $ref: "#/components/headers/ETag"

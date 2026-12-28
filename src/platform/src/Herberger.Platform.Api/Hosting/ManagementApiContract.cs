@@ -8,7 +8,7 @@ internal static class ManagementApiContract
 {
     public static DocumentContract Document { get; } = new()
     {
-        Parameters = ["Limit", "Cursor", "Id", "Token", "IfMatch"],
+        Parameters = ["Limit", "Cursor", "Id", "Token", "IfMatch", "Antiforgery"],
         Responses = ["ValidationFailed", "Unauthenticated", "Forbidden", "NotFound", "Conflict", "TooLarge", "PreconditionRequired", "NotReady", "DependencyUnavailable"],
         Headers = ["ETag"],
         SharedSchemas = ["Problem", "PageInfo"],
@@ -22,7 +22,7 @@ internal static class ManagementApiContract
                 },
                 Problems = [400, 401],
             },
-            ["POST /auth/sign-out"] = new("signOut", "Sign out and remove the session cookie.")
+            ["POST /auth/sign-out"] = new("signOut", "Remove the session cookie with or without a valid session or antiforgery header.")
             {
                 Responses =
                 {
