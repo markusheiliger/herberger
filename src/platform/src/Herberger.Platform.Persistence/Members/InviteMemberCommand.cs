@@ -7,7 +7,7 @@ namespace Herberger.Platform.Persistence.Members;
 
 /// <summary>
 /// Stores a newly invited member (data-model.md Member.email, Member.display_name, Member.is_administrator).
-/// Returns false when the email address already belongs to a member.
+/// Returns false when the ID or email address already belongs to a member.
 /// </summary>
 public sealed record InviteMemberCommand(Member Member)
 {
