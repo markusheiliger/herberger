@@ -26,8 +26,6 @@ public sealed partial class StartupReconciler(
     IConfiguration configuration,
     ILogger<StartupReconciler> logger) : BackgroundService
 {
-    private bool _started;
-
     private bool Enabled => !string.Equals(configuration["Herberger:Workflows:Enabled"], "false", StringComparison.OrdinalIgnoreCase);
 
     public override Task StartAsync(CancellationToken cancellationToken)
@@ -39,23 +37,19 @@ public sealed partial class StartupReconciler(
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await readiness.WhenReadyAsync(stoppingToken).ConfigureAwait(false);
+        stoppingToken.ThrowIfCancellationRequested();
         await host.StartAsync(stoppingToken).ConfigureAwait(false);
-        _started = true;
-        LogStarted(logger);
 
         try
         {
-            var (started, announced) = await ReconcileAsync(stoppingToken).ConfigureAwait(false);
-            LogReconciled(logger, started, announced);
+            LogStarted(logger);
+            await ReconcileOnStartupAsync(stoppingToken).ConfigureAwait(false);
+            await Task.Delay(Timeout.InfiniteTimeSpan, stoppingToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        finally
         {
-        }
-#pragma warning disable CA1031 // Persisted workflows still resume; only the repair is skipped until the next start.
-        catch (Exception ex)
-#pragma warning restore CA1031
-        {
-            LogReconcileFailed(logger, ex);
+            // Workflow Core cannot be stopped twice; only the background task that started it stops it.
+            await host.StopAsync(CancellationToken.None).ConfigureAwait(false);
         }
     }
 
@@ -80,22 +74,21 @@ public sealed partial class StartupReconciler(
         return (unstarted.Count, ended.Count);
     }
 
-    public override async Task StopAsync(CancellationToken cancellationToken)
+    private async Task ReconcileOnStartupAsync(CancellationToken stoppingToken)
     {
-        await base.StopAsync(cancellationToken).ConfigureAwait(false);
-        if (!_started)
-        {
-            return;
-        }
-
         try
         {
-            await host.StopAsync(cancellationToken).ConfigureAwait(false);
+            var (started, announced) = await ReconcileAsync(stoppingToken).ConfigureAwait(false);
+            LogReconciled(logger, started, announced);
         }
-        catch (ObjectDisposedException)
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
-            // Workflow Core's lifecycle publisher is also a transient background task and may already be disposed
-            // at shutdown; the workers have stopped by then and persisted state is unaffected.
+        }
+#pragma warning disable CA1031 // Persisted workflows still resume; only the repair is skipped until the next start.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            LogReconcileFailed(logger, ex);
         }
     }
 
