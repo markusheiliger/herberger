@@ -614,6 +614,16 @@ paths:
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
+        - name: matchId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: videoId
+          in: query
+          schema:
+            type: string
+            format: uuid
       responses:
         "200":
           description: OK
@@ -630,13 +640,21 @@ paths:
   /videos/{id}:
     delete:
       operationId: deleteVideo
-      summary: Delete a video, its stored objects and its analyses' artifacts (FR-026).
+      summary: Hide a video immediately and queue removal of its stored objects and derived results (FR-026).
       parameters:
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"
       responses:
-        "204":
-          description: Deleted
+        "202":
+          description: Cleanup accepted
+          headers:
+            Location:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MediaDeletionProgress"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -649,6 +667,25 @@ paths:
           $ref: "#/components/responses/PreconditionRequired"
         "503":
           $ref: "#/components/responses/DependencyUnavailable"
+  /media-deletions/{id}:
+    get:
+      operationId: getMediaDeletion
+      summary: Track discovery and removal of stored media objects.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MediaDeletionProgress"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /staff-managers:
     get:
       operationId: listStaffManagers
@@ -1104,6 +1141,21 @@ components:
             $ref: "#/components/schemas/Team"
         nextCursor:
           type: ["null", string]
+    MediaDeletionProgress:
+      type: object
+      required: [id, status, discovering, totalObjects, remainingObjects]
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+        discovering:
+          type: boolean
+        totalObjects:
+          type: integer
+        remainingObjects:
+          type: integer
     ManagedVideo:
       type: object
       required: [id, matchId, matchTitle, teamName, originalFileName, inspectionState, sizeBytes, createdAt, version]

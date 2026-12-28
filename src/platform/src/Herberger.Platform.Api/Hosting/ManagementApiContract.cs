@@ -226,21 +226,30 @@ internal static class ManagementApiContract
             },
             ["GET /videos"] = new("listVideos", "List the club's videos with their match and team (FR-026).")
             {
-                Parameters = [P.Ref("Limit"), P.Ref("Cursor")],
+                Parameters = [P.Ref("Limit"), P.Ref("Cursor"), P.Code("matchId"), P.Code("videoId")],
                 Responses =
                 {
                     [200] = R.Code("OK"),
                 },
                 Problems = [400, 401, 403],
             },
-            ["DELETE /videos/{id}"] = new("deleteVideo", "Delete a video, its stored objects and its analyses' artifacts (FR-026).")
+            ["DELETE /videos/{id}"] = new("deleteVideo", "Hide a video immediately and queue removal of its stored objects and derived results (FR-026).")
             {
                 Parameters = [P.Ref("Id"), P.Ref("IfMatch")],
                 Responses =
                 {
-                    [204] = R.Bare("Deleted"),
+                    [202] = new(ResponseSource.Code, "Cleanup accepted") { Headers = { ["Location"] = null } },
                 },
                 Problems = [401, 403, 404, 409, 428, 503],
+            },
+            ["GET /media-deletions/{id}"] = new("getMediaDeletion", "Track discovery and removal of stored media objects.")
+            {
+                Parameters = [P.Ref("Id")],
+                Responses =
+                {
+                    [200] = R.Code("OK"),
+                },
+                Problems = [401, 403, 404],
             },
             ["GET /staff-managers"] = new("listStaffManagers", "List Staff Manager registrations (FR-010).")
             {

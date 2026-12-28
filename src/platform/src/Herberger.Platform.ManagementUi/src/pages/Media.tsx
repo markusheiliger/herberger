@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import type { ManagedVideo } from '../api/types';
 import { DataTable } from '../components/DataTable';
@@ -8,10 +8,19 @@ import { useAction } from '../components/useAction';
 import { usePagedList } from '../components/usePagedList';
 import { formatBytes, formatDateTime, inspectionStateLabel } from '../format';
 
+interface DeletionProgress {
+  id: string;
+  status: string;
+  discovering: boolean;
+  totalObjects: number;
+  remainingObjects: number;
+}
+
 /** Media administration (FR-026): see the club's videos and delete one with its stored files. */
 export function Media() {
   const list = usePagedList<ManagedVideo>('/videos');
   const [deleting, setDeleting] = useState<ManagedVideo | null>(null);
+  const [cleanups, setCleanups] = useState<{ file: string; progress: DeletionProgress }[]>([]);
   const remove = useAction();
 
   const confirmDelete = async () => {
@@ -20,9 +29,10 @@ export function Media() {
       return;
     }
     const ok = await remove.run(async () => {
-      await api(`/videos/${video.id}`, { method: 'DELETE', ifMatch: video.version });
+      const { data } = await api<DeletionProgress>(`/videos/${video.id}`, { method: 'DELETE', ifMatch: video.version });
+      setCleanups((current) => [...current, { file: video.originalFileName, progress: data }]);
       list.remove((v) => v.id === video.id);
-      return `${video.originalFileName} is deleted.`;
+      return `${video.originalFileName} is hidden from coaches. Storage cleanup has started.`;
     });
     setDeleting(null);
     if (!ok) {
@@ -65,6 +75,14 @@ export function Media() {
           },
         ]}
       />
+      {cleanups.length > 0 ? (
+        <section aria-labelledby="media-cleanup">
+          <h2 id="media-cleanup">Storage cleanup</h2>
+          {cleanups.map(({ file, progress }) => (
+            <CleanupStatus key={progress.id} file={file} initial={progress} />
+          ))}
+        </section>
+      ) : null}
       <ConfirmDialog
         open={deleting !== null}
         title="Delete video"
@@ -76,5 +94,56 @@ export function Media() {
         onCancel={() => setDeleting(null)}
       />
     </>
+  );
+}
+
+function CleanupStatus({ file, initial }: { file: string; initial: DeletionProgress }) {
+  const [progress, setProgress] = useState(initial);
+  const [unavailable, setUnavailable] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const refresh = async () => {
+      try {
+        const { data } = await api<DeletionProgress>(`/media-deletions/${initial.id}`, { signal: controller.signal });
+        if (controller.signal.aborted) {
+          return;
+        }
+        setUnavailable(false);
+        setProgress(data);
+        if (data.status === 'completed') {
+          return;
+        }
+      } catch {
+        if (controller.signal.aborted) {
+          return;
+        }
+        setUnavailable(true);
+      }
+      timer = setTimeout(() => void refresh(), 5000);
+    };
+    void refresh();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [initial.id]);
+
+  return (
+    <p aria-live="polite">
+      <strong>{file}:</strong>{' '}
+      {unavailable
+        ? 'Cleanup status is unavailable. It will be checked again automatically.'
+        : progress.status === 'completed'
+          ? 'Storage cleanup is complete.'
+          : `${progress.totalObjects - progress.remainingObjects} of ${progress.totalObjects} files removed.${
+              progress.discovering ? ' Looking for more stored files.' : ''
+            }${
+              progress.status === 'retrying'
+                ? ' Cleanup will retry automatically. Contact the Platform operator if retrying continues.'
+                : ''
+            }`}
+    </p>
   );
 }

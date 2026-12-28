@@ -31,10 +31,20 @@ test('videos list their match, team, status and size', async () => {
 });
 
 test('deleting a video needs confirmation and sends If-Match', async () => {
+  const deletionId = '00000000-0000-0000-0000-000000000002';
   const calls = fakeApi([
     { path: '/me', body: administrator },
     { path: '/videos', body: page([video]) },
-    { method: 'DELETE', path: `/videos/${video.id}`, status: 204 },
+    {
+      method: 'DELETE',
+      path: `/videos/${video.id}`,
+      status: 202,
+      body: { id: deletionId, status: 'pending', discovering: true, totalObjects: 0, remainingObjects: 0 },
+    },
+    {
+      path: `/media-deletions/${deletionId}`,
+      body: { id: deletionId, status: 'retrying', discovering: false, totalObjects: 2, remainingObjects: 1 },
+    },
   ]);
   const user = userEvent.setup();
   renderApp('/media');
@@ -45,7 +55,8 @@ test('deleting a video needs confirmation and sends If-Match', async () => {
 
   await user.click(within(dialog).getByRole('button', { name: 'Delete video', hidden: true }));
 
-  expect(await screen.findByRole('status')).toHaveTextContent('game.mkv is deleted.');
+  expect(await screen.findByRole('status')).toHaveTextContent('game.mkv is hidden from coaches.');
+  expect(await screen.findByText(/Contact the Platform operator/)).toHaveTextContent('1 of 2 files removed.');
   expect(screen.queryByRole('cell', { name: 'game.mkv' })).not.toBeInTheDocument();
   expect(calls.find((c) => c.method === 'DELETE')?.headers['If-Match']).toBe('"4"');
 });
