@@ -22,8 +22,10 @@ The documents are written in the form the Platform's OpenAPI serializer emits, s
 test can compare them exactly: `openapi: 3.1.1`, `"null"` first in type lists, and no
 `required: false` on parameters.
 
-The Platform implements every operation in both documents. Consumers are not built yet, so
-these contracts are verified from the Platform side only.
+The Platform implements both interfaces. The Platform's contract tests check generated
+OpenAPI drift, response shapes and access boundaries, including team-scoped Client access
+and attempt-scoped job credentials. They verify the provider, not deployment compatibility
+or a real Client, Staff Manager or Staff SDK handoff.
 
 **Versioning**: the major version is part of the path. Within a major version, changes only
 add things (optional fields, endpoints and enum values consumers must tolerate). A request for

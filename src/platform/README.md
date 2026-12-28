@@ -11,6 +11,27 @@ What is built is covered by the unit, contract, integration and Management Web U
 container engine: each release lists the combinations it tested
 ([release checklist](../../docs/platform-release-checklist.md)).
 
+## Reproduce the Platform CI checks locally
+
+From a clean checkout on Linux, work from the repository root. These are development
+prerequisites and checks, not a deployment qualification.
+
+1. Follow [Prepare Platform](actions/prepare/README.md). Install the SDK in `global.json`,
+   Node.js LTS, Python 3, FFmpeg with `ffprobe`, k6, and OpenSSL; start Docker with Compose
+   and cgroup v2. Restore the .NET and npm dependencies and install Playwright Chromium
+   and its system dependencies.
+2. Follow [Build Platform](actions/build/README.md). Run the .NET formatting and
+   warnings-as-errors build, lint, type-check and build the Management Web UI, then build
+   `herberger-platform:ci` and check its non-root user, FFmpeg and ffprobe.
+3. Follow [Test Platform](actions/test/README.md). Trust the local HTTPS development
+   certificate, keeping `SSL_CERT_DIR` set for the integration suite. Run the .NET unit,
+   integration (30-minute limit) and contract suites, the UI unit and Playwright suites,
+   then the disposable Compose latency and resource gates. The suites automate AppHost
+   startup, restart recovery and Compose readiness; no club credentials are needed.
+
+The action READMEs give the local commands in CI order. Publishing the tested image on
+`main` is a pipeline step, not a local quality gate.
+
 Back to the [source overview](../README.md).
 
 ## Areas

@@ -20,7 +20,10 @@ It hosts:
 - transport security (TLS or a trusted reverse proxy), security headers, runtime secrets from
   Compose secret files, and the production Management Web UI from `wwwroot`.
 
-The container image is defined by `Dockerfile` (task T046, not yet built and verified).
+The [Build action](../../actions/build/README.md) builds the container image, verifies that it
+runs as `app`, and checks `ffmpeg` and `ffprobe`. The [Test action](../../actions/test/README.md)
+exercises the Compose stamp, browser security headers, authenticated playback and range
+requests. This checks the built application, not a deployment support matrix.
 
 **Belongs here**: HTTP endpoints, authentication and authorization, and hosting of the
 Management Web UI.
