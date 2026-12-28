@@ -16,7 +16,9 @@
                      `session-<session>.md` per session and, for outcome `committed`,
                      `agent.bundle` in $RUNNER_TEMP/speckit-agent for upload. Outputs `outcome`,
                      `reason` (a JSON string) and, for `noop`, `retry` (a JSON string): the `/retry`
-                     note a session suggests so a maintainer's decision lets the next attempt finish.
+                     note a session suggests so a maintainer's decision lets the next attempt finish,
+                     and `issue` (a JSON object, `{}` when none): the tracking issue that note refers
+                     to, whose `## Spec input` section can start a new spec.
                      NOTE, the note of the `/retry` that continued implementation, reaches every
                      session's prompt.
                      A phase that still fails becomes `noop`; `noop` drops this run's commits and
@@ -143,6 +145,21 @@ def read_retry(path):
         return ""
     retry = data.get("retry") if isinstance(data, dict) else None
     return " ".join(retry.split())[:500] if isinstance(retry, str) else ""
+
+
+def read_issue(path):
+    """The tracking issue a session suggests with its `/retry` note as {title, body}, or None."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    issue = data.get("issue") if isinstance(data, dict) else None
+    if not isinstance(issue, dict):
+        return None
+    title, body = issue.get("title"), issue.get("body")
+    if not isinstance(title, str) or not isinstance(body, str) or not title.strip() or not body.strip():
+        return None
+    return {"title": " ".join(title.split())[:200], "body": body.strip()[:20000]}
 
 
 def format_failures(failures):
@@ -398,13 +415,14 @@ def run():
     values = {"spec": spec, "pull_request": pull, "repository": os.environ.get("GITHUB_REPOSITORY", ""),
               "note": os.environ.get("NOTE", "").strip() or "None."}
     fix_base = []
-    suggested = {"retry": ""}
+    suggested = {"retry": "", "issue": None}
 
     def start(purpose, name, extra):
         if purpose == "fix" and not fix_base:
             fix_base.append(git("rev-parse", "HEAD"))
         result = session(out, purpose, name, {**values, **extra}, model, cap)
         suggested["retry"] = read_retry(out / f"result-{name}.json")
+        suggested["issue"] = read_issue(out / f"result-{name}.json")
         return result
 
     upstream = ""
@@ -453,9 +471,11 @@ def run():
             changed_tests = [path for path in git("diff", "--name-only", fix_base[0], "HEAD").splitlines()
                              if is_test_path(path)]
     retry = suggested["retry"] if outcome == "noop" else ""
+    issue = suggested["issue"] if retry else None
     (out / "result.json").write_text(json.dumps({"outcome": outcome, "reason": reason, "retry": retry,
-                                                 "fix_sessions": fixes}), encoding="utf-8")
-    output(outcome=outcome, reason=json.dumps(reason[:1500]), retry=json.dumps(retry))
+                                                 "issue": issue, "fix_sessions": fixes}), encoding="utf-8")
+    output(outcome=outcome, reason=json.dumps(reason[:1500]), retry=json.dumps(retry),
+           issue=json.dumps(issue or {}))
     summary(f"### Agent\n\n**{mode}** → `{outcome}`"
             + (f" after {fixes} fix session(s)" if fixes else "")
             + "".join(f"\n- {sha[:7]} {subject}" for sha, subject, _ in commits)

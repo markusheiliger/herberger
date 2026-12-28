@@ -1,5 +1,6 @@
 import importlib.util
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -123,6 +124,49 @@ class DecideTests(unittest.TestCase):
         self.assertLess(noted.index("/retry T480"), noted.index("<details>"))
         self.assertIn("plain `/retry`", noted[noted.index("<details>"):])
         self.assertNotIn("placeholder", implement.stop_comment("x", url, branch, "T480: quarantine it"))
+
+    def test_stop_comment_links_a_prefilled_tracking_issue_when_the_note_needs_one(self):
+        retry = "T480: quarantine the test, tracked in #<issue>"
+        issue = {"title": "Flaky tests", "body": "## Spec input\n\n### Problem\nTests & more."}
+        with patch.dict(os.environ, {}, clear=True):
+            text = implement.stop_comment("Stopped.", "https://run", "specs/x", retry, issue, "o/r", 8)
+        link = re.search(r"\[Open a pre-filled tracking issue\]\((\S+)\)", text).group(1)
+        self.assertTrue(link.startswith("https://github.com/o/r/issues/new?title=Flaky%20tests&body=%23%23%20Spec"))
+        self.assertIn("Tests%20%26%20more.", link)
+        self.assertLess(text.index("pre-filled tracking issue"), text.index("/retry T480"))
+        self.assertNotIn("Issue description", text)
+        with patch.dict(os.environ, {}, clear=True):
+            long = implement.stop_comment("Stopped.", "https://run", "specs/x", retry,
+                                          {"title": "Flaky tests", "body": "word " * 3000}, "o/r", 8)
+        self.assertIn("<summary>Issue description</summary>", long)
+        self.assertLessEqual(len(re.search(r"\]\((https://github.com/o/r/issues/new\S+)\)", long).group(1)),
+                             implement.MAX_ISSUE_URL)
+        with patch.dict(os.environ, {}, clear=True):
+            plain = implement.stop_comment("Stopped.", "https://run", "specs/x", "T480: quarantine it", issue, "o/r", 8)
+        self.assertNotIn("tracking issue", plain)
+
+    def test_a_stop_warns_and_links_its_comment_in_the_summary(self):
+        class FakeGitHub:
+            repository = "o/r"
+
+            def get(self, path):
+                return {"labels": []}
+
+            def set_labels(self, number, labels):
+                pass
+
+            def comment(self, number, body):
+                return f"https://github.com/o/r/pull/{number}#issuecomment-1"
+
+        values = {"ISSUE": "4", "BRANCH": "specs/example", "PULL_REQUEST": "8"}
+        with patch.dict(os.environ, values, clear=True), patch("builtins.print") as printed:
+            run = implement.Run(FakeGitHub())
+            run.fail("T480 could not be reproduced.\n\nMore.")
+        warning = next(c.args[0] for c in printed.call_args_list if c.args[0].startswith("::warning"))
+        self.assertEqual("::warning title=Implementation stopped::T480 could not be reproduced. "
+                         "Next steps: https://github.com/o/r/pull/8#issuecomment-1", warning)
+        self.assertEqual("**Implementation stopped.** [What to do next](https://github.com/o/r/pull/8#issuecomment-1)",
+                         run.lines[0])
 
     def test_open_or_just_implemented_tasks_are_not_converged(self):
         class FakeGitHub:

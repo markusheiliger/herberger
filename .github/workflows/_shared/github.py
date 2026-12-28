@@ -138,7 +138,8 @@ class GitHub:
         self.request("PUT", f"issues/{number}/labels", {"labels": sorted(set(labels))})
 
     def comment(self, number, body):
-        self.request("POST", f"issues/{number}/comments", {"body": body})
+        """Post a comment; returns its URL (empty in a dry run)."""
+        return self.request("POST", f"issues/{number}/comments", {"body": body})[0].get("html_url", "")
 
     def upsert_comment(self, number, marker, body):
         """Edit the comment that starts with the hidden `marker`, or post it."""

@@ -6,7 +6,7 @@ compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: Markus Heiliger
   source: extension:herberger
-  version: 0.6.0
+  version: 0.7.0
 ---
 
 # Herberger Timestamp Skill
@@ -23,8 +23,10 @@ behavior applies unchanged.
 $ARGUMENTS
 ```
 
-The input is the feature description passed to the specify command. Also consider any
-`SPECIFY_FEATURE_DIRECTORY` the user provided explicitly in this conversation.
+The input is the feature description passed to the specify command. When the issue hook ran
+before this one and reported `ISSUE_OUTCOME=resolved`, the feature description is its resolved
+description, not the issue reference. Also consider any `SPECIFY_FEATURE_DIRECTORY` the user
+provided explicitly in this conversation.
 
 ## Rules
 

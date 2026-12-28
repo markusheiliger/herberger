@@ -38,10 +38,13 @@ FIX_ROUND, PROOF_ROUND, TESTED and NOTE (the `/retry` note, carried until a task
 `decide` reads SYNC_TOKEN (`app` when the checkout uses the Spec Kit app token, which can push
 workflow files; `failed` when the app is configured but its token could not be created) and
 BRANCH_CHECKOUT (the outcome of checking out the spec branch). `finish` also reads ACTION, OPEN,
-PHASE, AGENT_RESULT, AGENT_OUTCOME, AGENT_REASON, AGENT_RETRY, PUSHED, TEST_RESULT, TESTED_SHA,
-REVIEW_RESULT, ANALYZE_RESULT, ANALYZE_OUTCOME, ANALYZE_REASON, ANALYZE_RETRY and ANALYZE_PUSHED.
+PHASE, AGENT_RESULT, AGENT_OUTCOME, AGENT_REASON, AGENT_RETRY, AGENT_ISSUE, PUSHED, TEST_RESULT,
+TESTED_SHA, REVIEW_RESULT, ANALYZE_RESULT, ANALYZE_OUTCOME, ANALYZE_REASON, ANALYZE_RETRY,
+ANALYZE_ISSUE and ANALYZE_PUSHED.
 A stop comment recommends one `/retry`: with the agent's suggested note (AGENT_RETRY,
-ANALYZE_RETRY) when it has one, otherwise a plain `/retry` after fixing the cause. The agent
+ANALYZE_RETRY) when it has one, preceded by a pre-filled tracking-issue link when the note needs
+an issue (AGENT_ISSUE, ANALYZE_ISSUE), otherwise a plain `/retry` after fixing the cause. A stop
+emits a warning annotation and links its comment at the top of the run summary. The agent
 branches call agent.yml.
 """
 
@@ -50,6 +53,7 @@ import os
 import re
 import subprocess
 import sys
+import urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
@@ -323,14 +327,21 @@ class Run:
         except RuntimeError as error:
             self.log(f"Could not update the phase comment: {error}")
 
-    def fail(self, reason, retry=""):
-        issue = self.github.get(f"issues/{self.issue}")
-        labels = [l for l in label_names(issue) if not l.startswith(STATUS_PREFIX)] + [FAILED]
+    def fail(self, reason, retry="", issue=None):
+        issue_data = self.github.get(f"issues/{self.issue}")
+        labels = [l for l in label_names(issue_data) if not l.startswith(STATUS_PREFIX)] + [FAILED]
         self.github.set_labels(self.issue, labels)
-        message = stop_comment(reason, self.url, self.branch, retry)
-        self.github.comment(self.issue, message)
+        message = stop_comment(reason, self.url, self.branch, retry, issue, self.github.repository, self.pull)
+        link = self.github.comment(self.issue, message)
         if self.pull:
-            self.github.comment(self.pull, message)
+            link = self.github.comment(self.pull, message) or link
+        first = reason.strip().splitlines()[0] if reason.strip() else "Implementation stopped."
+        where = f" Next steps: {link}" if link else ""
+        # A stopped implementation is a handled outcome, so the run stays green; the annotation and
+        # the summary's first line make it visible on the run page.
+        print(f"::warning title=Implementation stopped::{first}{where}")
+        self.lines.insert(0, f"**Implementation stopped.** "
+                             + (f"[What to do next]({link})" if link else "See the pull request's last comment."))
         self.log(f"Stopped with `{FAILED}`: {reason}")
 
     def request_reviews(self):
@@ -360,20 +371,53 @@ class Run:
         self.log("Marked the spec Implemented and the pull request ready for review.")
 
 
-def stop_comment(reason, url, branch, retry=""):
+MAX_ISSUE_URL = 8000
+ISSUE_PLACEHOLDER = re.compile(r"#<[^<>]+>")
+
+
+def new_issue_url(repository, title, body):
+    server = env("GITHUB_SERVER_URL", "https://github.com")
+    return f"{server}/{repository}/issues/new?" + urllib.parse.urlencode(
+        {"title": title, "body": body}, quote_via=urllib.parse.quote)
+
+
+def issue_steps(issue, retry, repository, pull):
+    """Steps that create the tracking issue a suggested note refers to with `#<...>`, then post the note.
+    A description too long for a URL is shown in the comment to paste into the pre-filled form."""
+    url = new_issue_url(repository, issue["title"], issue["body"])
+    pasted = ""
+    if len(url) > MAX_ISSUE_URL:
+        where = f" on #{pull}" if pull else ""
+        url = new_issue_url(repository, issue["title"],
+                            f"Paste the issue description from the stop comment{where}: expand **Issue description**.")
+        pasted = ("\n\n<details><summary>Issue description</summary>\n\n````markdown\n"
+                  + issue["body"] + "\n````\n\n</details>")
+    return ("**Recommended:** track the deferred work in an issue, then continue with your decision.\n\n"
+            f"1. **[Open a pre-filled tracking issue]({url})**, review it and click **Create**. Its "
+            "`## Spec input` section can later start a new spec with `/speckit-specify #<number>`."
+            + (" The form asks you to paste the description shown below." if pasted else "")
+            + "\n2. Comment this on the pull request, with the new issue's number in place of the "
+            "`#<...>` placeholder. The next attempt follows your note as your decision for the "
+            "stopped work.\n\n" + command_block(f"/retry {retry}") + pasted)
+
+
+def stop_comment(reason, url, branch, retry="", issue=None, repository="", pull=0):
     """The comment of a stopped implementation: one recommended `/retry` to continue, with the others
-    collapsed. `retry` is the note the agent suggests; without one, fixing the cause comes first."""
+    collapsed. `retry` is the note the agent suggests; without one, fixing the cause comes first.
+    `issue` ({title, body}) adds a pre-filled tracking-issue link when the note needs its number."""
     head = f"Implement stopped: {reason}\n\nRun: {url}\n\n"
     fix = f"Fix the cause yourself on `{branch}`, then continue with a plain `/retry`."
     decide = ("Decide how the agent should finish the stopped work, then continue with "
               "`/retry <your decision>`; the next attempt follows your note.")
     if retry:
+        others = f"\n\n<details><summary>Other ways to continue</summary>\n\n- {decide}\n- {fix}\n\n</details>"
+        if issue and repository and ISSUE_PLACEHOLDER.search(retry):
+            return head + issue_steps(issue, retry, repository, pull) + others
         placeholder = (" Replace each `<...>` placeholder first, for example with the number of an "
                        "issue you create." if re.search(r"<[^<>]+>", retry) else "")
         return (head + "**Recommended:** comment this on the pull request. The next attempt follows "
                 "your note as your decision for the stopped work." + placeholder + "\n\n"
-                + command_block(f"/retry {retry}")
-                + f"\n\n<details><summary>Other ways to continue</summary>\n\n- {decide}\n- {fix}\n\n</details>")
+                + command_block(f"/retry {retry}") + others)
     return (head + f"**Recommended:** {fix}\n\n" + command_block("/retry")
             + f"\n\n<details><summary>Other ways to continue</summary>\n\n- {decide}\n\n</details>")
 
@@ -424,6 +468,18 @@ def handoff_comment(repository, branch, spec):
                   f"Details in [ledger.md]({base}/ledger.md).", ""]
         lines += [f"- {item_id}: {evidence}" for item_id, evidence in checks]
     return "\n".join(lines).rstrip()
+
+
+def agent_issue(name):
+    """The tracking issue an agent suggests, {title, body}, from a JSON object output, or None."""
+    try:
+        issue = json.loads(env(name) or "{}")
+    except ValueError:
+        return None
+    if not isinstance(issue, dict) or not all(isinstance(issue.get(k), str) and issue[k].strip()
+                                              for k in ("title", "body")):
+        return None
+    return {"title": issue["title"].strip(), "body": issue["body"].strip()}
 
 
 def agent_reason(name):
@@ -484,7 +540,7 @@ def finish():
     action, before = env("ACTION"), int(env("OPEN", "0"))
     succeeded = agent_finished(env("AGENT_RESULT"), env("AGENT_OUTCOME"), env("PUSHED"))
     reason = agent_reason("AGENT_REASON")
-    retry = agent_reason("AGENT_RETRY")
+    retry, issue = agent_reason("AGENT_RETRY"), agent_issue("AGENT_ISSUE")
     try:
         if action == "skip":
             run.log("Nothing to do.")
@@ -495,7 +551,7 @@ def finish():
             if not succeeded or not env("PUSHED") or remaining >= before:
                 run.report_phase("stopped", reason)
                 run.fail(with_reason("The agent did not complete the next task phase.", reason,
-                                     "Its run explains what is missing."), retry)
+                                     "Its run explains what is missing."), retry, issue)
             else:
                 run.report_phase("done", reason)
                 run.next()
@@ -503,12 +559,12 @@ def finish():
             if not succeeded or not env("PUSHED"):
                 run.fail(manual_merge(run.branch, run.default_branch, with_reason(
                     f"The agent could not resolve the conflicts of merging `{run.default_branch}`.", reason,
-                    "Its run explains why.") + "\n\n"), retry)
+                    "Its run explains why.") + "\n\n"), retry, issue)
             else:
                 run.next()
         elif action == "converge":
             if not succeeded:
-                run.fail(with_reason("Converge did not finish.", reason, "Its run explains why."), retry)
+                run.fail(with_reason("Converge did not finish.", reason, "Its run explains why."), retry, issue)
             else:
                 # A round that appended tasks leaves them open, and next() never treats open tasks as
                 # converged. A round that only kept its records (learnings, ledger) appended none.
@@ -518,7 +574,7 @@ def finish():
                               env("ANALYZE_PUSHED"), run.inputs["fix_round"], run.inputs["proof_round"],
                               agent_reason("ANALYZE_REASON"))
             if step[0] == "fail":
-                run.fail(step[2], agent_reason("ANALYZE_RETRY"))
+                run.fail(step[2], agent_reason("ANALYZE_RETRY"), agent_issue("ANALYZE_ISSUE"))
             elif step[0] == "next":
                 run.next(reason=step[2], **step[1])
             elif tasks.open_tasks(tasks_text(run.spec)):

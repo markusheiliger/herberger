@@ -58,6 +58,14 @@ class AgentTests(unittest.TestCase):
             path.write_text(json.dumps({"outcome": "noop", "reason": "x",
                                         "retry": " T480: quarantine,\n tracked in #<issue> "}), encoding="utf-8")
             self.assertEqual("T480: quarantine, tracked in #<issue>", agent.read_retry(path))
+            self.assertIsNone(agent.read_issue(path))
+            path.write_text(json.dumps({"outcome": "noop", "reason": "x", "retry": "r",
+                                        "issue": {"title": " Flaky\n tests ", "body": "## Spec input\n"}}),
+                            encoding="utf-8")
+            self.assertEqual({"title": "Flaky tests", "body": "## Spec input"}, agent.read_issue(path))
+            path.write_text(json.dumps({"outcome": "noop", "reason": "x", "issue": {"title": "x", "body": " "}}),
+                            encoding="utf-8")
+            self.assertIsNone(agent.read_issue(path))
 
     def test_failing_phase_gets_fresh_fix_sessions_with_only_the_failures(self):
         failing = ("failing", "red", [{"command": "dotnet test", "tests": ["T1"], "error": "boom"}])
