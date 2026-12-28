@@ -295,12 +295,12 @@ internal static class ManagementApiContract
                 },
                 Problems = [400, 401, 403, 404],
             },
-            ["DELETE /artifacts/{id}"] = new("deleteArtifact", "Delete an artifact and its stored object; an analysis still running is withdrawn (FR-026).")
+            ["DELETE /artifacts/{id}"] = new("deleteArtifact", "Hide an artifact and queue deletion of its stored object; an analysis still running is withdrawn (FR-026).")
             {
                 Parameters = [P.Ref("Id"), P.Ref("IfMatch")],
                 Responses =
                 {
-                    [204] = R.Bare("Deleted"),
+                    [202] = new(ResponseSource.Code, "Cleanup accepted") { Headers = { ["Location"] = null } },
                 },
                 Problems = [401, 403, 404, 409, 428, 503],
             },
@@ -313,7 +313,7 @@ internal static class ManagementApiContract
                 },
                 Problems = [400, 401, 403],
             },
-            ["GET /analyses/{id}"] = new("getAnalysis")
+            ["GET /analyses/{id}"] = new("getAnalysis", "Read the analysis stage, its last change, any final failure and artifact metadata, not content.")
             {
                 Parameters = [P.Ref("Id")],
                 Responses =
