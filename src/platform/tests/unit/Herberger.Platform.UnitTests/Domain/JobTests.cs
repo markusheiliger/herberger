@@ -70,20 +70,57 @@ public sealed class JobTests
         Assert.Equal(JobSettlement.Unchanged, claimed.EndAttempt(AttemptResult.Failed, "late"));
     }
 
+    [Theory]
+    [InlineData(JobState.Available, 0)]
+    [InlineData(JobState.Succeeded, 1)]
+    [InlineData(JobState.Failed, 3)]
+    [InlineData(JobState.Withdrawn, 1)]
+    public void Ending_an_attempt_of_a_job_that_is_not_claimed_changes_nothing(JobState state, int attempts)
+    {
+        var job = Job.Restore(Guid.NewGuid(), Guid.NewGuid(), JobKind.Detection, new ResourceNeeds(1, 1, false), state, attempts, null);
+
+        foreach (var result in Enum.GetValues<AttemptResult>())
+        {
+            Assert.Equal(JobSettlement.Unchanged, job.EndAttempt(result, "stale"));
+            Assert.Equal(state, job.State);
+            Assert.Equal(attempts, job.AttemptCount);
+        }
+
+        if (state != JobState.Available)
+        {
+            Assert.False(job.Claim().IsSuccess);
+            Assert.False(job.Withdraw().IsSuccess);
+        }
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(Job.MaxAttempts + 1)]
+    public void Restore_rejects_attempt_counts_outside_the_limit(int attempts) =>
+        Assert.Throws<ArgumentOutOfRangeException>(() => Job.Restore(
+            Guid.NewGuid(), Guid.NewGuid(), JobKind.Detection, new ResourceNeeds(1, 1, false), JobState.Available, attempts, null));
+
     [Fact]
-    public void Ending_an_attempt_of_a_job_that_is_not_claimed_changes_nothing()
+    public void Unknown_attempt_result_does_not_settle_a_claim()
     {
         var job = NewJob();
+        job.Claim();
 
-        Assert.Equal(JobSettlement.Unchanged, job.EndAttempt(AttemptResult.Failed, "stale"));
-        Assert.Equal(JobState.Available, job.State);
-        Assert.Equal(0, job.AttemptCount);
+        Assert.Throws<ArgumentOutOfRangeException>(() => job.EndAttempt((AttemptResult)int.MaxValue, null));
+        Assert.Equal(JobState.Claimed, job.State);
     }
 
     [Fact]
-    public void Restore_rejects_attempt_counts_outside_the_limit() =>
-        Assert.Throws<ArgumentOutOfRangeException>(() => Job.Restore(
-            Guid.NewGuid(), Guid.NewGuid(), JobKind.Detection, new ResourceNeeds(1, 1, false), JobState.Available, Job.MaxAttempts + 1, null));
+    public void Successful_retry_clears_the_previous_failure_reason()
+    {
+        var job = NewJob();
+        job.Claim();
+        job.EndAttempt(AttemptResult.Expired, JobAttempt.ExpiredReason);
+        Assert.Equal(2, job.Claim().Value);
+
+        Assert.Equal(JobSettlement.Succeeded, job.EndAttempt(AttemptResult.Succeeded, null));
+        Assert.Null(job.FailureReason);
+    }
 
     [Theory]
     [InlineData(true, false, AttemptResult.Succeeded)]
@@ -95,16 +132,13 @@ public sealed class JobTests
         Assert.Equal(expected, JobAttempt.ResultOf(reportedSuccess, resourceNeedsUnmet));
         if (resourceNeedsUnmet)
         {
-            Assert.Equal(JobAttempt.ResourceNeedsUnmetReason, JobAttempt.FailureReasonOf(true, "whatever"));
+            Assert.Equal(JobAttempt.ResourceNeedsUnmetReason, JobAttempt.FailureReasonOf(true));
         }
     }
 
     [Fact]
-    public void Failure_reason_defaults_and_is_bounded()
-    {
-        Assert.Equal(JobAttempt.DefaultFailureReason, JobAttempt.FailureReasonOf(false, "  "));
-        Assert.Equal(500, JobAttempt.FailureReasonOf(false, new string('x', 600)).Length);
-    }
+    public void Reported_failure_uses_the_platform_reason() =>
+        Assert.Equal(JobAttempt.DefaultFailureReason, JobAttempt.FailureReasonOf(false));
 
     [Fact]
     public void Claim_expires_5_minutes_after_the_last_progress_or_the_claim()
