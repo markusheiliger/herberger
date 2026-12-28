@@ -100,7 +100,7 @@ public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore obje
         {
             var video = await database.ReadAsync(s => new GetVideoQuery(Data.VideoId, null).ExecuteAsync(s, cancellationToken), cancellationToken)
                 .ConfigureAwait(false);
-            if (video is null)
+            if (video is null || video.InspectionState != EnumText.ToText(InspectionState.Pending))
             {
                 return ExecutionResult.Next();
             }
@@ -115,9 +115,19 @@ public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore obje
         }
 
         var state = reason is null ? InspectionState.Accepted : InspectionState.Rejected;
-        await database.WriteAsync(
+        var recorded = await database.WriteAsync(
             s => new RecordInspectionCommand(Data.VideoId, state, reason, playbackKey, Data.Properties).ExecuteAsync(s, cancellationToken),
             cancellationToken).ConfigureAwait(false);
+        if (!recorded && playbackKey is not null)
+        {
+            var video = await database.ReadAsync(s => new GetVideoQuery(Data.VideoId, null).ExecuteAsync(s, cancellationToken), cancellationToken)
+                .ConfigureAwait(false);
+            if (video?.PlaybackKey != playbackKey)
+            {
+                await objectStore.DeleteAsync(playbackKey, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
         return ExecutionResult.Next();
     }
 }
