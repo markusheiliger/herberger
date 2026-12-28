@@ -1052,9 +1052,10 @@ for (const scenario of [
         const email = scenario.confirm === null;
         const complete = { status: 'completed', totalObjects: 1, remainingObjects: 0 };
         let operationId: string | null = null;
-        let checks = 0;
         let submissions = 0;
         let settle = false;
+        const receiptPath = () =>
+          email ? `/email-deliveries/${receiptDelivery.id}/retries/${operationId}` : `/media-deletions/${operationId}`;
         await page.route(`**${prefix}/**`, (route) => {
           const url = new URL(route.request().url());
           const path = url.pathname.slice(prefix.length);
@@ -1071,11 +1072,7 @@ for (const scenario of [
             operationId = url.searchParams.get('operationId');
             return route.fulfill({ status: 502 });
           }
-          const receipt = email
-            ? `/email-deliveries/${receiptDelivery.id}/retries/${operationId}`
-            : `/media-deletions/${operationId}`;
-          if (operationId !== null && path === receipt) {
-            checks++;
+          if (operationId !== null && path === receiptPath()) {
             if (!settle) return route.fulfill({ status: 404 });
             if (denied) return route.fulfill({ status: 403 });
             return route.fulfill({ json: email ? { status: 'queued' } : { id: operationId, ...complete } });
@@ -1088,23 +1085,57 @@ for (const scenario of [
         await page.goto(scenario.page);
         const opener = page.getByRole('button', { name: scenario.opener, exact: true });
         await opener.waitFor();
+        const pollDelay = 5000;
+        await page.evaluate((delay) => {
+          const browser: Window = window;
+          const schedule = browser.setTimeout.bind(browser);
+          const cancel = browser.clearTimeout.bind(browser);
+          const pending = new Set<number>();
+          const markPending = () => {
+            document.documentElement.toggleAttribute('data-fixture-poll-pending', pending.size > 0);
+          };
+          // Request deadlines share the poll delay, but are cleared before the UI shows their result.
+          browser.setTimeout = (handler, ms, ...args: unknown[]) => {
+            if (ms !== delay || typeof handler !== 'function') return schedule(handler, ms, ...args);
+            const id = schedule(() => {
+              pending.delete(id);
+              markPending();
+              handler(...args);
+            }, ms);
+            pending.add(id);
+            markPending();
+            return id;
+          };
+          browser.clearTimeout = (id) => {
+            if (id !== undefined && pending.delete(id)) markPending();
+            cancel(id);
+          };
+        }, pollDelay);
+        const pollReceipt = async (status: number) => {
+          // The receipt poll's passive effect can run after the UI has rendered its feedback.
+          await expect(page.locator('html')).toHaveAttribute('data-fixture-poll-pending', '');
+          const [response] = await Promise.all([
+            page.waitForResponse((response) => new URL(response.url()).pathname === `${prefix}${receiptPath()}`),
+            page.clock.runFor(pollDelay),
+          ]);
+          expect(response.status()).toBe(status);
+        };
         await keyboardPress(page, opener);
         if (scenario.confirm !== null) {
           await keyboardPress(page, page.getByRole('dialog').getByRole('button', { name: scenario.confirm }));
         }
         await expect(page.getByText(/The Platform did not confirm the request/)).toBeVisible();
         if (!email) await expect(opener).toBeVisible();
-        await page.clock.runFor(5000);
+        await pollReceipt(404);
         const retry = page.getByRole('button', { name: scenario.retry, exact: true });
         await expect(retry).toBeEnabled();
-        expect(checks).toBeGreaterThanOrEqual(1);
 
         await tabTo(page, retry);
         const elsewhere = page.getByRole('button', { name: 'Sign out' });
         if (moveAway) await tabTo(page, elsewhere);
         await expect(moveAway ? elsewhere : retry).toBeFocused();
         settle = true;
-        await page.clock.runFor(5000);
+        await pollReceipt(denied ? 403 : 200);
 
         const background = page.getByRole('region', { name: 'Background operations' });
         await expect(
