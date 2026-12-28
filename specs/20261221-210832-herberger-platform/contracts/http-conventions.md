@@ -79,20 +79,27 @@ Problem documents never contain stack traces, SQL, object-store keys or other me
 
 ## Upload sessions
 
-Video uploads (Client) and artifact uploads (Staff) use the same flow (research R5):
+Video uploads ([Client](client-api.md#videos)) and artifact uploads ([Staff](staff-api.md#job-endpoints-job-job-credential))
+share the session mechanics but have different completion and publication rules (research R5):
 
 1. **Create**: `POST …/uploads` with `{ "fileName", "sizeBytes", "contentType" }`. The response
-   is `201` with `{ "uploadId", "partSizeBytes", "partCount" }`.
+   is `201` with `{ "uploadId", "partSizeBytes", "partCount" }`. Staff must also send `kind`:
+   `detection-results` with `application/json`, or `overlay-video` with `video/mp4`,
+   as required by the job.
 2. **Send parts**: `PUT …/uploads/{uploadId}/parts/{partNumber}` with a raw body. The response
    is `204`. Re-sending a part replaces it.
 3. **Check progress**: `GET …/uploads/{uploadId}` lists the parts received, so an interrupted
    upload can be resumed.
-4. **Complete**: `POST …/uploads/{uploadId}/complete` makes the upload visible. Completing a
-   session that is already complete returns the same result. If an interrupted replacement
+4. **Complete**: `POST …/uploads/{uploadId}/complete` returns `202` for Client video uploads,
+   with `{ videoId, inspectionState: "pending" }`. The video can be tracked by ID, but
+   playback requires acceptance. Staff completion returns `200` with the completed upload
+   receipt. It does not publish an artifact: publication occurs when the Platform accepts
+   a successful job outcome referencing the completed upload. Repeating completion returns
+   the same result while the caller remains authorized. If an interrupted replacement
    left storage out of sync with the recorded parts, completion returns `409 conflict`
    without publishing the upload. Resend the part numbers named in the problem detail, then
    retry completion; another conflict can identify any remaining parts.
-5. **Cancel**: `DELETE …/uploads/{uploadId}` aborts the session and removes its parts.
+5. **Cancel**: `DELETE …/uploads/{uploadId}` aborts an open session and removes its parts (`204`).
 
 ## Media reads
 

@@ -105,9 +105,14 @@ integration test before it is relied on (constitution Principle IV).
 - **Decision**: Uploads use upload sessions. The caller creates a session, sends numbered
   parts of 8–64 MiB, and then completes the session. Each part is streamed directly into an
   S3 multipart-upload part, so the Platform never buffers a whole file. Re-sending a part
-  replaces it, which makes retries safe. Media becomes visible only when the session is
-  completed (FR-019). Sessions inactive for 24 hours are aborted, and their parts are removed.
-  Staff Containers upload artifacts the same way, using their job credential.
+  replaces it, which makes retries safe. Client completion returns `202` with the video ID
+  for pending inspection (FR-019); playback requires acceptance. Staff Containers use their
+  job credential and specify `kind` and `contentType`: `detection-results` with
+  `application/json`, or `overlay-video` with `video/mp4`. Staff completion returns `200`
+  with a completed upload receipt; only acceptance of a successful job outcome referencing
+  the upload publishes the artifact (FR-031). Repeated completion returns the original
+  result while the caller remains authorized. Callers can cancel open sessions; sessions
+  inactive for 24 hours are aborted and their parts removed.
 - **Rationale**: This mechanism needs no extra dependency, maps one-to-one onto S3 multipart
   uploads, and makes interrupted uploads resumable.
 - **Alternatives considered**: The tus protocol through `tusdotnet`: rejected because it adds a

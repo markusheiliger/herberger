@@ -33,9 +33,9 @@ Management Web UI (FR-013).
 | Method and path | Purpose | Rules |
 |---|---|---|
 | `POST /matches/{matchId}/videos/uploads` | Start a video upload session | Conventions § Upload sessions. `413` above the configured limits. |
-| `PUT /matches/{matchId}/videos/uploads/{uploadId}/parts/{n}` | Send one part | |
+| `PUT /matches/{matchId}/videos/uploads/{uploadId}/parts/{partNumber}` | Send one part | |
 | `GET /matches/{matchId}/videos/uploads/{uploadId}` | Show upload progress | For resuming |
-| `POST /matches/{matchId}/videos/uploads/{uploadId}/complete` | Finish the upload | `202` with `{ videoId, inspectionState: "pending" }` |
+| `POST /matches/{matchId}/videos/uploads/{uploadId}/complete` | Finish the upload and submit the video for inspection | `202` with `{ videoId, inspectionState: "pending" }`. Repeating completion returns the same video ID and receipt. The video can be tracked immediately; playback requires acceptance. |
 | `DELETE /matches/{matchId}/videos/uploads/{uploadId}` | Cancel the upload | |
 | `GET /matches/{matchId}/videos` | The match's videos, paginated | |
 | `GET /videos/{videoId}` | One video | `{ id, inspectionState, rejectionReason?, durationMs?, width?, height?, … }` |
