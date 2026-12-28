@@ -505,6 +505,7 @@ paths:
       - $ref: "#/components/parameters/MatchId"
     get:
       operationId: listMatchAnalyses
+      summary: List analyses of visible videos in the match.
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
@@ -528,6 +529,7 @@ paths:
       - $ref: "#/components/parameters/AnalysisId"
     get:
       operationId: getAnalysis
+      summary: Read the current stage, its last change and the available artifacts.
       responses:
         "200":
           description: OK
@@ -570,6 +572,7 @@ paths:
           $ref: "#/components/responses/DependencyUnavailable"
     head:
       operationId: probeArtifact
+      summary: Get the same status and headers as a GET of the artifact, without streaming its body.
       parameters:
         - $ref: "#/components/parameters/Range"
       responses:
@@ -896,6 +899,7 @@ components:
         stageChangedAt:
           type: string
           format: date-time
+          description: The time the current stage was entered; a retried attempt returns to waiting.
         failureReason:
           type: string
           description: A user-safe reason, present only when the stage is failed.
