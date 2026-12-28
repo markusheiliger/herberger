@@ -8,7 +8,13 @@ bytes live in the object store, never in the database. A stamp serves exactly on
 (FR-034), so tables carry no club key.
 
 **Conventions**:
-- **Identifiers**: UUIDv7 primary keys (`id`).
+- **Identifiers**: Platform-generated entity IDs use UUIDv7 (`Ids.New`). Management accepts
+  caller-selected UUIDs unchanged for member invitations, team creation and Staff Manager
+  registration; these UUIDs need not be v7. See the
+  [Management creation recovery rules](contracts/management-api.md#administration).
+  Storage keys are defined by the migrations and need not be single UUIDs: for example,
+  Team Assignment and Upload Part use composite keys and Data Protection Key uses an
+  integer identity.
 - **Timestamps**: `timestamptz` columns written from the Platform's `TimeProvider`.
 - **Optimistic concurrency**: `version` integers on records that the Web UI or the Client
   edits.
@@ -30,7 +36,7 @@ A person with an account in the club.
 
 | Field | Type | Rules |
 |---|---|---|
-| `id` | uuid | |
+| `id` | uuid | Uses the invitation's `creationId` unchanged if supplied; otherwise Platform-generated UUIDv7, including at bootstrap |
 | `email` | citext | Required, unique, valid address |
 | `display_name` | text | Required, 1–120 characters |
 | `is_administrator` | boolean | Required, default `false`; grants the Management Web UI and nothing extra in the Client (FR-004) |
@@ -88,7 +94,7 @@ A group within the club that coaches are assigned to.
 
 | Field | Type | Rules |
 |---|---|---|
-| `id` | uuid | |
+| `id` | uuid | Uses the `creationId` unchanged if supplied; otherwise Platform-generated UUIDv7 |
 | `name` | text | Required, 1–120 characters, unique among non-archived teams |
 | `archived_at` | timestamptz | Null while active; archiving hides the team from coaches (FR-026) |
 | `version` | integer | |
@@ -96,7 +102,7 @@ A group within the club that coaches are assigned to.
 ## Team Assignment
 
 Links a member to a team they coach; any member who isn't revoked can be assigned, including
-administrators.
+administrators. The composite primary key is `(team_id, member_id)`; there is no separate ID.
 
 | Field | Type | Rules |
 |---|---|---|
@@ -130,7 +136,7 @@ A resumable upload of a video or a job artifact (research R5).
 | `target_key` | text | The object-store key; never returned to callers |
 | `s3_upload_id` | text | Internal |
 | `declared_size` | bigint | At most the configured limit (20 GiB by default) |
-| `parts` | one row per part | Part number (1–10,000), ETag and size |
+| `parts` | one `upload_part` row per part | Composite primary key `(upload_session_id, part_number)`; part number (1–10,000), ETag and size |
 | `status` | enum `open` \| `completed` \| `aborted` | |
 | `last_activity_at` | timestamptz | Sessions inactive for 24 hours are aborted |
 
@@ -254,7 +260,7 @@ A trusted contributor's Manager.
 
 | Field | Type | Rules |
 |---|---|---|
-| `id` | uuid | |
+| `id` | uuid | Uses the `registrationId` unchanged if supplied; otherwise Platform-generated UUIDv7 |
 | `display_name` | text | Required |
 | `contact_email` | citext | Required; receives the revocation email (FR-010, FR-038a) |
 | `secret_hash` | bytea | The secret is shown only once (research R3) |
@@ -300,8 +306,9 @@ The audit trail for FR-005.
 
 ## Data Protection Key
 
-ASP.NET Core Data Protection keys persisted in PostgreSQL (research R2), stored as
-`(friendly_name, xml)`.
+ASP.NET Core Data Protection keys persisted in PostgreSQL (research R2), with a
+database-generated integer identity `id` as the primary key and `friendly_name` and
+`xml` as the key data.
 
 ## Relationships
 

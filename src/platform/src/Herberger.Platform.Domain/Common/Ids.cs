@@ -1,6 +1,6 @@
 namespace Herberger.Platform.Domain.Common;
 
-/// <summary>Creates the UUIDv7 primary keys used by every table (data-model.md conventions).</summary>
+/// <summary>Creates UUIDv7 IDs for Platform-generated identifiers (data-model.md conventions).</summary>
 public static class Ids
 {
     public static Guid New(TimeProvider time)
