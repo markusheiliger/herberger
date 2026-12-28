@@ -498,6 +498,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T466
 - **Occurrences**: `WorkflowRecoveryTests.Analyses_keep_their_stage_and_results_and_continue_after_a_restart` checks overlay status and media type for the pre-existing analysis, but not its bytes or the existing detection result. A separate assertion checks overlay bytes only for the analysis that finishes after restart.
 
+### Readiness status JSON is not a problem document
+
+- **Rule**: Failed `GET /health/ready` probes return the documented status/check JSON. Ordinary requests rejected at the readiness gate use an RFC 9457 `not-ready` problem document and `Retry-After`, with a bodyless HEAD response.
+- **Sources**: FR-035/039; `contracts/http-conventions.md`: Errors and Health; `contracts/operations.md`: Readiness; `research.md` R13.
+- **Tasks**: T468.
+- **Occurrences**: The general Errors section of `contracts/http-conventions.md` and the error decision in `research.md` R13 omit the exception implemented by `ReadinessMiddleware.cs` and described by the Health section. `ReadinessTests.cs` distinguishes probe status from gated-request problems.
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -680,3 +687,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-28 · Phase 155 · gaps 1 · settled 3 · new open decisions 0
 - 2026-12-28 · Phase 156 · gaps 2 · settled 3 · new open decisions 1
 - 2026-12-28 · Phase 157 · gaps 3 · settled 2 · new open decisions 0
+- 2026-12-28 · Phase 158 · gaps 1 · settled 3 · new open decisions 0
