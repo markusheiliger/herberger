@@ -2287,7 +2287,7 @@ test('management actions acknowledge within 100 ms and 95% finish within 1 s', a
       await page.getByRole('button', { name: `Revoke ${managerName}` }).click();
       await submit(
         'revoke Staff Manager',
-        page.getByRole('dialog').getByRole('button', { name: 'Revoke' }),
+        page.getByRole('dialog').getByRole('button', { name: 'Revoke Staff Manager', exact: true }),
         'Revoking…',
         status,
         `${managerName} lost access immediately. Open job attempts will be closed in the background. The revocation email is queued.`,
@@ -2964,7 +2964,7 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
       recoveredRegistrationTimings.push({
         action: 'Revoke recovered registration',
         ...(await measure(
-          page.getByRole('dialog').getByRole('button', { name: 'Revoke', exact: true }),
+          page.getByRole('dialog').getByRole('button', { name: 'Revoke Staff Manager', exact: true }),
           {
             selector: alert,
             text: 'Revocation of Timing Registration could not be confirmed. Use Check registration to try again. Do not repeat the revocation until its status is known.',

@@ -104,7 +104,7 @@ test('a late confirmed revocation cannot override a denied registrations list', 
   await user.click(await screen.findByRole('button', { name: 'Load more' }));
   await user.click(screen.getByRole('button', { name: `Revoke ${rig.displayName}` }));
   const dialog = within(screen.getByRole('dialog', { hidden: true }));
-  await user.click(dialog.getByRole('button', { name: 'Revoke', hidden: true }));
+  await user.click(dialog.getByRole('button', { name: 'Revoke Staff Manager', exact: true, hidden: true }));
   await act(async () => next.resolve());
   expect(screen.getByRole('link', { name: 'Sign in again' })).toBeVisible();
   const heading = screen.getByRole('heading', { name: 'All registrations' });
@@ -283,7 +283,7 @@ test.each(['committed', 'unavailable', 'late'])(
     routes.push({ method: 'POST', path: `${path}/revoke`, body: { ...manager, status: 'revoked' } });
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Revoke recovered registration' })));
     const dialog = within(screen.getByRole('dialog', { name: 'Revoke Staff Manager' }));
-    await act(async () => fireEvent.click(dialog.getByRole('button', { name: 'Revoke' })));
+    await act(async () => fireEvent.click(dialog.getByRole('button', { name: 'Revoke Staff Manager', exact: true })));
     expect(calls.at(-1)).toMatchObject({ method: 'POST', path: `${path}/revoke` });
   },
 );
@@ -358,7 +358,7 @@ test('a new Staff Manager is reconciled without losing the cursor to later regis
   expect(await screen.findByRole('row', { name: /^Last rig / })).toHaveFocus();
 });
 
-test('revoking needs confirmation that names the consequences', async () => {
+test('revoking needs confirmation that names the action, manager, and consequences', async () => {
   const revoked = { ...rig, status: 'revoked', revokedAt: '2026-01-02T10:00:00Z', settlementStatus: 'pending' };
   const routes: FakeRoute[] = [
     { path: '/me', body: administrator },
@@ -374,11 +374,15 @@ test('revoking needs confirmation that names the consequences', async () => {
   renderApp('/staff-managers');
   await user.click(await screen.findByRole('button', { name: 'Revoke Garage rig' }));
   const dialog = await screen.findByRole('dialog', { name: 'Revoke Staff Manager', hidden: true });
+  expect(dialog).toHaveTextContent('Revoke Garage rig?');
   expect(dialog).toHaveTextContent('Its secret and job credentials stop working at once.');
   expect(dialog).toHaveTextContent('a revocation email will be queued for rig@example.net');
   expect(calls.some((c) => c.method === 'POST')).toBe(false);
 
-  await user.click(within(dialog).getByRole('button', { name: 'Revoke', hidden: true }));
+  const confirm = within(dialog).getByRole('button', { name: 'Revoke Staff Manager', exact: true, hidden: true });
+  expect(confirm).toBeVisible();
+  expect(confirm).toHaveTextContent(/^Revoke Staff Manager$/);
+  await user.click(confirm);
 
   expect(await screen.findByRole('status')).toHaveTextContent(
     'Garage rig lost access immediately. Open job attempts will be closed in the background. The revocation email is queued.',
@@ -601,7 +605,7 @@ test('a lost revocation response on a later page checks that registration withou
   await user.click(await screen.findByRole('button', { name: 'Load more' }));
   await user.click(await screen.findByRole('button', { name: 'Revoke Later rig' }));
   const dialog = screen.getByRole('dialog', { name: 'Revoke Staff Manager' });
-  await user.click(within(dialog).getByRole('button', { name: 'Revoke' }));
+  await user.click(within(dialog).getByRole('button', { name: 'Revoke Staff Manager', exact: true }));
   expect(await screen.findByRole('status')).toHaveTextContent('Later rig lost access immediately.');
   expect(screen.getByRole('cell', { name: 'Garage rig' })).toBeVisible();
   expect(within(screen.getByRole('row', { name: /^Later rig / })).getByRole('cell', { name: 'Revoked' })).toBeVisible();
@@ -626,7 +630,8 @@ test('a stalled revocation status check is bounded and retryable without repeati
   await act(async () =>
     fireEvent.click(
       within(screen.getByRole('dialog', { name: 'Revoke Staff Manager' })).getByRole('button', {
-        name: 'Revoke',
+        name: 'Revoke Staff Manager',
+        exact: true,
       }),
     ),
   );
@@ -732,7 +737,7 @@ test('a denied revocation check stops recovery and does not report the Staff Man
   renderApp('/staff-managers');
   await user.click(await screen.findByRole('button', { name: 'Revoke Garage rig' }));
   const dialog = within(screen.getByRole('dialog', { name: 'Revoke Staff Manager' }));
-  await user.click(dialog.getByRole('button', { name: 'Revoke' }));
+  await user.click(dialog.getByRole('button', { name: 'Revoke Staff Manager', exact: true }));
   const check = await screen.findByRole('button', { name: 'Check registration: Garage rig' });
   const arrives = deferred();
   routes.push({ path, status: 401, delay: arrives.promise }, { path: `${path}/attempts`, body: page([]) });
@@ -785,7 +790,7 @@ test.each([
     const opener = await screen.findByRole('button', { name: 'Revoke Garage rig' });
     await user.click(opener);
     const dialog = within(screen.getByRole('dialog', { name: 'Revoke Staff Manager' }));
-    await user.click(dialog.getByRole('button', { name: 'Revoke' }));
+    await user.click(dialog.getByRole('button', { name: 'Revoke Staff Manager', exact: true }));
     await act(async () => response.resolve());
 
     const row = within(screen.getByRole('row', { name: /^Garage rig / }));

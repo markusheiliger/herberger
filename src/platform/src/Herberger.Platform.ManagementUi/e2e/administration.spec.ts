@@ -2623,7 +2623,11 @@ for (const moveAway of [false, true]) {
     await expect(revoke).toBeVisible();
     await keyboardPress(page, revoke);
     const dialog = page.getByRole('dialog', { name: 'Revoke Staff Manager' });
-    await keyboardPress(page, dialog.getByRole('button', { name: 'Revoke', exact: true }));
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    const confirm = dialog.getByRole('button', { name: 'Revoke Staff Manager', exact: true });
+    await expect(confirm).toBeVisible();
+    await expect(confirm).toHaveText('Revoke Staff Manager');
+    await keyboardPress(page, confirm);
     await expect(dialog).toBeHidden();
 
     const check = page.getByRole('button', { name: `Check registration: ${manager.displayName}` });
@@ -2724,7 +2728,7 @@ for (const moveAway of [false, true]) {
     await keyboardPress(page, page.getByRole('button', { name: 'Register Staff Manager' }));
     await keyboardPress(page, page.getByRole('button', { name: 'Revoke recovered registration' }));
     const dialog = page.getByRole('dialog', { name: 'Revoke Staff Manager' });
-    await keyboardPress(page, dialog.getByRole('button', { name: 'Revoke', exact: true }));
+    await keyboardPress(page, dialog.getByRole('button', { name: 'Revoke Staff Manager', exact: true }));
     await expect(dialog).toBeHidden();
 
     const check = page.getByRole('button', { name: 'Check recovered registration' });

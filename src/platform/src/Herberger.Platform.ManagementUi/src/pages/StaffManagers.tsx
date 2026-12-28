@@ -284,7 +284,7 @@ export function StaffManagers() {
           focusFallback={listHeading}
           title="Revoke Staff Manager"
           message={`Revoke ${revoking.displayName}? Its secret and job credentials stop working at once. Open job attempts will be closed in the background, and a revocation email will be queued for ${revoking.contactEmail}. This can't be undone; register it again to continue.`}
-          confirmLabel="Revoke"
+          confirmLabel="Revoke Staff Manager"
           pendingLabel="Revoking…"
           onConfirm={confirmRevoke}
           onCancel={() => setRevoking(null)}
