@@ -315,8 +315,9 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 
 - **Rule**: Each timed session action must establish its intended initial state before measuring that action. Isolated passes do not replace a passing full suite, and a setup failure is not evidence that the action missed its feedback budget.
 - **Sources**: Constitution VII/IX; plan: testing; FR-016; US2/AC5; SC-006; T060/T127.
-- **Tasks**: T435
+- **Tasks**: T435, T454
 - **Occurrences**: `Herberger.Platform.ManagementUi/e2e/performance.spec.ts`, unknown-address session retries on entry. The full suite timed out at the initial session-unavailable alert before measuring a retry (197 passed, 1 failed). The entry and unconfirmed-sign-out variants share the setup and both passed three isolated repetitions.
+- **Additional occurrences (T454)**: `e2e/performance.spec.ts` full run passed 196 cases but the shared data table continuation timed out locating Load more on Teams, and the Media sign-in continuation did not reach the expected signed-out route. Both passed in isolation. The full run had competing Docker workloads; diagnose the setup before attributing either failure to the application.
 
 ### Non-disclosing Management denial feedback
 
@@ -410,6 +411,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Sources**: FR-005; research R13; `data-model.md`: Access Denial; T029/T039.
 - **Tasks**: T451
 - **Occurrences**: `AccessDenialPurgeService.cs` waits one day before its first purge; `ListAccessDenialsQuery.sql` and `AccessDenialsEndpoints.cs` page without an age cutoff; `AccessDenialRecordingTests.cs` directly runs the purge instead of exercising startup or an overdue read.
+
+### Live policy has no unused shadow implementation
+
+- **Rule**: Remove production policy helpers that have no live caller; verify eligibility at the actual database-backed boundary without weakening transactional enforcement.
+- **Sources**: Constitution VI and VII; original T022/T027/T078/T095/T096/T108.
+- **Tasks**: T453
+- **Occurrences**: `AccessPolicy.cs` declares unused team-scope predicates alongside live SQL checks; `NotificationRules.JobFailedRecipients` is only called by `JobTests.cs`, while the live recipient snapshot uses `JobFailureNotifications.CaptureAsync.sql`. `Team.cs`, `Match.cs`, `Video.cs`, `Analysis.cs`, `Job.cs` and `ResourceNeeds.cs` also have unused or test-only transition/validation members listed in T453; `AnalysisRows.ToAnalysis` has no caller.
 
 ## Open spec decisions
 
@@ -571,3 +579,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-28 · Phase 148 · gaps 1 · settled 5 · new open decisions 0
 - 2026-12-28 · Phase 149 · gaps 2 · settled 5 · new open decisions 1
 - 2026-12-28 · no tasks · gaps 0 · settled 3 · new open decisions 1
+- 2026-12-28 · Phase 150 · gaps 2 · settled 3 · new open decisions 0
