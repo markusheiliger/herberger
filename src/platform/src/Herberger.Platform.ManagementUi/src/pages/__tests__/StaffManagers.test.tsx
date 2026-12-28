@@ -100,7 +100,7 @@ test('a lost response checks the exact registration without resubmitting or show
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   const posts = calls.filter((c) => c.method === 'POST');
   expect(posts).toHaveLength(1);
-  const body = posts[0].body as { registrationId: string };
+  const body = posts[0]?.body as { registrationId: string };
   expect(calls.some(({ path, method }) => method === 'GET' && path === `/staff-managers/${body.registrationId}`)).toBe(
     true,
   );
