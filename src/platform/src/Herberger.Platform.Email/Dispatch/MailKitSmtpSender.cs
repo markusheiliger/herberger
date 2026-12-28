@@ -28,7 +28,7 @@ public sealed class MailKitSmtpSender(IOptions<SmtpOptions> options) : ISmtpSend
             smtp.Port,
             smtp.UseStartTls ? SecureSocketOptions.StartTls : SecureSocketOptions.None,
             cancellationToken).ConfigureAwait(false);
-        if (!string.IsNullOrEmpty(smtp.UserName))
+        if (!string.IsNullOrWhiteSpace(smtp.UserName))
         {
             await client.AuthenticateAsync(smtp.UserName, smtp.Password ?? string.Empty, cancellationToken).ConfigureAwait(false);
         }

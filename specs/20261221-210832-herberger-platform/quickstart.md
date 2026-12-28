@@ -98,8 +98,12 @@ docker compose -f src/platform/deploy/workload/compose.yaml ps
 - `init` logs successful completion of the one-shot process before `platform` becomes healthy,
   including when Docker restarts only `platform`.
 - `postgres` and `rustfs` publish no host ports.
-- Removing `smtp_password` from the secrets makes the next start fail with a message naming
-  the secret ([operations contract](contracts/operations.md)).
+- With an omitted or blank `HERBERGER_SMTP_USERNAME`, omit `secrets/smtp_password` and start
+  without the SMTP auth override. With a nonblank username, provide a readable
+  `secrets/smtp_password` and include `-f compose.smtp-auth.yaml` after the base file and any
+  proxy override on every Compose command. Removing the password file then makes the next
+  start fail with a message naming the secret (see the [operator runbook](../../src/platform/deploy/workload/README.md)
+  and [operations contract](contracts/operations.md)).
 
 Whether an operator gets a fresh stamp to ready in under 30 minutes (SC-002) is a manual
 acceptance check (§7.1).
