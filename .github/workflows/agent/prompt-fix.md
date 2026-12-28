@@ -15,7 +15,7 @@ Commits made in this run so far, newest first:
 
 This is fix session {{attempt}} of {{attempts}}. You start without the earlier session's reasoning on
 purpose: judge the code by the spec, not by what the earlier session intended. Do not run Spec Kit
-commands, do not change `tasks.md` and do not start any task.
+commands, do not change anything under `specs/` and do not start any task.
 
 1. Read `spec.md`, `plan.md`, `contracts/` and the phase's tasks in `specs/{{spec}}/`, and the
    constitution in `.specify/memory/constitution.md`.

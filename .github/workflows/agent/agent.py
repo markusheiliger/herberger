@@ -247,7 +247,10 @@ def outcome_problems(outcome, commits):
 def mode_problems(mode, spec, files, base="", tip=""):
     """Analysis and converge may only append tasks: they change nothing but the spec's tasks.md, and
     only at its end. Converge may also keep the spec's learnings.md (preset `learnings`) and
-    ledger.md (preset `ledger`)."""
+    ledger.md (preset `ledger`). Implementation reads the spec artifacts: under `specs/` it only
+    checks off tasks in the spec's tasks.md."""
+    if mode == "task":
+        return implement_problems(spec, files, base, tip)
     if mode not in ("analyze", "converge"):
         return []
     step = "the analysis" if mode == "analyze" else "converge"
@@ -264,6 +267,57 @@ def mode_problems(mode, spec, files, base="", tip=""):
         else:
             problems += appended_phase_problems(step, APPENDED_PHASES[mode], before, after)
     return problems
+
+
+TASK_CHECKBOX = re.compile(r"^(\s*- \[)[ xX](\] T\d+\b)", re.MULTILINE)
+PHASE_HEADING = re.compile(r"^## Phase \d+: (.+?)\s*$")
+# Tasks a human requested by reviewing the pull request; they may correct the spec's own documents.
+REVIEW_PHASE = "Review fixes"
+
+
+def implement_problems(spec, files, base, tip):
+    """Design artifacts (spec, plan, research, data model, contracts, quickstart) are inputs that
+    /speckit-plan writes and /speckit-implement only reads; drift between them and the code is
+    reconciled through review, never on an implementation run's own initiative. Only tasks of a
+    `Review fixes` phase, which a reviewer requested, may change the spec's documents."""
+    tasks_md = f"specs/{spec}/tasks.md"
+    before, after = (show(base, tasks_md), show(tip, tasks_md)) if base and tip and tasks_md in files else ("", "")
+    review = bool(after) and checked_off_phases(before, after) == {REVIEW_PHASE}
+    folder = f"specs/{spec}/"
+    problems = [f"`{path}` must not be changed by implementation; spec artifacts are its input, and it "
+                f"only checks off tasks in `{tasks_md}` (except in a `{REVIEW_PHASE}` phase)."
+                for path in sorted(files)
+                if path.startswith("specs/") and path != tasks_md and not (review and path.startswith(folder))]
+    if after and not checks_off_only(before, after):
+        problems.append(f"Implementation changed `{tasks_md}` beyond checking off tasks.")
+    return problems
+
+
+def checked_off_phases(before, after):
+    """Titles of the phases whose tasks `after` checks off."""
+    phases, title = set(), ""
+    for line, changed in zip(before.splitlines(), after.splitlines()):
+        heading = PHASE_HEADING.match(line)
+        title = heading.group(1) if heading else title
+        if line != changed:
+            phases.add(title)
+    return phases
+
+
+def checks_off_only(before, after):
+    """True when `after` differs from `before` only by task checkboxes turned from `[ ]` to `[X]`."""
+    old, new = before.splitlines(keepends=True), after.splitlines(keepends=True)
+    if len(old) != len(new):
+        return False
+    for line, changed in zip(old, new):
+        if line == changed:
+            continue
+        unchecked = TASK_CHECKBOX.match(line)
+        mark = unchecked.end(1) if unchecked else 0
+        if not unchecked or line[mark] != " " or changed[:mark] != line[:mark] \
+                or changed[mark:mark + 1] not in ("x", "X") or changed[mark + 1:] != line[mark + 1:]:
+            return False
+    return True
 
 
 def appended_phase_problems(step, title, before, after):
