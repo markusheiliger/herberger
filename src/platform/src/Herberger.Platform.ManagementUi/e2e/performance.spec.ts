@@ -2981,10 +2981,16 @@ test('reconciliation checks and retries acknowledge within 100 ms and 95% finish
     mock('POST', `${managerPath}/revoke`, lost);
     mock('GET', managerPath, unavailable);
     await button(`Revoke ${manager.displayName}`).click();
-    await initial('Revoke list-row Staff Manager', button('Revoke'), `POST ${managerPath}/revoke`, 'Revoking…', {
-      selector: alert,
-      text: `Revocation of ${manager.displayName} could not be confirmed. Use Check registration to try again. Do not repeat the revocation until its status is known.`,
-    });
+    await initial(
+      'Revoke list-row Staff Manager',
+      page.getByRole('dialog').getByRole('button', { name: 'Revoke Staff Manager', exact: true }),
+      `POST ${managerPath}/revoke`,
+      'Revoking…',
+      {
+        selector: alert,
+        text: `Revocation of ${manager.displayName} could not be confirmed. Use Check registration to try again. Do not repeat the revocation until its status is known.`,
+      },
+    );
     await check(
       'Check revoked registration',
       button(`Check registration: ${manager.displayName}`),
