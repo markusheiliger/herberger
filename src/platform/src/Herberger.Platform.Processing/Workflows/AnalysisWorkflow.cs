@@ -34,8 +34,9 @@ public sealed class AnalysisData
 /// <summary>
 /// Runs one analysis: creates the detection job, waits for its attempts to end, then creates the render job, and
 /// finally records the outcome and emails the requesting coach (research R7, FR-028–FR-033, FR-038a). The workflow
-/// only coordinates; Staff Managers do the processing. Every decision is re-read from the database, so a repeated
-/// step or a duplicate event changes nothing, and the workflow resumes after a restart (FR-034).
+/// only coordinates: Staff Managers discover and claim work and supervise Staff Containers. The assigned
+/// containers perform detection and rendering (FR-032). Every decision is re-read from the database, so a
+/// repeated step or a duplicate event changes nothing, and the workflow resumes after a restart (FR-027).
 /// </summary>
 public sealed class AnalysisWorkflow : IWorkflow<AnalysisData>
 {
