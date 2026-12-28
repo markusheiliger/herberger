@@ -5,10 +5,23 @@ import type { ManagedAnalysis, ManagedVideo } from '../src/api/types';
 import { administrator, baseURL, coach, failedAnalysisLinkVariable } from './environment';
 
 const managementApi = '**/api/management/v1';
+const unknownManagementPath = '/unknown-management-page';
 const fixtureAdmin = { id: 'fixture-admin', displayName: 'Admin', isAdministrator: true };
 
 async function stubAdministrator(page: Page): Promise<void> {
   await page.route(`${managementApi}/me`, (route) => route.fulfill({ json: fixtureAdmin }));
+}
+
+async function openManagementDocument(page: Page, path: string, title: string): Promise<void> {
+  const response = await page.goto(path);
+  // A readiness-gate response can load successfully in the browser without serving the app.
+  expect(response?.status(), `Platform document status for ${path}`).toBe(200);
+  expect(response?.headers()['content-type'], `Platform document content type for ${path}`).toMatch(/^text\/html\b/);
+  await expect(page).toHaveURL(new URL(path, baseURL).href);
+  await expect(
+    page.getByRole('main').getByRole('heading', { level: 1, name: title, exact: true }),
+    `Management UI heading after loading ${path}`,
+  ).toBeVisible();
 }
 
 /** Presses Tab until the target has focus, proving it is reachable with the keyboard alone. */
@@ -1690,15 +1703,24 @@ for (const [path, title] of [
   ['/invitations/test-token', 'Activate your account'],
   ['/recovery', 'Reset your password'],
   ['/recovery/test-token', 'Choose a new password'],
-  ['/unknown-management-page', 'Page not found'],
+  [unknownManagementPath, 'Page not found'],
 ]) {
   test(`direct entry to ${title} starts keyboard navigation at the skip link`, async ({ page }) => {
-    await page.goto(path);
-    await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
+    if (path === unknownManagementPath) {
+      await page.route(`${managementApi}/me`, (route) => route.fulfill({ status: 401 }));
+    }
+    await openManagementDocument(page, path, title);
+    const main = page.getByRole('main');
+    if (path === unknownManagementPath) {
+      await expect(
+        main.getByRole('link', { name: 'Sign in', exact: true }),
+        'Signed-out fixture rendered',
+      ).toBeVisible();
+    }
     await page.keyboard.press('Tab');
     await expect(page.getByRole('link', { name: 'Skip to main content' })).toBeFocused();
     await page.keyboard.press('Enter');
-    await expect(page.getByRole('main')).toBeFocused();
+    await expect(main).toBeFocused();
   });
 }
 
@@ -3437,9 +3459,8 @@ for (const [session, status] of [
               : { status },
           ),
     );
-    await page.goto('/unknown-management-page');
+    await openManagementDocument(page, unknownManagementPath, 'Page not found');
     const main = page.getByRole('main');
-    await expect(main.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible();
     switch (status) {
       case 401:
         await expect(main.getByRole('link', { name: 'Sign in', exact: true })).toBeVisible();
