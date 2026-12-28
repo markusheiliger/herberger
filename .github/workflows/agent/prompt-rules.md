@@ -62,8 +62,8 @@ issue they create. Leave `retry` out when only a fix outside this session (a sec
 change) can unblock it.
 
 When your `retry` tracks deferred work in `#<issue>` (for example a quarantined test), also add
-`"issue": {"title": "...", "body": "..."}`. The maintainer creates it from a pre-filled link, and
-later starts a new spec from it with `/speckit-specify #<number>`, which uses the issue's
+`"issue": {"title": "...", "body": "..."}`. The stop comment previews it, the maintainer creates it
+by posting `/issue`, and later starts a new spec from it with `/speckit-specify #<number>`, which uses the issue's
 `## Spec input` section as the feature description. Write it so that spec needs no clarification
 round:
 
@@ -74,7 +74,7 @@ round:
   issue (the pull request body's `Closes #<number>`) and pull request #{{pull_request}} as plain
   `#<number>` references, and link this run
   (`$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID`).
-- Keep the body under about 4,000 characters (it travels in a URL); summarize long evidence.
+- Keep the body under about 4,000 characters (the stop comment shows it); summarize long evidence.
 - Use exactly this structure, with every heading present:
 
 ```markdown

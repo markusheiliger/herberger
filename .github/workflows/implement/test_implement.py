@@ -9,6 +9,15 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent
+
+
+def load(name, path):
+    module_spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(module_spec)
+    module_spec.loader.exec_module(module)
+    return module
+
+
 spec = importlib.util.spec_from_file_location("implement", ROOT / "implement.py")
 implement = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(implement)
@@ -125,25 +134,18 @@ class DecideTests(unittest.TestCase):
         self.assertIn("plain `/retry`", noted[noted.index("<details>"):])
         self.assertNotIn("placeholder", implement.stop_comment("x", url, branch, "T480: quarantine it"))
 
-    def test_stop_comment_links_a_prefilled_tracking_issue_when_the_note_needs_one(self):
+    def test_stop_comment_recommends_issue_then_retry_when_the_note_needs_an_issue(self):
         retry = "T480: quarantine the test, tracked in #<issue>"
-        issue = {"title": "Flaky tests", "body": "## Spec input\n\n### Problem\nTests & more."}
-        with patch.dict(os.environ, {}, clear=True):
-            text = implement.stop_comment("Stopped.", "https://run", "specs/x", retry, issue, "o/r", 8)
-        link = re.search(r"\[Open a pre-filled tracking issue\]\((\S+)\)", text).group(1)
-        self.assertTrue(link.startswith("https://github.com/o/r/issues/new?title=Flaky%20tests&body=%23%23%20Spec"))
-        self.assertIn("Tests%20%26%20more.", link)
-        self.assertLess(text.index("pre-filled tracking issue"), text.index("/retry T480"))
-        self.assertNotIn("Issue description", text)
-        with patch.dict(os.environ, {}, clear=True):
-            long = implement.stop_comment("Stopped.", "https://run", "specs/x", retry,
-                                          {"title": "Flaky tests", "body": "word " * 3000}, "o/r", 8)
-        self.assertIn("<summary>Issue description</summary>", long)
-        self.assertLessEqual(len(re.search(r"\]\((https://github.com/o/r/issues/new\S+)\)", long).group(1)),
-                             implement.MAX_ISSUE_URL)
-        with patch.dict(os.environ, {}, clear=True):
-            plain = implement.stop_comment("Stopped.", "https://run", "specs/x", "T480: quarantine it", issue, "o/r", 8)
-        self.assertNotIn("tracking issue", plain)
+        issue = {"title": "Flaky -- tests", "body": "## Spec input\n\n### Problem\nTests & more."}
+        text = implement.stop_comment("Stopped.", "https://run", "specs/x", retry, issue)
+        self.assertIn("```\n/issue\n/retry T480: quarantine the test, tracked in #<issue>\n```", text)
+        self.assertNotIn("issues/new", text)
+        self.assertLess(text.index("/issue\n/retry"), text.index("Tracking issue preview"))
+        commands_issue = load("commands_issue", ROOT.parent / "commands" / "issue.py")
+        match = commands_issue.PREVIEW.search(text)
+        self.assertEqual(("Flaky - - tests", retry, issue["body"]), match.groups())
+        plain = implement.stop_comment("Stopped.", "https://run", "specs/x", "T480: quarantine it", issue)
+        self.assertNotIn("/issue", plain)
 
     def test_a_stop_warns_and_links_its_comment_in_the_summary(self):
         class FakeGitHub:
