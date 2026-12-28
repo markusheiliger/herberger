@@ -22,6 +22,10 @@ on:
         description: Number of the spec's pull request
         type: string
         required: true
+      note:
+        description: Note of the `/retry` that continued implementation; reaches every session's prompt
+        type: string
+        default: ''
     outputs:
       outcome:
         description: The agent's outcome, for example `committed`, `converged`, `environment` or `noop`
@@ -29,6 +33,9 @@ on:
       reason:
         description: The agent's reason as a JSON string; for `noop` it says what a human must do
         value: ${{ jobs.agent.outputs.reason }}
+      retry:
+        description: For `noop`, the `/retry` note the agent suggests to a maintainer, as a JSON string
+        value: ${{ jobs.agent.outputs.retry }}
       push_commit_sha:
         description: The pushed commit; empty when nothing was published
         value: ${{ jobs.publish.outputs.push_commit_sha }}
@@ -53,6 +60,7 @@ jobs:
     outputs:
       outcome: ${{ steps.agent.outputs.outcome }}
       reason: ${{ steps.agent.outputs.reason }}
+      retry: ${{ steps.agent.outputs.retry }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -101,6 +109,7 @@ jobs:
         run: python workflow-source/.github/workflows/agent/agent.py run
         env:
           PULL_REQUEST: ${{ inputs.pull_request }}
+          NOTE: ${{ inputs.note }}
           MODEL: ${{ vars.SPECKIT_AGENT_MODEL || 'auto' }}
           MAX_AI_CREDITS: ${{ vars.SPECKIT_AGENT_MAX_CREDITS }}
           # Approves all tools and trusts the checkout, so repository hooks in .github/hooks load too.

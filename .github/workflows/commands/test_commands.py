@@ -62,6 +62,19 @@ class CommandsTests(unittest.TestCase):
         retry.handle(context, "")
         self.assertIn("convertPullRequestToDraft", next(d["query"] for _, p, d in context.github.calls if p == "/graphql"))
 
+    def test_retry_passes_its_note_to_the_next_run(self):
+        context = FakeContext(["speckit:spec", "speckit:status:failed"])
+        retry.handle(context, "T480: quarantine the test,\n tracked in #9.")
+        dispatch = next(d for m, p, d in context.github.calls if p.endswith("/dispatches"))
+        self.assertEqual("T480: quarantine the test, tracked in #9.", dispatch["inputs"]["note"])
+        context = FakeContext(["speckit:spec", "speckit:status:failed"])
+        retry.handle(context, "")
+        dispatch = next(d for m, p, d in context.github.calls if p.endswith("/dispatches"))
+        self.assertEqual("", dispatch["inputs"]["note"])
+        context = FakeContext(["speckit:spec", "speckit:status:failed"])
+        retry.handle(context, "x" * (retry.MAX_NOTE + 1))
+        self.assertFalse(any(p.endswith("/dispatches") for _, p, _ in context.github.calls))
+
 
 if __name__ == "__main__":
     unittest.main()

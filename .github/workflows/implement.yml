@@ -34,6 +34,10 @@ on:
         description: Commit the last test run passed on; the run reviews while the branch is still at it
         type: string
         default: ''
+      note:
+        description: Note of the `/retry` that continued implementation, kept until a task phase is done
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -50,6 +54,7 @@ env:
   FIX_ROUND: ${{ inputs.fix_round }}
   PROOF_ROUND: ${{ inputs.proof_round }}
   TESTED: ${{ inputs.tested }}
+  NOTE: ${{ inputs.note }}
 
 jobs:
   decide:
@@ -128,6 +133,7 @@ jobs:
       branch: ${{ inputs.branch }}
       spec: ${{ needs.decide.outputs.spec }}
       pull_request: ${{ needs.decide.outputs.pull_request }}
+      note: ${{ inputs.note }}
     secrets: inherit
 
   converge:
@@ -144,6 +150,7 @@ jobs:
       branch: ${{ inputs.branch }}
       spec: ${{ needs.decide.outputs.spec }}
       pull_request: ${{ needs.decide.outputs.pull_request }}
+      note: ${{ inputs.note }}
     secrets: inherit
 
   merge:
@@ -160,6 +167,7 @@ jobs:
       branch: ${{ inputs.branch }}
       spec: ${{ needs.decide.outputs.spec }}
       pull_request: ${{ needs.decide.outputs.pull_request }}
+      note: ${{ inputs.note }}
     secrets: inherit
 
   # build's platform job publishes its image on main pushes only, but a caller must still
@@ -195,6 +203,7 @@ jobs:
       branch: ${{ inputs.branch }}
       spec: ${{ needs.decide.outputs.spec }}
       pull_request: ${{ needs.decide.outputs.pull_request }}
+      note: ${{ inputs.note }}
     secrets: inherit
 
   # Runs after a passing test while the branch is still at the tested commit: marks the spec
@@ -285,6 +294,10 @@ jobs:
             ${{ needs.decide.outputs.action == 'task' && needs.implement.outputs.reason
             || needs.decide.outputs.action == 'converge' && needs.converge.outputs.reason
             || needs.decide.outputs.action == 'merge' && needs.merge.outputs.reason || '' }}
+          AGENT_RETRY: >-
+            ${{ needs.decide.outputs.action == 'task' && needs.implement.outputs.retry
+            || needs.decide.outputs.action == 'converge' && needs.converge.outputs.retry
+            || needs.decide.outputs.action == 'merge' && needs.merge.outputs.retry || '' }}
           PUSHED: >-
             ${{ needs.decide.outputs.action == 'task' && needs.implement.outputs.push_commit_sha
             || needs.decide.outputs.action == 'converge' && needs.converge.outputs.push_commit_sha
@@ -295,4 +308,5 @@ jobs:
           ANALYZE_RESULT: ${{ needs.analyze.result }}
           ANALYZE_OUTCOME: ${{ needs.analyze.outputs.outcome }}
           ANALYZE_REASON: ${{ needs.analyze.outputs.reason }}
+          ANALYZE_RETRY: ${{ needs.analyze.outputs.retry }}
           ANALYZE_PUSHED: ${{ needs.analyze.outputs.push_commit_sha }}

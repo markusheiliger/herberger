@@ -34,12 +34,15 @@ Each run does one step and dispatches the next run on the default branch. Standa
 
 Environment: GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_REF_NAME, DEFAULT_BRANCH, BRANCH,
 GITHUB_RUN_ID, GITHUB_SERVER_URL, GITHUB_OUTPUT, and the workflow inputs ISSUE, CONVERGED,
-FIX_ROUND, PROOF_ROUND, TESTED. `decide` reads SYNC_TOKEN (`app` when the checkout uses
-the Spec Kit app token, which can push workflow files; `failed` when the app is configured but its
-token could not be created) and BRANCH_CHECKOUT (the outcome of checking out the spec branch).
-`finish` also reads ACTION, OPEN, PHASE, AGENT_RESULT, AGENT_OUTCOME, AGENT_REASON, PUSHED,
-TEST_RESULT, TESTED_SHA, REVIEW_RESULT, ANALYZE_RESULT, ANALYZE_OUTCOME and ANALYZE_PUSHED. The agent branches call
-agent.yml.
+FIX_ROUND, PROOF_ROUND, TESTED and NOTE (the `/retry` note, carried until a task phase is done).
+`decide` reads SYNC_TOKEN (`app` when the checkout uses the Spec Kit app token, which can push
+workflow files; `failed` when the app is configured but its token could not be created) and
+BRANCH_CHECKOUT (the outcome of checking out the spec branch). `finish` also reads ACTION, OPEN,
+PHASE, AGENT_RESULT, AGENT_OUTCOME, AGENT_REASON, AGENT_RETRY, PUSHED, TEST_RESULT, TESTED_SHA,
+REVIEW_RESULT, ANALYZE_RESULT, ANALYZE_OUTCOME, ANALYZE_REASON, ANALYZE_RETRY and ANALYZE_PUSHED.
+A stop comment recommends one `/retry`: with the agent's suggested note (AGENT_RETRY,
+ANALYZE_RETRY) when it has one, otherwise a plain `/retry` after fixing the cause. The agent
+branches call agent.yml.
 """
 
 import json
@@ -278,7 +281,8 @@ class Run:
         self.url = run_url(github.repository)
         self.inputs = {"issue": self.issue, "branch": self.branch, "converged": env("CONVERGED", "false"),
                        "fix_round": int(env("FIX_ROUND", "0")),
-                       "proof_round": int(env("PROOF_ROUND", "0"))}
+                       "proof_round": int(env("PROOF_ROUND", "0")),
+                       "note": env("NOTE")}
         self.lines = []
 
     def log(self, message):
@@ -293,6 +297,9 @@ class Run:
         # A spec with open tasks, or whose tasks this run implemented, is not converged by definition.
         if open_ids or env("ACTION") == "task":
             inputs["converged"] = "false"
+        # A `/retry` note settles the work that stopped; once a task phase is done it has served.
+        if env("ACTION") == "task":
+            inputs["note"] = ""
         action, planned = decide_action(open_ids, inputs["converged"] == "true", bool(inputs["tested"]))
         phase = tasks.current_phase(text) if action == "task" else None
         # A run that implements tasks is always titled with its phase, whatever reason the caller gives.
@@ -316,13 +323,11 @@ class Run:
         except RuntimeError as error:
             self.log(f"Could not update the phase comment: {error}")
 
-    def fail(self, reason):
+    def fail(self, reason, retry=""):
         issue = self.github.get(f"issues/{self.issue}")
         labels = [l for l in label_names(issue) if not l.startswith(STATUS_PREFIX)] + [FAILED]
         self.github.set_labels(self.issue, labels)
-        message = (f"Implement stopped: {reason}\n\nRun: {self.url}\n\n"
-                   f"Fix the cause, then comment on the pull request to continue:\n\n"
-                   + command_block("/retry"))
+        message = stop_comment(reason, self.url, self.branch, retry)
         self.github.comment(self.issue, message)
         if self.pull:
             self.github.comment(self.pull, message)
@@ -353,6 +358,24 @@ class Run:
         if handoff:
             self.github.upsert_comment(self.pull, f"<!-- speckit-handoff: {self.spec} -->", handoff)
         self.log("Marked the spec Implemented and the pull request ready for review.")
+
+
+def stop_comment(reason, url, branch, retry=""):
+    """The comment of a stopped implementation: one recommended `/retry` to continue, with the others
+    collapsed. `retry` is the note the agent suggests; without one, fixing the cause comes first."""
+    head = f"Implement stopped: {reason}\n\nRun: {url}\n\n"
+    fix = f"Fix the cause yourself on `{branch}`, then continue with a plain `/retry`."
+    decide = ("Decide how the agent should finish the stopped work, then continue with "
+              "`/retry <your decision>`; the next attempt follows your note.")
+    if retry:
+        placeholder = (" Replace each `<...>` placeholder first, for example with the number of an "
+                       "issue you create." if re.search(r"<[^<>]+>", retry) else "")
+        return (head + "**Recommended:** comment this on the pull request. The next attempt follows "
+                "your note as your decision for the stopped work." + placeholder + "\n\n"
+                + command_block(f"/retry {retry}")
+                + f"\n\n<details><summary>Other ways to continue</summary>\n\n- {decide}\n- {fix}\n\n</details>")
+    return (head + f"**Recommended:** {fix}\n\n" + command_block("/retry")
+            + f"\n\n<details><summary>Other ways to continue</summary>\n\n- {decide}\n\n</details>")
 
 
 def section(text, title):
@@ -461,6 +484,7 @@ def finish():
     action, before = env("ACTION"), int(env("OPEN", "0"))
     succeeded = agent_finished(env("AGENT_RESULT"), env("AGENT_OUTCOME"), env("PUSHED"))
     reason = agent_reason("AGENT_REASON")
+    retry = agent_reason("AGENT_RETRY")
     try:
         if action == "skip":
             run.log("Nothing to do.")
@@ -471,7 +495,7 @@ def finish():
             if not succeeded or not env("PUSHED") or remaining >= before:
                 run.report_phase("stopped", reason)
                 run.fail(with_reason("The agent did not complete the next task phase.", reason,
-                                     "Its run explains what is missing."))
+                                     "Its run explains what is missing."), retry)
             else:
                 run.report_phase("done", reason)
                 run.next()
@@ -479,12 +503,12 @@ def finish():
             if not succeeded or not env("PUSHED"):
                 run.fail(manual_merge(run.branch, run.default_branch, with_reason(
                     f"The agent could not resolve the conflicts of merging `{run.default_branch}`.", reason,
-                    "Its run explains why.") + "\n\n"))
+                    "Its run explains why.") + "\n\n"), retry)
             else:
                 run.next()
         elif action == "converge":
             if not succeeded:
-                run.fail(with_reason("Converge did not finish.", reason, "Its run explains why."))
+                run.fail(with_reason("Converge did not finish.", reason, "Its run explains why."), retry)
             else:
                 # A round that appended tasks leaves them open, and next() never treats open tasks as
                 # converged. A round that only kept its records (learnings, ledger) appended none.
@@ -494,7 +518,7 @@ def finish():
                               env("ANALYZE_PUSHED"), run.inputs["fix_round"], run.inputs["proof_round"],
                               agent_reason("ANALYZE_REASON"))
             if step[0] == "fail":
-                run.fail(step[2])
+                run.fail(step[2], agent_reason("ANALYZE_RETRY"))
             elif step[0] == "next":
                 run.next(reason=step[2], **step[1])
             elif tasks.open_tasks(tasks_text(run.spec)):

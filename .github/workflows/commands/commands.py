@@ -2,7 +2,7 @@
 
 A command is the first word of a comment. Each command lists the events it accepts:
 
-  /retry         pull request conversation comment (issue_comment)                         -> retry.py
+  /retry [note]  pull request conversation comment (issue_comment)                         -> retry.py
 
 Review findings need no command: the Review workflow turns unresolved review threads into tasks.
 

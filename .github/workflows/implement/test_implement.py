@@ -92,6 +92,38 @@ class DecideTests(unittest.TestCase):
             implement.Run(fake).next(reason="proof run", converged="true", proof_round=1)
         self.assertEqual("proof run", fake.dispatch_args[2]["reason"])
 
+    def test_retry_note_is_carried_until_a_task_phase_is_done(self):
+        class FakeGitHub:
+            repository = "o/r"
+
+            def dispatch(self, workflow, ref, inputs):
+                self.inputs = inputs
+
+        fake = FakeGitHub()
+        values = {"ISSUE": "7", "BRANCH": "specs/example", "DEFAULT_BRANCH": "main", "NOTE": "T480: quarantine"}
+        with patch.dict(os.environ, {**values, "ACTION": "merge"}, clear=True), \
+                patch.object(implement, "tasks_text", return_value=""):
+            implement.Run(fake).next()
+        self.assertEqual("T480: quarantine", fake.inputs["note"])
+        with patch.dict(os.environ, {**values, "ACTION": "task"}, clear=True), \
+                patch.object(implement, "tasks_text", return_value=""):
+            implement.Run(fake).next()
+        self.assertEqual("", fake.inputs["note"])
+
+    def test_stop_comment_recommends_one_retry(self):
+        url, branch = "https://run", "specs/x"
+        plain = implement.stop_comment("No token.", url, branch)
+        self.assertIn("**Recommended:** Fix the cause yourself on `specs/x`", plain)
+        self.assertIn("```\n/retry\n```", plain)
+        self.assertIn("`/retry <your decision>`", plain)
+        noted = implement.stop_comment("T480 could not be reproduced.", url, branch,
+                                       "T480: quarantine the test, tracked in #<issue>")
+        self.assertIn("```\n/retry T480: quarantine the test, tracked in #<issue>\n```", noted)
+        self.assertIn("Replace each `<...>` placeholder", noted)
+        self.assertLess(noted.index("/retry T480"), noted.index("<details>"))
+        self.assertIn("plain `/retry`", noted[noted.index("<details>"):])
+        self.assertNotIn("placeholder", implement.stop_comment("x", url, branch, "T480: quarantine it"))
+
     def test_open_or_just_implemented_tasks_are_not_converged(self):
         class FakeGitHub:
             repository = "o/r"
