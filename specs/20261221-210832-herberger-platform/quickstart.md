@@ -16,16 +16,20 @@ development prerequisites, not support claims (Principle IV).
 
 ## 1. Quality gates (Principle VI)
 
-```powershell
-dotnet format src/platform --verify-no-changes
-dotnet build src/platform -warnaserror
-npm --prefix src/platform/src/Herberger.Platform.ManagementUi run lint
-npm --prefix src/platform/src/Herberger.Platform.ManagementUi run typecheck
-```
+1. Follow [Prepare Platform](../../src/platform/actions/prepare/README.md) from the repository
+   root to restore the .NET and npm packages and install Playwright Chromium and its dependencies.
+2. Follow [Build Platform](../../src/platform/actions/build/README.md) to run the quality gates
+   and build the .NET solution, the Management UI and the local `herberger-platform:ci` image.
 
 **Expected**: no formatting changes, no warnings, and no lint or type errors.
 
 ## 2. Automated suites (Principle VII)
+
+After §1, follow the [AppHost HTTPS prerequisites](../../src/platform/src/Herberger.Platform.AppHost/README.md#development-prerequisites)
+to trust the development certificate for the Aspire smoke test. On Linux, keep `SSL_CERT_DIR`
+set in the shell that runs the integration suite. Then run the suites below as described in
+[Test Platform](../../src/platform/actions/test/README.md). Compose smoke tests use the local
+`herberger-platform:ci` image; Playwright's default setup uses the built API and UI.
 
 ```powershell
 dotnet test --project src/platform/tests/unit/Herberger.Platform.UnitTests --no-build

@@ -7,9 +7,18 @@ The integration suite includes local orchestration, restart recovery and Compose
 checks. The action provisions the runner's user-scoped HTTPS development certificate for the
 Aspire smoke test and stops on the first failed suite.
 
-Before running the same suites locally, set up HTTPS using the
-[AppHost prerequisites](../../src/Herberger.Platform.AppHost/README.md#development-prerequisites).
-Run the suites from the repository root:
+From a clean checkout, run these steps in order from the repository root:
+
+1. Follow [Prepare Platform](../prepare/README.md) to restore the .NET and npm packages and
+   install Playwright Chromium and its system dependencies.
+2. Follow [Build Platform](../build/README.md) to run the quality gates and build the .NET
+   solution, Management UI and local `herberger-platform:ci` image. Playwright's default
+   setup starts the built API and serves the built UI. Compose smoke tests use the local image.
+3. Follow the [AppHost HTTPS prerequisites](../../src/Herberger.Platform.AppHost/README.md#development-prerequisites)
+   to trust the development certificate for the Aspire smoke test. On Linux, set `SSL_CERT_DIR`
+   as documented and keep it exported in the shell running the integration suite.
+
+Then run the suites from the repository root:
 
 ```bash
 dotnet test --project src/platform/tests/unit/Herberger.Platform.UnitTests --no-build
