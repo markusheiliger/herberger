@@ -497,6 +497,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Open question**: Which clean, complete integration run establishes acceptance for this revision? Focused checks do not replace the full-suite gate.
 - **Evidence**: The full .NET integration run produced no test result before it was stopped after more than 11 minutes on the convergence runner. The output did not identify an individual failing test. The other suites and targeted checks provide separate evidence.
 
+### OD13: Coach-visible status between job attempts
+
+- **Quality word**: failure state with a reason and the next available action.
+- **Requirement**: US4/AC4, FR-030, FR-033; `contracts/client-api.md`: Analyses.
+- **Open question**: Does US4/AC4 refer only to terminal analysis failure, or should the Client also show a safe indication that an attempt failed and will be retried, without marking the analysis failed while attempts remain?
+- **Evidence**: `JobCoordinator.cs` returns a retrying detection job to `waiting` and leaves a retrying render at `rendering`. `AnalysisWorkflow.cs` persists the coach-visible failure reason when the retries are exhausted. The detection and render cases in `AnalysisWorkflowTests.cs` verified both the intermediate stages and terminal failure. The Client contract defines stage and failure reason but does not define an intermediate retry indicator.
+
 ## Round log
 
 - 2026-12-26 · Phase 88 · gaps 2 · settled 0 · new open decisions 0
@@ -563,3 +570,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-28 · Phase 147 · gaps 1 · settled 5 · new open decisions 1
 - 2026-12-28 · Phase 148 · gaps 1 · settled 5 · new open decisions 0
 - 2026-12-28 · Phase 149 · gaps 2 · settled 5 · new open decisions 1
+- 2026-12-28 · no tasks · gaps 0 · settled 3 · new open decisions 1
