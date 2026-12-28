@@ -123,6 +123,7 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         var completed = await client.SendAsync(HttpMethod.Post, $"/matches/{matchId}/videos/uploads/{uploadId}/complete");
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, completed.StatusCode);
+        Assert.NotNull(completed.Headers.RetryAfter);
         Assert.Equal("https://herberger.app/problems/dependency-unavailable", await ManagementSession.ProblemTypeAsync(completed));
         Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.video"));
         Assert.Equal("open", await Seed.QueryAsync<string>(factory, "SELECT status FROM app.upload_session WHERE id = @uploadId", new { uploadId }));
