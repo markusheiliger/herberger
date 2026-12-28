@@ -260,6 +260,7 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T421
 - **Occurrences**: Management UI `src/pages/StaffManagers.tsx` (page introduction calls Staff Managers computers and says they see only jobs they have claimed, despite the available-jobs discovery contract).
 - **Additional task and occurrence (T473)**: The public summary in `Herberger.Platform.Processing/Workflows/AnalysisWorkflow.cs` says Staff Managers do the processing. Staff Managers discover and claim work and supervise the Staff Containers that run detection or rendering. The summary also cites FR-034 (one stamp per club) for restart persistence instead of FR-027.
+- **Additional task and occurrences (T487)**: `data-model.md` Authorization Rules describes Manager discovery as kind and resource needs only and omits the self-registration read. `ManagerEndpoints.cs` also omits the job ID in its discovery summary. `contracts/staff-api.md` and the live contract tests describe the additional claim metadata and the Manager's own registration, without granting access to job inputs.
 
 ### Team archive reconciliation timing
 
@@ -512,6 +513,7 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T468, T475.
 - **Occurrences**: The general Errors section of `contracts/http-conventions.md` and the error decision in `research.md` R13 omit the exception implemented by `ReadinessMiddleware.cs` and described by the Health section. `ReadinessTests.cs` distinguishes probe status from gated-request problems.
 - **Additional occurrences**: All three v1 OpenAPI documents have an unreferenced `NotReady` component; existing operation-level dependency `503` entries do not describe the readiness gate. `contracts/operations.md` omits `dependency-unavailable` with check `bootstrap`; `ReadinessTests.cs` verifies this probe status and the separate `not-ready` response on ordinary requests.
+- **Additional task and occurrence (T488)**: `research.md` R8 lists only `initializing` and `initialization-failed` before readiness. The Operations and HTTP contracts and `ReadinessTests.cs` already also distinguish `dependency-unavailable` for bootstrap-status reads, PostgreSQL and object-store failures.
 
 ### HEAD in consumer media endpoint tables
 
@@ -561,6 +563,34 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Sources**: Plan data model; FR-003 and FR-004; Constitution II and V.
 - **Tasks**: T481.
 - **Occurrences**: `data-model.md` Authorization Rules attributes all checks to Domain; the live map spans `Policies.cs`, `MemberValidationHandler.cs`, `StaffCredentialHandler.cs`, `CanCoachTeamQuery.sql`, `CoachWriteAccess.cs` and `AdministratorWrite.cs`.
+
+### Access Denial recording after a transient write failure
+
+- **Rule**: An authorization denial must retain an administrator-reviewable audit entry even when its first write fails transiently, without changing the standard public denial or exposing route values.
+- **Sources**: FR-005; research R13; original T029.
+- **Tasks**: T483
+- **Occurrences**: `AccessDenialRecorder.cs` catches a PostgreSQL failure or timeout and logs it without preserving the entry for retry. Policy failures and explicit denials in `DenialResultHandler.cs`, protected-write authorization checks and the Staff outcome denial in `JobEndpoints.cs` use the same recorder.
+
+### Accurate accessibility verification scope
+
+- **Rule**: Describe what the default browser checks verify, what is quarantined, and what requires manual review without claiming full WCAG or all-task keyboard acceptance from automated checks alone.
+- **Sources**: SC-007; plan: Testing; `quickstart.md` §2 and §7.2; `contracts/management-api.md` UI behavior; original T059/T127.
+- **Tasks**: T484
+- **Occurrences**: `quickstart.md` §2 lists keyboard completion of administrative tasks as default e2e evidence, and `contracts/management-api.md` attributes the full accessibility requirement to e2e. The plan's Constitution Check VIII and research R15 name axe without clearly delimiting manual evidence. `plan.md` Complexity Tracking records the #9 exception for one live walkthrough and `e2e/administration.spec.ts` retains separate real sign-in, focus and axe checks.
+
+### Shipped identifier conventions
+
+- **Rule**: The data model distinguishes Platform-generated UUIDv7 IDs, unchanged caller-selected creation UUIDs and storage keys that are not single UUIDs.
+- **Sources**: Plan data model; `contracts/management-api.md` Administration; original T015.
+- **Tasks**: T485
+- **Occurrences**: `data-model.md` Conventions presents UUIDv7 `id` primary keys as universal. Members, teams and Staff Managers preserve Management UI creation UUIDs; the migrations also use composite and non-UUID keys.
+
+### Bootstrap versus last-active-administrator protection
+
+- **Rule**: Document the invited first administrator at bootstrap separately from the transactional protection against removing the last active administrator.
+- **Sources**: FR-012; plan data model; `contracts/operations.md` `initialize`; research R12.
+- **Tasks**: T486
+- **Occurrences**: `data-model.md` Member says an active administrator always exists, although `InitializeCommand.cs` queues the first invitation before account activation. `research.md` R12 attributes the last-administrator rule to guarded updates; `AdministratorWrite.cs` and `MembersEndpoints.cs` serialize administrator changes and count active administrators before the versioned update.
 
 ## Open spec decisions
 
@@ -751,3 +781,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-28 · Phase 162 · gaps 3 · settled 4 · new open decisions 0
 - 2026-12-28 · Phase 163 · gaps 2 · settled 3 · new open decisions 0
 - 2026-12-28 · Phase 164 · gaps 3 · settled 3 · new open decisions 0
+- 2026-12-28 · Phase 165 · gaps 6 · settled 3 · new open decisions 0
