@@ -299,9 +299,10 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 
 - **Rule**: Keyboard regression scenarios must establish their intended session and complete draft values before exercising the behavior under test. Incidental authentication or keyboard-entry races must not make the full automated suite flaky; retain separate real authentication and keyboard-only coverage.
 - **Sources**: Constitution VII; plan: testing and quality tooling (research R15); T059/T127.
-- **Tasks**: T431, T433
+- **Tasks**: T431, T433, T449
 - **Occurrences**: Management UI `e2e/administration.spec.ts` shared `signIn`, `keyboardFill`, `keyboardPress` and `tabTo` setup. The background-result dismissal regression timed out during sign-in with no signed-in session; the Staff Manager dialog-return regression submitted only `R` from its intended `Runner <UUID>` name and waited for the wrong secret dialog. Each passed in the other full run, and the six initial browser failures passed together in isolation. The serial full suite still failed on the Staff Manager case; the investigation must distinguish test setup from a demonstrated application focus/input race.
 - **Additional occurrences (T433)**: In `e2e/administration.spec.ts`, the full suite timed out before the 320-CSS-pixel Media reflow test could reach the seeded video's Delete button via `keyboardPress`. Its stubbed session and video list are part of setup, not the behavior under test. Three isolated runs passed, so the failure does not yet identify an application reflow or focus defect.
+- **Additional occurrences (T449)**: The shared frozen-clock receipt-focus fixture in `e2e/administration.spec.ts` advances exactly five seconds from visible acknowledgement rather than synchronizing with the receipt poll scheduled by `src/components/BackgroundOperations.tsx`. The email-delivery denial variant timed out with the receipt still pending, before moving focus to Retry. All video, artifact and email variants passed on focused rerun; this does not demonstrate a product focus failure.
 
 ### Access-denial auditing for rejected account links
 
@@ -467,6 +468,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Open question**: Do the Platform-side live claim and job-credential tests close this feature's acceptance checks, with the real container handoff and SDK evidence deferred to Staff implementation?
 - **Evidence**: `StaffManagerContractTests.cs`, `JobCredentialIsolationTests.cs` and `AppHostSmokeTests.cs` exercise the Platform-side boundaries. The Manager and SDK are scaffolds in this checkout; the feature explicitly excludes their internal behavior, so this runner cannot demonstrate actual handoff or make the real SDK call.
 
+### OD11: Scope of analysis results visible to administrators
+
+- **Quality word**: results visible.
+- **Requirement**: FR-033, FR-013; `contracts/management-api.md`: Analyses.
+- **Open question**: Is the administrative inventory of artifact kinds and sizes sufficient, or must administrators be able to inspect some artifact content without gaining desktop Client coaching or video-review features?
+- **Evidence**: Management `AnalysesEndpoints.cs` returns artifact metadata and `AnalysisDetails.tsx` displays kind and size, not content. The Management contract promises club-wide workflow status and the Client contract exposes the actual result streams. FR-013 keeps video review in the Client.
+
 ## Round log
 
 - 2026-12-26 · Phase 88 · gaps 2 · settled 0 · new open decisions 0
@@ -530,3 +538,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 144 · gaps 5 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 145 · gaps 6 · settled 6 · new open decisions 3
 - 2026-12-28 · Phase 146 · gaps 2 · settled 5 · new open decisions 1
+- 2026-12-28 · Phase 147 · gaps 1 · settled 5 · new open decisions 1
