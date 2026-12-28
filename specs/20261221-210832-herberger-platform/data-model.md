@@ -322,8 +322,14 @@ erDiagram
 
 ## Authorization Rules
 
-These rules are implemented in `Herberger.Platform.Domain` and checked before any data is
-read (FR-003).
+Authorization is enforced in layers (FR-003). API policies select the credential scheme and
+required role for each protected endpoint. `MemberValidationHandler` rechecks the member's
+status, security stamp and, where required, administrator access; `StaffCredentialHandler`
+validates the Manager registration or job attempt. Resource-scoped queries enforce read access:
+for example, `CanCoachTeamQuery` requires an assignment to a non-archived team. Transactional
+guards recheck authorization for protected writes: `CoachWriteAccess` rechecks the caller and
+team or match scope, and `AdministratorWrite` rechecks administrator access before applying the
+write in the same transaction.
 
 | Caller | May access |
 |---|---|
