@@ -6,7 +6,7 @@ compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: Markus Heiliger
   source: extension:herberger
-  version: 0.7.0
+  version: 0.8.0
 ---
 
 # Herberger Issue Skill
@@ -37,7 +37,7 @@ The input is the feature description passed to the specify command.
 ## Steps
 
 1. If the input is not one issue reference, report outcome `skip`.
-2. Run `python3 .specify/extensions/herberger/scripts/issue.py <reference>` from the project root and parse the single JSON object it prints.
+2. Run `python .specify/extensions/herberger/scripts/issue.py <reference>` from the project root and parse the single JSON object it prints.
    A non-zero exit code means `status` is `error`; the JSON is still printed.
 3. If `status` is `error`, report outcome `error` with the helper's `error` and how to fix it
    (for example `gh auth login`). Do not continue with the reference as the description.
@@ -58,6 +58,7 @@ SOURCE_ISSUE=<url>
 
 When the outcome is `resolved`, the native specify command and every later `before_specify` hook
 must use the fenced `feature_description` as the feature description, verbatim, in place of the
-issue reference. Its first line, `Source issue: <url>`, links the spec to the issue. When the
+issue reference. Its first line, `Source issue: <url>`, links the spec to the issue: the
+dependencies hook after specify records it in the spec's `**Source issues**` field. When the
 outcome is `error`, the native specify command must stop and report the error instead of
 creating a spec from the bare reference.

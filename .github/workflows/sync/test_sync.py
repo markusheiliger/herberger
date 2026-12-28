@@ -23,9 +23,17 @@ OLD = "20261216-221706-old"
 
 
 class FakeGitHub(sync.GitHub):
-    def __init__(self, issues, blocked_by=None, commits=None):
+    def __init__(self, issues, blocked_by=None, commits=None, others=None):
         super().__init__("token", "o/r")
         self.issues, self.blocked_by, self.commits, self.calls = issues, blocked_by or {}, commits or {}, []
+        self.others = others or {}
+
+    def get(self, path, accept_missing=False):
+        return self.others.get(int(path.split("/")[1]))
+
+    def graphql(self, query, variables):
+        self.calls.append(("GRAPHQL", query, variables))
+        return {}
 
     def paginate(self, path, key=None):
         if path.startswith("labels"):
@@ -44,14 +52,15 @@ class FakeGitHub(sync.GitHub):
 
 
 def graph_spec(spec_id, status="Draft", dependencies=(), superseded_by=(), tasks=None, checks=(),
-               workflow_tasks=()):
+               workflow_tasks=(), source_issues=()):
     return {"workflow_tasks": list(workflow_tasks), "id": spec_id, "path": f"specs/{spec_id}", "title": spec_id, "status": status,
             "dependencies": [{"id": d, "reason": "needed"} for d in dependencies], "supersedes": [],
-            "superseded_by": list(superseded_by), "tasks": tasks, "checks": list(checks), "errors": []}
+            "superseded_by": list(superseded_by), "tasks": tasks, "checks": list(checks), "errors": [],
+            "source_issues": list(source_issues)}
 
 
 def issue(number, spec_id, labels, state="open", assignees=()):
-    return {"number": number, "id": number * 100, "title": spec_id, "state": state,
+    return {"number": number, "id": number * 100, "node_id": f"I_{number}", "title": spec_id, "state": state,
             "body": f"<!-- speckit-spec: {spec_id} -->", "labels": [{"name": l} for l in labels],
             "assignees": [{"login": a} for a in assignees]}
 
@@ -59,8 +68,8 @@ def issue(number, spec_id, labels, state="open", assignees=()):
 class SyncTests(unittest.TestCase):
     context = {"server": "https://github.com", "repository": "o/r", "ref": "main", "sha": "abcdef0"}
 
-    def run_sync(self, graph_specs, issues, blocked_by=None, commits=None):
-        fake = FakeGitHub(issues, blocked_by, commits)
+    def run_sync(self, graph_specs, issues, blocked_by=None, commits=None, others=None):
+        fake = FakeGitHub(issues, blocked_by, commits, others)
         sync.sync(fake, {"specs": {s["id"]: s for s in graph_specs}}, self.context, lambda _: None)
         return fake.calls
 
@@ -113,6 +122,23 @@ class SyncTests(unittest.TestCase):
                                          {"login": "github-actions[bot]", "type": "Bot"}, None]})
         self.assertIn(("POST", "issues/1/assignees", {"assignees": ["bob"]}), calls)
         self.assertFalse(any(m == "DELETE" and "assignees" in p for m, p, _ in calls))
+
+    def test_closes_open_source_issues_as_duplicates_of_the_spec_issue(self):
+        calls = self.run_sync(
+            [graph_spec(LAYOUT), graph_spec(PLATFORM, source_issues=[9, 12, 13, 14, 15, 1])],
+            [issue(1, LAYOUT, ["speckit:spec"]), issue(2, PLATFORM, ["speckit:spec"])],
+            others={9: {"number": 9, "node_id": "I_9", "state": "open"},
+                    12: {"number": 12, "node_id": "I_12", "state": "open"},
+                    13: {"number": 13, "node_id": "I_13", "state": "closed"},
+                    15: {"number": 15, "node_id": "PR_15", "state": "open", "pull_request": {}}})
+        closed = [v for m, _, v in calls if m == "GRAPHQL"]
+        self.assertEqual([{"id": "I_9", "duplicate": "I_2"}, {"id": "I_12", "duplicate": "I_2"}], closed)
+        body = self.patch(calls, 2)["body"]
+        self.assertIn("### Replaces\n\n- #9\n- #12\n- #13\n", body)
+        self.assertIn("- #14: not found", body)
+        self.assertIn("- #15: is a pull request", body)
+        self.assertIn("- #1: is a spec issue", body)
+        self.assertNotIn("### Replaces", self.patch(calls, 1)["body"])
 
     def test_removes_github_implementation_when_tasks_change_workflows(self):
         calls = self.run_sync([graph_spec(LAYOUT, status="Ready", workflow_tasks=["T004"])],

@@ -3,7 +3,7 @@ schema_version: "1.0"
 extension:
   id: "herberger"
   name: "Herberger"
-  version: "0.7.0"
+  version: "0.8.0"
   description: "Issue-based specs, UTC spec timestamps, analysis remediation, spec dependencies, readiness, dispatch and completion for Spec Kit."
   author: "Markus Heiliger"
   license: "MIT"

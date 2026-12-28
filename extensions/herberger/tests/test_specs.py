@@ -22,11 +22,11 @@ LAYOUT = "20261221-190308-layout"
 OLD = "20261216-221706-old"
 
 
-def write_spec(root, spec_id, dependencies="None", status="Draft", extra="", tasks=None, files=None):
+def write_spec(root, spec_id, dependencies="None", status="Draft", extra="", tasks=None, files=None, header=""):
     folder = root / "specs" / spec_id
     folder.mkdir(parents=True)
     (folder / "spec.md").write_bytes(
-        (f"# Feature Specification: {spec_id}\r\n\r\n**Status**: {status}\r\n\r\n"
+        (f"# Feature Specification: {spec_id}\r\n\r\n**Status**: {status}\r\n{header}\r\n"
          f"## Dependencies\r\n\r\n{dependencies}\r\n\r\n{extra}## Requirements\r\n\r\n- FR-001\r\n").encode())
     if tasks is not None:
         (folder / "tasks.md").write_text(tasks, encoding="utf-8")
@@ -53,6 +53,16 @@ class SpecsTests(unittest.TestCase):
         graph = specs.build_graph(self.root)
         self.assertEqual([], graph[PLATFORM]["errors"])
         self.assertEqual([LAYOUT], [d["id"] for d in graph[PLATFORM]["dependencies"]])
+
+    def test_parses_source_issues_and_requires_the_input_issue(self):
+        write_spec(self.root, LAYOUT, header="**Source issues**: #9, #12, #9\r\n")
+        write_spec(self.root, PLATFORM, header="**Source issues**: None\r\n**Input**: Source issue: "
+                                               "https://github.com/o/r/issues/7\r\n")
+        write_spec(self.root, OLD, header="**Source issues**: 9\r\n")
+        graph = specs.build_graph(self.root)
+        self.assertEqual(([9, 12], []), (graph[LAYOUT]["source_issues"], graph[LAYOUT]["errors"]))
+        self.assertTrue(any("source issue #7" in e["message"] for e in graph[PLATFORM]["errors"]))
+        self.assertTrue(any("must be `#<number>`" in e["message"] for e in graph[OLD]["errors"]))
 
     def test_rejects_missing_section_and_malformed_lines(self):
         folder = self.root / "specs" / LAYOUT

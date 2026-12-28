@@ -51,6 +51,7 @@ SOURCE_ISSUE=<url>
 
 When the outcome is `resolved`, the native specify command and every later `before_specify` hook
 must use the fenced `feature_description` as the feature description, verbatim, in place of the
-issue reference. Its first line, `Source issue: <url>`, links the spec to the issue. When the
+issue reference. Its first line, `Source issue: <url>`, links the spec to the issue: the
+dependencies hook after specify records it in the spec's `**Source issues**` field. When the
 outcome is `error`, the native specify command must stop and report the error instead of
 creating a spec from the bare reference.
