@@ -6,7 +6,7 @@ compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: Markus Heiliger
   source: extension:herberger
-  version: 0.7.0
+  version: 0.8.0
 ---
 
 # Herberger Remediate Skill

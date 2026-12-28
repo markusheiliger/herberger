@@ -33,6 +33,9 @@ ENTRY = re.compile(r"^- \[(?P<title>[^\]]+)\]\(\.\./(?P<id>[^/)\s]+)/spec\.md\):
 SUPERSEDES_ENTRY = re.compile(r"^- \[(?P<title>[^\]]+)\]\(\.\./(?P<id>[^/)\s]+)/spec\.md\)(?:: (?P<reason>\S.*))?$")
 HEADING = re.compile(r"^(#{1,6}) +(.*?)\s*$")
 STATUS_LINE = re.compile(r"^\*\*Status\*\*:[ \t]*(.*?)[ \t]*\r?$", re.M)
+SOURCE_ISSUES_LINE = re.compile(r"^\*\*Source issues\*\*:[ \t]*(.*?)[ \t]*\r?$", re.M)
+SOURCE_ISSUE_INPUT = re.compile(r"Source issue: https://[^\s/]+/[\w.-]+/[\w.-]+/issues/(\d+)")
+ISSUE_REF = re.compile(r"^#(\d+)$")
 TITLE_PREFIX = "Feature Specification:"
 TASK = re.compile(r"^\s*- \[(?P<mark>[ xX])\]")
 CLARIFICATION = "[NEEDS CLARIFICATION:"
@@ -183,6 +186,28 @@ def _references(folder, root, own_id, known_ids, excluded_lines):
     return found
 
 
+def _source_issues(text, path, errors):
+    """Issue numbers from the optional `**Source issues**:` field; the input's source issue must be listed."""
+    fields = list(SOURCE_ISSUES_LINE.finditer(text))
+    numbers = []
+    if len(fields) > 1:
+        _error(errors, path, text[:fields[1].start()].count("\n") + 1, "`**Source issues**:` appears more than once.")
+    if fields:
+        value, line = fields[0].group(1), text[:fields[0].start()].count("\n") + 1
+        if value != "None":
+            for item in (part.strip() for part in value.split(",")):
+                match = ISSUE_REF.match(item)
+                if not match:
+                    _error(errors, path, line, f"Source issue `{item}` must be `#<number>`; write `None` when "
+                                               "there are none.")
+                elif int(match.group(1)) not in numbers:
+                    numbers.append(int(match.group(1)))
+    for number in sorted({int(n) for n in SOURCE_ISSUE_INPUT.findall(text)} - set(numbers)):
+        _error(errors, path, None, f"The input names source issue #{number} but `**Source issues**:` does not "
+                                   f"list it; add `#{number}` to that field.")
+    return numbers
+
+
 def parse_spec(folder, root, known_ids=()):
     """Facts and per-spec errors for one spec folder."""
     spec_id = folder.name
@@ -190,7 +215,7 @@ def parse_spec(folder, root, known_ids=()):
     path = spec_path.relative_to(root).as_posix()
     errors, warnings = [], []
     facts = {"id": spec_id, "path": folder.relative_to(root).as_posix(), "title": None, "status": None,
-             "dependencies": [], "supersedes": [], "errors": errors, "warnings": warnings}
+             "source_issues": [], "dependencies": [], "supersedes": [], "errors": errors, "warnings": warnings}
     if not SPEC_ID.match(spec_id):
         _error(errors, path, None, f"Folder name `{spec_id}` is not a spec ID (YYYYMMDD-HHMMSS-name).")
     text = _strip_comments(_read(spec_path))
@@ -211,6 +236,8 @@ def parse_spec(folder, root, known_ids=()):
         _error(errors, path, line, f"Status `{status.group(1)}` must be one of {', '.join(STATUSES)}.")
     else:
         facts["status"] = status.group(1)
+
+    facts["source_issues"] = _source_issues(text, path, errors)
 
     excluded = set()
     dependencies = sections.get("Dependencies", [])

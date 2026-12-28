@@ -1,5 +1,6 @@
 """Mirror the specs under specs/ to GitHub issues: one issue per spec, its status label, its
-Blocked by links, and everyone who committed to the spec folder as an assignee.
+Blocked by links, and everyone who committed to the spec folder as an assignee. Each open issue
+the spec lists in `**Source issues**` is closed as a duplicate of the spec's issue.
 
 Standard library only. Run from the repository root by the Sync workflow. Reads the spec
 graph from the Herberger specs.py script and fails closed: when any spec has an error, nothing on
@@ -23,6 +24,8 @@ from github import (IMPLEMENT_GITHUB, IMPLEMENT_PREFIX, SPEC_LABEL, STATUS_PREFI
 
 SPECS_SCRIPT = Path("extensions/herberger/scripts/specs.py")
 KEPT_STATUSES = ("implementing", "failed")
+CLOSE_AS_DUPLICATE = ("mutation($id: ID!, $duplicate: ID!) { closeIssue(input: {issueId: $id, stateReason: DUPLICATE, "
+                      "duplicateIssueId: $duplicate}) { issue { number } } }")
 
 
 def load_graph():
@@ -59,7 +62,7 @@ def target_state(spec, labels):
     return "draft", "open", None, checks
 
 
-def render_body(spec, status, checks, numbers, specs, context):
+def render_body(spec, status, checks, numbers, specs, context, sources=()):
     def ref(spec_id):
         return f"#{numbers[spec_id]} {specs[spec_id]['title']}" if numbers.get(spec_id) else spec_id
 
@@ -79,6 +82,8 @@ def render_body(spec, status, checks, numbers, specs, context):
     lines += [f"- {ref(d['id'])}: {d['reason']}" for d in spec["dependencies"]] or ["None"]
     lines += ["", "### Supersedes", ""]
     lines += [f"- {ref(s['id'])}" for s in spec["supersedes"]] or ["None"]
+    if sources:
+        lines += ["", "### Replaces", ""] + list(sources)
     lines += ["", "> Maintained by **Sync**. Edit the spec in the repository; changes to this body "
                   "are overwritten. Use comments for discussion."]
     return "\n".join(lines)
@@ -110,7 +115,8 @@ def sync(github, graph, context, log):
         if local_only:
             keep.remove(IMPLEMENT_GITHUB)
         new_labels = sorted([SPEC_LABEL, STATUS_PREFIX + status] + keep)
-        body = render_body(spec, status, checks, numbers, specs, context)
+        sources = replace_sources(github, spec, issue, set(numbers.values()), log)
+        body = render_body(spec, status, checks, numbers, specs, context, sources)
         update = {}
         if issue.get("title") != spec["title"]:
             update["title"] = spec["title"]
@@ -155,6 +161,30 @@ def sync(github, graph, context, log):
             github.request("POST", f"issues/{issue['number']}/comments",
                            {"body": f"Closed as not planned: `specs/{spec_id}` no longer exists."})
             log(f"{spec_id}: #{issue['number']} closed, spec removed.")
+
+
+def replace_sources(github, spec, issue, spec_numbers, log):
+    """Close each open source issue as a duplicate of the spec's issue; never reopen one.
+
+    Returns the body lines listing the source issues, with a note for entries that cannot be replaced.
+    """
+    lines = []
+    fix = "; remove it from `**Source issues**`."
+    for number in spec.get("source_issues") or []:
+        if number in spec_numbers:
+            lines.append(f"- #{number}: is a spec issue{fix}")
+            continue
+        source = github.get(f"issues/{number}", accept_missing=True)
+        if not source:
+            lines.append(f"- #{number}: not found{fix}")
+        elif "pull_request" in source:
+            lines.append(f"- #{number}: is a pull request{fix}")
+        else:
+            lines.append(f"- #{number}")
+            if source.get("state") == "open" and issue.get("number") and issue.get("node_id"):
+                github.graphql(CLOSE_AS_DUPLICATE, {"id": source["node_id"], "duplicate": issue["node_id"]})
+                log(f"{spec['id']}: #{number} closed as a duplicate of #{issue['number']}.")
+    return lines
 
 
 def add_committers(github, spec, issue, ref, log):
