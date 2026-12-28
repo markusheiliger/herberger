@@ -12,9 +12,8 @@ using Microsoft.Extensions.Options;
 namespace Herberger.Platform.Email.Dispatch;
 
 /// <summary>
-/// Sends queued email. A failed send is retried automatically after 1, 5 and 15 minutes; after that the email
-/// is <c>failed</c> and shown to administrators, who can retry it. No email is sent about a failed delivery
-/// (research R11, FR-038a).
+/// Sends queued email with at most three attempts. A relay that may already have accepted a message
+/// is never contacted again automatically (research R11, FR-038a).
 /// </summary>
 public sealed partial class EmailDispatcher(
     PlatformDatabase database,
@@ -27,24 +26,41 @@ public sealed partial class EmailDispatcher(
 {
     /// <summary>Delays before each automatic retry; the email fails after the last one.</summary>
     public static readonly IReadOnlyList<TimeSpan> RetryDelays =
-        [TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(15)];
+        [TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(4)];
 
     private const int BatchSize = 20;
     private static readonly TimeSpan _sendLease = TimeSpan.FromMinutes(2);
 
-    /// <summary>Sends every email that is due now. Returns the number of emails attempted.</summary>
+    /// <summary>Sends a batch of due emails. Returns the number attempted.</summary>
     public async Task<int> DispatchDueAsync(CancellationToken cancellationToken)
     {
-        var due = await database.WriteAsync(
-            session => new ClaimDueEmailsQuery(time.GetUtcNow(), BatchSize, _sendLease).ExecuteAsync(session, cancellationToken),
+        await database.WriteAsync(session => new FailUncertainEmailsCommand(time.GetUtcNow()).ExecuteAsync(session, cancellationToken),
             cancellationToken).ConfigureAwait(false);
 
-        foreach (var email in due)
+        var attempted = 0;
+        while (attempted < BatchSize)
         {
+            var email = await database.WriteAsync(async session =>
+            {
+                var now = time.GetUtcNow();
+                var due = await new ClaimDueEmailsQuery(now).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+                if (due is not null)
+                {
+                    await new MarkEmailSendingCommand(due.Id, now + _sendLease).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+                }
+
+                return due;
+            }, cancellationToken).ConfigureAwait(false);
+            if (email is null)
+            {
+                break;
+            }
+
             await SendOneAsync(email, cancellationToken).ConfigureAwait(false);
+            attempted++;
         }
 
-        return due.Count;
+        return attempted;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -85,7 +101,8 @@ public sealed partial class EmailDispatcher(
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            var next = email.AttemptCount < RetryDelays.Count ? time.GetUtcNow() + RetryDelays[email.AttemptCount] : (DateTimeOffset?)null;
+            var next = ex is not UncertainDeliveryException && email.AttemptCount < RetryDelays.Count
+                ? time.GetUtcNow() + RetryDelays[email.AttemptCount] : (DateTimeOffset?)null;
             LogSendFailed(logger, email.Id, email.AttemptCount + 1, ex.GetType().Name);
             await database.WriteAsync(
                 session => new MarkEmailAttemptFailedCommand(email.Id, DescribeFailure(ex), next).ExecuteAsync(session, cancellationToken),
@@ -101,6 +118,7 @@ public sealed partial class EmailDispatcher(
     /// <summary>A short description for administrators; it never contains credentials.</summary>
     private static string DescribeFailure(Exception ex) => ex switch
     {
+        UncertainDeliveryException => FailUncertainEmailsCommand.Error,
         System.Net.Sockets.SocketException => "The mail relay could not be reached.",
         MailKit.Security.AuthenticationException => "The mail relay rejected the configured credentials.",
         MailKit.Net.Smtp.SmtpCommandException smtp => $"The mail relay rejected the message ({(int)smtp.StatusCode}).",
