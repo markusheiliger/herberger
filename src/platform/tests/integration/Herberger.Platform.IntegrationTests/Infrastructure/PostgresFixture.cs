@@ -10,7 +10,7 @@ public sealed class PostgresFixture : IAsyncLifetime
         .WithCommand("-c", "max_connections=300")
         .Build();
 
-    internal string ImageName => _container.Image.FullName;
+    public string ImageName => _container.Image.FullName;
 
     public string ConnectionString => _container.GetConnectionString();
 

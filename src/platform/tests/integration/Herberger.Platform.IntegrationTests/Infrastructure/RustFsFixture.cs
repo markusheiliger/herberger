@@ -23,7 +23,7 @@ public sealed class RustFsFixture : IAsyncLifetime
         .WithWaitStrategy(Wait.ForUnixContainer().UntilInternalTcpPortIsAvailable(Port))
         .Build();
 
-    internal string ImageName => _container.Image.FullName;
+    public string ImageName => _container.Image.FullName;
 
     public Uri Endpoint => new($"http://{_container.Hostname}:{_container.GetMappedPublicPort(Port)}");
 
