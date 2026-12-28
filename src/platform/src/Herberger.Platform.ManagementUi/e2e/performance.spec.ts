@@ -614,6 +614,17 @@ for (const picker of [false, true]) {
       : list.getByRole('row').filter({ has: page.getByRole('cell', { name: lastTeam.name, exact: true }) });
     const emptyFocus = picker ? list.getByRole('group') : list.locator('caption');
     const cursor = 'next-page';
+    const firstTeam = page.getByRole('cell', { name: team.name, exact: true });
+    const editCoaches = page.getByRole('button', { name: `Edit coaches of ${team.name}` });
+    const waitForFirstPage = (resource: 'teams' | 'members') =>
+      page.waitForResponse((response) => {
+        const { pathname, searchParams } = new URL(response.url());
+        return (
+          response.request().method() === 'GET' &&
+          pathname === `/api/management/v1/${resource}` &&
+          !searchParams.has('cursor')
+        );
+      });
     let outcome: 'loaded' | 'empty' | 'retry';
     const cursors: string[] = [];
     await mockPagedReadSession(page);
@@ -644,14 +655,22 @@ for (const picker of [false, true]) {
 
     for (let sample = 0; sample < timingSamples; sample++) {
       for (outcome of ['loaded', 'empty', 'retry'] as const) {
+        // Retire the previous document before a new sample takes ownership of the route fixtures.
+        await page.goto('about:blank');
         cursors.length = 0;
-        await page.goto('/teams');
+        const [teams] = await Promise.all([waitForFirstPage('teams'), page.goto('/teams')]);
+        expect(teams.ok()).toBe(true);
+        await expect(firstTeam).toBeVisible();
         if (picker) {
-          await page.getByRole('button', { name: `Edit coaches of ${team.name}` }).click();
+          const [members] = await Promise.all([waitForFirstPage('members'), editCoaches.click()]);
+          expect(members.ok()).toBe(true);
           await firstCoach.check();
         }
+        await expect(load).toBeVisible();
+        await expect(load).toBeEnabled();
         await expect(finalItem).toHaveCount(0);
         await load.focus();
+        await expect(load).toBeFocused();
         const result = {
           selector: status,
           text:
@@ -687,7 +706,7 @@ for (const picker of [false, true]) {
           await expect(firstCoach).toBeChecked();
           if (outcome !== 'empty') await expect(finalItem).toBeChecked();
         } else {
-          await expect(list.getByRole('cell', { name: team.name, exact: true })).toBeVisible();
+          await expect(firstTeam).toBeVisible();
         }
         await expect(outcome === 'empty' ? emptyFocus : finalItem).toBeFocused();
         expect(cursors).toEqual(outcome === 'retry' ? [cursor, cursor] : [cursor]);
@@ -1097,6 +1116,7 @@ for (const { name, entry, path, resource } of [
     const flows = ['ordinary sign-in', 'unconfirmed sign-in', 'manual session check'] as const;
     const outcomes = ['loaded', 'empty', 'unavailable'] as const;
     const timings = Object.fromEntries(flows.map((flow) => [flow, [] as Array<Timing & { action: string }>]));
+    const meUrl = '**/api/management/v1/me';
     let flow: (typeof flows)[number];
     let outcome: (typeof outcomes)[number];
     let rowId = '';
@@ -1111,11 +1131,12 @@ for (const { name, entry, path, resource } of [
       await allowPendingPaint(page);
       return route.fulfill({ status: flow === 'ordinary sign-in' ? 204 : 502 });
     });
-    await page.route('**/api/management/v1/me', async (route) => {
+    await page.route(meUrl, async (route) => {
+      // Entry checks are always signed out; only the sign-in action starts the measured session script.
+      if (signInPosts === 0) return route.fulfill({ status: 401 });
       const check = ++sessionChecks;
-      if (check === 1) return route.fulfill({ status: 401 });
       await allowPendingPaint(page);
-      return flow === 'manual session check' && check === 2
+      return flow === 'manual session check' && check === 1
         ? route.fulfill({ status: 503 })
         : route.fulfill({ json: signedIn });
     });
@@ -1124,7 +1145,7 @@ for (const { name, entry, path, resource } of [
       async (route) => {
         expect(route.request().method()).toBe('GET');
         expect(new URL(route.request().url()).searchParams.has('cursor')).toBe(false);
-        expect([signInPosts, sessionChecks, ++reads]).toEqual([1, flow === 'manual session check' ? 3 : 2, 1]);
+        expect([signInPosts, sessionChecks, ++reads]).toEqual([1, flow === 'manual session check' ? 2 : 1, 1]);
         await allowPendingPaint(page);
         if (outcome === 'unavailable') return unavailableList(route);
         const items = outcome === 'loaded' ? [firstPageRows(rowId, rowText)[resource]] : [];
@@ -1139,16 +1160,19 @@ for (const { name, entry, path, resource } of [
           rowId = `first-page-${sample}-${flows.indexOf(flow)}`;
           rowText = `${rowId}@example.org`;
           signInPosts = sessionChecks = reads = 0;
-          await page.goto(entry);
+          const [initialSession] = await Promise.all([page.waitForResponse(meUrl), page.goto(entry)]);
+          expect(initialSession.status()).toBe(401);
           await expect(page).toHaveURL('/sign-in');
+          await expect(signIn).toBeVisible();
           await page.getByLabel('Email address').fill(administrator.email);
           await page.getByLabel('Password').fill(administrator.password);
-          expect([signInPosts, sessionChecks, reads]).toEqual([0, 1, 0]);
+          await expect(signIn).toBeEnabled();
+          expect([signInPosts, sessionChecks, reads]).toEqual([0, 0, 0]);
           if (flow === 'manual session check') {
             await signIn.click();
             await expect(page.getByRole('heading', { name: 'Session unavailable' })).toBeVisible();
             await expect(retry).toBeEnabled();
-            expect([signInPosts, sessionChecks, reads]).toEqual([1, 2, 0]);
+            expect([signInPosts, sessionChecks, reads]).toEqual([1, 1, 0]);
           }
 
           const manual = flow === 'manual session check';
@@ -1163,7 +1187,7 @@ for (const { name, entry, path, resource } of [
             })),
           });
           await expect(page).toHaveURL(path);
-          expect([signInPosts, sessionChecks, reads]).toEqual([1, manual ? 3 : 2, 1]);
+          expect([signInPosts, sessionChecks, reads]).toEqual([1, manual ? 2 : 1, 1]);
           if (outcome === 'unavailable') {
             await expect(page.locator(firstPageTable).getByRole('alert')).toHaveText(pagedReadFailure);
           }
