@@ -27,9 +27,10 @@ public sealed record AttemptEndedData(Guid AttemptId, string Result);
 /// <summary>
 /// Coordinates jobs for Staff Managers; it never runs detection or rendering itself (FR-032). Every attempt that
 /// ends — by outcome, release, expiry or revocation — settles its job in the same transaction: the job succeeds, is
-/// made available again, or after <see cref="Job.MaxAttempts"/> attempts fails and the job-failed emails are queued
-/// (FR-030, FR-038a). After the commit, a Workflow Core <see cref="AttemptEndedEvent"/> keyed by the job is published
-/// (research R7).
+/// made available again, or after <see cref="Job.MaxAttempts"/> attempts fails and captures the eligible opted-in
+/// administrators at failure time (FR-030, FR-038a, FR-038b). Later transactions queue one outbox row per captured
+/// recipient in bounded pages and checkpoint each page atomically. After settlement commits, a Workflow Core
+/// <see cref="AttemptEndedEvent"/> keyed by the job is published (research R7).
 /// </summary>
 public sealed partial class JobCoordinator(
     PlatformDatabase database,

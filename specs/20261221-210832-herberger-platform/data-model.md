@@ -201,7 +201,8 @@ One unit of work within an analysis.
 - `claimed → available`: the attempt failed or its claim expired, and fewer than 3 attempts
   have been made.
 - `claimed → failed`: the attempt failed or expired on the third attempt. This is a final
-  failure: administrators are emailed (FR-038a).
+  failure: the terminal transaction captures the eligible opted-in administrators at
+  failure time for later delivery through the email outbox (FR-038a, FR-038b).
 - `available` or `claimed → withdrawn`: the analysis was withdrawn.
 
 ## Job Attempt
@@ -264,7 +265,9 @@ attempt) and invalidates its job credentials.
 
 ## Email Delivery
 
-The email outbox (research R11).
+The email outbox (research R11). Most notification triggers insert delivery rows directly
+in their event transaction. For final job failure, later transactions insert one row per
+captured recipient in bounded pages, checkpointing each page atomically with its inserts.
 
 | Field | Type | Rules |
 |---|---|---|

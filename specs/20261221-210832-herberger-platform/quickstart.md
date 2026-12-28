@@ -54,7 +54,7 @@ npm --prefix src/platform/src/Herberger.Platform.ManagementUi run e2e   # Playwr
 | A `Range: bytes=1000000-` request returns `206` and streams the data, and Platform memory stays flat for a 2 GiB file | FR-023 | integration |
 | 20 concurrent claims on one job give exactly one `201` | SC-010 | contract |
 | A job credential is rejected for another job's input, for Manager endpoints and after its outcome | User Story 5, scenarios 5 and 6 | contract |
-| With the fake clock advanced 5 minutes without progress, the attempt expires, the job is available again, and the third expiry marks the job failed and queues one administrator email | FR-030, FR-038a | integration |
+| With the fake clock advanced 5 minutes without progress, the attempt expires and the job is available again. The third expiry marks the job failed and captures eligible opted-in administrators in the terminal transaction. Later transactions queue one outbox row per captured recipient in bounded pages and checkpoint each page atomically, including across restart | FR-030, FR-038a, FR-038b | integration |
 | A duplicate outcome report creates no second artifact or workflow step | FR-031 | contract |
 | A completed analysis emails only the requesting coach; a coach who turned notification emails off receives nothing | FR-038a, FR-038b | integration (SMTP test server) |
 | When the relay is down, the triggering action still succeeds, the email ends `failed` after 3 attempts, and an administrator can retry it | Edge cases, FR-011 | integration |

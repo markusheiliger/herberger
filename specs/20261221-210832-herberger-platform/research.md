@@ -232,19 +232,23 @@ integration test before it is relied on (constitution Principle IV).
 
 ## R11. Email delivery
 
-- **Decision**: Email goes through an outbox in PostgreSQL. A notification is written in the
-  same transaction as the event that triggers it. A hosted dispatcher sends queued messages
+- **Decision**: Email goes through an outbox in PostgreSQL. Other notification triggers write
+  directly to the outbox in their event transaction. For a final job failure, the terminal
+  transaction instead captures the eligible opted-in administrators at failure time. Later
+  transactions enqueue one outbox row per captured recipient in bounded pages, checkpointing
+  each page atomically with its inserts so processing can resume without duplicates.
+  A hosted dispatcher sends queued messages
   through MailKit to the configured SMTP relay, retrying automatically up to 3 times
   (after 1, 5 and 15 minutes). After that the message is marked failed and shown in the
   Management Web UI, where an administrator can retry it (FR-011). No email is sent about a
   failed delivery. Templates are Fluid (Liquid) files embedded in `Herberger.Platform.Email`,
   rendered as HTML and plain text. Template values are HTML-encoded and include no
   user-supplied HTML, so no HTML sanitizer is needed; the sanitizer remains unselected.
-  Recipients are chosen by the domain notification rules (FR-038a), and the member's setting
-  is checked when the message is queued (FR-038b).
-- **Rationale**: The triggering action never waits for the mail relay (edge case). Writing in
-  the same transaction ensures no notification is lost and none is sent for a rolled-back
-  change.
+  Recipients are chosen by the domain notification rules (FR-038a), and member preferences
+  are checked in the triggering transaction, at enqueue or at recipient capture (FR-038b).
+- **Rationale**: The triggering action never waits for the mail relay (edge case). Committing
+  the outbox rows or the recipient snapshot with the event ensures no notification is lost
+  and none is sent for a rolled-back change.
 - **Alternatives considered**: Sending email during the request: rejected because the action
   would fail or wait whenever the relay does. Sending without automatic retries: rejected
   because a short relay outage would then require manual work from administrators.
