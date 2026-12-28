@@ -82,7 +82,8 @@ public sealed class ResponseSchemaValidator
             return [$"{method} {template} {status} does not _document content type '{media}'."];
         }
 
-        if (!matched.EndsWith("json", StringComparison.Ordinal))
+        // A byte range of a JSON representation need not itself be a JSON document.
+        if (!matched.EndsWith("json", StringComparison.Ordinal) || status == 206)
         {
             return [];
         }

@@ -63,7 +63,7 @@ public sealed class ClientVideosContractTests(PostgresFixture postgres, RustFsFi
         await _contract.AssertMatchesAsync(playback);
         Assert.Equal(content, await playback.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
         var playbackPath = $"{ClientSession.Prefix}/videos/{accepted.Id}/playback";
-        await MediaHeadContract.AssertReadableAsync(_contract, client.Client, playbackPath, content.LongLength);
+        await MediaHeadContract.AssertReadableAsync(_contract, client.Client, playbackPath, content);
         await store.DeleteAsync(accepted.PlaybackKey, TestContext.Current.CancellationToken);
         await MediaHeadContract.AssertUnavailableAsync(_contract, client.Client, playbackPath);
 

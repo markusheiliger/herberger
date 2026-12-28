@@ -181,7 +181,7 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
         Assert.Equal(HttpStatusCode.PartialContent, range.StatusCode);
         Assert.Equal(content[100..200], await range.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
         var inputPath = $"{StaffSession.Prefix}/job/inputs/{club.VideoId}";
-        await MediaHeadContract.AssertReadableAsync(_contract, a.Client, inputPath, content.LongLength);
+        await MediaHeadContract.AssertReadableAsync(_contract, a.Client, inputPath, content);
         var store = await MediaSeed.StoreAsync(factory);
         var playbackKey = await Seed.QueryAsync<string>(factory, "SELECT playback_key FROM app.video WHERE id = @VideoId", new { club.VideoId });
         await store.DeleteAsync(playbackKey, TestContext.Current.CancellationToken);
