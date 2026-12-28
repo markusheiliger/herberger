@@ -182,6 +182,22 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(1, len(agent.mode_problems("analyze", SPEC, [tasks_md, "src/x.cs"])))
         self.assertEqual([], agent.mode_problems("task", SPEC, [tasks_md, "src/x.cs"]))
 
+    def test_implementation_only_checks_off_tasks_in_the_spec_folder(self):
+        tasks_md, research = f"specs/{SPEC}/tasks.md", f"specs/{SPEC}/research.md"
+        problems = agent.mode_problems("task", SPEC, [research, f"specs/{SPEC}/contracts/api.md", "src/x.cs"])
+        self.assertEqual(2, len(problems))
+        self.assertIn("research.md", problems[1])
+        before = "## Phase 1\r\n\r\n- [ ] T001 A\r\n- [ ] T002 B\r\n"
+        for after, ok in (("## Phase 1\r\n\r\n- [X] T001 A\r\n- [x] T002 B\r\n", True),
+                          ("## Phase 1\r\n\r\n- [X] T001 A changed\r\n- [ ] T002 B\r\n", False),
+                          (before + "- [ ] T003 C\r\n", False),
+                          (before.replace("Phase 1", "Phase 1 (done)"), False)):
+            with patch.object(agent, "show", side_effect=lambda commit, path: before if commit == "base" else after):
+                self.assertEqual(ok, not agent.mode_problems("task", SPEC, [tasks_md], "base", "tip"), after)
+        with patch.object(agent, "show", side_effect=lambda commit, path: "- [X] T001 A\n" if commit == "base"
+                          else "- [ ] T001 A\n"):
+            self.assertTrue(agent.mode_problems("task", SPEC, [tasks_md], "base", "tip"))
+
     def test_converge_may_only_append_tasks_and_keep_learnings(self):
         tasks_md, learnings = f"specs/{SPEC}/tasks.md", f"specs/{SPEC}/learnings.md"
         ledger = f"specs/{SPEC}/ledger.md"

@@ -247,7 +247,10 @@ def outcome_problems(outcome, commits):
 def mode_problems(mode, spec, files, base="", tip=""):
     """Analysis and converge may only append tasks: they change nothing but the spec's tasks.md, and
     only at its end. Converge may also keep the spec's learnings.md (preset `learnings`) and
-    ledger.md (preset `ledger`)."""
+    ledger.md (preset `ledger`). Implementation reads the spec artifacts: under `specs/` it only
+    checks off tasks in the spec's tasks.md."""
+    if mode == "task":
+        return implement_problems(spec, files, base, tip)
     if mode not in ("analyze", "converge"):
         return []
     step = "the analysis" if mode == "analyze" else "converge"
@@ -264,6 +267,38 @@ def mode_problems(mode, spec, files, base="", tip=""):
         else:
             problems += appended_phase_problems(step, APPENDED_PHASES[mode], before, after)
     return problems
+
+
+TASK_CHECKBOX = re.compile(r"^(\s*- \[)[ xX](\] T\d+\b)", re.MULTILINE)
+
+
+def implement_problems(spec, files, base, tip):
+    """Design artifacts (spec, plan, research, data model, contracts, quickstart) are inputs that
+    /speckit-plan writes and /speckit-implement only reads; drift between them and the code is
+    reconciled through /speckit-analyze, never by an implementation run."""
+    tasks_md = f"specs/{spec}/tasks.md"
+    problems = [f"`{path}` must not be changed by implementation; spec artifacts are its input, and it "
+                f"only checks off tasks in `{tasks_md}`." for path in sorted(files)
+                if path.startswith("specs/") and path != tasks_md]
+    if base and tip and tasks_md in files and not checks_off_only(show(base, tasks_md), show(tip, tasks_md)):
+        problems.append(f"Implementation changed `{tasks_md}` beyond checking off tasks.")
+    return problems
+
+
+def checks_off_only(before, after):
+    """True when `after` differs from `before` only by task checkboxes turned from `[ ]` to `[X]`."""
+    old, new = before.splitlines(keepends=True), after.splitlines(keepends=True)
+    if len(old) != len(new):
+        return False
+    for line, changed in zip(old, new):
+        if line == changed:
+            continue
+        unchecked = TASK_CHECKBOX.match(line)
+        mark = unchecked.end(1) if unchecked else 0
+        if not unchecked or line[mark] != " " or changed[:mark] != line[:mark] \
+                or changed[mark:mark + 1] not in ("x", "X") or changed[mark + 1:] != line[mark + 1:]:
+            return False
+    return True
 
 
 def appended_phase_problems(step, title, before, after):

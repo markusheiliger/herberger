@@ -40,10 +40,23 @@ scripts:
    release qualification run), is `needs human verification`, with that reason. It is neither a
    gap nor a spec decision: it appends no task, records no open decision and is assessed. It is
    listed for the reviewer instead.
-7. **Sweep documentation drift.** When a gap is a mismatch between the code and a document of the
-   feature that describes it (a contract, the data model, research, the quickstart or the plan),
-   check every such document of the feature against the code in this round, not only the one you
-   found, and report every mismatch together: one task per rule, listing each document and section.
+7. **Design documents are inputs.** A task you append changes code, tests or build configuration
+   so the code meets its sources; it never edits a document of the feature folder (`spec.md`,
+   `plan.md`, `research.md`, `data-model.md`, `contracts/`, `quickstart.md`), not even to record
+   what the code does. Implementation only reads them and rejects such tasks. When the code and a
+   design document disagree:
+   - **Gap**: the document states behavior the code misses, and neither `spec.md`, a constitution
+     principle nor an earlier task deliberately settled it otherwise. Append a task that changes
+     the code.
+   - **Design drift**: the code follows `spec.md` and the constitution, and the document
+     contradicts them, is outdated, or describes a choice an earlier task deliberately replaced
+     (for example a renamed field, another library or a changed status code). It is not a gap and
+     appends no task. In the coverage table a requirement the code meets stays `met`; an inventory
+     item taken from the drifting document itself is `needs spec decision`. Record it as one open
+     spec decision per document, `Design drift: <document>`, listing each section and what the
+     code does instead, with the recommended answer: reconcile the document with
+     `/speckit-analyze` and `/speckit-herberger-remediate` (or `/speckit-plan`), or name the code
+     change when the document is right. A known drift decision is not recorded again.
 8. **Converged (step 7).** In addition to any other condition for the converged outcome in this
    command, it requires that no coverage row is `not assessed`. A round without actionable
    findings that still has `not assessed` rows leaves `tasks.md` unchanged and reports

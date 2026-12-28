@@ -19,20 +19,6 @@
       },
       "installed_at": "2026-12-28T09:48:26.347984+00:00"
     },
-    "tuning": {
-      "version": "1.1.0",
-      "source": "local",
-      "manifest_hash": "sha256:6d6f5e1b7c3e88a44d3f6ed32aaade50c3d0d98a060a25f5534ec2282507bb10",
-      "enabled": true,
-      "priority": 10,
-      "registered_commands": {},
-      "registered_skills": {
-        "copilot": [
-          "speckit-converge"
-        ]
-      },
-      "installed_at": "2026-12-28T09:48:29.600048+00:00"
-    },
     "ledger": {
       "version": "1.0.0",
       "source": "local",
@@ -46,6 +32,20 @@
         ]
       },
       "installed_at": "2026-12-28T09:50:24.117847+00:00"
+    },
+    "tuning": {
+      "version": "1.2.0",
+      "source": "local",
+      "manifest_hash": "sha256:d58e121cebd811b18c39326f5a9b4e9db466190e7b7c8d21fc4fe3a164775056",
+      "enabled": true,
+      "priority": 10,
+      "registered_commands": {},
+      "registered_skills": {
+        "copilot": [
+          "speckit-converge"
+        ]
+      },
+      "installed_at": "2026-12-28T16:44:36.968596+00:00"
     }
   }
 }
