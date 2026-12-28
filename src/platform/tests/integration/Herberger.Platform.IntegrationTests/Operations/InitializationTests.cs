@@ -26,6 +26,8 @@ public sealed class InitializationTests(PostgresFixture postgres, RustFsFixture 
         Assert.Equal(MigrationRunner.LatestVersion, state.Version);
         Assert.Equal(("Test Club", 1L, 1L, 1L), (state.ClubName, state.Administrators, state.Tokens, state.QueuedInvitations));
         Assert.Equal("first.admin@example.org", state.InvitationRecipient);
+        Assert.NotEqual(Guid.Empty, state.ClubId);
+        Assert.NotEqual(Guid.Empty, state.AdministratorId);
         await AssertBucketIsPrivateAsync(factory);
     }
 
@@ -65,7 +67,8 @@ public sealed class InitializationTests(PostgresFixture postgres, RustFsFixture 
 
         Assert.Equal(1, result.ExitCode);
         Assert.Equal(InitializeCommand.MigrationsStep, result.FailedStep);
-        Assert.Equal(202612210001, (await ReadStateAsync(factory)).Version);
+        var database = factory.Services.GetRequiredService<PlatformDatabase>();
+        Assert.Equal(202612210001, await MigrationRunner.GetAppliedVersionAsync(database.DataSource, TestContext.Current.CancellationToken));
     }
 
     /// <summary>Makes migration 2 fail by creating a table it is about to create.</summary>
@@ -97,15 +100,19 @@ public sealed class InitializationTests(PostgresFixture postgres, RustFsFixture 
         var dataSource = factory.Services.GetRequiredService<PlatformDatabase>().DataSource;
         var version = await MigrationRunner.GetAppliedVersionAsync(dataSource, TestContext.Current.CancellationToken);
         await using var connection = await dataSource.OpenConnectionAsync();
-        var row = await connection.QuerySingleAsync<(string?, long, long, long, string?)>("""
+        var row = await connection.QuerySingleAsync<(string?, long, long, long, string?, Guid, Guid)>("""
             SELECT (SELECT name FROM app.club),
                    (SELECT count(*) FROM app.member WHERE is_administrator),
                    (SELECT count(*) FROM app.member_token WHERE purpose = 'invitation'),
                    (SELECT count(*) FROM app.email_delivery WHERE template = 'invitation' AND status = 'queued'),
-                   (SELECT recipient::text FROM app.email_delivery WHERE template = 'invitation' LIMIT 1)
+                   (SELECT recipient::text FROM app.email_delivery WHERE template = 'invitation' LIMIT 1),
+                   (SELECT id FROM app.club),
+                   (SELECT id FROM app.member WHERE is_administrator AND status = 'invited')
             """);
-        return new StampState(version, row.Item1, row.Item2, row.Item3, row.Item4, row.Item5);
+        return new StampState(version, row.Item1, row.Item2, row.Item3, row.Item4, row.Item5, row.Item6, row.Item7);
     }
 
-    private sealed record StampState(long? Version, string? ClubName, long Administrators, long Tokens, long QueuedInvitations, string? InvitationRecipient);
+    private sealed record StampState(
+        long? Version, string? ClubName, long Administrators, long Tokens, long QueuedInvitations,
+        string? InvitationRecipient, Guid ClubId, Guid AdministratorId);
 }
