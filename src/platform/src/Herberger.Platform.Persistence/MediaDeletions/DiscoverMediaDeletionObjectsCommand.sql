@@ -1,5 +1,5 @@
 WITH operation AS (
-    SELECT id, video_id, requested_at, discovery_after_artifact_id
+    SELECT id, video_id, artifact_id, requested_at, discovery_after_artifact_id
     FROM app.media_deletion
     WHERE id = @Id AND discovering
     FOR UPDATE
@@ -25,6 +25,8 @@ keys AS (
     SELECT v.source_key AS object_key FROM operation d JOIN app.video v ON v.id = d.video_id
     UNION
     SELECT v.playback_key FROM operation d JOIN app.video v ON v.id = d.video_id WHERE v.playback_key IS NOT NULL
+    UNION
+    SELECT ar.object_key FROM operation d JOIN app.artifact ar ON ar.id = d.artifact_id
     UNION
     SELECT object_key FROM withdrawn
 ),

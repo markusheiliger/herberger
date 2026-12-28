@@ -796,13 +796,21 @@ paths:
   /artifacts/{id}:
     delete:
       operationId: deleteArtifact
-      summary: Delete an artifact and its stored object; an analysis still running is withdrawn (FR-026).
+      summary: Hide an artifact and queue deletion of its stored object; an analysis still running is withdrawn (FR-026).
       parameters:
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"
       responses:
-        "204":
-          description: Deleted
+        "202":
+          description: Cleanup accepted
+          headers:
+            Location:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MediaDeletionProgress"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":

@@ -3,7 +3,7 @@ using Herberger.Platform.Persistence.Sql;
 
 namespace Herberger.Platform.Persistence.MediaDeletions;
 
-public sealed record CreateMediaDeletionCommand(Guid Id, Guid VideoId, Guid RequestedBy, DateTimeOffset RequestedAt)
+public sealed record CreateMediaDeletionCommand(Guid Id, Guid? VideoId, Guid? ArtifactId, Guid RequestedBy, DateTimeOffset RequestedAt)
 {
     public Task ExecuteAsync(DbSession session, CancellationToken cancellationToken)
     {

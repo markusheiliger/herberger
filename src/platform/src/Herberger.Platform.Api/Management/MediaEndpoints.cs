@@ -7,7 +7,6 @@ using Herberger.Platform.Persistence.MediaDeletions;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Videos;
 using Herberger.Platform.Processing.Workflows;
-using Herberger.Platform.Storage;
 
 namespace Herberger.Platform.Api.Management;
 
@@ -32,7 +31,7 @@ public static class MediaEndpoints
         group.MapGet("/videos", ListAsync).Produces<PageResponse<ManagedVideoResponse>>();
         group.MapDelete("/videos/{id:guid}", DeleteAsync).Produces<MediaDeletionProgress>(StatusCodes.Status202Accepted);
         group.MapGet("/media-deletions/{id:guid}", GetDeletionAsync).Produces<MediaDeletionProgress>();
-        group.MapDelete("/artifacts/{id:guid}", DeleteArtifactAsync).Produces(StatusCodes.Status204NoContent);
+        group.MapDelete("/artifacts/{id:guid}", DeleteArtifactAsync).Produces<MediaDeletionProgress>(StatusCodes.Status202Accepted);
         return group;
     }
 
@@ -74,7 +73,7 @@ public static class MediaEndpoints
                 {
                     withdrawn = await AnalysisRequests.WithdrawAsync(s, WithdrawAnalysisCommand.ForVideo(id, now), cancellationToken)
                         .ConfigureAwait(false);
-                    await new CreateMediaDeletionCommand(deletionId, id, http.GetCurrentMember().Id, now).ExecuteAsync(s, cancellationToken)
+                    await new CreateMediaDeletionCommand(deletionId, id, null, http.GetCurrentMember().Id, now).ExecuteAsync(s, cancellationToken)
                         .ConfigureAwait(false);
                 }
 
@@ -92,8 +91,7 @@ public static class MediaEndpoints
             return ETags.Stale();
         }
 
-        return TypedResults.Accepted($"{Routing.ApiRoutes.Management}/media-deletions/{deletionId}",
-            new MediaDeletionProgress(deletionId, "pending", true, 0, 0));
+        return CleanupAccepted(deletionId);
     }
 
     private static async Task<IResult> GetDeletionAsync(Guid id, PlatformDatabase database, CancellationToken cancellationToken)
@@ -107,7 +105,7 @@ public static class MediaEndpoints
 
     /// <summary>Deletes an artifact and its stored object; an analysis still running is withdrawn (FR-026).</summary>
     private static async Task<IResult> DeleteArtifactAsync(
-        Guid id, HttpContext http, PlatformDatabase database, ObjectStore objectStore, AnalysisRequests analyses, TimeProvider time,
+        Guid id, HttpContext http, PlatformDatabase database, AnalysisRequests analyses, TimeProvider time,
         CancellationToken cancellationToken)
     {
         if (!ETags.TryGetExpectedVersion(http.Request, out var expected, out var problem))
@@ -116,6 +114,8 @@ public static class MediaEndpoints
         }
 
         IReadOnlyList<Guid> withdrawn = [];
+        var deletionId = Ids.New(time);
+        var now = time.GetUtcNow();
         var (exists, deleted) = await database.WriteAsync(
             async s =>
             {
@@ -124,10 +124,12 @@ public static class MediaEndpoints
                     return (false, null);
                 }
 
-                var row = await new DeleteArtifactCommand(id, time.GetUtcNow(), expected).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+                var row = await new DeleteArtifactCommand(id, now, expected).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
                 if (row is not null)
                 {
-                    withdrawn = await AnalysisRequests.WithdrawAsync(s, WithdrawAnalysisCommand.ForAnalysis(row.AnalysisId, time.GetUtcNow()), cancellationToken)
+                    withdrawn = await AnalysisRequests.WithdrawAsync(s, WithdrawAnalysisCommand.ForAnalysis(row.AnalysisId, now), cancellationToken)
+                        .ConfigureAwait(false);
+                    await new CreateMediaDeletionCommand(deletionId, null, id, http.GetCurrentMember().Id, now).ExecuteAsync(s, cancellationToken)
                         .ConfigureAwait(false);
                 }
 
@@ -145,7 +147,10 @@ public static class MediaEndpoints
             return ETags.Stale();
         }
 
-        await objectStore.DeleteAsync(deleted.ObjectKey, cancellationToken).ConfigureAwait(false);
-        return TypedResults.NoContent();
+        return CleanupAccepted(deletionId);
     }
+
+    private static IResult CleanupAccepted(Guid deletionId) =>
+        TypedResults.Accepted($"{Routing.ApiRoutes.Management}/media-deletions/{deletionId}",
+            new MediaDeletionProgress(deletionId, "pending", true, 0, 0));
 }

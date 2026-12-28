@@ -1,12 +1,10 @@
 import { useId, useState } from 'react';
-import { api } from '../api/client';
 import type { ManagedAnalysis, ManagedArtifact } from '../api/types';
 import { DataTable } from '../components/DataTable';
-import { ConfirmDialog } from '../components/Dialog';
 import { PageTitle } from '../components/PageTitle';
-import { useAction } from '../components/useAction';
 import { usePagedList } from '../components/usePagedList';
 import { artifactKindLabel, formatBytes, formatDateTime, stageLabel } from '../format';
+import { ArtifactDeletionDialog } from './Media';
 
 interface Deleting {
   analysis: ManagedAnalysis;
@@ -22,24 +20,6 @@ export function Analyses() {
   const [stage, setStage] = useState('');
   const list = usePagedList<ManagedAnalysis>(stage === '' ? '/analyses' : `/analyses?stage=${stage}`);
   const [deleting, setDeleting] = useState<Deleting | null>(null);
-  const remove = useAction();
-
-  const confirmDelete = async () => {
-    const target = deleting;
-    if (target === null) {
-      return;
-    }
-    const { analysis, artifact } = target;
-    const ok = await remove.run(async () => {
-      await api(`/artifacts/${artifact.id}`, { method: 'DELETE', ifMatch: artifact.version });
-      list.replace({ ...analysis, artifacts: analysis.artifacts.filter((a) => a.id !== artifact.id) }, (a) => a.id);
-      return `Deleted the ${artifactKindLabel(artifact.kind).toLowerCase()} of ${analysis.videoFileName}.`;
-    });
-    setDeleting(null);
-    if (!ok) {
-      list.reload();
-    }
-  };
 
   return (
     <>
@@ -102,15 +82,13 @@ export function Analyses() {
           },
         ]}
       />
-      <ConfirmDialog
-        open={deleting !== null}
-        title="Delete results"
-        message={`Delete the ${artifactKindLabel(deleting?.artifact.kind ?? '').toLowerCase()} of ${deleting?.analysis.videoFileName ?? ''} (${deleting?.analysis.matchTitle ?? ''})? They are removed from storage and coaches can no longer open them. Processing that is still running for this video is stopped. This can't be undone.`}
-        confirmLabel="Delete results"
-        pending={remove.pending}
-        pendingLabel="Deleting…"
-        onConfirm={() => void confirmDelete()}
-        onCancel={() => setDeleting(null)}
+      <ArtifactDeletionDialog
+        target={deleting}
+        onClose={() => setDeleting(null)}
+        onDeleted={(analysis, artifact) =>
+          list.replace({ ...analysis, artifacts: analysis.artifacts.filter((a) => a.id !== artifact.id) }, (a) => a.id)
+        }
+        onFailure={list.reload}
       />
     </>
   );

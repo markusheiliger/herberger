@@ -4,7 +4,6 @@ using Herberger.Platform.Api.Http;
 using Herberger.Platform.Api.Management;
 using Herberger.Platform.Domain.Authorization;
 using Herberger.Platform.Domain.Matches;
-using Herberger.Platform.Persistence.Analyses;
 using Herberger.Platform.Persistence.Matches;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Teams;
@@ -158,12 +157,13 @@ public static class TeamsMatchesEndpoints
         var withdrawn = await database.WriteAsync<IReadOnlyList<Guid>?>(
             async s =>
             {
-                if (!await new ArchiveMatchCommand(matchId, time.GetUtcNow(), expected).ExecuteAsync(s, cancellationToken).ConfigureAwait(false))
+                var jobs = await new ArchiveMatchCommand(matchId, time.GetUtcNow(), expected).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+                if (jobs is not null)
                 {
-                    return (await match.ExecuteAsync(s, cancellationToken).ConfigureAwait(false))?.ArchivedAt is not null ? [] : null;
+                    return jobs;
                 }
 
-                return await AnalysisRequests.WithdrawAsync(s, WithdrawAnalysisCommand.ForMatch(matchId, time.GetUtcNow()), cancellationToken).ConfigureAwait(false);
+                return (await match.ExecuteAsync(s, cancellationToken).ConfigureAwait(false))?.ArchivedAt is not null ? [] : null;
             },
             cancellationToken).ConfigureAwait(false);
         if (withdrawn is null)

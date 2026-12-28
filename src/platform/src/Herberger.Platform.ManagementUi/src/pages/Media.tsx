@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
-import type { ManagedVideo } from '../api/types';
+import type { ManagedAnalysis, ManagedArtifact, ManagedVideo } from '../api/types';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog } from '../components/Dialog';
 import { PageTitle } from '../components/PageTitle';
 import { useAction } from '../components/useAction';
 import { usePagedList } from '../components/usePagedList';
-import { formatBytes, formatDateTime, inspectionStateLabel } from '../format';
+import { artifactKindLabel, formatBytes, formatDateTime, inspectionStateLabel } from '../format';
 
 interface DeletionProgress {
   id: string;
@@ -14,6 +14,64 @@ interface DeletionProgress {
   discovering: boolean;
   totalObjects: number;
   remainingObjects: number;
+}
+
+export function ArtifactDeletionDialog({
+  target,
+  onClose,
+  onDeleted,
+  onFailure,
+}: {
+  target: { analysis: ManagedAnalysis; artifact: ManagedArtifact } | null;
+  onClose: () => void;
+  onDeleted: (analysis: ManagedAnalysis, artifact: ManagedArtifact) => void;
+  onFailure: () => void;
+}) {
+  const [cleanups, setCleanups] = useState<{ file: string; progress: DeletionProgress }[]>([]);
+  const remove = useAction();
+  const confirmDelete = async () => {
+    if (target === null) {
+      return;
+    }
+    const { analysis, artifact } = target;
+    const label = `${artifactKindLabel(artifact.kind)} of ${analysis.videoFileName}`;
+    const ok = await remove.run(async () => {
+      const { data } = await api<DeletionProgress>(`/artifacts/${artifact.id}`, {
+        method: 'DELETE',
+        ifMatch: artifact.version,
+      });
+      setCleanups((current) => [...current, { file: label, progress: data }]);
+      onDeleted(analysis, artifact);
+      return `${label} is hidden from coaches. Storage cleanup has started.`;
+    });
+    onClose();
+    if (!ok) {
+      onFailure();
+    }
+  };
+
+  return (
+    <>
+      {cleanups.length > 0 ? (
+        <section aria-label="Storage cleanup">
+          <h2>Storage cleanup</h2>
+          {cleanups.map(({ file, progress }) => (
+            <CleanupStatus key={progress.id} file={file} initial={progress} />
+          ))}
+        </section>
+      ) : null}
+      <ConfirmDialog
+        open={target !== null}
+        title="Delete results"
+        message={`Delete the ${artifactKindLabel(target?.artifact.kind ?? '').toLowerCase()} of ${target?.analysis.videoFileName ?? ''} (${target?.analysis.matchTitle ?? ''})? Coaches can no longer open these results, and their removal from storage will be tracked separately. Any processing still running for this analysis stops. This can't be undone.`}
+        confirmLabel="Delete results"
+        pending={remove.pending}
+        pendingLabel="Deleting…"
+        onConfirm={() => void confirmDelete()}
+        onCancel={onClose}
+      />
+    </>
+  );
 }
 
 /** Media administration (FR-026): see the club's videos and delete one with its stored files. */
