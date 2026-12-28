@@ -131,15 +131,4 @@ public sealed class Job
                 return JobSettlement.Retry;
         }
     }
-
-    public Result Withdraw()
-    {
-        if (State is not (JobState.Available or JobState.Claimed))
-        {
-            return Result.Failure(DomainError.Conflict("This job has already finished."));
-        }
-
-        State = JobState.Withdrawn;
-        return Result.Success();
-    }
 }

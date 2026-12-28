@@ -3,16 +3,10 @@ using Herberger.Platform.Domain.Members;
 namespace Herberger.Platform.Domain.Notifications;
 
 /// <summary>
-/// Who receives which notification email (FR-038a, FR-038b). Member settings filter member recipients only; the
-/// revocation email goes to the registration's contact address regardless of any member's settings.
+/// Recipients for analysis outcome and Staff Manager revocation emails (FR-038a, FR-038b).
 /// </summary>
 public static class NotificationRules
 {
-    /// <summary>A job ran out of attempts: every active administrator who has notification emails on.</summary>
-    public static IReadOnlyList<Member> JobFailedRecipients(IEnumerable<Member> members) =>
-        members?.Where(m => m.Status == MemberStatus.Active && m.IsAdministrator && m.NotificationEmailsEnabled).ToList()
-            ?? throw new ArgumentNullException(nameof(members));
-
     /// <summary>A Staff Manager registration was revoked: its registered contact address.</summary>
     public static string ManagerRevokedRecipient(string contactEmail)
     {

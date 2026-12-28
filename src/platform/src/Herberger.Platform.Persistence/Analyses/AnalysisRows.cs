@@ -1,6 +1,4 @@
-using Herberger.Platform.Domain.Common;
 using Herberger.Platform.Domain.Members;
-using Herberger.Platform.Domain.Processing;
 
 namespace Herberger.Platform.Persistence.Analyses;
 
@@ -34,9 +32,6 @@ public sealed record AnalysisRow
     public string VideoFileName { get; init; } = string.Empty;
 
     public string RequestedByName { get; init; } = string.Empty;
-
-    public Analysis ToAnalysis() =>
-        Analysis.Restore(Id, VideoId, RequestedBy, EnumText.Parse<AnalysisStage>(Stage), StageChangedAt, FailureReason);
 }
 
 /// <summary>A stored processing result (data-model.md Artifact). The object key stays inside the Platform.</summary>

@@ -1,4 +1,3 @@
-using Herberger.Platform.Domain.Members;
 using Herberger.Platform.Domain.Notifications;
 using Herberger.Platform.Domain.Processing;
 
@@ -32,7 +31,6 @@ public sealed class JobTests
         Assert.Equal(JobState.Succeeded, job.State);
         Assert.True(job.IsFinal);
         Assert.False(job.Claim().IsSuccess);
-        Assert.False(job.Withdraw().IsSuccess);
     }
 
     [Theory]
@@ -57,12 +55,8 @@ public sealed class JobTests
     }
 
     [Fact]
-    public void Withdrawal_ends_available_and_claimed_jobs()
+    public void A_withdrawn_attempt_ends_the_claimed_job()
     {
-        var available = NewJob();
-        Assert.True(available.Withdraw().IsSuccess);
-        Assert.Equal(JobState.Withdrawn, available.State);
-
         var claimed = NewJob();
         claimed.Claim();
         Assert.Equal(JobSettlement.Withdrawn, claimed.EndAttempt(AttemptResult.Withdrawn, null));
@@ -90,7 +84,6 @@ public sealed class JobTests
         if (state != JobState.Available)
         {
             Assert.False(job.Claim().IsSuccess);
-            Assert.False(job.Withdraw().IsSuccess);
         }
     }
 
@@ -129,18 +122,13 @@ public sealed class JobTests
         Assert.True(JobAttempt.IsExpired(_now, _now.AddMinutes(4), _now.AddMinutes(9)));
     }
 
-    [Fact]
-    public void Resource_needs_fit_within_a_Manager_s_limits()
+    [Theory]
+    [InlineData(0, 1, false)]
+    [InlineData(1, 0, false)]
+    [InlineData(0.5, 1, true)]
+    public void Configured_job_resources_require_positive_cpu_and_memory(double cpuCores, int memoryMib, bool valid)
     {
-        var needs = new ResourceNeeds(2, 4096, RequiresGpu: true);
-
-        Assert.True(needs.FitsWithin(null, null, null));
-        Assert.True(needs.FitsWithin(2, 4096, true));
-        Assert.False(needs.FitsWithin(1.5m, null, null));
-        Assert.False(needs.FitsWithin(null, 2048, null));
-        Assert.False(needs.FitsWithin(null, null, false));
-        Assert.NotNull(ResourceNeeds.Validate(0, 1));
-        Assert.Null(ResourceNeeds.Validate(0.5m, 1));
+        Assert.Equal(valid, ResourceNeeds.IsValid((decimal)cpuCores, memoryMib));
     }
 
     [Fact]
@@ -151,32 +139,11 @@ public sealed class JobTests
     }
 
     [Fact]
-    public void Job_failed_emails_go_to_active_administrators_with_notifications_on()
+    public void Manager_revocation_email_uses_the_registered_address()
     {
-        var on = Member("on", true, MemberStatus.Active, true);
-        var members = new[]
-        {
-            on,
-            Member("off", true, MemberStatus.Active, false),
-            Member("revoked", true, MemberStatus.Revoked, true),
-            Member("coach", false, MemberStatus.Active, true),
-        };
-
-        Assert.Equal([on], NotificationRules.JobFailedRecipients(members));
         Assert.Equal("rig@example.net", NotificationRules.ManagerRevokedRecipient("rig@example.net"));
     }
 
     private static Job NewJob() => Job.Restore(
         Guid.NewGuid(), Guid.NewGuid(), JobKind.Detection, new ResourceNeeds(1, 1024, false), JobState.Available, 0, null);
-
-    private static Member Member(string name, bool isAdministrator, MemberStatus status, bool notifications) => new()
-    {
-        Id = Guid.NewGuid(),
-        Email = $"{name}@example.org",
-        DisplayName = name,
-        IsAdministrator = isAdministrator,
-        Status = status,
-        SecurityStamp = "stamp",
-        NotificationEmailsEnabled = notifications,
-    };
 }

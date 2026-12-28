@@ -36,7 +36,7 @@ public sealed class HerbergerOptions
         return !authorityAndPath.Contains('@') && (pathStart < 0 || pathStart == authorityAndPath.Length - 1);
     }
 
-    internal static bool ValidJobResources(JobKindResources resources) => resources.CpuCores > 0 && resources.MemoryMib > 0;
+    internal static bool ValidJobResources(JobKindResources resources) => ResourceNeeds.IsValid(resources.CpuCores, resources.MemoryMib);
 }
 
 public sealed class ClubOptions

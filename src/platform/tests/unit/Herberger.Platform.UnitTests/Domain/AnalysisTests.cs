@@ -2,57 +2,34 @@ using Herberger.Platform.Domain.Processing;
 
 namespace Herberger.Platform.UnitTests.Domain;
 
-/// <summary>data-model.md Analysis.stage transitions and Analysis.stage_changed_at (FR-033).</summary>
+/// <summary>Domain rules used by the durable analysis workflow (FR-033).</summary>
 public sealed class AnalysisTests
 {
-    private static readonly DateTimeOffset _now = new(2026, 12, 21, 9, 0, 0, TimeSpan.Zero);
-
     [Fact]
-    public void Only_an_accepted_video_can_be_analysed()
+    public void Detection_can_retry_and_only_rendering_can_complete()
     {
-        Assert.False(Analysis.Request(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), videoMayBeAnalysed: false, _now).IsSuccess);
-        var analysis = Analysis.Request(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), videoMayBeAnalysed: true, _now).Value!;
-        Assert.Equal((AnalysisStage.Waiting, _now), (analysis.Stage, analysis.StageChangedAt));
+        Assert.Equal([AnalysisStage.Detecting], Analysis.SourcesOf(AnalysisStage.Waiting));
+        Assert.Equal([AnalysisStage.Waiting], Analysis.SourcesOf(AnalysisStage.Detecting));
+        Assert.Contains(AnalysisStage.Detecting, Analysis.SourcesOf(AnalysisStage.Rendering));
+        Assert.Equal([AnalysisStage.Rendering], Analysis.SourcesOf(AnalysisStage.Completed));
+    }
+
+    [Theory]
+    [InlineData(AnalysisStage.Completed)]
+    [InlineData(AnalysisStage.Failed)]
+    [InlineData(AnalysisStage.Withdrawn)]
+    public void A_finished_analysis_cannot_transition_again(AnalysisStage terminal)
+    {
+        foreach (var target in Enum.GetValues<AnalysisStage>())
+        {
+            Assert.DoesNotContain(terminal, Analysis.SourcesOf(target));
+        }
     }
 
     [Fact]
-    public void An_analysis_runs_detection_then_rendering_and_records_each_change()
+    public void Failure_keeps_a_public_cause_but_omits_internal_details()
     {
-        var analysis = NewAnalysis();
-
-        Assert.True(analysis.MoveTo(AnalysisStage.Detecting, _now.AddMinutes(1)).IsSuccess);
-        Assert.True(analysis.MoveTo(AnalysisStage.Waiting, _now.AddMinutes(2)).IsSuccess);
-        Assert.True(analysis.MoveTo(AnalysisStage.Detecting, _now.AddMinutes(3)).IsSuccess);
-        Assert.True(analysis.MoveTo(AnalysisStage.Rendering, _now.AddMinutes(4)).IsSuccess);
-        Assert.True(analysis.MoveTo(AnalysisStage.Rendering, _now.AddMinutes(5)).IsSuccess);
-        Assert.Equal(_now.AddMinutes(4), analysis.StageChangedAt);
-        Assert.True(analysis.MoveTo(AnalysisStage.Completed, _now.AddMinutes(6)).IsSuccess);
-
-        Assert.True(analysis.IsFinal);
-        Assert.Equal(_now.AddMinutes(6), analysis.StageChangedAt);
+        Assert.Contains(JobAttempt.ResourceNeedsUnmetReason, Analysis.FailureReasonFor(JobKind.Render, JobAttempt.ResourceNeedsUnmetReason), StringComparison.Ordinal);
+        Assert.Equal(Analysis.FailureReasonFor(JobKind.Detection), Analysis.FailureReasonFor(JobKind.Detection, "Internal failure at /private/model.py"));
     }
-
-    [Fact]
-    public void A_finished_analysis_doesnt_change_again()
-    {
-        var analysis = NewAnalysis();
-        Assert.True(analysis.Fail(Analysis.FailureReasonFor(JobKind.Render), _now).IsSuccess);
-
-        Assert.Equal(Analysis.RenderingFailedReason, analysis.FailureReason);
-        Assert.False(analysis.Withdraw(_now).IsSuccess);
-        Assert.False(analysis.MoveTo(AnalysisStage.Rendering, _now).IsSuccess);
-    }
-
-    [Fact]
-    public void Waiting_can_not_skip_to_completed_and_failing_needs_a_reason()
-    {
-        var analysis = NewAnalysis();
-
-        Assert.False(analysis.MoveTo(AnalysisStage.Completed, _now).IsSuccess);
-        Assert.False(analysis.MoveTo(AnalysisStage.Failed, _now).IsSuccess);
-        Assert.False(analysis.Fail(" ", _now).IsSuccess);
-        Assert.Equal(AnalysisStage.Waiting, analysis.Stage);
-    }
-
-    private static Analysis NewAnalysis() => Analysis.Restore(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), AnalysisStage.Waiting, _now, null);
 }

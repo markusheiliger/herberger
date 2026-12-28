@@ -31,11 +31,20 @@ public sealed class TeamsEndpointsTests(PostgresFixture postgres, RustFsFixture 
 
         var archived = await session.SendAsync(HttpMethod.Post, $"/teams/{id}/archive", ifMatch: afterRename.GetProperty("version").GetInt32());
         await _contract.AssertMatchesAsync(archived);
-        Assert.True((await ManagementSession.JsonAsync(archived)).GetProperty("archived").GetBoolean());
+        var afterArchive = await ManagementSession.JsonAsync(archived);
+        Assert.True(afterArchive.GetProperty("archived").GetBoolean());
+        var archivedVersion = afterArchive.GetProperty("version").GetInt32();
+
+        using var renameArchived = await session.SendAsync(HttpMethod.Patch, $"/teams/{id}", new { name = "Under 14" }, archivedVersion);
+        using var archiveAgain = await session.SendAsync(HttpMethod.Post, $"/teams/{id}/archive", ifMatch: archivedVersion);
+        Assert.Equal(HttpStatusCode.Conflict, renameArchived.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, archiveAgain.StatusCode);
 
         var list = await session.GetAsync("/teams");
         await _contract.AssertMatchesAsync(list);
-        Assert.Single((await ManagementSession.JsonAsync(list)).GetProperty("items").EnumerateArray());
+        var listed = Assert.Single((await ManagementSession.JsonAsync(list)).GetProperty("items").EnumerateArray());
+        Assert.Equal("Under 13", listed.GetProperty("name").GetString());
+        Assert.Equal(archivedVersion, listed.GetProperty("version").GetInt32());
     }
 
     [Fact]
