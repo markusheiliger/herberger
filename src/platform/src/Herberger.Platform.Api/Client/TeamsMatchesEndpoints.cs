@@ -56,7 +56,8 @@ public static class TeamsMatchesEndpoints
             return await Denials.NotFoundAsync(http).ConfigureAwait(false);
         }
 
-        var result = await database.ReadAsync(s => new ListTeamMatchesQuery(teamId, page).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var memberId = http.GetCurrentMember().Id;
+        var result = await database.ReadAsync(s => new ListTeamMatchesQuery(teamId, memberId, page).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
         return TypedResults.Ok(result.ToResponse(MatchResponse.From));
     }
 
@@ -131,23 +132,43 @@ public static class TeamsMatchesEndpoints
         return TypedResults.Ok(MatchResponse.From(row));
     }
 
-    /// <summary>Hides the match and its media from coaches; nothing is deleted (FR-026).</summary>
     /// <summary>Archives a match and withdraws its unfinished analyses (FR-026).</summary>
     private static async Task<IResult> ArchiveMatchAsync(
         Guid matchId, HttpContext http, PlatformDatabase database, AnalysisRequests analyses, TimeProvider time, CancellationToken cancellationToken)
     {
-        if (await VisibleMatchAsync(matchId, http, database, cancellationToken).ConfigureAwait(false) is null)
+        var match = new GetMatchQuery(matchId, http.GetCurrentMember().Id, IncludeArchived: true);
+        var row = await database.ReadAsync(s => match.ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        if (row is null)
         {
             return await Denials.NotFoundAsync(http).ConfigureAwait(false);
         }
 
-        var withdrawn = await database.WriteAsync(
+        if (row.ArchivedAt is not null)
+        {
+            return TypedResults.NoContent();
+        }
+
+        if (!ETags.TryGetExpectedVersion(http.Request, out var expected, out var problem))
+        {
+            return problem!;
+        }
+
+        var withdrawn = await database.WriteAsync<IReadOnlyList<Guid>?>(
             async s =>
             {
-                await new ArchiveMatchCommand(matchId, time.GetUtcNow()).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+                if (!await new ArchiveMatchCommand(matchId, time.GetUtcNow(), expected).ExecuteAsync(s, cancellationToken).ConfigureAwait(false))
+                {
+                    return (await match.ExecuteAsync(s, cancellationToken).ConfigureAwait(false))?.ArchivedAt is not null ? [] : null;
+                }
+
                 return await AnalysisRequests.WithdrawAsync(s, WithdrawAnalysisCommand.ForMatch(matchId, time.GetUtcNow()), cancellationToken).ConfigureAwait(false);
             },
             cancellationToken).ConfigureAwait(false);
+        if (withdrawn is null)
+        {
+            return ETags.Stale();
+        }
+
         await analyses.WakeAsync(withdrawn).ConfigureAwait(false);
         return TypedResults.NoContent();
     }

@@ -3,16 +3,16 @@ using Herberger.Platform.Persistence.Sql;
 
 namespace Herberger.Platform.Persistence.Matches;
 
-/// <summary>Archives a match, which hides it and its media from coaches without deleting anything (FR-026). Returns the new version, or null when it was already archived.</summary>
-public sealed record ArchiveMatchCommand(Guid Id, DateTimeOffset Now)
+/// <summary>Archives a match at the expected version. Returns false if it is already archived or the version no longer matches.</summary>
+public sealed record ArchiveMatchCommand(Guid Id, DateTimeOffset Now, int ExpectedVersion)
 {
-    public Task<int?> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
+    public async Task<bool> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
-        return session.Connection.QuerySingleOrDefaultAsync<int?>(new CommandDefinition(
+        return await session.Connection.ExecuteAsync(new CommandDefinition(
             SqlResource.For<ArchiveMatchCommand>(),
-            new { Id, Now },
+            new { Id, Now, ExpectedVersion },
             session.Transaction,
-            cancellationToken: cancellationToken));
+            cancellationToken: cancellationToken)).ConfigureAwait(false) == 1;
     }
 }
