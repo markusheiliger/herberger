@@ -93,6 +93,34 @@ public sealed class MemberTests
         Assert.True(member.SetAdministratorAccess(true, activeAdministratorCount: 1).IsSuccess);
         Assert.True(member.IsAdministrator);
         Assert.NotEqual(stamp, member.SecurityStamp);
+
+        stamp = member.SecurityStamp;
+        Assert.True(member.SetAdministratorAccess(false, activeAdministratorCount: 2).IsSuccess);
+        Assert.False(member.IsAdministrator);
+        Assert.NotEqual(stamp, member.SecurityStamp);
+    }
+
+    [Fact]
+    public void Active_member_can_change_password_rotating_the_stamp()
+    {
+        var member = Active();
+        var stamp = member.SecurityStamp;
+
+        Assert.True(member.ChangePassword("new-hash").IsSuccess);
+        Assert.Equal("new-hash", member.PasswordHash);
+        Assert.NotEqual(stamp, member.SecurityStamp);
+    }
+
+    [Fact]
+    public void Password_change_requires_an_active_member()
+    {
+        foreach (var member in new[] { Invited(), Revoked() })
+        {
+            var before = (member.PasswordHash, member.SecurityStamp);
+
+            Assert.Equal(ErrorCodes.Conflict, member.ChangePassword("new-hash").Error?.Code);
+            Assert.Equal(before, (member.PasswordHash, member.SecurityStamp));
+        }
     }
 
     [Fact]
