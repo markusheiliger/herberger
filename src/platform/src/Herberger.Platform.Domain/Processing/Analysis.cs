@@ -72,7 +72,13 @@ public sealed class Analysis
     public Result Withdraw(DateTimeOffset now) => Change(AnalysisStage.Withdrawn, null, now);
 
     /// <summary>The user-safe reason for an analysis whose job of this kind ran out of attempts.</summary>
-    public static string FailureReasonFor(JobKind kind) => kind == JobKind.Detection ? DetectionFailedReason : RenderingFailedReason;
+    public static string FailureReasonFor(JobKind kind, string? cause = null) => cause switch
+    {
+        JobAttempt.ResourceNeedsUnmetReason => "The processing machines couldn't provide the resources this video needs. Ask a club administrator to check the Staff Managers.",
+        JobAttempt.ExpiredReason => "Processing stopped reporting progress. Ask a club administrator to check the Staff Managers before trying again.",
+        JobAttempt.ReleasedReason or JobAttempt.RevokedReason => "The Staff Managers stopped working on this video. Ask a club administrator to check their availability before trying again.",
+        _ => kind == JobKind.Detection ? DetectionFailedReason : RenderingFailedReason,
+    };
 
     private Result Change(AnalysisStage target, string? reason, DateTimeOffset now)
     {
