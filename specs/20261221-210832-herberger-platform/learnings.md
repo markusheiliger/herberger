@@ -88,6 +88,7 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T385
 - **Occurrences**: The shared `src/components/AccessDeniedNotice.tsx` link reloads `/sign-in`, where `src/pages/SignIn.tsx` shows the form while `src/session.tsx` checks the session. `src/routes.tsx` can also return successful sign-in and session-check retries to `src/pages/Settings.tsx`, which uses the preference from the session response. `e2e/performance.spec.ts` times these sign-in paths to lists and analysis details, and different recovery paths to Settings, but not these entries.
 - **Additional task and occurrences**: T401 covers `src/routes.tsx` (`NotFound` through `SessionUnavailable`, on initial failure or following unconfirmed sign-out). `src/App.test.tsx` confirms that focus returns to the unchanged heading when sign-in guidance appears; the changed guidance is not announced. `e2e/performance.spec.ts` covers protected routes and sign-in recovery, not this retry.
+- **Additional task and occurrences (T457)**: The full browser run's **Sign in again** fixture in `e2e/performance.spec.ts` timed out awaiting the 403 result marker and measured 113.6 ms from link activation to the 503 pending state. The go-through-reload fixture shares its document observer and `/me` setup across 401, 403, 503 and 200 outcomes. All four passed in a focused rerun. Neither the timeout nor the single over-budget acknowledgement identifies the cause.
 
 ### Analysis-details read timing
 
@@ -426,6 +427,20 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T455.
 - **Occurrences**: `research.md` R6 describes the response as unchanged despite `MediaReadForwarder.cs` filtering headers and replacing selected error bodies; R10 describes ffprobe reading the presigned URL directly despite the production substitution in `FfmpegSupervisor.cs` and `MediaSourceRead.cs`, shared by `MediaInspector.cs` and `MediaPreparer.cs`.
 
+### Conditional media contract verification
+
+- **Rule**: Live contract tests verify the advertised range validators and date preconditions on each Client and Staff media read interface, preserving streamed GETs and bodyless HEADs.
+- **Sources**: Constitution VII; FR-041; SC-009; `contracts/http-conventions.md`: Media reads; Client and Staff v1 OpenAPI.
+- **Tasks**: T456
+- **Occurrences**: `MediaReadTests.cs` exercises `If-Range` with strong ETags only on Client playback. Shared `MediaHeadContract.cs` tests basic range, ETag preconditions and unsatisfiable ranges, but not HTTP-date preconditions or `If-Range` on the callers in `ClientVideosContractTests.cs`, `ClientAnalysesContractTests.cs` and `JobCredentialIsolationTests.cs`. `OpenApiSetup.cs` does not independently check these handler-consumed headers.
+
+### Performance gate documentation
+
+- **Rule**: The performance design identifies the check that actually enforces each stated budget. Browser interaction timings, HTTP load, Compose resource measurement and restart recovery are distinct gates.
+- **Sources**: plan: Performance Goals (research R16); SC-004/006; original T123.
+- **Tasks**: T458
+- **Occurrences**: `research.md` R16 attributes all targets to k6, but `e2e/performance.spec.ts` measures visible feedback, `src/platform/actions/test/performance.sh` runs k6 and checks cgroup memory and workload overlap, and `WorkflowRecoveryTests.cs` and `ComposeStampSmokeTests.cs` enforce recovery after readiness.
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -588,3 +603,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-28 · no tasks · gaps 0 · settled 3 · new open decisions 1
 - 2026-12-28 · Phase 150 · gaps 2 · settled 3 · new open decisions 0
 - 2026-12-28 · Phase 151 · gaps 1 · settled 3 · new open decisions 0
+- 2026-12-28 · Phase 152 · gaps 3 · settled 4 · new open decisions 0
