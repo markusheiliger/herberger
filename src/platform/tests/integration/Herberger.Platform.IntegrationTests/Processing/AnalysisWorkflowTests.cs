@@ -95,12 +95,17 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
 
         await club.FailAsync(jobId, 2);
         Assert.Equal(render ? "rendering" : "waiting", await club.StageAsync(analysisId));
-        var (_, credential) = await club.Manager.ClaimAsync(jobId);
+        var (attemptId, credential) = await club.Manager.ClaimAsync(jobId);
         if (render)
         {
             factory.Time.Advance(JobAttempt.ClaimLifetime);
             var coordinator = factory.Services.GetRequiredService<JobCoordinator>();
-            Assert.Equal(1, await coordinator.ExpireStaleClaimsAsync(TestContext.Current.CancellationToken));
+            await AnalysisDriver.WaitForAsync(async () =>
+            {
+                await coordinator.ExpireStaleClaimsAsync(TestContext.Current.CancellationToken);
+                return await Seed.QueryAsync<string?>(factory,
+                    "SELECT result FROM app.job_attempt WHERE id = @attemptId", new { attemptId }) == "expired";
+            });
         }
         else
         {
