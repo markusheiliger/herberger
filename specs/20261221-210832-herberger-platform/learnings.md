@@ -396,6 +396,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T448
 - **Occurrences**: `quickstart.md` §1–2 and `src/platform/actions/test/README.md` omit the prerequisite build sequence. Playwright global setup refuses to run before the UI build, image-backed Compose tests require `herberger-platform:ci`, and the Aspire test requires local HTTPS setup.
 
+### Explicit persistence of sign-in lockout state
+
+- **Rule**: Both member sign-in paths must honor the persisted Identity lockout state and explicitly handle a failed write when recording or resetting the failure count.
+- **Sources**: Constitution VI; research R2; Client API contract, Session; original T024, T065 and T079.
+- **Tasks**: T450
+- **Occurrences**: Client and Management `AuthEndpoints.cs` both ignore `AccessFailedAsync` and `ResetAccessFailedCountAsync` results. `MemberUserStore.cs` returns a concurrency failure when the versioned `SaveMemberAuthCommand.sql` update does not apply.
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -539,3 +546,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 145 · gaps 6 · settled 6 · new open decisions 3
 - 2026-12-28 · Phase 146 · gaps 2 · settled 5 · new open decisions 1
 - 2026-12-28 · Phase 147 · gaps 1 · settled 5 · new open decisions 1
+- 2026-12-28 · Phase 148 · gaps 1 · settled 5 · new open decisions 0
