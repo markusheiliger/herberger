@@ -1,6 +1,7 @@
 extern alias AppHost;
 
 using System.Net;
+using System.Text.Json;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -29,17 +30,41 @@ public sealed class AppHostSmokeTests
         await app.StartAsync(ct);
         var notifications = app.Services.GetRequiredService<ResourceNotificationService>();
 
+        await notifications.WaitForResourceHealthyAsync("postgres", ct);
+        await notifications.WaitForResourceHealthyAsync("rustfs", ct);
+
         var initialized = await notifications.WaitForResourceAsync("initialize", e => e.Snapshot.State?.Text == KnownResourceStates.Finished, ct);
         Assert.Equal(0, initialized.Snapshot.ExitCode);
 
         var platform = await notifications.WaitForResourceHealthyAsync("platform", ct);
-        Assert.True(platform.Snapshot.StartTimeStamp >= initialized.Snapshot.StopTimeStamp, "The Platform started before initialization finished.");
-        await notifications.WaitForResourceAsync("management-ui", KnownResourceStates.Running, ct);
+        var initializedAt = Assert.IsType<DateTime>(initialized.Snapshot.StopTimeStamp);
+        var startedAt = Assert.IsType<DateTime>(platform.Snapshot.StartTimeStamp);
+        Assert.True(startedAt >= initializedAt, "The Platform started before initialization finished.");
+        await notifications.WaitForResourceHealthyAsync("management-ui", ct);
 
-        using var client = app.CreateHttpClient("platform", "http");
-        using var response = await client.GetAsync(new Uri("/health/ready", UriKind.Relative), ct);
+        using var probe = app.CreateHttpClient("platform", "http");
+        using var platformClient = app.CreateHttpClient("platform", "https");
+        using var managementUi = app.CreateHttpClient("management-ui", "http");
+        Assert.Equal(Uri.UriSchemeHttps, managementUi.BaseAddress?.Scheme);
+        await AssertReadyAsync(probe, ct);
+        await AssertReadyAsync(platformClient, ct);
+
+        var managementRoute = new Uri("/api/management/v1/me", UriKind.Relative);
+        using var rejected = await probe.GetAsync(managementRoute, ct);
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+
+        using var page = await managementUi.GetAsync(new Uri("/", UriKind.Relative), ct);
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        using var proxied = await managementUi.GetAsync(managementRoute, ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, proxied.StatusCode);
+    }
+
+    private static async Task AssertReadyAsync(HttpClient client, CancellationToken cancellationToken)
+    {
+        using var response = await client.GetAsync(new Uri("/health/ready", UriKind.Relative), cancellationToken);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Contains("ready", await response.Content.ReadAsStringAsync(ct), StringComparison.OrdinalIgnoreCase);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        Assert.Equal("ready", body.RootElement.GetProperty("status").GetString());
     }
 
     /// <summary>Generated test secrets must never meet a developer's persisted data volumes.</summary>
