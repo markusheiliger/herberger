@@ -102,6 +102,7 @@ public sealed class M202612210003_MatchesMedia : Migration
             total_objects integer NOT NULL DEFAULT 0 CHECK (total_objects >= 0),
             remaining_objects integer NOT NULL DEFAULT 0 CHECK (remaining_objects BETWEEN 0 AND total_objects),
             discovery_after_artifact_id uuid NULL,
+            next_attempt_at timestamptz NULL,
             completed_at timestamptz NULL,
             CHECK ((video_id IS NULL) <> (artifact_id IS NULL)),
             CHECK ((status = 'completed') = (completed_at IS NOT NULL)),

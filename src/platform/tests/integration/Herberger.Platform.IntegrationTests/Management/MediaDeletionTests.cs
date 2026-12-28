@@ -81,6 +81,45 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
     }
 
     [Fact]
+    public async Task An_unavailable_store_leaves_cleanup_retrying_without_restoring_coach_access()
+    {
+        await using var relay = new TcpRelay(objectStore.Endpoint);
+        await using var factory = await PlatformFactory.CreateAsync(
+            postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
+            new Dictionary<string, string?> { ["Herberger:ObjectStore:Endpoint"] = relay.Endpoint.ToString() });
+        var (coach, matchId) = await CoachAndMatchAsync(factory);
+        var video = await MediaSeed.AcceptedVideoAsync(factory, matchId, coach.Id, [1, 2, 3]);
+        using var administrator = await ManagementSession.SignInAsync(factory, await Seed.MemberAsync(factory, "Ada Admin", true));
+        using var client = await ClientSession.SignInAsync(factory, coach);
+        await relay.StopAsync();
+
+        var deleted = await administrator.SendAsync(HttpMethod.Delete, $"/videos/{video.Id}", ifMatch: 1);
+        Assert.Equal(HttpStatusCode.Accepted, deleted.StatusCode);
+        var pending = await ManagementSession.JsonAsync(deleted);
+        Assert.True(pending.GetProperty("discovering").GetBoolean());
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/videos/{video.Id}")).StatusCode);
+        var id = pending.GetProperty("id").GetGuid();
+        for (var i = 0; i < 120; i++)
+        {
+            factory.Time.Advance(TimeSpan.FromSeconds(5));
+            var status = await administrator.GetAsync($"/media-deletions/{id}");
+            Assert.Equal(HttpStatusCode.OK, status.StatusCode);
+            var progress = await ManagementSession.JsonAsync(status);
+            if (progress.GetProperty("status").GetString() == "retrying")
+            {
+                await _contract.AssertMatchesAsync(status);
+                Assert.Equal(2, progress.GetProperty("totalObjects").GetInt32());
+                Assert.Equal(2, progress.GetProperty("remainingObjects").GetInt32());
+                return;
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(100), TestContext.Current.CancellationToken);
+        }
+
+        Assert.Fail("The media deletion did not report the storage outage.");
+    }
+
+    [Fact]
     public async Task Coaches_cannot_use_media_administration()
     {
         await using var factory = await CreateAsync();
