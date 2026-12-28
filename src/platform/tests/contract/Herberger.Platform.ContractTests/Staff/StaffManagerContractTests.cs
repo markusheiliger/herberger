@@ -35,7 +35,11 @@ public sealed class StaffManagerContractTests(PostgresFixture postgres, RustFsFi
         using var manager = StaffSession.For(factory, secret);
         var me = await manager.GetAsync("/manager/me");
         await _contract.AssertMatchesAsync(me);
-        Assert.Equal("Garage rig", (await ManagementSession.JsonAsync(me)).GetProperty("displayName").GetString());
+        var ownRegistration = await ManagementSession.JsonAsync(me);
+        Assert.Equal(["displayName", "id", "status"], ownRegistration.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(managerId, ownRegistration.GetProperty("id").GetGuid());
+        Assert.Equal("Garage rig", ownRegistration.GetProperty("displayName").GetString());
+        Assert.Equal("active", ownRegistration.GetProperty("status").GetString());
 
         var available = await manager.GetAsync("/manager/jobs/available");
         await _contract.AssertMatchesAsync(available);
