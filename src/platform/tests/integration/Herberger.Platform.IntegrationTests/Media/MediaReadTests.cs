@@ -39,6 +39,7 @@ public sealed class MediaReadTests(PostgresFixture postgres, RustFsFixture objec
         var head = await PlaybackAsync(client, videoId, r => r.Method = HttpMethod.Head);
         Assert.Equal(HttpStatusCode.OK, head.StatusCode);
         Assert.Equal(Size, head.Content.Headers.ContentLength);
+        Assert.Empty(await head.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
         var etag = head.Headers.ETag;
         Assert.NotNull(etag);
 
@@ -60,9 +61,16 @@ public sealed class MediaReadTests(PostgresFixture postgres, RustFsFixture objec
 
         var notModified = await PlaybackAsync(client, videoId, r => r.Headers.IfNoneMatch.Add(etag));
         Assert.Equal(HttpStatusCode.NotModified, notModified.StatusCode);
+        Assert.Empty(await notModified.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+
+        var preconditionFailed = await PlaybackAsync(client, videoId, r => r.Headers.IfMatch.Add(new EntityTagHeaderValue("\"something-else\"")));
+        Assert.Equal(HttpStatusCode.PreconditionFailed, preconditionFailed.StatusCode);
+        Assert.Equal("https://herberger.app/problems/precondition-failed", await ManagementSession.ProblemTypeAsync(preconditionFailed));
+        AssertNoStoreDetails(factory, preconditionFailed);
 
         var unsatisfiable = await PlaybackAsync(client, videoId, r => r.Headers.Range = new RangeHeaderValue(Size + 10, null));
         Assert.Equal(HttpStatusCode.RequestedRangeNotSatisfiable, unsatisfiable.StatusCode);
+        Assert.Equal($"bytes */{Size}", unsatisfiable.Content.Headers.ContentRange?.ToString());
         Assert.Equal("https://herberger.app/problems/range-not-satisfiable", await ManagementSession.ProblemTypeAsync(unsatisfiable));
         await ResponseSchemaValidator.Client.AssertMatchesAsync(unsatisfiable);
 
@@ -72,6 +80,7 @@ public sealed class MediaReadTests(PostgresFixture postgres, RustFsFixture objec
             r.Headers.Range = new RangeHeaderValue(Size + 10, null);
         });
         Assert.Equal(HttpStatusCode.RequestedRangeNotSatisfiable, unsatisfiableHead.StatusCode);
+        Assert.Equal(unsatisfiable.Content.Headers.ContentRange, unsatisfiableHead.Content.Headers.ContentRange);
         Assert.Empty(await unsatisfiableHead.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
 
         foreach (var response in new[] { head, current, changed, notModified, unsatisfiable, unsatisfiableHead })
@@ -92,6 +101,7 @@ public sealed class MediaReadTests(PostgresFixture postgres, RustFsFixture objec
         var response = await PlaybackAsync(client, videoId);
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.NotNull(response.Headers.RetryAfter);
         Assert.Equal("https://herberger.app/problems/dependency-unavailable", await ManagementSession.ProblemTypeAsync(response));
         AssertNoStoreDetails(factory, response);
     }
