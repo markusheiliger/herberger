@@ -58,6 +58,17 @@ public static class TlsAndForwardedHeaders
             app.UseForwardedHeaders();
         }
 
+        app.Use(async (context, next) =>
+        {
+            if (!context.Request.IsHttps && context.Request.Path != "/health/live" && context.Request.Path != "/health/ready")
+            {
+                context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                return;
+            }
+
+            await next(context).ConfigureAwait(false);
+        });
+
         return app;
     }
 
@@ -72,11 +83,16 @@ public static class TlsAndForwardedHeaders
                 $"The secret '{SecretsConfiguration.TlsCertificate}' is missing. Mount the PKCS#12 certificate under {directory}, or set Herberger__ReverseProxy__Trusted=true behind your own TLS proxy.");
         }
 
+        if (string.IsNullOrEmpty(password))
+        {
+            throw new PlatformStartupException($"The secret '{SecretsConfiguration.TlsCertificatePassword}' is missing.");
+        }
+
         try
         {
             return X509CertificateLoader.LoadPkcs12FromFile(path, password);
         }
-        catch (System.Security.Cryptography.CryptographicException)
+        catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or IOException or UnauthorizedAccessException)
         {
             throw new PlatformStartupException(
                 $"The secret '{SecretsConfiguration.TlsCertificate}' could not be read. Check that it is a PKCS#12 file and that '{SecretsConfiguration.TlsCertificatePassword}' matches.");
