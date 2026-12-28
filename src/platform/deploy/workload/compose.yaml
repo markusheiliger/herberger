@@ -93,7 +93,6 @@ services:
       RUSTFS_SECRET_KEY_FILE: /run/secrets/s3_secret_key
     secrets: [s3_access_key, s3_secret_key]
     volumes:
-      bootstrap:
       - rustfs-data:/data
     healthcheck:
       test: ["CMD-SHELL", "curl --fail --silent http://localhost:9000/health || exit 1"]
@@ -107,6 +106,7 @@ networks:
   egress: {}
 
 volumes:
+  bootstrap:
   postgres-data:
   rustfs-data:
 

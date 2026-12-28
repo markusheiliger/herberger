@@ -51,7 +51,9 @@ public sealed class ComposeStampSmokeTests
             foreach (var service in new[] { "postgres", "rustfs" })
             {
                 var container = await ComposeAsync("ps", "-q", service);
-                Assert.Equal("{}", await SucceedsAsync(cancellation, "inspect", "--format", "{{json .HostConfig.PortBindings}}", container));
+                Assert.Contains(
+                    await SucceedsAsync(cancellation, "inspect", "--format", "{{json .HostConfig.PortBindings}}", container),
+                    new[] { "{}", "null" });
             }
 
             var address = await ComposeAsync("port", "platform", "8443");
@@ -60,22 +62,21 @@ public sealed class ComposeStampSmokeTests
                 ServerCertificateCustomValidationCallback = (_, presented, _, _) =>
                     presented is not null && presented.RawData.AsSpan().SequenceEqual(certificate.RawData),
             };
-            using var client = new HttpClient(handler)
-            {
-                BaseAddress = new Uri($"https://localhost:{address[(address.LastIndexOf(':') + 1)..]}"),
-            };
+            using var client = new HttpClient(handler);
+            static Uri ReadyUrl(string endpoint) => new($"https://localhost:{endpoint[(endpoint.LastIndexOf(':') + 1)..]}/health/ready");
             var previous = await StartupIdAsync("result.json");
-            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health/ready", cancellation)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(ReadyUrl(address), cancellation)).StatusCode);
 
             await ComposeAsync("pause", "init");
             try
             {
                 await ComposeAsync("restart", "platform");
+                address = await ComposeAsync("port", "platform", "8443");
                 for (var i = 0; ; i++)
                 {
                     try
                     {
-                        using var response = await client.GetAsync("/health/ready", cancellation);
+                        using var response = await client.GetAsync(ReadyUrl(address), cancellation);
                         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
                         break;
                     }
@@ -95,7 +96,7 @@ public sealed class ComposeStampSmokeTests
 
             await ComposeAsync("up", "-d", "--no-build", "--wait", "--wait-timeout", "180");
             Assert.Equal(await StartupIdAsync("request.json"), await StartupIdAsync("result.json"));
-            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health/ready", cancellation)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(ReadyUrl(address), cancellation)).StatusCode);
 
             File.Copy(Path.Combine(workload, "compose.smtp-auth.yaml"), Path.Combine(directory.FullName, "compose.smtp-auth.yaml"));
             File.AppendAllText(envPath, "\nHERBERGER_SMTP_USERNAME=mailer\n");
