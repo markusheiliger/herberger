@@ -21,6 +21,7 @@ internal static class OpenApiConventions
         [409] = "Conflict",
         [412] = "PreconditionFailed",
         [413] = "TooLarge",
+        [415] = "UnsupportedMediaType",
         [416] = "RangeNotSatisfiable",
         [428] = "PreconditionRequired",
         [503] = "DependencyUnavailable",
@@ -34,6 +35,7 @@ internal static class OpenApiConventions
         ["NotFound"] = "not-found: the resource doesn't exist or the caller may not know it exists",
         ["Conflict"] = "conflict or last-administrator",
         ["TooLarge"] = "too-large: above the configured media limits",
+        ["UnsupportedMediaType"] = "unsupported-media-type: send JSON with Content-Type application/json",
         ["PreconditionRequired"] = "precondition-required: If-Match is missing",
         ["PreconditionFailed"] = "precondition-failed: a conditional media read failed",
         ["RangeNotSatisfiable"] = "range-not-satisfiable: the requested range is outside the content",
@@ -96,6 +98,13 @@ internal static class OpenApiConventions
             In = ParameterLocation.Header,
             Required = true,
             Description = "The record's current ETag. Missing returns 428; stale returns 409.",
+            Schema = new OpenApiSchema { Type = JsonSchemaType.String },
+        },
+        "ArchiveIfMatch" => new OpenApiParameter
+        {
+            Name = "If-Match",
+            In = ParameterLocation.Header,
+            Description = "The current ETag is required only while the match is not archived.",
             Schema = new OpenApiSchema { Type = JsonSchemaType.String },
         },
         "Antiforgery" => new OpenApiParameter

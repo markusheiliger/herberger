@@ -172,6 +172,12 @@ internal static class OpenApiContractTransformer
         else if (operation.RequestBody is OpenApiRequestBody body)
         {
             body.Description = null;
+            if (body.Content?.ContainsKey("application/json") == true)
+            {
+                // The wildcard keeps JSON routes selected so the Platform can issue its own 415 problem.
+                body.Content.Remove("*/*");
+            }
+
             foreach (var media in body.Content?.Values ?? [])
             {
                 Normalize(media.Schema);

@@ -178,6 +178,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /matches/{matchId}:
     parameters:
       - $ref: "#/components/parameters/MatchId"
@@ -223,6 +225,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "428":
           $ref: "#/components/responses/PreconditionRequired"
   /matches/{matchId}/archive:
@@ -231,6 +235,8 @@ paths:
     post:
       operationId: archiveMatch
       summary: Archive a match; archiving an archived match also returns 204.
+      parameters:
+        - $ref: "#/components/parameters/ArchiveIfMatch"
       responses:
         "204":
           description: Archived
@@ -240,6 +246,10 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
   /matches/{matchId}/videos:
     parameters:
       - $ref: "#/components/parameters/MatchId"
@@ -292,6 +302,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "413":
           $ref: "#/components/responses/TooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "503":
           $ref: "#/components/responses/DependencyUnavailable"
   /matches/{matchId}/videos/uploads/{uploadId}:
@@ -972,6 +984,12 @@ components:
       description: The record's current ETag. Missing returns 428; stale returns 409.
       schema:
         type: string
+    ArchiveIfMatch:
+      name: If-Match
+      in: header
+      description: The current ETag is required only while the match is not archived.
+      schema:
+        type: string
   responses:
     ValidationFailed:
       description: "validation-failed or unsupported-version"
@@ -1005,6 +1023,12 @@ components:
             $ref: "#/components/schemas/Problem"
     TooLarge:
       description: "too-large: above the configured media limits"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    UnsupportedMediaType:
+      description: "unsupported-media-type: send JSON with Content-Type application/json"
       content:
         application/problem+json:
           schema:

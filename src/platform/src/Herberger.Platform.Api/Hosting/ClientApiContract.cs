@@ -8,8 +8,8 @@ internal static class ClientApiContract
 {
     public static DocumentContract Document { get; } = new()
     {
-        Parameters = ["TeamId", "MatchId", "UploadId", "VideoId", "AnalysisId", "ArtifactId", "Range", "Limit", "Cursor", "IfMatch"],
-        Responses = ["ValidationFailed", "Unauthenticated", "Forbidden", "NotFound", "Conflict", "TooLarge", "PreconditionRequired", "PreconditionFailed", "RangeNotSatisfiable", "NotReady", "VideoStream", "ArtifactStream", "DependencyUnavailable"],
+        Parameters = ["TeamId", "MatchId", "UploadId", "VideoId", "AnalysisId", "ArtifactId", "Range", "Limit", "Cursor", "IfMatch", "ArchiveIfMatch"],
+        Responses = ["ValidationFailed", "Unauthenticated", "Forbidden", "NotFound", "Conflict", "TooLarge", "UnsupportedMediaType", "PreconditionRequired", "PreconditionFailed", "RangeNotSatisfiable", "NotReady", "VideoStream", "ArtifactStream", "DependencyUnavailable"],
         SharedSchemas = ["Problem", "PageInfo"],
         Operations =
         {
@@ -79,7 +79,7 @@ internal static class ClientApiContract
                 {
                     [201] = R.Code("Created"),
                 },
-                Problems = [400, 401, 403, 404],
+                Problems = [400, 401, 403, 404, 415],
             },
             ["GET /matches/{matchId}"] = new("getMatch")
             {
@@ -98,16 +98,17 @@ internal static class ClientApiContract
                 {
                     [200] = R.Code("OK"),
                 },
-                Problems = [400, 401, 403, 404, 409, 428],
+                Problems = [400, 401, 403, 404, 409, 415, 428],
             },
             ["POST /matches/{matchId}/archive"] = new("archiveMatch", "Archive a match; archiving an archived match also returns 204.")
             {
                 PathParameters = [P.Ref("MatchId")],
+                Parameters = [P.Ref("ArchiveIfMatch")],
                 Responses =
                 {
                     [204] = R.Bare("Archived"),
                 },
-                Problems = [401, 403, 404],
+                Problems = [401, 403, 404, 409, 428],
             },
             ["GET /matches/{matchId}/videos"] = new("listMatchVideos")
             {
@@ -126,7 +127,7 @@ internal static class ClientApiContract
                 {
                     [201] = R.Code("Created"),
                 },
-                Problems = [400, 401, 403, 404, 413, 503],
+                Problems = [400, 401, 403, 404, 413, 415, 503],
             },
             ["GET /matches/{matchId}/videos/uploads/{uploadId}"] = new("getVideoUpload", "The parts received so far, to resume an interrupted upload.")
             {
