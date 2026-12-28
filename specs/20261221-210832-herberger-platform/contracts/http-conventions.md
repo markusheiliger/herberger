@@ -96,11 +96,20 @@ Video uploads (Client) and artifact uploads (Staff) use the same flow (research 
 
 ## Media reads
 
-Media reads support `GET` and `HEAD` with `Range`, `If-Range` and `ETag`. Successful GET
-responses stream; a partial read returns `206 Partial Content`. A failed precondition (`412`)
-or unsatisfiable range (`416`) returns a Platform-authored problem on GET and no body on HEAD.
-Both methods retain `Content-Range: bytes */length` on `416` when supplied by storage.
-Object-store locations and error bodies are never exposed (research R6).
+Media reads support `GET` and `HEAD` with `Range` and `If-Range`. A full response is `200`;
+a satisfiable range is `206 Partial Content` unless `If-Range` does not match, in which case
+the full response is returned. Both methods retain the media `Content-Type`, the full or
+selected `Content-Length`, `Accept-Ranges`, `ETag` and `Last-Modified`, with `Content-Range`
+identifying the byte interval and total length on `206`. Successful GET responses stream the
+selected bytes. HEAD responses, including errors, never have a body.
+
+`If-None-Match` or `If-Modified-Since` can produce a bodyless `304` with validators
+(`ETag`, `Last-Modified`) when supplied by storage. An unmet `If-Match` or
+`If-Unmodified-Since` precondition returns `412`, and an unsatisfiable range returns `416`,
+retaining `Content-Range: bytes */length` when supplied by storage. An unavailable stored
+object or backing service returns `503` with `Retry-After`. These errors return
+Platform-authored problems on GET. Object-store locations and error bodies are never exposed
+(research R6).
 
 ## Health
 

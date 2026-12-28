@@ -40,6 +40,7 @@ Management Web UI (FR-013).
 | `GET /matches/{matchId}/videos` | The match's videos, paginated | |
 | `GET /videos/{videoId}` | One video | `{ id, inspectionState, rejectionReason?, durationMs?, width?, height?, … }` |
 | `GET /videos/{videoId}/playback` | Stream the playback rendition | Range requests supported (FR-023). `409` until the video is `accepted`. |
+| `HEAD /videos/{videoId}/playback` | Get the playback rendition's headers without streaming it | Same access and acceptance rules as GET (`401`, `403`, `404`, `409`). See [Media reads](http-conventions.md#media-reads) for bodyless responses, range and conditional requests, and response headers. |
 
 ## Analyses
 
@@ -49,6 +50,7 @@ Management Web UI (FR-013).
 | `GET /matches/{matchId}/analyses` | The match's analyses, paginated | |
 | `GET /analyses/{analysisId}` | Analysis status | `{ id, stage, stageChangedAt, failureReason?, artifacts: [{ id, kind, sizeBytes }] }` (FR-033) |
 | `GET /artifacts/{artifactId}` | Stream an artifact | Range requests supported. Detection results are served as `application/json`; the overlay video as `video/mp4`. |
+| `HEAD /artifacts/{artifactId}` | Get the artifact's headers without streaming it | Same access rules as GET (`401`, `403`, `404`) and the same media type. See [Media reads](http-conventions.md#media-reads) for bodyless responses, range and conditional requests, and response headers. |
 
 ## Contract tests (FR-041)
 
