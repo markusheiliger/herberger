@@ -301,9 +301,14 @@ integration test before it is relied on (constitution Principle IV).
   and `check` fields (FR-039). Ordinary requests rejected by the readiness gate still receive
   `503 not-ready` with `Retry-After` (FR-035). HEAD errors have no body, as specified in
   [HTTP conventions](contracts/http-conventions.md#errors); see R6 for media error statuses
-  and headers. A denied request returns 404 when revealing that the resource exists
-  would leak data, and 403 otherwise (FR-005). Each denial is written to an `access_denial`
-  audit table that administrators can view; entries are kept 90 days by default. Aspire
+  and headers. Missing, invalid, revoked or expired credentials return `401 unauthenticated`.
+  An authenticated caller without permission receives `403 forbidden` when the resource's
+  existence isn't sensitive. A concealed resource returns `404 not-found`, the same response
+  as a missing resource (FR-005). These denials are written to the `access_denial` audit
+  table, which administrators can view; entries are kept 90 days by default. The
+  [Staff job outcome endpoint](contracts/staff-api.md#job-endpoints-job-job-credential) also
+  audits out-of-scope artifact upload references. It returns a non-disclosing `409 conflict`
+  without distinguishing a missing upload from one outside the attempt's scope. Aspire
   service defaults provide OpenTelemetry logs, metrics and traces, plus `/health/live` and
   `/health/ready` checks.
 - **Rationale**: This meets FR-005 and FR-017 and the constitution's rule against exposing
