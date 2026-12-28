@@ -522,6 +522,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T472
 - **Occurrences**: `research.md` R7 calls the event `job-attempt-failed` and credits the build task T010 rather than compatibility test task T013. `JobCoordinator.cs`, `AnalysisWorkflow.cs`, `StartupReconciler.cs` and `WithdrawalWakeupService.cs` agree on `job-attempt-ended`.
 
+### Immutable test service images
+
+- **Rule**: Automated Platform checks use immutable references for the third-party service images they launch, so the same source revision is tested against the same dependency builds. Operator image overrides remain available.
+- **Sources**: Constitution VII; plan: Testing (R15).
+- **Tasks**: T474
+- **Occurrences**: PostgreSQL and RustFS in the .NET `PostgresFixture.cs` and `RustFsFixture.cs`, Playwright `e2e/global-setup.ts`, `AppHostSmokeTests.cs` via AppHost `Program.cs`, and workload `compose.yaml` used by `ComposeStampSmokeTests.cs` and `src/platform/actions/test/performance.sh`; Mailpit in the performance script's override.
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -707,3 +714,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-28 · Phase 158 · gaps 1 · settled 3 · new open decisions 0
 - 2026-12-28 · Phase 159 · gaps 3 · settled 3 · new open decisions 0
 - 2026-12-28 · Phase 160 · gaps 2 · settled 0 · new open decisions 0
+- 2026-12-28 · Phase 161 · gaps 1 · settled 0 · new open decisions 0
