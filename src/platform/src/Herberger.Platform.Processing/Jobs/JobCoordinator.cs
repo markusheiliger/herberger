@@ -171,6 +171,19 @@ public sealed partial class JobCoordinator(
             cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task SettleRevokedManagerAsync(Guid managerId, CancellationToken cancellationToken)
+    {
+        var ended = await database.WriteAsync(async session =>
+        {
+            var attempts = await new SettleRevokedManagerAttemptsCommand(managerId, time.GetUtcNow()).ExecuteAsync(session, cancellationToken)
+                .ConfigureAwait(false);
+            var settled = await SettleAsync(session, attempts, AttemptResult.Failed, JobAttempt.RevokedReason, cancellationToken).ConfigureAwait(false);
+            await new SaveManagerSettlementCommand(managerId, Failed: false).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+            return settled;
+        }, cancellationToken).ConfigureAwait(false);
+        await PublishAsync(ended, AttemptResult.Failed).ConfigureAwait(false);
+    }
+
     private async Task<IReadOnlyList<EndedAttempt>> SettleAsync(
         DbSession session, IReadOnlyList<EndedAttempt> attempts, AttemptResult result, string? failureReason, CancellationToken cancellationToken)
     {
