@@ -441,6 +441,20 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T458
 - **Occurrences**: `research.md` R16 attributes all targets to k6, but `e2e/performance.spec.ts` measures visible feedback, `src/platform/actions/test/performance.sh` runs k6 and checks cgroup memory and workload overlap, and `WorkflowRecoveryTests.cs` and `ComposeStampSmokeTests.cs` enforce recovery after readiness.
 
+### Complete analysis media deletion verification
+
+- **Rule**: The completed-analysis video deletion regression must verify removal from private storage and loss of coach access for every published artifact kind, not only the overlay copy.
+- **Sources**: FR-026; original T107.
+- **Tasks**: T459
+- **Occurrences**: `MediaDeletionTests.cs` seeds an overlay-only completed analysis in its deletion case; `DeleteVideoArtifactsCommand.sql` targets both artifact kinds, but the case does not assert the detection result is removed from RustFS or stops streaming.
+
+### Platform project inventory
+
+- **Rule**: The plan's deliverable count distinguishes the .NET projects from the separate React/Vite project and the .NET test projects.
+- **Sources**: `plan.md`: Technical Context and Project Structure; original T004/T006.
+- **Tasks**: T460
+- **Occurrences**: The Scale/Scope summary in `plan.md` calls all nine Platform areas .NET projects; the project tree, `src/platform/Herberger.Platform.slnx` and `src/platform/src/README.md` show eight .NET projects and one Management Web UI project.
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -604,3 +618,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-28 · Phase 150 · gaps 2 · settled 3 · new open decisions 0
 - 2026-12-28 · Phase 151 · gaps 1 · settled 3 · new open decisions 0
 - 2026-12-28 · Phase 152 · gaps 3 · settled 4 · new open decisions 0
+- 2026-12-28 · Phase 153 · gaps 2 · settled 4 · new open decisions 0
