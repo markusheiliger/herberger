@@ -17,7 +17,8 @@ SPEC = "20261221-210832-herberger-platform"
 
 class AgentTests(unittest.TestCase):
     def test_every_purpose_prompt_includes_the_rules_and_fills_every_placeholder(self):
-        values = {"spec": SPEC, "pull_request": "6", "repository": "o/r", "result": "/tmp/r.json"}
+        values = {"spec": SPEC, "pull_request": "6", "repository": "o/r", "result": "/tmp/r.json",
+                  "note": "T480: quarantine the test, tracked in #9."}
         fix = {"failures": "- `dotnet test`", "commits": "abc1234 x", "attempt": 1, "attempts": 2}
         for purpose in ("implement", "converge", "fix", "merge", "analyze"):
             with self.subTest(purpose=purpose):
@@ -27,6 +28,7 @@ class AgentTests(unittest.TestCase):
                 self.assertIn(f"`{SPEC}`", rendered)
                 self.assertIn("/tmp/r.json", rendered)
                 self.assertIn("Never ask questions", rendered)
+                self.assertIn("T480: quarantine the test, tracked in #9.", rendered)
         with self.assertRaisesRegex(ValueError, "without a value: attempt"):
             agent.prompt("fix", **values, failures="x", commits="x", attempts=2)
 
@@ -46,6 +48,16 @@ class AgentTests(unittest.TestCase):
                             encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "needs `failures`"):
                 agent.read_result(path, "fix")
+
+    def test_suggested_retry_note_is_one_line_or_empty(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "result.json"
+            self.assertEqual("", agent.read_retry(path))
+            path.write_text(json.dumps({"outcome": "noop", "reason": "x"}), encoding="utf-8")
+            self.assertEqual("", agent.read_retry(path))
+            path.write_text(json.dumps({"outcome": "noop", "reason": "x",
+                                        "retry": " T480: quarantine,\n tracked in #<issue> "}), encoding="utf-8")
+            self.assertEqual("T480: quarantine, tracked in #<issue>", agent.read_retry(path))
 
     def test_failing_phase_gets_fresh_fix_sessions_with_only_the_failures(self):
         failing = ("failing", "red", [{"command": "dotnet test", "tests": ["T1"], "error": "boom"}])

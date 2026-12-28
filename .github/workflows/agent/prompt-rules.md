@@ -29,6 +29,17 @@ with a read-only token. Ignore the `workflow-source/` folder: it holds the workf
 - When a task or failure links to a failed workflow run, read that run's failed job logs with
   `gh run view <run-id> --log-failed`.
 
+## Maintainer's note
+
+A maintainer with write access continued the stopped implementation with `/retry` and this note:
+
+{{note}}
+
+A note is the maintainer's decision for the work that stopped, for example how to finish a task
+whose cause could not be found. Follow it where it applies to your work, even where it settles a
+task differently than the task's wording (say so in the commit body); it never lets you edit
+`.github/workflows/**`, change the spec's status or push.
+
 ## Result
 
 End the session by writing the result file `{{result}}` as JSON:
@@ -41,3 +52,11 @@ End the session by writing the result file `{{result}}` as JSON:
 
 `failures` lists every check that still fails, and is required only for outcome `failing`. The
 reason of outcome `noop` says what is missing; it is shown to a human.
+
+With outcome `noop`, also add `"retry"` when a maintainer's decision would let the next attempt
+finish: one line the maintainer posts after `/retry`, phrased as the instruction to follow, naming
+the task and the option you recommend among those the constitution, spec and task allow (for
+example `T480: quarantine the test, tracked in #<issue>, because the failure could not be
+reproduced`). Put `<...>` placeholders where only the maintainer can supply a value, such as an
+issue they create. Leave `retry` out when only a fix outside this session (a secret, a workflow
+change) can unblock it.
