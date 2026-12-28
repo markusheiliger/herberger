@@ -10,7 +10,6 @@ using Herberger.Platform.Persistence.Members.RefreshTokens;
 using Herberger.Platform.Persistence.Sql;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.BearerToken;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Options;
 
 namespace Herberger.Platform.Api.Client;
@@ -22,7 +21,6 @@ namespace Herberger.Platform.Api.Client;
 public static class AuthEndpoints
 {
     public static readonly TimeSpan RefreshTokenLifetime = TimeSpan.FromDays(14);
-    private const string SignInFailed = "The email address or password is incorrect. After several failed attempts, wait a few minutes before trying again.";
     private const string RefreshFailed = "Your session has ended. Sign in again.";
 
     public static RouteGroupBuilder MapClientAuth(this RouteGroupBuilder group)
@@ -36,7 +34,7 @@ public static class AuthEndpoints
     }
 
     private static async Task<IResult> TokenAsync(
-        TokenRequest request, UserManager<Member> users, PlatformDatabase database, IOptionsMonitor<BearerTokenOptions> bearer, TimeProvider time,
+        TokenRequest request, MemberSignIn signIn, PlatformDatabase database, IOptionsMonitor<BearerTokenOptions> bearer, TimeProvider time,
         HttpContext http, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrEmpty(request.Password))
@@ -44,21 +42,10 @@ public static class AuthEndpoints
             return FieldErrors.ForField(string.IsNullOrWhiteSpace(request.Email) ? "email" : "password", "Enter your email address and password.");
         }
 
-        var member = await users.FindByEmailAsync(request.Email.Trim()).ConfigureAwait(false);
-        if (member is null || member.Status != MemberStatus.Active || await users.IsLockedOutAsync(member).ConfigureAwait(false))
+        var member = await signIn.AuthenticateAsync(request.Email.Trim(), request.Password, cancellationToken).ConfigureAwait(false);
+        if (member is null)
         {
-            return await Denials.UnauthenticatedAsync(http, SignInFailed).ConfigureAwait(false);
-        }
-
-        if (!await users.CheckPasswordAsync(member, request.Password).ConfigureAwait(false))
-        {
-            await users.AccessFailedAsync(member).ConfigureAwait(false);
-            return await Denials.UnauthenticatedAsync(http, SignInFailed).ConfigureAwait(false);
-        }
-
-        if (member.AccessFailedCount > 0)
-        {
-            await users.ResetAccessFailedCountAsync(member).ConfigureAwait(false);
+            return await Denials.UnauthenticatedAsync(http, MemberSignIn.FailureDetail).ConfigureAwait(false);
         }
 
         var refreshToken = NewRefreshToken();
@@ -69,7 +56,7 @@ public static class AuthEndpoints
             cancellationToken).ConfigureAwait(false);
         return issued == 1
             ? TypedResults.Ok(IssueAccessToken(member, refreshToken, bearer, time))
-            : await Denials.UnauthenticatedAsync(http, SignInFailed).ConfigureAwait(false);
+            : await Denials.UnauthenticatedAsync(http, MemberSignIn.FailureDetail).ConfigureAwait(false);
     }
 
     private static async Task<IResult> RefreshAsync(

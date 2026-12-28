@@ -140,6 +140,7 @@ internal static class PlatformHost
                 o.Lockout.AllowedForNewUsers = true;
             })
             .AddUserStore<MemberUserStore>();
+        services.AddScoped<MemberSignIn>();
 
         services.AddAuthentication()
             .AddManagementCookie()

@@ -18,7 +18,6 @@ namespace Herberger.Platform.Api.Management;
 /// </summary>
 public static class AuthEndpoints
 {
-    private const string SignInFailed = "The email address or password is incorrect. After several failed attempts, wait a few minutes before trying again.";
     private const string LinkInvalid = "This link has expired or was already used. Ask for a new one.";
 
     public static RouteGroupBuilder MapManagementAuth(this RouteGroupBuilder group)
@@ -33,28 +32,17 @@ public static class AuthEndpoints
         return group;
     }
 
-    private static async Task<IResult> SignInAsync(SignInRequest request, UserManager<Member> users, HttpContext http)
+    private static async Task<IResult> SignInAsync(SignInRequest request, MemberSignIn signIn, HttpContext http, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrEmpty(request.Password))
         {
             return FieldErrors.ForField(string.IsNullOrWhiteSpace(request.Email) ? "email" : "password", "Enter your email address and password.");
         }
 
-        var member = await users.FindByEmailAsync(request.Email.Trim()).ConfigureAwait(false);
-        if (member is null || member.Status != MemberStatus.Active || await users.IsLockedOutAsync(member).ConfigureAwait(false))
+        var member = await signIn.AuthenticateAsync(request.Email.Trim(), request.Password, cancellationToken).ConfigureAwait(false);
+        if (member is null)
         {
-            return await Denials.UnauthenticatedAsync(http, SignInFailed).ConfigureAwait(false);
-        }
-
-        if (!await users.CheckPasswordAsync(member, request.Password).ConfigureAwait(false))
-        {
-            await users.AccessFailedAsync(member).ConfigureAwait(false);
-            return await Denials.UnauthenticatedAsync(http, SignInFailed).ConfigureAwait(false);
-        }
-
-        if (member.AccessFailedCount > 0)
-        {
-            await users.ResetAccessFailedCountAsync(member).ConfigureAwait(false);
+            return await Denials.UnauthenticatedAsync(http, MemberSignIn.FailureDetail).ConfigureAwait(false);
         }
 
         await http.SignInAsync(
