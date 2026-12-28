@@ -6,6 +6,7 @@ export const appName = 'Herberger club administration';
 export function PageTitle({ title }: { title: string }) {
   useEffect(() => {
     document.title = `${title} – ${appName}`;
+    document.getElementById('page-title')?.focus();
   }, [title]);
   return (
     <h1 id="page-title" tabIndex={-1}>

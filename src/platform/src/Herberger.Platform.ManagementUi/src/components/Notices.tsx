@@ -27,7 +27,7 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
   return (
     <NoticeContext.Provider value={value}>
       <div className="notices">
-        <p role="status" aria-live="polite" className={success ? 'notice notice-success' : 'notice'}>
+        <p role="status" aria-live="polite" tabIndex={-1} className={success ? 'notice notice-success' : 'notice'}>
           {success}
         </p>
         <p role="alert" aria-live="assertive" className={error ? 'notice notice-error' : 'notice'}>

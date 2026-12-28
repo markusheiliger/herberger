@@ -19,7 +19,7 @@ export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTabl
   if (list.error !== null && list.items.length === 0) {
     return (
       <div className="list-error">
-        <p>{list.error.message}</p>
+        <p role="alert">{list.error.message}</p>
         <button type="button" onClick={list.reload}>
           Try again
         </button>
@@ -32,7 +32,7 @@ export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTabl
   }
 
   return (
-    <div className="table-wrap">
+    <div className="table-wrap" aria-busy={list.loading}>
       <table>
         <caption>{caption}</caption>
         <thead>
@@ -55,11 +55,11 @@ export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTabl
         </tbody>
       </table>
       <p aria-live="polite" className="list-status">
-        {list.loading ? 'Loading…' : ''}
+        {list.loading ? 'Loading…' : `${list.items.length} entries loaded.`}
       </p>
       {list.hasMore ? (
-        <button type="button" onClick={list.loadMore} aria-busy={list.loading}>
-          {list.loading ? 'Loading…' : 'Load more'}
+        <button type="button" onClick={list.loadMore} aria-busy={list.loading} aria-disabled={list.loading}>
+          {list.loading ? 'Loading…' : list.error === null ? 'Load more' : 'Try loading more again'}
         </button>
       ) : null}
     </div>

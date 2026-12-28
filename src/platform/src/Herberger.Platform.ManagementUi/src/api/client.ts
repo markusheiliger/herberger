@@ -45,6 +45,7 @@ export interface RequestOptions {
   body?: unknown;
   /** The record's version, sent as `If-Match`. */
   ifMatch?: number;
+  signal?: AbortSignal;
 }
 
 export function readCookie(name: string): string | undefined {
@@ -100,6 +101,7 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
       headers,
       credentials: 'same-origin',
       body: options.body === undefined ? null : JSON.stringify(options.body),
+      signal: options.signal ?? null,
     });
   } catch {
     throw new ApiError(networkProblem);
@@ -110,7 +112,14 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
   }
 
   const text = await response.text();
-  return { data: (text.length > 0 ? JSON.parse(text) : undefined) as T, etag: response.headers.get('ETag') };
+  try {
+    return { data: (text.length > 0 ? JSON.parse(text) : undefined) as T, etag: response.headers.get('ETag') };
+  } catch (caught) {
+    if (!(caught instanceof SyntaxError)) {
+      throw caught;
+    }
+    throw new ApiError(networkProblem);
+  }
 }
 
 /** Adds `limit` and `cursor` to a list path. */

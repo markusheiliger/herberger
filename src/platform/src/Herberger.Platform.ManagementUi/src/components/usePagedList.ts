@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, pagePath, type Page } from '../api/client';
+import { useNotify } from './Notices';
 
 export interface PagedList<T> {
   items: T[];
@@ -21,13 +22,23 @@ interface ListState<T> {
   error: ApiError | null;
 }
 
-type Loaded<T> = { page: Page<T> } | { error: ApiError | null };
+type Loaded<T> = { page: Page<T> } | { error: ApiError };
 
 async function load<T>(path: string, cursor: string | null): Promise<Loaded<T>> {
   try {
     return { page: (await api<Page<T>>(pagePath(path, cursor))).data };
   } catch (caught) {
-    return { error: caught instanceof ApiError ? caught : null };
+    return {
+      error:
+        caught instanceof ApiError
+          ? caught
+          : new ApiError({
+              type: 'about:blank',
+              title: 'The list could not be loaded.',
+              status: 0,
+              detail: 'The list could not be loaded. Try again.',
+            }),
+    };
   }
 }
 
@@ -45,9 +56,11 @@ function applied<T>(state: ListState<T>, loaded: Loaded<T>, append: boolean): Li
 
 /** Loads a list page by page with "Load more" (docs/ux-conventions.md § Lists). */
 export function usePagedList<T>(path: string): PagedList<T> {
+  const notify = useNotify();
   const [generation, setGeneration] = useState(0);
   const source = `${path}#${generation}`;
   const [state, setState] = useState<ListState<T>>({ source, items: [], cursor: null, loading: true, error: null });
+  const pageInFlight = useRef<string | null>(null);
 
   // A new path or a reload starts over; resetting during render avoids showing the previous list's items.
   if (state.source !== source) {
@@ -67,9 +80,21 @@ export function usePagedList<T>(path: string): PagedList<T> {
   }, [path, generation]);
 
   const loadMore = useCallback(() => {
+    if (state.cursor === null || state.loading || pageInFlight.current === source) {
+      return;
+    }
+    pageInFlight.current = source;
     setState((current) => ({ ...current, loading: true, error: null }));
-    void load<T>(path, state.cursor).then((loaded) => setState((current) => applied(current, loaded, true)));
-  }, [path, state.cursor]);
+    void load<T>(path, state.cursor).then((loaded) => {
+      if (pageInFlight.current === source) {
+        pageInFlight.current = null;
+      }
+      setState((current) => (current.source === source ? applied(current, loaded, true) : current));
+      if ('error' in loaded) {
+        notify('error', loaded.error.message);
+      }
+    });
+  }, [notify, path, source, state.cursor, state.loading]);
 
   return {
     items: state.items,

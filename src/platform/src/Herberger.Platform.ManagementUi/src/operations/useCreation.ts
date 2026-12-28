@@ -1,0 +1,61 @@
+import { useState } from 'react';
+import { api, ApiError } from '../api/client';
+import { useAction } from '../components/useAction';
+
+type Attempt<T> = { creationId: string; values: T };
+type Unconfirmed<T> = { attempt: Attempt<T>; missing: boolean };
+
+export function useCreation<T, TRecord>(
+  createPath: string,
+  recordPath: (id: string) => string,
+  onCreated: (record: TRecord) => string,
+) {
+  const action = useAction();
+  const [unconfirmed, setUnconfirmed] = useState<Unconfirmed<T> | null>(null);
+
+  const check = async (attempt: Attempt<T>) => {
+    try {
+      const { data } = await api<TRecord>(recordPath(attempt.creationId), { signal: AbortSignal.timeout(5000) });
+      setUnconfirmed(null);
+      return onCreated(data);
+    } catch (error) {
+      const missing = error instanceof ApiError && error.status === 404;
+      setUnconfirmed({ attempt, missing });
+      throw new ApiError({
+        type: 'about:blank',
+        title: 'Creation not confirmed',
+        status: missing ? 404 : 0,
+        detail: missing
+          ? 'No record was found for this submission. Check again or explicitly retry the original values.'
+          : 'The record could not be checked. Check again before retrying.',
+      });
+    }
+  };
+
+  const submit = (attempt: Attempt<T>, retry: boolean) =>
+    action.run(async () => {
+      let data: TRecord;
+      try {
+        ({ data } = await api<TRecord>(createPath, {
+          method: 'POST',
+          body: { ...attempt.values, creationId: attempt.creationId },
+        }));
+      } catch (error) {
+        if (error instanceof ApiError && (error.status === 0 || (retry && error.status === 409))) {
+          return await check(attempt);
+        }
+        throw error;
+      }
+      setUnconfirmed(null);
+      return onCreated(data);
+    });
+
+  return {
+    ...action,
+    unconfirmed: unconfirmed !== null,
+    canRetry: unconfirmed?.missing === true,
+    create: (values: T) => submit({ creationId: crypto.randomUUID(), values }, false),
+    checkAgain: () => (unconfirmed === null ? Promise.resolve(false) : action.run(() => check(unconfirmed.attempt))),
+    retryOriginal: () => (unconfirmed?.missing === true ? submit(unconfirmed.attempt, true) : Promise.resolve(false)),
+  };
+}
