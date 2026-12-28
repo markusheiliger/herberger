@@ -43,38 +43,6 @@ public sealed class JobOutcomeContractTests(PostgresFixture postgres, RustFsFixt
             Assert.Equal(detail, message);
         }
 
-        [Theory]
-        [InlineData("progress")]
-        [InlineData("outcome")]
-        public async Task Claim_ending_after_authentication_returns_recovery_guidance(string operation)
-        {
-            await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
-            var club = await StaffSeed.ClubAsync(factory, [1]);
-            var (_, jobId) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id);
-            var registered = await StaffSeed.ManagerAsync(factory, club.Administrator.Id);
-            using var manager = StaffSession.For(factory, registered.Secret);
-            var (_, credential) = await manager.ClaimAsync(jobId);
-            using var job = StaffSession.For(factory, credential);
-            // No row is updated if the claim ends after authorization but before the endpoint's conditional write.
-            await Seed.ExecuteAsync(factory, """
-                CREATE FUNCTION app.skip_attempt_write() RETURNS trigger LANGUAGE plpgsql AS $$
-                BEGIN
-                    RETURN NULL;
-                END;
-                $$;
-                CREATE TRIGGER skip_attempt_write BEFORE UPDATE ON app.job_attempt
-                    FOR EACH ROW EXECUTE FUNCTION app.skip_attempt_write();
-                """);
-
-            var reply = await job.SendAsync(HttpMethod.Post, $"/job/{operation}",
-                operation == "progress" ? (object)new { percent = 50 } : new { result = "failed" });
-
-            Assert.Equal(HttpStatusCode.Unauthorized, reply.StatusCode);
-            await ResponseSchemaValidator.Staff.AssertMatchesAsync(reply);
-            Assert.Contains("attempt has ended. Stop work on this attempt and ask the Staff Manager for a new claim",
-                (await ManagementSession.JsonAsync(reply)).GetProperty("detail").GetString(), StringComparison.Ordinal);
-        }
-
         Assert.Equal(6L, await Seed.QueryAsync<long>(
             factory, "SELECT count(*) FROM app.access_denial WHERE caller_id = @attemptId AND operation = 'POST /api/staff/v1/job/outcome'", new { attemptId }));
         Assert.Equal(0L, await ArtifactCountAsync());
@@ -94,6 +62,40 @@ public sealed class JobOutcomeContractTests(PostgresFixture postgres, RustFsFixt
 
         Task<long> ArtifactCountAsync() =>
             Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.artifact WHERE analysis_id = @analysisId", new { analysisId });
+    }
+
+    [Theory]
+    [InlineData("progress")]
+    [InlineData("outcome")]
+    public async Task Claim_ending_after_authentication_is_audited_and_returns_recovery_guidance(string operation)
+    {
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
+        var club = await StaffSeed.ClubAsync(factory, [1]);
+        var (_, jobId) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id);
+        var registered = await StaffSeed.ManagerAsync(factory, club.Administrator.Id);
+        using var manager = StaffSession.For(factory, registered.Secret);
+        var (attemptId, credential) = await manager.ClaimAsync(jobId);
+        using var job = StaffSession.For(factory, credential);
+        // No row is updated if the claim ends after authorization but before the endpoint's conditional write.
+        await Seed.ExecuteAsync(factory, """
+            CREATE FUNCTION app.skip_attempt_write() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                RETURN NULL;
+            END;
+            $$;
+            CREATE TRIGGER skip_attempt_write BEFORE UPDATE ON app.job_attempt
+                FOR EACH ROW EXECUTE FUNCTION app.skip_attempt_write();
+            """);
+
+        var reply = await job.SendAsync(HttpMethod.Post, $"/job/{operation}?test=not-audit-data",
+            operation == "progress" ? (object)new { percent = 50 } : new { result = "failed" });
+
+        Assert.Equal(HttpStatusCode.Unauthorized, reply.StatusCode);
+        await ResponseSchemaValidator.Staff.AssertMatchesAsync(reply);
+        Assert.Contains("attempt has ended. Stop work on this attempt and ask the Staff Manager for a new claim",
+            (await ManagementSession.JsonAsync(reply)).GetProperty("detail").GetString(), StringComparison.Ordinal);
+        Assert.Equal(("job", attemptId, $"POST /api/staff/v1/job/{operation}", "expired"),
+            await Seed.QueryAsync<(string, Guid, string, string)>(factory, "SELECT caller_kind, caller_id, operation, reason FROM app.access_denial"));
     }
 
     [Theory]

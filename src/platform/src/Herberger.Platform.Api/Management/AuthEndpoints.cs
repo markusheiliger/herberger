@@ -44,13 +44,13 @@ public static class AuthEndpoints
         var member = await users.FindByEmailAsync(request.Email.Trim()).ConfigureAwait(false);
         if (member is null || member.Status != MemberStatus.Active || await users.IsLockedOutAsync(member).ConfigureAwait(false))
         {
-            return ProblemMapping.Problem(ProblemTypes.Unauthenticated, SignInFailed);
+            return await Denials.UnauthenticatedAsync(http, SignInFailed).ConfigureAwait(false);
         }
 
         if (!await users.CheckPasswordAsync(member, request.Password).ConfigureAwait(false))
         {
             await users.AccessFailedAsync(member).ConfigureAwait(false);
-            return ProblemMapping.Problem(ProblemTypes.Unauthenticated, SignInFailed);
+            return await Denials.UnauthenticatedAsync(http, SignInFailed).ConfigureAwait(false);
         }
 
         if (member.AccessFailedCount > 0)

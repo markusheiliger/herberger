@@ -109,11 +109,13 @@ public sealed class StaffManagerContractTests(PostgresFixture postgres, RustFsFi
         var released = await manager.SendAsync(HttpMethod.Delete, $"/manager/claims/{claim.GetProperty("attemptId").GetGuid()}");
         await _contract.AssertMatchesAsync(released);
         Assert.Equal(HttpStatusCode.NoContent, released.StatusCode);
-        var releaseAgain = await manager.SendAsync(HttpMethod.Delete, $"/manager/claims/{claim.GetProperty("attemptId").GetGuid()}");
+        var releaseAgain = await manager.SendAsync(HttpMethod.Delete, $"/manager/claims/{claim.GetProperty("attemptId").GetGuid()}?test=not-audit-data");
         Assert.Equal(HttpStatusCode.NotFound, releaseAgain.StatusCode);
         await _contract.AssertMatchesAsync(releaseAgain);
         Assert.Contains("no open claim with this ID. Check the attempt ID from the claim response",
             (await ManagementSession.JsonAsync(releaseAgain)).GetProperty("detail").GetString(), StringComparison.Ordinal);
+        Assert.Equal(("manager", managerId, "DELETE /api/staff/v1/manager/claims/{attemptId:guid}", "out-of-scope"),
+            await Seed.QueryAsync<(string, Guid, string, string)>(factory, "SELECT caller_kind, caller_id, operation, reason FROM app.access_denial"));
         var retry = Assert.Single((await ManagementSession.JsonAsync(await manager.GetAsync("/manager/jobs/available"))).GetProperty("items").EnumerateArray());
         Assert.Equal(2, retry.GetProperty("attemptNumber").GetInt32());
 

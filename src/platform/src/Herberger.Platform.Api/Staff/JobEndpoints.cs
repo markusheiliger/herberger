@@ -120,7 +120,7 @@ public static class JobEndpoints
         }
 
         var expiresAt = await coordinator.ReportProgressAsync(http.GetCurrentAttempt().Id, (short?)request.Percent, cancellationToken).ConfigureAwait(false);
-        return expiresAt is null ? Ended() : TypedResults.Ok(new ProgressResponse(expiresAt.Value));
+        return expiresAt is null ? await EndedAsync(http).ConfigureAwait(false) : TypedResults.Ok(new ProgressResponse(expiresAt.Value));
     }
 
     private static async Task<IResult> CreateUploadAsync(
@@ -199,7 +199,7 @@ public static class JobEndpoints
         var attempt = http.GetCurrentAttempt();
         if (attempt.EndedAt is not null)
         {
-            return Stored(attempt.OutcomePayload);
+            return await StoredAsync(http, attempt.OutcomePayload).ConfigureAwait(false);
         }
 
         if (request.Result is not ("succeeded" or "failed"))
@@ -235,14 +235,14 @@ public static class JobEndpoints
         var stored = await coordinator.ReportOutcomeAsync(
             attempt, result, failureReason, JsonSerializer.Serialize(outcome, _payloadJson), artifact, cancellationToken)
             .ConfigureAwait(false);
-        return Stored(stored);
+        return await StoredAsync(http, stored).ConfigureAwait(false);
     }
 
-    private static IResult Stored(string? payload) =>
-        payload is null ? Ended() : TypedResults.Ok(JsonSerializer.Deserialize<OutcomeResponse>(payload, _payloadJson));
+    private static async Task<IResult> StoredAsync(HttpContext http, string? payload) =>
+        payload is null ? await EndedAsync(http).ConfigureAwait(false) : TypedResults.Ok(JsonSerializer.Deserialize<OutcomeResponse>(payload, _payloadJson));
 
-    private static IResult Ended() =>
-        ProblemMapping.Problem(ProblemTypes.Unauthenticated, "This job attempt has ended. Stop work on this attempt and ask the Staff Manager for a new claim.");
+    private static Task<IResult> EndedAsync(HttpContext http) =>
+        Denials.UnauthenticatedAsync(http, "This job attempt has ended. Stop work on this attempt and ask the Staff Manager for a new claim.", Domain.Authorization.DenialReason.Expired);
 
     private static async Task<(UploadSessionRow Session, IReadOnlyList<UploadPartRow> Parts)?> OwnedUploadAsync(
         Guid uploadId, HttpContext http, UploadSessionService uploads, CancellationToken cancellationToken)

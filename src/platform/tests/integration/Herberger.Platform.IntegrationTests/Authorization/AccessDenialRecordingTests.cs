@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Claims;
 using System.Text.Json;
 using Dapper;
@@ -21,6 +22,35 @@ namespace Herberger.Platform.IntegrationTests.Authorization;
 public sealed class AccessDenialRecordingTests(PostgresFixture postgres, RustFsFixture objectStore)
 {
     private const string Template = "api/client/v1/matches/{matchId}";
+
+    [Theory]
+    [InlineData("client", "token", "unknown")]
+    [InlineData("client", "token", "known")]
+    [InlineData("client", "refresh", "unknown")]
+    [InlineData("client", "refresh", "too-long")]
+    [InlineData("management", "sign-in", "unknown")]
+    [InlineData("management", "sign-in", "known")]
+    public async Task Rejected_authentication_is_audited_once_without_request_values(string area, string operation, string credential)
+    {
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
+        var member = await Seed.MemberAsync(factory, "Ada Admin", true);
+        var path = $"/auth/{operation}?test=not-audit-data";
+        object body = operation == "refresh"
+            ? new { refreshToken = credential == "too-long" ? new string('x', 101) : "invalid-refresh-secret" }
+            : new { email = credential == "known" ? member.Email : "missing@example.org", password = "invalid-password" };
+        using var management = ManagementSession.Anonymous(factory);
+        using var client = ClientSession.Anonymous(factory);
+
+        using var response = area == "management"
+            ? await management.SendAsync(HttpMethod.Post, path, body)
+            : await client.SendAsync(HttpMethod.Post, path, body);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal("https://herberger.app/problems/unauthenticated",
+            (await ManagementSession.JsonAsync(response)).GetProperty("type").GetString());
+        Assert.Equal(("anonymous", (Guid?)null, $"POST /api/{area}/v1/auth/{operation}", "unauthenticated"),
+            Assert.Single(await DenialsAsync(factory)));
+    }
 
     [Fact]
     public async Task Anonymous_request_gets_401_and_is_recorded_without_values()

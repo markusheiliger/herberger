@@ -85,7 +85,7 @@ public static class ManagerEndpoints
     private static async Task<IResult> ReleaseAsync(Guid attemptId, HttpContext http, JobCoordinator coordinator, CancellationToken cancellationToken) =>
         await coordinator.ReleaseAsync(attemptId, http.GetCurrentManager().Id, cancellationToken).ConfigureAwait(false)
             ? TypedResults.NoContent()
-            : ProblemMapping.Problem(ProblemTypes.NotFound, "This Manager has no open claim with this ID. Check the attempt ID from the claim response before trying again.");
+            : await Denials.NotFoundAsync(http, "This Manager has no open claim with this ID. Check the attempt ID from the claim response before trying again.").ConfigureAwait(false);
 
     private static string PlatformBaseUrl(HttpContext http, HerbergerOptions options) =>
         options.PublicBaseUrl?.TrimEnd('/') ?? $"{http.Request.Scheme}://{http.Request.Host}";

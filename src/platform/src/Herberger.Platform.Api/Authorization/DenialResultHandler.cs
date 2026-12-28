@@ -87,17 +87,21 @@ public sealed class DenialResultHandler(AccessDenialRecorder recorder) : IAuthor
 /// <summary>Resource checks inside endpoints: deny with 404 when existence is sensitive, and record the denial.</summary>
 public static class Denials
 {
-    public static async Task<IResult> NotFoundAsync(HttpContext context)
-    {
-        ArgumentNullException.ThrowIfNull(context);
-        await context.RequestServices.GetRequiredService<AccessDenialRecorder>().RecordAsync(context, DenialReason.OutOfScope).ConfigureAwait(false);
-        return ProblemMapping.Problem(ProblemTypes.NotFound, "It doesn't exist, or you don't have access to it. Check the address, or ask one of the club's administrators for access.");
-    }
+    public static Task<IResult> NotFoundAsync(
+        HttpContext context,
+        string detail = "It doesn't exist, or you don't have access to it. Check the address, or ask one of the club's administrators for access.") =>
+        RecordAsync(context, DenialReason.OutOfScope, ProblemTypes.NotFound, detail);
 
-    public static async Task<IResult> ForbiddenAsync(HttpContext context, string detail)
+    public static Task<IResult> ForbiddenAsync(HttpContext context, string detail) =>
+        RecordAsync(context, DenialReason.Forbidden, ProblemTypes.Forbidden, detail);
+
+    public static Task<IResult> UnauthenticatedAsync(HttpContext context, string detail, DenialReason reason = DenialReason.Unauthenticated) =>
+        RecordAsync(context, reason, ProblemTypes.Unauthenticated, detail);
+
+    private static async Task<IResult> RecordAsync(HttpContext context, DenialReason reason, ProblemType type, string detail)
     {
         ArgumentNullException.ThrowIfNull(context);
-        await context.RequestServices.GetRequiredService<AccessDenialRecorder>().RecordAsync(context, DenialReason.Forbidden).ConfigureAwait(false);
-        return ProblemMapping.Problem(ProblemTypes.Forbidden, detail);
+        await context.RequestServices.GetRequiredService<AccessDenialRecorder>().RecordAsync(context, reason).ConfigureAwait(false);
+        return ProblemMapping.Problem(type, detail);
     }
 }
