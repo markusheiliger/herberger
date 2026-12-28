@@ -116,7 +116,10 @@ public sealed class MemberSignInTests(PostgresFixture postgres, RustFsFixture ob
         var newStamp = Member.NewSecurityStamp();
         var hash = hasher.HashPassword(new Member
         {
-            Id = member.Id, DisplayName = member.DisplayName, Email = member.Email, SecurityStamp = newStamp,
+            Id = member.Id,
+            DisplayName = member.DisplayName,
+            Email = member.Email,
+            SecurityStamp = newStamp,
         }, newPassword);
         hasher.BeforeVerification = () => connection.Execute(
             """
