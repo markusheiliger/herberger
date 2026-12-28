@@ -23,6 +23,8 @@ public sealed record StaffManagerRow
     public DateTimeOffset? RevokedAt { get; init; }
 
     public DateTimeOffset? LastSeenAt { get; init; }
+
+    public string? SettlementStatus { get; init; }
 }
 
 /// <summary>A job (data-model.md Job).</summary>

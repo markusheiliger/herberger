@@ -9,7 +9,7 @@ using Herberger.Platform.Processing.Jobs;
 
 namespace Herberger.Platform.Api.Management;
 
-public sealed record StaffManagerRequest(string? DisplayName, string? ContactEmail);
+public sealed record StaffManagerRequest(string? DisplayName, string? ContactEmail, Guid? RegistrationId);
 
 public sealed record StaffManagerResponse(
     Guid Id, string DisplayName, string ContactEmail, string Status, DateTimeOffset RegisteredAt, DateTimeOffset? RevokedAt, DateTimeOffset? LastSeenAt)
@@ -73,19 +73,21 @@ public static class StaffManagersEndpoints
             return invalid;
         }
 
-        var id = Ids.New(time);
+        var id = request.RegistrationId ?? Ids.New(time);
         var (secret, hash) = StaffCredentials.NewManagerSecret();
         var row = await database.WriteAsync(
             async s =>
             {
-                await new RegisterManagerCommand(id, request.DisplayName!.Trim(), request.ContactEmail!.Trim(), hash, http.GetCurrentMember().Id, time.GetUtcNow())
+                var inserted = await new RegisterManagerCommand(
+                    id, request.DisplayName!.Trim(), request.ContactEmail!.Trim(), hash, http.GetCurrentMember().Id, time.GetUtcNow())
                     .ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
-                return await new GetManagerQuery(id).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+                return inserted == 0 ? null : await new GetManagerQuery(id).ExecuteAsync(s, cancellationToken).ConfigureAwait(false)
+                    ?? throw new InvalidOperationException("The inserted Staff Manager registration is missing.");
             },
             cancellationToken).ConfigureAwait(false);
-        return TypedResults.Created(
+        return row is null ? ProblemMapping.Problem(ProblemTypes.Conflict, "This registration ID is already in use.") : TypedResults.Created(
             new Uri($"{Routing.ApiRoutes.Management}/staff-managers/{id}", UriKind.Relative),
-            new StaffManagerRegisteredResponse(row!.Id, row.DisplayName, row.ContactEmail, row.Status, row.RegisteredAt, secret));
+            new StaffManagerRegisteredResponse(row.Id, row.DisplayName, row.ContactEmail, row.Status, row.RegisteredAt, secret));
     }
 
     private static async Task<IResult> RevokeAsync(

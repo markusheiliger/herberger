@@ -146,36 +146,29 @@ public sealed partial class JobCoordinator(
     }
 
     /// <summary>
-    /// Revokes a registration: ends every open attempt it claimed as failed, which invalidates their credentials,
-    /// and queues the revocation email to its contact address (User Story 5 scenario 2, FR-038a). Returns false
+    /// Revokes a registration immediately, schedules settlement and queues the revocation email. Returns false
     /// when the registration doesn't exist or was already revoked.
     /// </summary>
     public async Task<bool> RevokeManagerAsync(Guid managerId, Guid revokedBy, CancellationToken cancellationToken)
     {
         var now = time.GetUtcNow();
-        var (revoked, ended) = await database.WriteAsync<(bool Revoked, IReadOnlyList<EndedAttempt> Ended)>(
+        return await database.WriteAsync(
             async session =>
             {
                 var manager = await new GetManagerQuery(managerId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-                var attempts = manager is null
-                    ? null
-                    : await new RevokeManagerCommand(managerId, revokedBy, JobAttempt.RevokedReason, now).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-                if (attempts is null)
+                if (manager is null || !await new RevokeManagerCommand(managerId, revokedBy, now).ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
                 {
-                    return (false, []);
+                    return false;
                 }
 
                 await notifications.ManagerRevokedAsync(
                     session,
-                    NotificationRules.ManagerRevokedRecipient(manager!.ContactEmail),
+                    NotificationRules.ManagerRevokedRecipient(manager.ContactEmail),
                     manager.DisplayName,
                     cancellationToken).ConfigureAwait(false);
-                var settled = await SettleAsync(session, attempts, AttemptResult.Failed, JobAttempt.RevokedReason, cancellationToken).ConfigureAwait(false);
-                return (true, settled);
+                return true;
             },
             cancellationToken).ConfigureAwait(false);
-        await PublishAsync(ended, AttemptResult.Failed).ConfigureAwait(false);
-        return revoked;
     }
 
     private async Task<IReadOnlyList<EndedAttempt>> SettleAsync(
