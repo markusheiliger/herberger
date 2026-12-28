@@ -22,9 +22,13 @@ public sealed class M202612210004_Processing : Migration
             revoked_by uuid NULL REFERENCES app.member (id),
             revoked_at timestamptz NULL,
             last_seen_at timestamptz NULL,
-            CHECK ((status = 'revoked') = (revoked_at IS NOT NULL))
+            settlement_status text NULL CHECK (settlement_status IN ('pending', 'retrying', 'completed')),
+            CHECK ((status = 'revoked') = (revoked_at IS NOT NULL)),
+            CHECK ((status = 'revoked') = (settlement_status IS NOT NULL))
         );
         CREATE INDEX ix_staff_manager_registered ON app.staff_manager (registered_at, id);
+        CREATE INDEX ix_staff_manager_unsettled ON app.staff_manager (revoked_at, id)
+            WHERE settlement_status IN ('pending', 'retrying');
 
         CREATE TABLE app.analysis (
             id uuid PRIMARY KEY,
@@ -93,9 +97,25 @@ public sealed class M202612210004_Processing : Migration
         ALTER TABLE app.upload_session
             ADD CONSTRAINT fk_upload_session_job_attempt
             FOREIGN KEY (owner_job_attempt_id) REFERENCES app.job_attempt (id);
+
+        ALTER TABLE app.media_deletion
+            ADD CONSTRAINT fk_media_deletion_artifact
+            FOREIGN KEY (artifact_id) REFERENCES app.artifact (id);
+
+        CREATE TABLE app.job_failure_recipient (
+            job_id uuid NOT NULL REFERENCES app.job (id),
+            member_id uuid NOT NULL REFERENCES app.member (id),
+            captured_at timestamptz NOT NULL,
+            enqueued_at timestamptz NULL,
+            PRIMARY KEY (job_id, member_id)
+        );
+        CREATE INDEX ix_job_failure_recipient_pending ON app.job_failure_recipient (captured_at, job_id, member_id)
+            WHERE enqueued_at IS NULL;
         """);
 
     public override void Down() => Execute.Sql("""
+        DROP TABLE IF EXISTS app.job_failure_recipient;
+        ALTER TABLE app.media_deletion DROP CONSTRAINT IF EXISTS fk_media_deletion_artifact;
         ALTER TABLE app.upload_session DROP CONSTRAINT IF EXISTS fk_upload_session_job_attempt;
         DROP TABLE IF EXISTS app.artifact;
         DROP TABLE IF EXISTS app.job_attempt;
