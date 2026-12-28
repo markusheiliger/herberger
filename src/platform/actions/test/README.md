@@ -5,8 +5,10 @@ parallel xUnit collections; the integration step fails if the suite crosses 30 m
 The suites cover the local AppHost, restart recovery and the Compose stamp. Playwright covers
 the Management Web UI, including keyboard, accessibility and interaction timing checks.
 
-With Docker running and the build outputs available, run the suites from the repository root
-on Linux. Stop on the first failure:
+With Docker running and the build outputs available, follow the
+[AppHost HTTPS prerequisites](../../src/Herberger.Platform.AppHost/README.md#development-prerequisites)
+to trust the development certificate. Then run the suites from the repository root on Linux.
+Stop on the first failure:
 
 ```bash
 dotnet test --project src/platform/tests/unit/Herberger.Platform.UnitTests --no-build &&
