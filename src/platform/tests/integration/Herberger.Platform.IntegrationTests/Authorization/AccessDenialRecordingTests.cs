@@ -9,6 +9,7 @@ using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.Domain.Authorization;
 using Herberger.Platform.Domain.Members;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.IntegrationTests.Processing;
 using Herberger.Platform.Persistence.Sql;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Policy;
@@ -16,6 +17,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace Herberger.Platform.IntegrationTests.Authorization;
 
@@ -170,20 +172,81 @@ public sealed class AccessDenialRecordingTests(PostgresFixture postgres, RustFsF
     }
 
     [Fact]
-    public async Task Entries_older_than_90_days_are_purged()
+    public async Task Restart_purges_expired_denials_on_readiness_without_waiting_a_day()
     {
-        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
-        var recorder = factory.Services.GetRequiredService<AccessDenialRecorder>();
-        await recorder.RecordAsync(NewContext(factory, new ClaimsPrincipal(new ClaimsIdentity())), DenialReason.Unauthenticated);
-        factory.Time.Advance(TimeSpan.FromDays(89));
-        await recorder.RecordAsync(NewContext(factory, new ClaimsPrincipal(new ClaimsIdentity())), DenialReason.Unauthenticated);
-        factory.Time.Advance(TimeSpan.FromDays(2));
+        PlatformDependencies dependencies;
+        var cutoff = PlatformFactory.Start.AddDays(-2);
+        Guid expired;
+        Guid boundary;
+        Guid recent;
+        await using (var before = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort()))
+        {
+            dependencies = before.Dependencies;
+            expired = await InsertDenialAsync(before, cutoff.AddSeconds(-1));
+            boundary = await InsertDenialAsync(before, cutoff);
+            recent = await InsertDenialAsync(before, before.Time.GetUtcNow());
+            Assert.Equal(3, (await DenialsAsync(before)).Count);
+        }
 
-        // The daily background purge may already have run when time advanced; either way only the recent entry stays.
-        await factory.Services.GetServices<Microsoft.Extensions.Hosting.IHostedService>()
-            .OfType<AccessDenialPurgeService>().Single().PurgeAsync(TestContext.Current.CancellationToken);
+        await using var after = new PlatformFactory(dependencies);
+        after.Time.Advance(TimeSpan.FromDays(88));
+        await AnalysisDriver.WaitForAsync(async () => !await ExistsAsync(expired));
+        Assert.True(await ExistsAsync(boundary));
+        Assert.True(await ExistsAsync(recent));
 
-        Assert.Single(await DenialsAsync(factory));
+        after.Time.Advance(TimeSpan.FromDays(1));
+        await AnalysisDriver.WaitForAsync(async () => !await ExistsAsync(boundary));
+        Assert.True(await ExistsAsync(recent));
+
+        Task<bool> ExistsAsync(Guid id) =>
+            Seed.QueryAsync<bool>(after, "SELECT EXISTS (SELECT 1 FROM app.access_denial WHERE id = @id)", new { id });
+    }
+
+    [Fact]
+    public async Task Each_denial_page_excludes_expired_entries_before_cleanup()
+    {
+        await using var provisioned = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
+        await using var factory = new PlatformFactory(provisioned.Dependencies, configureServices: services =>
+            services.Remove(services.Single(s => s.ServiceType == typeof(IHostedService)
+                && s.ImplementationType == typeof(AccessDenialPurgeService))));
+        var cutoff = factory.Time.GetUtcNow().AddDays(-90);
+        await InsertDenialAsync(factory, cutoff.AddHours(-1));
+        var firstId = await InsertDenialAsync(factory, cutoff);
+        await InsertDenialAsync(factory, cutoff.AddHours(1));
+        var boundary = await InsertDenialAsync(factory, cutoff.AddHours(2));
+        var recent = await InsertDenialAsync(factory, factory.Time.GetUtcNow());
+        using var admin = await ManagementSession.SignInAsync(factory, await Seed.MemberAsync(factory, "Audit Admin", true));
+
+        var firstCursor = await ReadPageAsync(firstId);
+        factory.Time.Advance(TimeSpan.FromHours(2));
+        var secondCursor = await ReadPageAsync(boundary, Assert.IsType<string>(firstCursor));
+        Assert.Null(await ReadPageAsync(recent, Assert.IsType<string>(secondCursor)));
+        Assert.Equal(5, (await DenialsAsync(factory)).Count);
+
+        async Task<string?> ReadPageAsync(Guid expected, string? cursor = null)
+        {
+            var path = "/access-denials?limit=1";
+            if (cursor is not null)
+            {
+                path += $"&cursor={Uri.EscapeDataString(cursor)}";
+            }
+
+            using var response = await admin.GetAsync(path);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var page = await ManagementSession.JsonAsync(response);
+            Assert.Equal(expected, Assert.Single(page.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+            return page.GetProperty("nextCursor").GetString();
+        }
+    }
+
+    private static async Task<Guid> InsertDenialAsync(PlatformFactory factory, DateTimeOffset occurredAt)
+    {
+        var id = Guid.NewGuid();
+        await Seed.ExecuteAsync(factory, """
+            INSERT INTO app.access_denial (id, occurred_at, caller_kind, operation, reason)
+            VALUES (@id, @occurredAt, 'anonymous', 'GET /api/client/v1/matches', 'unauthenticated')
+            """, new { id, occurredAt });
+        return id;
     }
 
     private static DefaultHttpContext NewContext(PlatformFactory factory, ClaimsPrincipal user)

@@ -1,3 +1,4 @@
+using Herberger.Platform.Api.Authorization;
 using Herberger.Platform.Api.Http;
 using Herberger.Platform.Persistence.AccessDenials;
 using Herberger.Platform.Persistence.Sql;
@@ -14,14 +15,16 @@ public static class AccessDenialsEndpoints
         return group;
     }
 
-    private static async Task<IResult> ListAsync([AsParameters] PageParameters paging, PlatformDatabase database, CancellationToken cancellationToken)
+    private static async Task<IResult> ListAsync(
+        [AsParameters] PageParameters paging, PlatformDatabase database, TimeProvider time, CancellationToken cancellationToken)
     {
         if (!paging.TryGetRequest(out var page, out var problem))
         {
             return problem!;
         }
 
-        var result = await database.ReadAsync(s => new ListAccessDenialsQuery(page).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var query = new ListAccessDenialsQuery(page, AccessDenialPurgeService.RetentionCutoff(time));
+        var result = await database.ReadAsync(s => query.ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
         return TypedResults.Ok(result.ToResponse(AccessDenialResponse.From));
     }
 }

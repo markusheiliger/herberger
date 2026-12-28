@@ -1,23 +1,26 @@
 using Herberger.Platform.Persistence.AccessDenials;
+using Herberger.Platform.Persistence.Hosting;
 using Herberger.Platform.Persistence.Sql;
 
 namespace Herberger.Platform.Api.Authorization;
 
-/// <summary>Removes Access Denial entries older than 90 days, once a day (FR-005).</summary>
-public sealed partial class AccessDenialPurgeService(PlatformDatabase database, TimeProvider time, ILogger<AccessDenialPurgeService> logger)
+/// <summary>Removes Access Denial entries older than 90 days after readiness and then daily (FR-005).</summary>
+public sealed partial class AccessDenialPurgeService(
+    PlatformDatabase database, PlatformReadiness readiness, TimeProvider time, ILogger<AccessDenialPurgeService> logger)
     : BackgroundService
 {
-    public static readonly TimeSpan Retention = TimeSpan.FromDays(90);
+    internal static DateTimeOffset RetentionCutoff(TimeProvider time) => time.GetUtcNow().AddDays(-90);
 
-    public Task<int> PurgeAsync(CancellationToken cancellationToken) =>
+    private Task<int> PurgeAsync(CancellationToken cancellationToken) =>
         database.WriteAsync(
-            s => new PurgeAccessDenialsCommand(time.GetUtcNow() - Retention).ExecuteAsync(s, cancellationToken),
+            s => new PurgeAccessDenialsCommand(RetentionCutoff(time)).ExecuteAsync(s, cancellationToken),
             cancellationToken);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        await readiness.WhenReadyAsync(stoppingToken).ConfigureAwait(false);
         using var timer = new PeriodicTimer(TimeSpan.FromDays(1), time);
-        while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))
+        do
         {
             try
             {
@@ -28,6 +31,7 @@ public sealed partial class AccessDenialPurgeService(PlatformDatabase database, 
                 LogPurgeFailed(logger, ex);
             }
         }
+        while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
     }
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Purging old access denials failed")]
