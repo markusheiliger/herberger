@@ -290,6 +290,7 @@ public sealed class MembersEndpointsTests(PostgresFixture postgres, RustFsFixtur
         await using var factory = await CreateAsync();
         var coach = await Seed.MemberAsync(factory, "Carl Coach", false);
         using var anonymous = ManagementSession.Anonymous(factory);
+        await Seed.ExecuteAsync(factory, "UPDATE app.member SET notification_emails_enabled = false WHERE id = @Id", new { coach.Id });
 
         var unknown = await anonymous.SendAsync(HttpMethod.Post, "/auth/recovery", new { email = "nobody@example.org" });
         var known = await anonymous.SendAsync(HttpMethod.Post, "/auth/recovery", new { email = coach.Email });
