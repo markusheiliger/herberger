@@ -1,10 +1,11 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { request } from '@playwright/test';
 import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
-import { administrator, baseURL, coach, e2ePort } from './environment';
+import { administrator, baseURL, coach } from './environment';
 import { SmtpCapture } from './smtp-capture';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -15,6 +16,7 @@ export interface E2eState {
   rustfs: StartedTestContainer;
   smtp: SmtpCapture;
   platform: ChildProcess;
+  secrets: string;
 }
 
 declare global {
@@ -40,12 +42,12 @@ export default async function globalSetup(): Promise<void> {
   }
 
   const [postgres, rustfs, smtp] = await Promise.all([
-    new GenericContainer('postgres:17-alpine')
+    new GenericContainer('postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325')
       .withEnvironment({ POSTGRES_USER: 'herberger', POSTGRES_PASSWORD: 'e2e-postgres', POSTGRES_DB: 'herberger' })
       .withExposedPorts(5432)
       .withWaitStrategy(Wait.forLogMessage(/database system is ready to accept connections/, 2))
       .start(),
-    new GenericContainer('rustfs/rustfs:latest')
+    new GenericContainer('rustfs/rustfs@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620')
       .withEnvironment({
         RUSTFS_ACCESS_KEY: 'e2e-access',
         RUSTFS_SECRET_KEY: 'e2e-secret-key',
@@ -58,7 +60,6 @@ export default async function globalSetup(): Promise<void> {
   ]);
 
   const secrets = mkdtempSync(path.join(tmpdir(), 'herberger-e2e-'));
-  mkdirSync(secrets, { recursive: true });
   const certificatePassword = 'e2e-certificate';
   const certificate = path.join(secrets, 'tls_certificate');
   const exported = spawnSync('dotnet', ['dev-certs', 'https', '-ep', certificate, '-p', certificatePassword], {
@@ -79,9 +80,13 @@ export default async function globalSetup(): Promise<void> {
 
   const env: NodeJS.ProcessEnv = {
     ...process.env,
-    ASPNETCORE_ENVIRONMENT: 'Production',
+    ASPNETCORE_ENVIRONMENT: 'Testing',
+    DOTNET_ENVIRONMENT: 'Testing',
+    ASPNETCORE_URLS: baseURL,
+    Kestrel__Certificates__Default__Path: certificate,
+    Kestrel__Certificates__Default__Password: certificatePassword,
     HERBERGER_SECRETS_DIR: secrets,
-    Herberger__Https__Port: String(e2ePort),
+    Herberger__Testing__UtcNow: process.env.HERBERGER_E2E_UTC_NOW ?? '2026-12-21T09:00:00Z',
     Herberger__PublicBaseUrl: baseURL,
     Herberger__Club__Name: 'E2E Club',
     Herberger__Club__FirstAdministratorEmail: administrator.email,
@@ -107,10 +112,27 @@ export default async function globalSetup(): Promise<void> {
   let output = '';
   platform.stdout.on('data', (chunk: Buffer) => (output += chunk.toString()));
   platform.stderr.on('data', (chunk: Buffer) => (output += chunk.toString()));
-  globalThis.herbergerE2e = { postgres, rustfs, smtp, platform };
+  globalThis.herbergerE2e = { postgres, rustfs, smtp, platform, secrets };
 
   await waitUntilReady(platform, () => output);
   await seed(smtp);
+
+  const browserSession = await request.newContext({ baseURL, ignoreHTTPSErrors: true });
+  try {
+    const signIn = await browserSession.post('/api/management/v1/auth/sign-in', { data: administrator });
+    if (!signIn.ok()) {
+      throw new Error(`Seeding the browser session failed: ${signIn.status()}`);
+    }
+    const me = await browserSession.get('/api/management/v1/me');
+    if (!me.ok()) {
+      throw new Error(`Seeding the browser session antiforgery cookie failed: ${me.status()}`);
+    }
+    const storageState = path.join(secrets, 'session.json');
+    await browserSession.storageState({ path: storageState });
+    process.env.HERBERGER_E2E_ADMIN_STORAGE = storageState;
+  } finally {
+    await browserSession.dispose();
+  }
 }
 
 function findApiDll(): string {

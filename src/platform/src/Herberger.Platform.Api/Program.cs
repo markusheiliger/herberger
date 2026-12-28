@@ -104,7 +104,10 @@ internal static class PlatformHost
                 "Herberger:ReverseProxy:TrustedPeer must identify the immediate proxy by IP address.")
             .ValidateOnStart();
 
-        services.TryAddSingleton(TimeProvider.System);
+        var testTime = builder.Environment.IsEnvironment("Testing")
+            ? configuration.GetValue<DateTimeOffset?>("Herberger:Testing:UtcNow")
+            : null;
+        services.TryAddSingleton(testTime is { } utcNow ? new FixedPlatformTime(utcNow) : TimeProvider.System);
         services.AddPlatformSecurityHeaders();
         var redactor = new SecretRedactor(SecretsConfiguration.SecretValues(configuration));
         services.AddSingleton(redactor);
@@ -161,6 +164,11 @@ internal static class PlatformHost
         services.AddProblemDetails(o => o.CustomizeProblemDetails = ProblemMapping.Customize);
         services.ConfigureHttpJsonOptions(o => o.SerializerOptions.DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull);
         services.AddPlatformOpenApi();
+    }
+
+    private sealed class FixedPlatformTime(DateTimeOffset utcNow) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => utcNow;
     }
 
     private static void Configure(WebApplication app, HerbergerOptions herberger)

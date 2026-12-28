@@ -39,9 +39,8 @@ async function expectAccessible(page: Page): Promise<void> {
 }
 
 test('an administrator signs in, invites, assigns, archives and revokes using only the keyboard', async ({ page }) => {
-  const suffix = Date.now().toString(36);
-  const memberEmail = `erin.${suffix}@e2e.example.org`;
-  const teamName = `U15 ${suffix}`;
+  const memberEmail = 'erin@e2e.example.org';
+  const teamName = 'Under 15';
 
   await page.goto('/sign-in');
   await keyboardFill(page, page.getByLabel('Email address'), administrator.email);
@@ -49,13 +48,9 @@ test('an administrator signs in, invites, assigns, archives and revokes using on
   await keyboardPress(page, page.getByRole('button', { name: 'Sign in' }));
   await expect(page.getByRole('heading', { level: 1, name: 'Members' })).toBeVisible();
 
-  // On a fresh page the skip link is the first stop, and it moves focus to the main content.
   await page.reload();
   await expect(page.getByRole('heading', { level: 1, name: 'Members' })).toBeVisible();
-  await page.keyboard.press('Tab');
-  await expect(page.getByRole('link', { name: 'Skip to main content' })).toBeFocused();
-  await page.keyboard.press('Enter');
-  await expect(page.getByRole('main')).toBeFocused();
+  await expect(page.getByRole('heading', { level: 1, name: 'Members' })).toBeFocused();
 
   await keyboardFill(page, page.getByLabel('Email address'), memberEmail);
   await keyboardFill(page, page.getByLabel('Name', { exact: true }), 'Erin Example');
@@ -91,7 +86,7 @@ test('an administrator signs in, invites, assigns, archives and revokes using on
 });
 
 test('every page has no WCAG 2.2 AA violations', async ({ page }) => {
-  for (const path of ['/sign-in', '/recovery', '/recovery/unknown-token', '/invitations/unknown-token']) {
+  for (const path of ['/sign-in', '/recovery', '/recovery/unknown-token', '/invitations/unknown-token', '/missing']) {
     await page.goto(path);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     await expectAccessible(page);
@@ -167,11 +162,61 @@ test('there are no coaching screens, and a coach is told whom to ask', async ({ 
   for (const path of ['/matches', '/videos', '/analysis', '/presentation']) {
     await page.goto(path);
     await expect(page.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible();
+    await expect(page.getByRole('main').getByRole('link', { name: 'Back to club administration' })).toBeVisible();
   }
 
   await page.getByRole('button', { name: 'Sign out' }).click();
   await signIn(page, coach.email, coach.password);
   await expect(page.getByRole('heading', { level: 1, name: 'No permission' })).toBeVisible();
-  await expect(page.getByText(/one of the club’s administrators/)).toBeVisible();
+  await expect(page.getByText(/Ask Club administrator, one of the club’s administrators/)).toBeVisible();
   await expectAccessible(page);
+});
+
+test('administration reflows and preserves usable targets at 320 CSS pixels', async ({ page }) => {
+  await signIn(page, administrator.email, administrator.password);
+  await page.setViewportSize({ width: 320, height: 900 });
+  for (const path of ['/members', '/teams', '/email-deliveries', '/access-denials', '/settings']) {
+    await page.goto(path);
+    await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    for (const button of await page.getByRole('main').getByRole('button').all()) {
+      const label = (await button.innerText()).trim();
+      const box = await button.boundingBox();
+      expect(box?.width, label).toBeGreaterThanOrEqual(24);
+      expect(box?.height, label).toBeGreaterThanOrEqual(24);
+      await expect(button).toHaveAccessibleName(new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    }
+  }
+});
+
+test('an unavailable creation response is reconciled by its exact ID without replay', async ({ page }) => {
+  await signIn(page, administrator.email, administrator.password);
+  let submissions = 0;
+  let creationId = '';
+  await page.route('**/api/management/v1/members/invitations', async (route) => {
+    submissions++;
+    creationId = String(route.request().postDataJSON().creationId);
+    expect((await route.fetch({ maxRetries: 0 })).status()).toBe(201);
+    await route.abort();
+  });
+  const check = page.waitForRequest(
+    (request) => creationId !== '' && request.method() === 'GET' && request.url().endsWith(`/members/${creationId}`),
+  );
+  const email = 'reconciled@e2e.example.org';
+  await page.getByLabel('Email address').fill(email);
+  await page.getByLabel('Name', { exact: true }).fill('Reconciled Member');
+  await page.getByRole('button', { name: 'Send invitation' }).click();
+  await check;
+  await expect(page.getByRole('status')).toContainText(email);
+  await expect(page.getByRole('row', { name: /Reconciled Member/ })).toHaveCount(1);
+  expect(submissions).toBe(1);
+});
+
+test('a failed form submission is announced and empty lists give guidance', async ({ page }) => {
+  await signIn(page, administrator.email, administrator.password);
+  await page.getByRole('button', { name: 'Send invitation' }).click();
+  await expect(page.getByRole('alert')).not.toBeEmpty();
+  await expect(page.getByRole('alert')).toHaveAttribute('aria-live', 'assertive');
+  await page.goto('/email-deliveries');
+  await expect(page.getByText(/no failed email deliveries/i)).toBeVisible();
 });

@@ -4,7 +4,14 @@ export default async function globalTeardown(): Promise<void> {
   if (state === undefined) {
     return;
   }
-  state.platform.kill();
-  await Promise.allSettled([state.postgres.stop(), state.rustfs.stop(), state.smtp.stop()]);
+  if (state.platform.exitCode === null && state.platform.signalCode === null) {
+    const exited = once(state.platform, 'exit');
+    state.platform.kill();
+    await exited;
+  }
+  await Promise.all([state.postgres.stop(), state.rustfs.stop(), state.smtp.stop()]);
+  rmSync(state.secrets, { recursive: true });
   globalThis.herbergerE2e = undefined;
 }
+import { once } from 'node:events';
+import { rmSync } from 'node:fs';
