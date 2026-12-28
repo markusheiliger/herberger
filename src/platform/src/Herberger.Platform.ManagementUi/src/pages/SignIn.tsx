@@ -24,10 +24,10 @@ export function SignIn() {
     event.preventDefault();
     const signedIn = await action.run(async () => {
       await api('/auth/sign-in', { method: 'POST', body: { email, password } });
+      await refresh();
       return undefined;
     });
     if (signedIn) {
-      await refresh();
       void navigate(returnTo, { replace: true });
     }
   };
@@ -42,6 +42,7 @@ export function SignIn() {
           autoComplete="username"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
+          error={action.error?.fieldError('email')}
           required
         />
         <TextField
@@ -50,6 +51,7 @@ export function SignIn() {
           autoComplete="current-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
+          error={action.error?.fieldError('password')}
           required
         />
         <PendingButton type="submit" pending={action.pending} pendingLabel="Signing in…">

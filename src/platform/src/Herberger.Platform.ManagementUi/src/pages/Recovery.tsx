@@ -41,6 +41,7 @@ function RequestRecovery() {
             autoComplete="username"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
+            error={action.error?.fieldError('email')}
             required
           />
           <PendingButton type="submit" pending={action.pending} pendingLabel="Sending…">

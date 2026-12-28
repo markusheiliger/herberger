@@ -1,6 +1,8 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { NavLink } from 'react-router';
+import { ApiError } from './api/client';
 import { appName } from './components/PageTitle';
+import { PendingButton } from './components/PendingButton';
 import { useSession } from './session';
 
 const sections = [
@@ -19,6 +21,19 @@ const sections = [
  */
 export function AppShell({ children }: { children: ReactNode }) {
   const { state, signOut } = useSession();
+  const [signingOut, setSigningOut] = useState(false);
+  const [error, setError] = useState('');
+  const endSession = async () => {
+    setSigningOut(true);
+    setError('');
+    try {
+      await signOut();
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : 'Sign-out failed. Try again.');
+    } finally {
+      setSigningOut(false);
+    }
+  };
   return (
     <>
       <a className="skip-link" href="#main">
@@ -39,14 +54,20 @@ export function AppShell({ children }: { children: ReactNode }) {
             </nav>
             <p className="signed-in-as">
               Signed in as {state.me.displayName}{' '}
-              <button type="button" onClick={() => void signOut()}>
+              <PendingButton
+                type="button"
+                pending={signingOut}
+                pendingLabel="Signing out…"
+                onClick={() => void endSession()}
+              >
                 Sign out
-              </button>
+              </PendingButton>
             </p>
           </>
         ) : null}
       </header>
       <main id="main" tabIndex={-1}>
+        {error && <p role="alert">{error}</p>}
         {children}
       </main>
     </>

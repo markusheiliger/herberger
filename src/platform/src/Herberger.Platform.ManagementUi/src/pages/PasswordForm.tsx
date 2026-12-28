@@ -18,6 +18,9 @@ export function PasswordForm({ submitLabel, pending, error, onSubmit }: Password
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (pending) {
+      return;
+    }
     const differs = password !== confirmation;
     setMismatch(differs);
     if (!differs) {

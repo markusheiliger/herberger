@@ -97,7 +97,7 @@ export function AppRoutes() {
 }
 
 function RequireAdministrator({ children }: { children: ReactNode }) {
-  const { state } = useSession();
+  const { state, refresh } = useSession();
   const location = useLocation();
   switch (state.kind) {
     case 'loading':
@@ -108,6 +108,16 @@ function RequireAdministrator({ children }: { children: ReactNode }) {
       );
     case 'signed-out':
       return <Navigate to="/sign-in" replace state={{ returnTo: location.pathname }} />;
+    case 'error':
+      return (
+        <>
+          <PageTitle title="Check your session" />
+          <p role="alert">{state.message}</p>
+          <button type="button" onClick={() => void refresh()}>
+            Check again
+          </button>
+        </>
+      );
     case 'no-permission':
       return <NoPermission contact={state.contact} />;
     default:
