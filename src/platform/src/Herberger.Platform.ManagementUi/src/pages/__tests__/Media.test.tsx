@@ -6,7 +6,6 @@ import { expectModalDenial, expectModalFailure, renderApp } from '../../test/ren
 
 const backgroundRegion = { name: 'Background operations' };
 const background = () => within(screen.getByRole('region', backgroundRegion));
-const findBackground = async () => within(await screen.findByRole('region', backgroundRegion));
 
 afterEach(() => {
   vi.unstubAllGlobals();
