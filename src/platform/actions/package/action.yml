@@ -10,7 +10,7 @@ runs:
 
     # Previews only need the newest build of a pull request's branch; production deploys builds of main by hand.
     - name: Upload the Platform image
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: platform-image
         path: ${{ runner.temp }}/platform-image.tar.gz

@@ -56,9 +56,9 @@ jobs:
       tag: ${{ steps.resolve.outputs.tag }}
       stamps: ${{ steps.resolve.outputs.stamps }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
 
@@ -95,9 +95,9 @@ jobs:
       url: ${{ steps.deploy.outputs.url }}
     steps:
       # The default branch's code only; never the build's.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: azure/login@v2
+      - uses: azure/login@v3
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
@@ -123,7 +123,7 @@ jobs:
       contents: read
       statuses: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Show the result on the pull request
         run: python3 .github/workflows/deploy/report.py
@@ -147,9 +147,9 @@ jobs:
       id-token: write
     steps:
       # pull_request_target checks out the default branch; the pull request's code is never used.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: azure/login@v2
+      - uses: azure/login@v3
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
@@ -170,9 +170,9 @@ jobs:
       id-token: write
       pull-requests: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: azure/login@v2
+      - uses: azure/login@v3
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}

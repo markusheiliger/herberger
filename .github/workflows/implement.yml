@@ -82,13 +82,13 @@ jobs:
         if: vars.SPECKIT_APP_ID != ''
         # A token that cannot be created falls back to GITHUB_TOKEN; decide then explains why.
         continue-on-error: true
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@v3
         with:
           app-id: ${{ vars.SPECKIT_APP_ID }}
           private-key: ${{ secrets.SPECKIT_APP_PRIVATE_KEY }}
 
       # A missing branch is not an error here: decide skips a cancelled spec and stops otherwise.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         id: branch
         continue-on-error: true
         with:
@@ -96,13 +96,13 @@ jobs:
           fetch-depth: 0
           token: ${{ steps.app.outputs.token || github.token }}
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.workflow_sha }}
           path: workflow-source
           fetch-depth: 1
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
 
@@ -219,18 +219,18 @@ jobs:
       issues: write
       pull-requests: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.branch }}
           fetch-depth: 0
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.workflow_sha }}
           path: workflow-source
           fetch-depth: 1
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
 
@@ -253,19 +253,19 @@ jobs:
       pull-requests: write
     steps:
       # skip and stop only update the issue and pull request, and the branch may be gone.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: needs.decide.outputs.action != 'skip' && needs.decide.outputs.action != 'stop'
         with:
           ref: ${{ inputs.branch }}
           fetch-depth: 0
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.workflow_sha }}
           path: workflow-source
           fetch-depth: 1
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
 
