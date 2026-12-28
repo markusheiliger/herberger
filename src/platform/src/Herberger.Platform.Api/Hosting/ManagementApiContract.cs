@@ -56,7 +56,7 @@ internal static class ManagementApiContract
             },
             ["GET /members"] = new("listMembers", "List members.")
             {
-                Parameters = [P.Ref("Limit"), P.Ref("Cursor")],
+                Parameters = [P.Code("eligibleForCoaching"), P.Ref("Limit"), P.Ref("Cursor")],
                 Responses =
                 {
                     [200] = R.Code("OK"),
@@ -65,15 +65,25 @@ internal static class ManagementApiContract
             },
             ["POST /members/invitations"] = new("inviteMember", "Invite a member; the invitation email is queued (FR-008).")
             {
+                Parameters = [P.Ref("Antiforgery")],
                 Responses =
                 {
-                    [201] = new(ResponseSource.Code, "Invited") { Headers = { ["ETag"] = "ETag" } },
+                    [201] = new(ResponseSource.Code, "Invited") { Headers = { ["ETag"] = "ETag", ["Location"] = null } },
+                },
+                ["GET /members/{id}"] = new("getMember", "Read one member, including revoked members.")
+                {
+                    Parameters = [P.Ref("Id")],
+                    Responses =
+                    {
+                        [200] = new(ResponseSource.Code, "OK") { Headers = { ["ETag"] = "ETag" } },
+                    },
+                    Problems = [401, 403, 404],
                 },
                 Problems = [400, 401, 403, 409],
             },
             ["PATCH /members/{id}"] = new("updateMember", "Grant or remove administrator access; rotates the member's security stamp.")
             {
-                Parameters = [P.Ref("Id"), P.Ref("IfMatch")],
+                Parameters = [P.Ref("Id"), P.Ref("IfMatch"), P.Ref("Antiforgery")],
                 Responses =
                 {
                     [200] = new(ResponseSource.Code, "OK") { Headers = { ["ETag"] = "ETag" } },
@@ -82,7 +92,7 @@ internal static class ManagementApiContract
             },
             ["POST /members/{id}/revoke"] = new("revokeMember", "Revoke access; the member's next request is rejected.")
             {
-                Parameters = [P.Ref("Id"), P.Ref("IfMatch")],
+                Parameters = [P.Ref("Id"), P.Ref("IfMatch"), P.Ref("Antiforgery")],
                 Responses =
                 {
                     [200] = new(ResponseSource.Code, "OK") { Headers = { ["ETag"] = "ETag" } },
@@ -91,7 +101,7 @@ internal static class ManagementApiContract
             },
             ["POST /members/{id}/reinvite"] = new("reinviteMember", "Invite a revoked member again; a new invitation email is queued.")
             {
-                Parameters = [P.Ref("Id"), P.Ref("IfMatch")],
+                Parameters = [P.Ref("Id"), P.Ref("IfMatch"), P.Ref("Antiforgery")],
                 Responses =
                 {
                     [200] = new(ResponseSource.Code, "OK") { Headers = { ["ETag"] = "ETag" } },
@@ -109,15 +119,25 @@ internal static class ManagementApiContract
             },
             ["POST /teams"] = new("createTeam", "Create a team.")
             {
+                Parameters = [P.Ref("Antiforgery")],
                 Responses =
                 {
-                    [201] = new(ResponseSource.Code, "Created") { Headers = { ["ETag"] = "ETag" } },
+                    [201] = new(ResponseSource.Code, "Created") { Headers = { ["ETag"] = "ETag", ["Location"] = null } },
+                },
+                ["GET /teams/{id}"] = new("getTeam", "Read one team, including archived teams.")
+                {
+                    Parameters = [P.Ref("Id")],
+                    Responses =
+                    {
+                        [200] = new(ResponseSource.Code, "OK") { Headers = { ["ETag"] = "ETag" } },
+                    },
+                    Problems = [401, 403, 404],
                 },
                 Problems = [400, 401, 403, 409],
             },
             ["PATCH /teams/{id}"] = new("renameTeam", "Rename an active team.")
             {
-                Parameters = [P.Ref("Id"), P.Ref("IfMatch")],
+                Parameters = [P.Ref("Id"), P.Ref("IfMatch"), P.Ref("Antiforgery")],
                 Responses =
                 {
                     [200] = new(ResponseSource.Code, "OK") { Headers = { ["ETag"] = "ETag" } },
@@ -126,21 +146,30 @@ internal static class ManagementApiContract
             },
             ["POST /teams/{id}/archive"] = new("archiveTeam", "Archive a team, which hides it from coaches.")
             {
-                Parameters = [P.Ref("Id"), P.Ref("IfMatch")],
+                Parameters = [P.Ref("Id"), P.Ref("IfMatch"), P.Ref("Antiforgery")],
                 Responses =
                 {
                     [200] = new(ResponseSource.Code, "OK") { Headers = { ["ETag"] = "ETag" } },
                 },
                 Problems = [401, 403, 404, 409, 428],
             },
-            ["PUT /teams/{id}/coaches"] = new("setTeamCoaches", "Replace the members who coach a team. Any member who isn't revoked can be assigned, administrators included.")
+            ["GET /teams/{id}/coaches"] = new("listTeamCoaches", "Page through a team's assignments, excluding revoked members.")
             {
-                Parameters = [P.Ref("Id"), P.Ref("IfMatch")],
+                Parameters = [P.Ref("Id"), P.Ref("Limit"), P.Ref("Cursor")],
+                Responses =
+                {
+                    [200] = R.Code("OK"),
+                },
+                Problems = [400, 401, 403, 404],
+            },
+            ["PUT /teams/{id}/coaches"] = new("setTeamCoaches", "Replace a team's roster. Accepts up to 500 non-revoked member ID entries and 32 KiB of JSON.")
+            {
+                Parameters = [P.Ref("Id"), P.Ref("IfMatch"), P.Ref("Antiforgery")],
                 Responses =
                 {
                     [200] = new(ResponseSource.Code, "OK") { Headers = { ["ETag"] = "ETag" } },
                 },
-                Problems = [400, 401, 403, 404, 409, 428],
+                Problems = [400, 401, 403, 404, 409, 413, 428],
             },
             ["GET /email-deliveries"] = new("listEmailDeliveries", "List email deliveries, for example only failed ones (FR-038a).")
             {
@@ -429,7 +458,7 @@ internal static class ManagementApiContract
             },
             ["InviteMemberRequest"] = new()
             {
-                Optional = ["isAdministrator"],
+                Optional = ["isAdministrator", "creationId"],
                 Properties =
                 {
                     ["email"] = new()
@@ -455,6 +484,18 @@ internal static class ManagementApiContract
                     {
                         NotNull = true,
                         MaxLength = 120,
+                    },
+                    ["CreateTeamRequest"] = new()
+                    {
+                        Optional = ["creationId"],
+                        Properties =
+                        {
+                            ["name"] = new()
+                            {
+                                NotNull = true,
+                                MaxLength = 120,
+                            },
+                        },
                     },
                 },
             },

@@ -101,6 +101,10 @@ paths:
       operationId: listMembers
       summary: List members.
       parameters:
+        - name: eligibleForCoaching
+          in: query
+          schema:
+            type: boolean
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
       responses:
@@ -120,6 +124,8 @@ paths:
     post:
       operationId: inviteMember
       summary: Invite a member; the invitation email is queued (FR-008).
+      parameters:
+        - $ref: "#/components/parameters/Antiforgery"
       requestBody:
         required: true
         content:
@@ -129,16 +135,12 @@ paths:
       responses:
         "201":
           description: Invited
-            Antiforgery:
-              name: X-XSRF-TOKEN
-              in: header
-              required: true
-              description: Copy the value of the XSRF-TOKEN cookie issued by a safe Management request.
-              schema:
-                type: string
           headers:
             ETag:
               $ref: "#/components/headers/ETag"
+            Location:
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -152,12 +154,34 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
   /members/{id}:
+    get:
+      operationId: getMember
+      summary: Read one member, including revoked members.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Member"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
     patch:
       operationId: updateMember
       summary: Grant or remove administrator access; rotates the member's security stamp.
       parameters:
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"
+        - $ref: "#/components/parameters/Antiforgery"
       requestBody:
         required: true
         content:
@@ -193,6 +217,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"
+        - $ref: "#/components/parameters/Antiforgery"
       responses:
         "200":
           description: OK
@@ -220,6 +245,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"
+        - $ref: "#/components/parameters/Antiforgery"
       responses:
         "200":
           description: OK
@@ -263,18 +289,23 @@ paths:
     post:
       operationId: createTeam
       summary: Create a team.
+      parameters:
+        - $ref: "#/components/parameters/Antiforgery"
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/TeamNameRequest"
+              $ref: "#/components/schemas/CreateTeamRequest"
       responses:
         "201":
           description: Created
           headers:
             ETag:
               $ref: "#/components/headers/ETag"
+            Location:
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -288,12 +319,34 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
   /teams/{id}:
+    get:
+      operationId: getTeam
+      summary: Read one team, including archived teams.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Team"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
     patch:
       operationId: renameTeam
       summary: Rename an active team.
       parameters:
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"
+        - $ref: "#/components/parameters/Antiforgery"
       requestBody:
         required: true
         content:
@@ -329,6 +382,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"
+        - $ref: "#/components/parameters/Antiforgery"
       responses:
         "200":
           description: OK
@@ -350,12 +404,35 @@ paths:
         "428":
           $ref: "#/components/responses/PreconditionRequired"
   /teams/{id}/coaches:
+    get:
+      operationId: listTeamCoaches
+      summary: Page through a team's assignments, excluding revoked members.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemberPage"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
     put:
       operationId: setTeamCoaches
-      summary: Replace the members who coach a team. Any member who isn't revoked can be assigned, administrators included.
+      summary: Replace a team's roster. Accepts up to 500 non-revoked member ID entries and 32 KiB of JSON.
       parameters:
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"
+        - $ref: "#/components/parameters/Antiforgery"
       requestBody:
         required: true
         content:
@@ -382,6 +459,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/TooLarge"
         "428":
           $ref: "#/components/responses/PreconditionRequired"
   /email-deliveries:
@@ -1114,6 +1193,9 @@ components:
         isAdministrator:
           type: boolean
           default: false
+        creationId:
+          type: ["null", string]
+          format: uuid
     UpdateMemberRequest:
       type: object
       required: [isAdministrator]
@@ -1127,6 +1209,16 @@ components:
         name:
           type: string
           maxLength: 120
+    CreateTeamRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 120
+        creationId:
+          type: ["null", string]
+          format: uuid
     SetCoachesRequest:
       type: object
       required: [memberIds]
@@ -1177,6 +1269,13 @@ components:
       in: header
       required: true
       description: The record's current ETag. Missing returns 428; stale returns 409.
+      schema:
+        type: string
+    Antiforgery:
+      name: X-XSRF-TOKEN
+      in: header
+      required: true
+      description: Copy the value of the XSRF-TOKEN cookie issued by a safe Management request.
       schema:
         type: string
   headers:
