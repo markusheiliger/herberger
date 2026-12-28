@@ -32,7 +32,7 @@ public static class SecretsConfiguration
         var path = directory ?? Environment.GetEnvironmentVariable("HERBERGER_SECRETS_DIR") ?? DefaultDirectory;
         if (filesOnly)
         {
-            builder.AddInMemoryCollection(SecretNames.Append($"ConnectionStrings:{ConnectionStringName}")
+            builder.AddInMemoryCollection(_secretNames.Append($"ConnectionStrings:{ConnectionStringName}")
                 .Select(name => KeyValuePair.Create<string, string?>(name, null)));
         }
 
@@ -84,7 +84,7 @@ public static class SecretsConfiguration
     public static IReadOnlyList<string> SecretValues(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
-        return SecretNames
+        return _secretNames
             .Select(name => configuration[name])
             .Where(v => !string.IsNullOrEmpty(v))
             .Select(v => v!)
@@ -92,5 +92,5 @@ public static class SecretsConfiguration
             .ToArray();
     }
 
-    private static readonly string[] SecretNames = [PostgresPassword, S3AccessKey, S3SecretKey, SmtpPassword, TlsCertificatePassword];
+    private static readonly string[] _secretNames = [PostgresPassword, S3AccessKey, S3SecretKey, SmtpPassword, TlsCertificatePassword];
 }
