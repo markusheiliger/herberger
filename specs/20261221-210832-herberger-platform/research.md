@@ -63,12 +63,16 @@ integration test before it is relied on (constitution Principle IV).
 - **Decision**: Registering a Manager issues a 256-bit random secret, shown once. The Platform
   stores only its SHA-256 hash, together with the contributor's contact email. Claiming a
   job issues a separate 256-bit job credential, stored as a hash. It is bound to one job
-  attempt and becomes invalid when that attempt succeeds, fails, is withdrawn or expires
-  (FR-029). Both credentials are sent as bearer tokens with distinct prefixes (`hm_` for
-  Managers, `hj_` for jobs) and are checked against PostgreSQL on every request.
+  attempt. Ending the attempt stops ordinary job access (FR-029). An ended attempt with a
+  stored outcome can use its credential only to replay the mapped `POST /job/outcome`, which
+  returns that outcome unchanged (FR-031). Both credentials are sent as bearer tokens with
+  distinct prefixes (`hm_` for Managers, `hj_` for jobs) and are checked against PostgreSQL on
+  every request.
 - **Rationale**: Random 256-bit secrets need only a fast hash. Checking the database on each
   request makes revocation and expiry immediate (User Story 5, scenarios 2, 6 and 7). Binding
-  a credential to one attempt keeps a retried job's previous credential from working.
+  a credential to one attempt keeps it from granting access to a later attempt. The replay
+  exception lets the original caller recover the result of a report whose response was lost
+  without creating another artifact or advancing the workflow again.
 - **Alternatives considered**: Signed, self-contained job tokens: rejected because they
   cannot be revoked before they expire. Client certificates for Managers: rejected as too
   complex for contributors to operate.
