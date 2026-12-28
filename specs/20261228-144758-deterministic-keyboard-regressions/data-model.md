@@ -52,8 +52,8 @@ The documented temporary removal of the walkthrough from the default suite.
 
 | State | Meaning | Transition |
 |-------|---------|------------|
-| Active | The walkthrough is `test.fixme`; the Platform plan documents the exception with issue #9 | → Resolved when FR-010's conditions hold |
-| Resolved | The walkthrough runs in the default suite; the Platform plan notes the exception was resolved by this feature; issue #9 is closed | Final |
+| Active | The walkthrough is `test.fixme`; the Platform plan documents the exception with issue #9, now replaced by this spec's issue | → Resolved when FR-010's conditions hold; stays Active when a repetition run fails without a demonstrated cause |
+| Resolved | The walkthrough runs in the default suite; the Platform plan notes the exception was resolved by this feature; this spec's issue closes with the spec | Final |
 
 ## Repetition evidence
 

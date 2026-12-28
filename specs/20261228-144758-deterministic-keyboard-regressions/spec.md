@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-28
 
-**Status**: Draft
+**Status**: Ready
 
 **Source issues**: #9
 
@@ -64,6 +64,7 @@ Every occurrence is in the Management Web UI administration browser scenarios:
 - Q: If the walkthrough's intermittent failure cannot be reproduced again, when is this spec done? → A: When the diagnostics (User Story 1) and the related-scenario setup (User Story 3) are in place and the walkthrough passes the repetition criteria; it then returns to the default suite even without a demonstrated cause, and a focused regression is required only when a cause is found.
 - Q: Where do the required repeated runs (10 solo runs of the walkthrough, 3 full-suite runs) count as evidence? → A: On the same kind of machine the default build uses (a GitHub-hosted Linux runner), run automatically, with each run's pass or fail result and any failure reports recorded.
 - Q: Should a failed browser run keep its failure reports somewhere other than the job log? → A: Yes; the failure reports (failing step, outcome, scenario and timing, without secrets) are also kept as a downloadable result of the failed run for 30 days; no browser traces or screenshots are kept.
+- Q: If a repeated run fails and its failure report doesn't show a cause, what should happen to the walkthrough and the spec? → A: Record the failure in `evidence.md`, keep the walkthrough quarantined, and stop implementation as blocked; the spec stays open until a later run demonstrates a cause or passes the repetitions.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -164,6 +165,10 @@ default suite and confirm it passes every time with its original behavioral asse
   and the setup of User Story 3 are in place and the walkthrough passes the repetition criteria
   (SC-002, SC-003), it returns to the default suite; a later recurrence is diagnosed from its
   failure report and tracked in a new issue.
+- **A repetition run fails without a demonstrated cause**: the failure and its report are recorded
+  with the repetition evidence, the walkthrough stays quarantined, no fix is made, and
+  implementation stops as blocked. The spec stays open until a later run demonstrates a cause
+  (FR-004) or the walkthrough passes the repetition criteria.
 - **The cause is a product defect**: the product is fixed with a regression test that fails
   without the fix, in addition to the browser regression (FR-005).
 - **A sibling scenario's cause differs from the walkthrough's**: it is fixed on its own evidence;
@@ -186,7 +191,9 @@ default suite and confirm it passes every time with its original behavioral asse
   passwords, tokens or cookie values.
 - **FR-004**: When the investigation finds the cause of the walkthrough's intermittent failure, the
   cause MUST be demonstrated before it is fixed, by a focused regression that fails without the fix
-  and passes with it. When no cause is found, no fix is made for it.
+  and passes with it. When no cause is found, no fix is made for it; a failed repetition run
+  without a demonstrated cause keeps the walkthrough quarantined and stops implementation as
+  blocked, with the failure recorded.
 - **FR-005**: Product behavior MUST change only when the investigation shows a product defect;
   such a change MUST ship with a regression test that fails without it.
 - **FR-006**: The default browser suite MUST run the keyboard-only administration walkthrough
@@ -244,11 +251,11 @@ default suite and confirm it passes every time with its original behavioral asse
 
 - The Management Web UI, its sign-in path and its browser regression suite exist as delivered by
   [Herberger Platform](../20261221-210832-herberger-platform/spec.md), and the walkthrough is
-  quarantined there with issue #9 as its tracking issue.
+  quarantined there with issue #9 as its tracking issue. This spec replaces #9 (`**Source issues**`),
+  so its own GitHub issue tracks the quarantine once #9 is closed as a duplicate of it.
 - "Focused runs" means running only the walkthrough; "consecutive" means without any failing run
   in between and without changes to the code under test.
 - The original failing run's logs are unavailable, so any cause must be demonstrated anew; the
   diagnostics of User Story 1 come first so that a recurrence is diagnosable.
 - The five related scenarios currently pass; their part of this work confirms and, where needed,
   hardens their setup rather than repairing a known failure.
-- Issue #9 is closed when the quarantine is removed under FR-010.

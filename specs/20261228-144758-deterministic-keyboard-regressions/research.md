@@ -82,7 +82,10 @@ or excluded by evidence, not assumed:
 
 A cause is fixed only when a focused regression demonstrates it (FR-004); a product defect is
 fixed in the product with its own regression test (FR-005). If no failure recurs during the
-repeated runs, no fix is made and the walkthrough is reinstated (clarification 1).
+repeated runs, no fix is made and the walkthrough is reinstated (clarification 1). If a failure
+recurs and its report demonstrates no cause, no fix is made either: the failure is recorded, the
+walkthrough stays quarantined, and implementation stops as blocked with the spec open
+(clarification 4).
 
 **Rationale**: The follow-up runs never reproduced the failure, and the original logs were lost;
 guessing a fix would violate Principle VII and could hide a product defect.
