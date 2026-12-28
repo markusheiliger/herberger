@@ -24,6 +24,7 @@ public sealed class ObjectStore : IDisposable
     private readonly AmazonS3Client _client;
     private readonly ObjectStoreOptions _options;
     private readonly TimeProvider _time;
+    private readonly HttpClient _partClient = new(new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false });
 
     // Streaming uploads skip payload hashing, which the SDK only permits over HTTPS (TLS protects integrity there).
     private readonly bool _unsignedPayloads;
@@ -92,8 +93,7 @@ public sealed class ObjectStore : IDisposable
     }
 
     /// <summary>
-    /// Stores one part without buffering it in memory (research R5). The SDK needs a seekable stream to size and
-    /// sign the part, so a non-seekable request body is first spooled to a temporary file of at most one part.
+    /// Streams one part to private storage. Non-seekable request bodies use an internal presigned PUT.
     /// </summary>
     public async Task<UploadedPart> UploadPartAsync(
         string key, string uploadId, int partNumber, Stream content, long length, CancellationToken cancellationToken)
@@ -104,18 +104,54 @@ public sealed class ObjectStore : IDisposable
             return await UploadSeekablePartAsync(key, uploadId, partNumber, content, length, cancellationToken).ConfigureAwait(false);
         }
 
-        var spool = new FileStream(
-            Path.GetTempFileName(), FileMode.Create, FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
-        await using (spool.ConfigureAwait(false))
+        var signature = new GetPreSignedUrlRequest
         {
-            await content.CopyToAsync(spool, cancellationToken).ConfigureAwait(false);
-            if (spool.Length != length)
+            BucketName = Bucket,
+            Key = key,
+            Verb = HttpVerb.PUT,
+            Expires = DateTime.UtcNow.Add(PresignedReadLifetime),
+            Protocol = _options.Endpoint!.Scheme == Uri.UriSchemeHttp ? Protocol.HTTP : Protocol.HTTPS,
+        };
+        signature.Parameters.Add("partNumber", partNumber.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        signature.Parameters.Add("uploadId", uploadId);
+        var url = await _client.GetPreSignedURLAsync(signature).ConfigureAwait(false);
+
+        using var request = new HttpRequestMessage(HttpMethod.Put, new Uri(url))
+        {
+            Content = new StreamContent(content),
+        };
+        request.Content.Headers.ContentLength = length;
+        using var response = await _partClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode || response.Headers.ETag is not { } etag)
+        {
+            throw new HttpRequestException("Private storage could not record the upload part.", null, response.StatusCode);
+        }
+
+        return new UploadedPart(partNumber, etag.ToString());
+    }
+
+    public async Task<IReadOnlyDictionary<int, string>> ListMultipartPartsAsync(string key, string uploadId, CancellationToken cancellationToken)
+    {
+        var parts = new Dictionary<int, string>();
+        var request = new ListPartsRequest { BucketName = Bucket, Key = key, UploadId = uploadId };
+        while (true)
+        {
+            var page = await _client.ListPartsAsync(request, cancellationToken).ConfigureAwait(false);
+            foreach (var part in page.Parts ?? [])
             {
-                throw new InvalidDataException($"Part {partNumber} has {spool.Length} bytes instead of {length}.");
+                if (part.PartNumber is { } number)
+                {
+                    parts.Add(number, part.ETag);
+                }
             }
 
-            spool.Position = 0;
-            return await UploadSeekablePartAsync(key, uploadId, partNumber, spool, length, cancellationToken).ConfigureAwait(false);
+            if (page.IsTruncated != true)
+            {
+                return parts;
+            }
+
+            request.PartNumberMarker = page.NextPartNumberMarker?.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                ?? throw new HttpRequestException("Private storage returned an incomplete upload part listing.");
         }
     }
 
@@ -211,5 +247,9 @@ public sealed class ObjectStore : IDisposable
     public Task DeleteAsync(string key, CancellationToken cancellationToken) =>
         _client.DeleteObjectAsync(new DeleteObjectRequest { BucketName = Bucket, Key = key }, cancellationToken);
 
-    public void Dispose() => _client.Dispose();
+    public void Dispose()
+    {
+        _partClient.Dispose();
+        _client.Dispose();
+    }
 }
