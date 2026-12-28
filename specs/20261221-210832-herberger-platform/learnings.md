@@ -320,9 +320,11 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 
 - **Rule**: Each timed session action must establish its intended initial state before measuring that action. Isolated passes do not replace a passing full suite, and a setup failure is not evidence that the action missed its feedback budget.
 - **Sources**: Constitution VII/IX; plan: testing; FR-016; US2/AC5; SC-006; T060/T127.
-- **Tasks**: T435, T454
+- **Tasks**: T435, T454, T479
 - **Occurrences**: `Herberger.Platform.ManagementUi/e2e/performance.spec.ts`, unknown-address session retries on entry. The full suite timed out at the initial session-unavailable alert before measuring a retry (197 passed, 1 failed). The entry and unconfirmed-sign-out variants share the setup and both passed three isolated repetitions.
 - **Additional occurrences (T454)**: `e2e/performance.spec.ts` full run passed 196 cases but the shared data table continuation timed out locating Load more on Teams, and the Media sign-in continuation did not reach the expected signed-out route. Both passed in isolation. The full run had competing Docker workloads; diagnose the setup before attributing either failure to the application.
+
+- **Additional occurrences (T479)**: In `src/pages/__tests__/Teams.test.tsx`, the successful late-create variant timed out waiting for Load more in the normal and one-worker suites and in the isolated Teams matrix. In `src/pages/__tests__/Members.test.tsx`, the empty-list guidance and pending revocation-dialog denial cases timed out during initial load in the one-worker suite and both passed in isolation. All three still showed loading before the assertion under test; that does not establish a product denial or empty-state defect.
 
 ### Non-disclosing Management denial feedback
 
@@ -544,6 +546,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T477.
 - **Occurrences**: `contracts/http-conventions.md` names local development as the only cleartext exception, whereas AppHost uses HTTPS for callers and `TlsAndForwardedHeaders.cs`, `compose.caddy.yaml` and `compose.reverse-proxy.yaml` support an HTTP hop behind a trusted production proxy and cleartext health checks.
 
+### Analysis completion notification eligibility
+
+- **Rule**: Verify the requester eligibility rule on successful completion as well as terminal failure: opt-out, revoked membership and loss of team assignment each suppress delivery, and no other team coach takes the requester's place.
+- **Sources**: Constitution VII; FR-038a/038b; US4/AC6; original T105.
+- **Tasks**: T478
+- **Occurrences**: `AnalysisWorkflow.cs` uses `NotificationRules.AnalysisOutcomeRecipient` for both outcomes. `AnalysisNotificationTests.cs` exercises all three ineligibility cases only for final failure; the successful render case verifies the eligible requester only.
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -731,3 +740,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-28 · Phase 160 · gaps 2 · settled 0 · new open decisions 0
 - 2026-12-28 · Phase 161 · gaps 1 · settled 0 · new open decisions 0
 - 2026-12-28 · Phase 162 · gaps 3 · settled 4 · new open decisions 0
+- 2026-12-28 · Phase 163 · gaps 2 · settled 3 · new open decisions 0
