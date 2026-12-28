@@ -47,10 +47,15 @@ public sealed class ManagementSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(member);
         var session = Anonymous(factory);
-        var response = await session.Client.PostAsJsonAsync(
+        using var response = await session.Client.PostAsJsonAsync(
             $"{Prefix}/auth/sign-in", new { email = member.Email, password = member.Password }, TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        await session.Client.GetAsync($"{Prefix}/me", TestContext.Current.CancellationToken);
+        if ((await JsonAsync(response)).GetProperty("isAdministrator").GetBoolean())
+        {
+            using var me = await session.GetAsync("/me");
+            Assert.Equal(HttpStatusCode.OK, me.StatusCode);
+        }
+
         return session;
     }
 
