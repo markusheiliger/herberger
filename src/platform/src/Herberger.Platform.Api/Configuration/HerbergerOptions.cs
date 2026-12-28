@@ -1,3 +1,4 @@
+using System.Net;
 using Herberger.Platform.Domain.Media;
 using Herberger.Platform.Domain.Processing;
 
@@ -10,7 +11,7 @@ public sealed class HerbergerOptions
 
     public ClubOptions Club { get; set; } = new();
 
-    public Uri? PublicBaseUrl { get; set; }
+    public string? PublicBaseUrl { get; set; }
 
     public DatabaseOptions Database { get; set; } = new();
 
@@ -20,6 +21,20 @@ public sealed class HerbergerOptions
     public JobResourceDefaults Jobs { get; set; } = new();
 
     public ReverseProxyOptions ReverseProxy { get; set; } = new();
+
+    public static bool IsHttpsOrigin(string? value)
+    {
+        const string prefix = "https://";
+        if (value is null || !value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            || !Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri.Host.Length == 0)
+        {
+            return false;
+        }
+
+        var authority = value.AsSpan(prefix.Length).TrimEnd('/');
+        return authority.Length > 0 && value.Length - prefix.Length - authority.Length <= 1
+            && !authority.ContainsAny("/\\?#@") && !authority.ContainsAny(" \t\r\n");
+    }
 }
 
 public sealed class ClubOptions
@@ -47,4 +62,12 @@ public sealed class ReverseProxyOptions
 {
     /// <summary>Accept forwarded headers from the operator's reverse proxy instead of terminating TLS.</summary>
     public bool Trusted { get; set; }
+
+    /// <summary>The immediate proxy's IP address as seen by Kestrel.</summary>
+    public string? TrustedPeer { get; set; }
+
+    public IPAddress? GetTrustedPeer() =>
+        IPAddress.TryParse(TrustedPeer, out var peer) && !peer.Equals(IPAddress.Any) && !peer.Equals(IPAddress.IPv6Any)
+            ? peer
+            : null;
 }

@@ -22,6 +22,8 @@ using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.DataProtection.Repositories;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Console;
+using OpenTelemetry.Logs;
+using OpenTelemetry.Trace;
 
 if (args is ["initialize", ..])
 {
@@ -49,9 +51,9 @@ internal static class PlatformHost
     public static WebApplication Build(string[] args, bool forInitialize = false)
     {
         var builder = WebApplication.CreateBuilder(args);
-        builder.Configuration.AddPlatformSecrets();
-        builder.AddServiceDefaults();
+        builder.Configuration.AddPlatformSecrets(filesOnly: !builder.Environment.IsDevelopment() && !builder.Environment.IsEnvironment("Testing"));
         ConfigureServices(builder);
+        builder.AddServiceDefaults();
         var herberger = builder.Configuration.GetSection(HerbergerOptions.Section).Get<HerbergerOptions>() ?? new HerbergerOptions();
         if (!forInitialize)
         {
@@ -71,14 +73,19 @@ internal static class PlatformHost
 
         var herberger = configuration.GetSection(HerbergerOptions.Section).Get<HerbergerOptions>() ?? new HerbergerOptions();
         services.AddOptions<HerbergerOptions>().Bind(configuration.GetSection(HerbergerOptions.Section))
-            .Validate(o => o.PublicBaseUrl is not null, "Herberger:PublicBaseUrl is required.")
+            .Validate(o => HerbergerOptions.IsHttpsOrigin(o.PublicBaseUrl), "Herberger:PublicBaseUrl must be an absolute HTTPS origin without a path, credentials, query, or fragment.")
+            .Validate(o => !o.ReverseProxy.Trusted || o.ReverseProxy.GetTrustedPeer() is not null,
+                "Herberger:ReverseProxy:TrustedPeer must identify the immediate proxy by IP address.")
             .ValidateOnStart();
 
         services.TryAddSingleton(TimeProvider.System);
         services.AddPlatformSecurityHeaders();
-        services.AddSingleton(new SecretRedactor(SecretsConfiguration.SecretValues(configuration)));
+        var redactor = new SecretRedactor(SecretsConfiguration.SecretValues(configuration));
+        services.AddSingleton(redactor);
         builder.Logging.AddConsole(o => o.FormatterName = RedactingConsoleFormatter.Name)
             .AddConsoleFormatter<RedactingConsoleFormatter, SimpleConsoleFormatterOptions>();
+        services.Configure<OpenTelemetryLoggerOptions>(o => o.AddProcessor(new RedactLogProcessor(redactor)));
+        services.AddOpenTelemetry().WithTracing(o => o.AddProcessor(new RedactTraceProcessor(redactor)));
 
         var connectionString = SecretsConfiguration.GetConnectionString(configuration, herberger.Database);
         services.AddPlatformPersistence(connectionString);

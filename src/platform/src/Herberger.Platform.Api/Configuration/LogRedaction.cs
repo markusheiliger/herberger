@@ -1,7 +1,10 @@
+using System.Diagnostics;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging.Console;
 using Microsoft.Extensions.Options;
+using OpenTelemetry;
+using OpenTelemetry.Logs;
 
 namespace Herberger.Platform.Api.Configuration;
 
@@ -18,11 +21,50 @@ public sealed partial class SecretRedactor(IReadOnlyList<string> secretValues)
             text = text.Replace(secret, Mask, StringComparison.Ordinal);
         }
 
-        return CredentialPattern().Replace(text, m => m.Groups["prefix"].Value + Mask);
+        text = CredentialPattern().Replace(text, m => m.Groups["prefix"].Value + Mask);
+        return TokenPathPattern().Replace(text, m => m.Groups["prefix"].Value + Mask);
     }
 
-    [GeneratedRegex(@"(?<prefix>\b(?:hm_|hj_|Bearer\s+|Password=|password=))[^\s;,""']+")]
+    [GeneratedRegex(@"(?<prefix>\b(?:hm_|hj_|Bearer\s+|Password=))[^\s;,""']+", RegexOptions.IgnoreCase)]
     private static partial Regex CredentialPattern();
+
+    [GeneratedRegex(@"(?<prefix>/(?:invitations|recovery)/)[^\s/;?,#""']+", RegexOptions.IgnoreCase)]
+    private static partial Regex TokenPathPattern();
+}
+
+internal sealed class RedactTraceProcessor(SecretRedactor redactor) : BaseProcessor<Activity>
+{
+    public override void OnEnd(Activity data)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        data.DisplayName = redactor.Redact(data.DisplayName);
+        foreach (var (key, value) in data.TagObjects.ToArray())
+        {
+            if (value is not string text)
+            {
+                continue;
+            }
+
+            data.SetTag(key, key == "url.query" ? null
+                : redactor.Redact(key is "http.url" or "http.target" or "url.full" ? text.Split('?', 2)[0] : text));
+        }
+    }
+}
+
+internal sealed class RedactLogProcessor(SecretRedactor redactor) : BaseProcessor<LogRecord>
+{
+    public override void OnEnd(LogRecord data)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        data.Body = data.Body is { } body ? redactor.Redact(body) : null;
+        data.FormattedMessage = data.FormattedMessage is { } message ? redactor.Redact(message) : null;
+        data.Attributes = data.Attributes?.Select(pair =>
+            new KeyValuePair<string, object?>(pair.Key, pair.Value is string text ? redactor.Redact(text) : pair.Value)).ToArray();
+        if (data.Exception is { } exception)
+        {
+            data.Exception = new InvalidOperationException(redactor.Redact(exception.ToString()));
+        }
+    }
 }
 
 /// <summary>A console formatter that writes the simple format with secrets and credentials redacted.</summary>

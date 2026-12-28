@@ -25,10 +25,17 @@ public static class SecretsConfiguration
     /// <summary>Secrets the Platform and <c>initialize</c> cannot run without.</summary>
     public static readonly IReadOnlyList<string> Required = [PostgresPassword, S3AccessKey, S3SecretKey];
 
-    public static IConfigurationBuilder AddPlatformSecrets(this IConfigurationBuilder builder, string? directory = null)
+    public static IConfigurationBuilder AddPlatformSecrets(
+        this IConfigurationBuilder builder, string? directory = null, bool filesOnly = false)
     {
         ArgumentNullException.ThrowIfNull(builder);
         var path = directory ?? Environment.GetEnvironmentVariable("HERBERGER_SECRETS_DIR") ?? DefaultDirectory;
+        if (filesOnly)
+        {
+            builder.AddInMemoryCollection(SecretNames.Append($"ConnectionStrings:{ConnectionStringName}")
+                .Select(name => KeyValuePair.Create<string, string?>(name, null)));
+        }
+
         return Directory.Exists(path) ? builder.AddKeyPerFile(path, optional: true) : builder;
     }
 
@@ -77,10 +84,13 @@ public static class SecretsConfiguration
     public static IReadOnlyList<string> SecretValues(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
-        return new[] { PostgresPassword, S3AccessKey, S3SecretKey, SmtpPassword, TlsCertificatePassword }
+        return SecretNames
             .Select(name => configuration[name])
-            .Where(v => !string.IsNullOrEmpty(v) && v.Length >= 4)
+            .Where(v => !string.IsNullOrEmpty(v))
             .Select(v => v!)
+            .OrderByDescending(v => v.Length)
             .ToArray();
     }
+
+    private static readonly string[] SecretNames = [PostgresPassword, S3AccessKey, S3SecretKey, SmtpPassword, TlsCertificatePassword];
 }

@@ -25,11 +25,14 @@ public static class TlsAndForwardedHeaders
 
         if (options.ReverseProxy.Trusted)
         {
+            var peer = options.ReverseProxy.GetTrustedPeer()
+                ?? throw new PlatformStartupException("Herberger:ReverseProxy:TrustedPeer must identify the immediate proxy by IP address.");
             builder.Services.Configure<ForwardedHeadersOptions>(o =>
             {
                 o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
                 o.KnownIPNetworks.Clear();
                 o.KnownProxies.Clear();
+                o.KnownProxies.Add(peer);
             });
             builder.WebHost.ConfigureKestrel(k => k.ListenAnyIP(ReverseProxyHttpPort));
             return builder;
