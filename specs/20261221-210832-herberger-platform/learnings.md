@@ -592,6 +592,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T486
 - **Occurrences**: `data-model.md` Member says an active administrator always exists, although `InitializeCommand.cs` queues the first invitation before account activation. `research.md` R12 attributes the last-administrator rule to guarded updates; `AdministratorWrite.cs` and `MembersEndpoints.cs` serialize administrator changes and count active administrators before the versioned update.
 
+### Authorization denial status documentation
+
+- **Rule**: The error design distinguishes authentication challenges, forbidden requests and concealed resources, and does not infer the audit rule solely from the HTTP status.
+- **Sources**: FR-005; plan Constitution Check VI and research R13; `contracts/http-conventions.md` Errors; `contracts/staff-api.md` Job endpoints.
+- **Tasks**: T489
+- **Occurrences**: `research.md` R13 says a denied request is `404` or `403`. `DenialResultHandler.cs` also returns and audits `401` on a failed credential check, and `JobEndpoints.cs` audits the non-disclosing `409` for an out-of-scope artifact reference in an outcome. `AccessDenialRecordingTests.cs` verifies all four responses and audit records. The shared HTTP and Staff contracts already document the respective public statuses.
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -782,3 +789,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-28 · Phase 163 · gaps 2 · settled 3 · new open decisions 0
 - 2026-12-28 · Phase 164 · gaps 3 · settled 3 · new open decisions 0
 - 2026-12-28 · Phase 165 · gaps 6 · settled 3 · new open decisions 0
+- 2026-12-28 · Phase 166 · gaps 1 · settled 6 · new open decisions 0
