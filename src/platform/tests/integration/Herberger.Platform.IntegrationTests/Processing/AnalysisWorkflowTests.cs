@@ -50,6 +50,24 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
     }
 
     [Fact]
+    public async Task Configured_resources_are_declared_on_new_jobs()
+    {
+        await using var factory = await PlatformFactory.CreateAsync(
+            postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
+            new Dictionary<string, string?>
+            {
+                ["Herberger:Jobs:Detection:CpuCores"] = "6.5",
+                ["Herberger:Jobs:Detection:MemoryMib"] = "12288",
+                ["Herberger:Jobs:Detection:RequiresGpu"] = "true",
+            });
+        using var club = await AnalysisDriver.ClubAsync(factory);
+        var jobId = await club.WaitForJobAsync(await club.RequestAsync(), "detection");
+        var needs = await Seed.QueryAsync<(decimal Cpu, int Memory, bool Gpu)>(
+            factory, "SELECT required_cpu_cores, required_memory_mib, requires_gpu FROM app.job WHERE id = @jobId", new { jobId });
+        Assert.Equal((6.5m, 12288, true), needs);
+    }
+
+    [Fact]
     public async Task A_final_job_failure_fails_the_analysis_with_a_user_safe_reason()
     {
         await using var factory = await CreateAsync(postgres, objectStore);
