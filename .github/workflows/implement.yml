@@ -198,7 +198,8 @@ jobs:
     secrets: inherit
 
   # Runs after a passing test while the branch is still at the tested commit: marks the spec
-  # Implemented and the pull request ready for review, and requests Copilot.
+  # Implemented and the pull request ready for review, requests Copilot, and lists on the pull
+  # request the open spec decisions and the items that need human verification.
   review:
     needs: decide
     if: needs.decide.outputs.action == 'review'

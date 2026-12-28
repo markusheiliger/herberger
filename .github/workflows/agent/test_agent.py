@@ -164,8 +164,10 @@ class AgentTests(unittest.TestCase):
 
     def test_converge_may_only_append_tasks_and_keep_learnings(self):
         tasks_md, learnings = f"specs/{SPEC}/tasks.md", f"specs/{SPEC}/learnings.md"
-        self.assertEqual([], agent.mode_problems("converge", SPEC, [tasks_md, learnings]))
+        ledger = f"specs/{SPEC}/ledger.md"
+        self.assertEqual([], agent.mode_problems("converge", SPEC, [tasks_md, learnings, ledger]))
         self.assertEqual([], agent.mode_problems("converge", SPEC, [learnings]))
+        self.assertEqual(1, len(agent.mode_problems("analyze", SPEC, [tasks_md, ledger])))
         problems = agent.mode_problems("converge", SPEC, [learnings, f"specs/{SPEC}/spec.md", "src/x.cs"])
         self.assertEqual(2, len(problems))
         self.assertIn("spec.md", problems[0])

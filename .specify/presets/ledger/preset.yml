@@ -1,0 +1,31 @@
+schema_version: "1.0"
+
+preset:
+  id: "ledger"
+  name: "Coverage Ledger"
+  version: "1.0.0"
+  description: "Converge keeps each inventory item's last result, evidence and checked commit in specs/<id>/ledger.md and re-checks only items whose evidence or source changed"
+  author: "markusheiliger"
+  repository: "https://github.com/markusheiliger/herberger"
+  license: "MIT"
+
+requires:
+  speckit_version: ">=1.4.8"
+
+provides:
+  templates:
+    - type: "command"
+      name: "speckit.converge"
+      file: "commands/speckit.converge.md"
+      description: "Wrap /converge: carry unchanged results forward from ledger.md and rewrite it each round"
+      strategy: "wrap"
+
+    - type: "template"
+      name: "ledger-template"
+      file: "templates/ledger-template.md"
+      description: "Structure of specs/<id>/ledger.md"
+
+tags:
+  - "converge"
+  - "ledger"
+  - "coverage"

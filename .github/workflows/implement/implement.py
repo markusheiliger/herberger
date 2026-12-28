@@ -13,7 +13,10 @@ review tasks (a review that requests changes) or `/retry` turn it back into a dr
                         `test` step builds or a `review` step marks ready) and `reason` to
                         GITHUB_OUTPUT. For `task` it posts the phase's comment on the pull request.
   implement.py review   Mark the spec Implemented, the pull request ready for review and request
-                        Copilot. Fails when the branch moved since the tested commit (TESTED_SHA).
+                        Copilot, and list on the pull request what the reviewer must still decide
+                        (open spec decisions in learnings.md) or check (`needs human verification`
+                        rows in ledger.md). Fails when the branch moved since the tested commit
+                        (TESTED_SHA).
   implement.py finish   Act on the step's result: dispatch the next run or stop with
                         `speckit:status:failed`. After a failed test it acts on the analysis: a phase
                         of fix tasks is implemented and converged again before the next test, and an
@@ -346,7 +349,58 @@ class Run:
                    "after Copilot's review. To add tasks, leave review comments and submit **Request "
                    "changes**: every unresolved review thread becomes a task.")
         self.github.comment(self.issue, message)
+        handoff = handoff_comment(self.github.repository, self.branch, self.spec)
+        if handoff:
+            self.github.upsert_comment(self.pull, f"<!-- speckit-handoff: {self.spec} -->", handoff)
         self.log("Marked the spec Implemented and the pull request ready for review.")
+
+
+def section(text, title):
+    """The body of a `## <title>` section of a Markdown file, up to the next `## ` heading."""
+    match = re.search(rf"^## {re.escape(title)}[ \t]*\r?\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+    return match.group(1) if match else ""
+
+
+def open_decisions(text):
+    """(heading, title) of each Open spec decision in learnings.md that has no `**Answer**` yet."""
+    body = re.sub(r"<!--.*?-->", "", section(text, "Open spec decisions"), flags=re.DOTALL)
+    entries = re.split(r"^(?=### )", body, flags=re.MULTILINE)
+    return [(match.group(1), match.group(2).strip()) for entry in entries
+            if (match := re.match(r"### (OD\d+):\s*(.+)", entry)) and "**Answer**" not in entry]
+
+
+def human_checks(text):
+    """(ID, evidence) of each ledger.md row whose result is `needs human verification`."""
+    rows = []
+    for line in text.splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if line.lstrip().startswith("|") and len(cells) >= 3 and cells[1] == "needs human verification":
+            rows.append((cells[0], cells[2]))
+    return rows
+
+
+def handoff_comment(repository, branch, spec):
+    """What the reviewer must decide or check before merging, or "" when nothing is left."""
+    folder = Path("specs") / spec
+    read = lambda name: (folder / name).read_text(encoding="utf-8") if (folder / name).exists() else ""
+    decisions, checks = open_decisions(read("learnings.md")), human_checks(read("ledger.md"))
+    if not (decisions or checks):
+        return ""
+    base = f"{env('GITHUB_SERVER_URL', 'https://github.com')}/{repository}/blob/{branch}/specs/{spec}"
+    lines = ["### Before merging", ""]
+    if decisions:
+        lines += [f"**Open spec decisions** ({len(decisions)}): the spec does not settle these, and the "
+                  f"implementation follows one reading. Details in [learnings.md]({base}/learnings.md).", ""]
+        lines += [f"- {heading}: {title}" for heading, title in decisions]
+        lines += ["", "Answer each in a review comment. An answer that refines the spec becomes a task when you "
+                  "submit **Request changes**; one that changes what the spec states needs a follow-up spec "
+                  "with a `## Supersedes` section; one that needs no change is recorded under the decision as "
+                  "`- **Answer**: …`.", ""]
+    if checks:
+        lines += [f"**Needs human verification** ({len(checks)}): converge could not check these on the runner. "
+                  f"Details in [ledger.md]({base}/ledger.md).", ""]
+        lines += [f"- {item_id}: {evidence}" for item_id, evidence in checks]
+    return "\n".join(lines).rstrip()
 
 
 def agent_reason(name):
@@ -431,9 +485,9 @@ def finish():
         elif action == "converge":
             if not succeeded:
                 run.fail(with_reason("Converge did not finish.", reason, "Its run explains why."))
-            elif env("PUSHED"):
-                run.next()
             else:
+                # A round that appended tasks leaves them open, and next() never treats open tasks as
+                # converged. A round that only kept its records (learnings, ledger) appended none.
                 run.next(converged="true")
         elif action == "test":
             step = after_test(env("TEST_RESULT"), env("ANALYZE_RESULT"), env("ANALYZE_OUTCOME"),
