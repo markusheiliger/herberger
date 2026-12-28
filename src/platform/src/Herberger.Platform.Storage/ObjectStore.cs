@@ -109,11 +109,11 @@ public sealed class ObjectStore : IDisposable
             BucketName = Bucket,
             Key = key,
             Verb = HttpVerb.PUT,
+            UploadId = uploadId,
+            PartNumber = partNumber,
             Expires = DateTime.UtcNow.Add(PresignedReadLifetime),
             Protocol = _options.Endpoint!.Scheme == Uri.UriSchemeHttp ? Protocol.HTTP : Protocol.HTTPS,
         };
-        signature.Parameters.Add("partNumber", partNumber.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        signature.Parameters.Add("uploadId", uploadId);
         var url = await _client.GetPreSignedURLAsync(signature).ConfigureAwait(false);
 
         using var request = new HttpRequestMessage(HttpMethod.Put, new Uri(url))
