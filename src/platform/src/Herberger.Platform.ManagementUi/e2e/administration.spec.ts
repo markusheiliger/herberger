@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { administrator, coach } from './environment';
+import { seedKeyboardFixtures } from './keyboard-fixtures';
 
 /** Presses Tab until the target has focus, proving it is reachable with the keyboard alone. */
 async function tabTo(page: Page, target: Locator): Promise<void> {
@@ -38,9 +39,11 @@ async function expectAccessible(page: Page): Promise<void> {
   expect(results.violations, results.violations.map((v) => `${v.id}: ${v.help}`).join('\n')).toEqual([]);
 }
 
-test('an administrator signs in, invites, assigns, archives and revokes using only the keyboard', async ({ page }) => {
+test('an administrator completes the club administration tasks using only the keyboard', async ({ page, context }) => {
+  seedKeyboardFixtures();
   const memberEmail = 'erin@e2e.example.org';
   const teamName = 'Under 15';
+  const renamedTeam = 'Under 16';
 
   await page.goto('/sign-in');
   await keyboardFill(page, page.getByLabel('Email address'), administrator.email);
@@ -57,6 +60,14 @@ test('an administrator signs in, invites, assigns, archives and revokes using on
   await keyboardPress(page, page.getByRole('button', { name: 'Send invitation' }));
   await expect(page.getByRole('status')).toHaveText(`Invitation sent to ${memberEmail}.`);
 
+  await keyboardPress(page, page.getByRole('button', { name: 'Grant administrator access for Erin Example' }));
+  await expect(page.getByRole('status')).toHaveText('Erin Example now has administrator access.');
+  await keyboardPress(page, page.getByRole('button', { name: 'Remove administrator access for Erin Example' }));
+  const demote = page.getByRole('dialog', { name: 'Remove administrator access' });
+  await expect(demote.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await keyboardPress(page, demote.getByRole('button', { name: 'Remove administrator access' }));
+  await expect(page.getByRole('status')).toHaveText('Erin Example no longer has administrator access.');
+
   await keyboardPress(page, page.getByRole('link', { name: 'Teams' }));
   await expect(page.getByRole('heading', { level: 1, name: 'Teams' })).toBeVisible();
   await keyboardFill(page, page.getByLabel('Team name'), teamName);
@@ -71,11 +82,19 @@ test('an administrator signs in, invites, assigns, archives and revokes using on
   await expect(page.getByRole('status')).toHaveText(`The coaches of ${teamName} are saved.`);
   await expect(page.getByRole('row', { name: new RegExp(teamName) })).toContainText('1 coach');
 
-  await keyboardPress(page, page.getByRole('button', { name: `Archive team ${teamName}` }));
+  await keyboardPress(page, page.getByRole('button', { name: `Rename ${teamName}` }));
+  const rename = page.getByRole('dialog', { name: `Rename ${teamName}` });
+  await expect(rename.getByLabel('New team name')).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type(renamedTeam);
+  await keyboardPress(page, rename.getByRole('button', { name: 'Save name' }));
+  await expect(page.getByRole('status')).toHaveText(`The team is now called ${renamedTeam}.`);
+
+  await keyboardPress(page, page.getByRole('button', { name: `Archive team ${renamedTeam}` }));
   const archive = page.getByRole('dialog', { name: 'Archive team' });
   await expect(archive.getByRole('button', { name: 'Cancel' })).toBeFocused();
   await keyboardPress(page, archive.getByRole('button', { name: 'Archive team' }));
-  await expect(page.getByRole('status')).toHaveText(`${teamName} is archived.`);
+  await expect(page.getByRole('status')).toHaveText(`${renamedTeam} is archived.`);
 
   await keyboardPress(page, page.getByRole('link', { name: 'Members' }));
   await keyboardPress(page, page.getByRole('button', { name: 'Revoke access for Erin Example' }));
@@ -83,6 +102,97 @@ test('an administrator signs in, invites, assigns, archives and revokes using on
   await expect(revoke.getByRole('button', { name: 'Cancel' })).toBeFocused();
   await keyboardPress(page, revoke.getByRole('button', { name: 'Revoke access' }));
   await expect(page.getByRole('status')).toHaveText('Erin Example’s access is revoked.');
+  await keyboardPress(page, page.getByRole('button', { name: 'Invite again Erin Example' }));
+  await expect(page.getByRole('status')).toHaveText('A new invitation to Erin Example is on its way.');
+
+  await keyboardPress(page, page.getByRole('link', { name: 'Staff Managers' }));
+  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+  await keyboardFill(page, page.getByLabel('Name', { exact: true }), 'Keyboard registration');
+  await keyboardFill(page, page.getByLabel('Contact email'), 'keyboard-registration@e2e.example.org');
+  await keyboardPress(page, page.getByRole('button', { name: 'Register Staff Manager' }));
+  const secret = page.getByRole('dialog', { name: 'Secret for Keyboard registration' });
+  await expect(secret.getByRole('button', { name: 'Copy secret' })).toBeFocused();
+  await expect(secret.getByLabel('Secret', { exact: true })).toHaveValue(/^hm_/);
+  await context.grantPermissions(['clipboard-write']);
+  await page.keyboard.press('Enter');
+  await expect(secret.getByText('Copied.')).toBeVisible();
+  await keyboardPress(page, secret.getByRole('button', { name: 'I have stored the secret' }));
+  await expect(secret).toBeHidden();
+  await expect(page.getByLabel('Secret', { exact: true })).toHaveCount(0);
+  await keyboardPress(page, page.getByRole('button', { name: 'Show jobs of Keyboard fixture rig' }));
+  const jobs = page.getByRole('dialog', { name: 'Jobs of Keyboard fixture rig' });
+  await expect(jobs.getByRole('button', { name: 'Close' })).toBeFocused();
+  await expect(jobs.getByRole('row', { name: /render/i })).toContainText('Succeeded');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Show jobs of Keyboard fixture rig' })).toBeFocused();
+  await keyboardPress(page, page.getByRole('button', { name: 'Revoke Keyboard registration' }));
+  const revokeManager = page.getByRole('dialog', { name: 'Revoke Staff Manager' });
+  await expect(revokeManager.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await keyboardPress(page, revokeManager.getByRole('button', { name: 'Revoke' }));
+  const managerRow = page.getByRole('row', { name: /Keyboard registration/ });
+  await expect(managerRow).toContainText('Revoked');
+  await keyboardPress(page, managerRow.getByRole('button', { name: 'Check settlement' }));
+  await expect(page.getByRole('status')).toContainText('Keyboard registration:');
+
+  await keyboardPress(page, page.getByRole('link', { name: 'Processing', exact: true }));
+  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+  await tabTo(page, page.getByLabel('Show'));
+  await page.keyboard.press('c');
+  await expect(page.getByLabel('Show')).toHaveValue('completed');
+  const analysis = page.getByRole('row', { name: /keyboard-derby\.mp4/ });
+  await expect(analysis).toContainText('Completed');
+  await expect(analysis).toContainText('Overlay video');
+  await keyboardPress(page, analysis.getByRole('button', { name: 'Delete overlay video of keyboard-derby.mp4' }));
+  const deleteResults = page.getByRole('dialog', { name: 'Delete results' });
+  await expect(deleteResults.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await keyboardPress(page, deleteResults.getByRole('button', { name: 'Delete results' }));
+  await expect(page.getByRole('status')).toContainText('Overlay video of keyboard-derby.mp4 is hidden');
+  await expect(analysis.getByRole('button', { name: /Delete overlay video/ })).toHaveCount(0);
+
+  await keyboardPress(page, page.getByRole('link', { name: 'Media' }));
+  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+  const media = page.getByRole('row', { name: /keyboard-derby\.mp4/ });
+  await expect(media).toContainText('Keyboard derby');
+  await keyboardPress(page, media.getByRole('button', { name: /Delete video/ }));
+  const deleteVideo = page.getByRole('dialog', { name: 'Delete video' });
+  await expect(deleteVideo.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await keyboardPress(page, deleteVideo.getByRole('button', { name: 'Delete video' }));
+  await expect(page.getByRole('status')).toContainText('keyboard-derby.mp4 is hidden');
+  await expect(media).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Storage cleanup' })).toBeVisible();
+
+  await keyboardPress(page, page.getByRole('link', { name: 'Email deliveries' }));
+  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+  const delivery = 'keyboard-delivery@e2e.example.org';
+  await keyboardPress(page, page.getByRole('button', { name: `Retry email to ${delivery}` }));
+  await expect(page.getByRole('status')).toContainText(`The email to ${delivery} is queued again.`);
+  await keyboardPress(page, page.getByRole('button', { name: 'Check retry status' }));
+  await expect(page.getByText(new RegExp(`${delivery}: (Queued|Sent)`))).toBeFocused();
+
+  const denied = await page.request.get('/api/staff/v1/manager/me');
+  expect(denied.status()).toBe(401);
+  await keyboardPress(page, page.getByRole('link', { name: 'Access denials' }));
+  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+  await expect(page.getByRole('row', { name: /GET \/api\/staff\/v1\/manager\/me/ })).toContainText(/unauthenticated/i);
+
+  await keyboardPress(page, page.getByRole('link', { name: 'Settings' }));
+  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+  const setting = page.getByRole('checkbox', { name: 'Send me notification emails' });
+  await expect(setting).toBeChecked();
+  await tabTo(page, setting);
+  await page.keyboard.press('Space');
+  await keyboardPress(page, page.getByRole('button', { name: 'Save settings' }));
+  await expect(page.getByRole('status')).toHaveText('You will no longer receive notification emails.');
+  await keyboardPress(page, page.getByRole('link', { name: 'Members' }));
+  await keyboardPress(page, page.getByRole('link', { name: 'Settings' }));
+  await expect(setting).not.toBeChecked();
+  await tabTo(page, setting);
+  await page.keyboard.press('Space');
+  await keyboardPress(page, page.getByRole('button', { name: 'Save settings' }));
+  await expect(page.getByRole('status')).toHaveText('You will receive notification emails.');
+
+  await keyboardPress(page, page.getByRole('button', { name: 'Sign out' }));
+  await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeFocused();
 });
 
 test('every page has no WCAG 2.2 AA violations', async ({ page }) => {

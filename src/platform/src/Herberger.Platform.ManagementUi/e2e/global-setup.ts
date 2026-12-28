@@ -113,6 +113,7 @@ export default async function globalSetup(): Promise<void> {
   platform.stdout.on('data', (chunk: Buffer) => (output += chunk.toString()));
   platform.stderr.on('data', (chunk: Buffer) => (output += chunk.toString()));
   globalThis.herbergerE2e = { postgres, rustfs, smtp, platform, secrets };
+  process.env.HERBERGER_E2E_POSTGRES_CONTAINER = postgres.getId();
 
   await waitUntilReady(platform, () => output);
   await seed(smtp);
