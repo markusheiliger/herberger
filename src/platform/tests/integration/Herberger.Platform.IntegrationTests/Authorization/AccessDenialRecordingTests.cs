@@ -172,6 +172,73 @@ public sealed class AccessDenialRecordingTests(PostgresFixture postgres, RustFsF
     }
 
     [Fact]
+    public async Task Transient_insert_failures_preserve_denial_responses_and_audit_each_denial_once()
+    {
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
+        var club = await StaffSeed.ClubAsync(factory, [1, 2, 3]);
+        var (_, jobId) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id);
+        var registration = await StaffSeed.ManagerAsync(factory, club.Administrator.Id);
+        using var manager = StaffSession.For(factory, registration.Secret);
+        var (attemptId, credential) = await manager.ClaimAsync(jobId);
+        using var job = StaffSession.For(factory, credential);
+        using var anonymous = ClientSession.Anonymous(factory);
+        using var clientCoach = await ClientSession.SignInAsync(factory, club.Coach);
+        using var managementCoach = await ManagementSession.SignInAsync(factory, club.Coach);
+        using var admin = await ManagementSession.SignInAsync(factory, club.Administrator);
+
+        await Seed.ExecuteAsync(factory, """
+            CREATE SEQUENCE app.audit_insert_attempt;
+            CREATE FUNCTION app.fail_first_audit_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                -- A sequence advances even when the failed insert's transaction rolls back.
+                IF nextval('app.audit_insert_attempt') = 1 THEN
+                    RAISE EXCEPTION 'Synthetic transient audit insert failure' USING ERRCODE = '40001';
+                END IF;
+                RETURN NEW;
+            END;
+            $$;
+            CREATE TRIGGER fail_first_audit_insert BEFORE INSERT ON app.access_denial
+                FOR EACH ROW EXECUTE FUNCTION app.fail_first_audit_insert();
+            """);
+
+        var missingId = Guid.NewGuid();
+        var submitted = $"?submitted={missingId}";
+        await AssertRecoveredAsync(() => anonymous.GetAsync($"/teams{submitted}"),
+            HttpStatusCode.Unauthorized, "unauthenticated", "anonymous", null, $"GET {ClientSession.Prefix}/teams", "unauthenticated");
+        await AssertRecoveredAsync(() => managementCoach.GetAsync($"/members{submitted}"),
+            HttpStatusCode.Forbidden, "forbidden", "member", club.Coach.Id, $"GET {ManagementSession.Prefix}/members", "forbidden");
+        await AssertRecoveredAsync(() => clientCoach.GetAsync($"/matches/{missingId}{submitted}"),
+            HttpStatusCode.NotFound, "not-found", "member", club.Coach.Id, $"GET {ClientSession.Prefix}/matches/{{matchId:guid}}", "out-of-scope");
+        await AssertRecoveredAsync(() => job.SendAsync(HttpMethod.Post, $"/job/outcome{submitted}",
+                new { result = "succeeded", artifactUploadIds = new[] { missingId } }),
+            HttpStatusCode.Conflict, "conflict", "job", attemptId, $"POST {StaffSession.Prefix}/job/outcome", "out-of-scope");
+
+        var count = await DenialsAsync(factory);
+        Assert.Equal(4, count.Count);
+
+        async Task AssertRecoveredAsync(Func<Task<HttpResponseMessage>> send,
+            HttpStatusCode status, string type, string callerKind, Guid? callerId, string operation, string reason)
+        {
+            await Seed.ExecuteAsync(factory, "ALTER SEQUENCE app.audit_insert_attempt RESTART");
+            using var rejected = await send();
+            Assert.Equal(status, rejected.StatusCode);
+            var problem = await ManagementSession.JsonAsync(rejected);
+            Assert.Equal($"https://herberger.app/problems/{type}", problem.GetProperty("type").GetString());
+            Assert.DoesNotContain(missingId.ToString(), problem.GetRawText(), StringComparison.Ordinal);
+            Assert.Equal(2L, await Seed.QueryAsync<long>(factory, "SELECT last_value FROM app.audit_insert_attempt"));
+
+            using var audit = await admin.GetAsync("/access-denials");
+            Assert.Equal(HttpStatusCode.OK, audit.StatusCode);
+            var item = Assert.Single((await ManagementSession.JsonAsync(audit)).GetProperty("items").EnumerateArray(),
+                entry => entry.GetProperty("operation").GetString() == operation);
+            Assert.Equal(callerKind, item.GetProperty("callerKind").GetString());
+            Assert.Equal(callerId, item.TryGetProperty("callerId", out var recordedId) ? recordedId.GetGuid() : (Guid?)null);
+            Assert.Equal(reason, item.GetProperty("reason").GetString());
+            Assert.DoesNotContain(missingId.ToString(), item.GetRawText(), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public async Task Restart_purges_expired_denials_on_readiness_without_waiting_a_day()
     {
         PlatformDependencies dependencies;
