@@ -455,6 +455,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T460
 - **Occurrences**: The Scale/Scope summary in `plan.md` calls all nine Platform areas .NET projects; the project tree, `src/platform/Herberger.Platform.slnx` and `src/platform/src/README.md` show eight .NET projects and one Management Web UI project.
 
+### Runnable Compose deployment verification pointers
+
+- **Rule**: The deployment verification docs point to the shipped workload and use the same Compose input files and project selection for status checks as for startup.
+- **Sources**: `plan.md`: Project Structure and one-shot initialization; FR-035/039; `contracts/operations.md`: Services and Readiness; original T043/T051/T054.
+- **Tasks**: T461
+- **Occurrences**: `plan.md` puts `compose.yaml` directly under `deploy/` rather than `deploy/workload/`; `quickstart.md` §5 drops `--env-file` from the `ps` command. Bare `ps` failed required interpolation from the repository root; the same command with the documented example environment succeeded.
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -548,6 +555,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Open question**: Does US4/AC4 refer only to terminal analysis failure, or should the Client also show a safe indication that an attempt failed and will be retried, without marking the analysis failed while attempts remain?
 - **Evidence**: `JobCoordinator.cs` returns a retrying detection job to `waiting` and leaves a retrying render at `rendering`. `AnalysisWorkflow.cs` persists the coach-visible failure reason when the retries are exhausted. The detection and render cases in `AnalysisWorkflowTests.cs` verified both the intermediate stages and terminal failure. The Client contract defines stage and failure reason but does not define an intermediate retry indicator.
 
+### OD14: Stored outcome replay after analysis withdrawal
+
+- **Quality word**: repeated outcome report after withdrawal.
+- **Requirement**: US5/AC6, FR-029/031, `contracts/staff-api.md`: Credential lifetime.
+- **Open question**: Does the replay exception for an already reported outcome survive subsequent withdrawal of its analysis, or is withdrawal an unconditional credential cutoff even for replay? An attempt with no previously reported outcome has nothing to replay.
+- **Evidence**: US5/AC6 includes a withdrawn job in the scenario with a duplicate-report exception. FR-029 and the Staff credential-lifetime table say withdrawal ends access; `GetAttemptByCredentialQuery.sql` excludes withdrawn analyses before `StaffCredentialHandler.cs` checks whether an ended attempt has a stored outcome.
+
 ## Round log
 
 - 2026-12-26 · Phase 88 · gaps 2 · settled 0 · new open decisions 0
@@ -619,3 +633,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-28 · Phase 151 · gaps 1 · settled 3 · new open decisions 0
 - 2026-12-28 · Phase 152 · gaps 3 · settled 4 · new open decisions 0
 - 2026-12-28 · Phase 153 · gaps 2 · settled 4 · new open decisions 0
+- 2026-12-28 · Phase 154 · gaps 1 · settled 3 · new open decisions 1
