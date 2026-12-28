@@ -79,10 +79,11 @@ public static class AnalysesEndpoints
             return await Denials.NotFoundAsync(http).ConfigureAwait(false);
         }
 
+        var memberId = http.GetCurrentMember().Id;
         var (result, artifacts) = await database.ReadAsync(
             async s =>
             {
-                var analyses = await new ListMatchAnalysesQuery(matchId, page).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+                var analyses = await new ListMatchAnalysesQuery(matchId, memberId, page).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
                 var artifacts = await new ListAnalysisArtifactsQuery([.. analyses.Items.Select(a => a.Id)]).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
                 return (analyses, artifacts);
             },
