@@ -162,6 +162,50 @@ class DecideTests(unittest.TestCase):
         with patch.object(implement, "git", return_value=subprocess.CompletedProcess([], 0, "a" * 40)):
             self.assertFalse(implement.tested_head(""))
 
+    def test_converge_round_without_new_tasks_is_converged_even_when_it_committed(self):
+        class FakeGitHub:
+            repository = "o/r"
+
+            def dispatch(self, workflow, ref, inputs):
+                self.inputs = inputs
+
+        values = {"ISSUE": "7", "BRANCH": "specs/example", "DEFAULT_BRANCH": "main", "GITHUB_REF_NAME": "main",
+                  "CONVERGED": "false", "ACTION": "converge", "AGENT_RESULT": "success",
+                  "AGENT_OUTCOME": "committed", "PUSHED": "abc"}
+        done, appended = "## Phase 1: Setup\n\n- [X] T001 A\n", "## Phase 2: Convergence\n\n- [ ] T002 B\n"
+        for text, expected in ((done, ("true", "build")), (done + appended, ("false", "Phase 2: Convergence"))):
+            fake = FakeGitHub()
+            with patch.dict(os.environ, values, clear=True), \
+                    patch.object(implement, "from_env", return_value=fake), \
+                    patch.object(implement, "tasks_text", return_value=text):
+                implement.finish()
+            self.assertEqual(expected, (fake.inputs["converged"], fake.inputs["reason"]))
+
+    def test_handoff_lists_unanswered_decisions_and_human_checks(self):
+        learnings = ("# Learnings\n\n## Settled themes\n\n### OD9: not a decision\n\n## Open spec decisions\n\n"
+                     "<!-- ### OD0: Template example -->\n\n### OD1: Retry limit\n\n- **Answer**: three in total.\n\n"
+                     "### OD2: Sign-out policy\n\n- **Question**: …\n\n## Round log\n")
+        ledger = ("| ID | Result | Evidence | Checked at |\n|---|---|---|---|\n"
+                  "| FR-001 | met | src/a.cs | abc |\n| SC-005 | needs human verification | club network latency | abc |\n")
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {}, clear=True):
+            spec_dir = Path(folder) / "specs" / "s"
+            spec_dir.mkdir(parents=True)
+            cwd = os.getcwd()
+            os.chdir(folder)
+            try:
+                self.assertEqual("", implement.handoff_comment("o/r", "specs/s", "s"))
+                (spec_dir / "learnings.md").write_text(learnings, encoding="utf-8")
+                (spec_dir / "ledger.md").write_text(ledger, encoding="utf-8")
+                comment = implement.handoff_comment("o/r", "specs/s", "s")
+            finally:
+                os.chdir(cwd)
+        self.assertIn("- OD2: Sign-out policy", comment)
+        self.assertNotIn("OD1", comment)
+        self.assertNotIn("OD0", comment)
+        self.assertNotIn("OD9", comment)
+        self.assertIn("- SC-005: club network latency", comment)
+        self.assertNotIn("FR-001", comment)
+
     def test_review_step_marks_ready_at_the_tested_commit_and_finish_reports_it(self):
         values = {"ISSUE": "7", "BRANCH": "specs/example", "DEFAULT_BRANCH": "main", "GITHUB_REF_NAME": "main",
                   "PULL_REQUEST": "9", "TESTED_SHA": "a" * 40}

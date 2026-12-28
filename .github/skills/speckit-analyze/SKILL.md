@@ -7,7 +7,7 @@ compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: github-spec-kit
   source: preset:learnings
-  version: 1.2.0
+  version: 1.3.0
 ---
 
 # Speckit Analyze Skill

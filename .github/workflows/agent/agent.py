@@ -216,13 +216,15 @@ def outcome_problems(outcome, commits):
 
 def mode_problems(mode, spec, files, base="", tip=""):
     """Analysis and converge may only append tasks: they change nothing but the spec's tasks.md, and
-    only at its end. Converge may also keep the spec's learnings.md (preset `learnings`)."""
+    only at its end. Converge may also keep the spec's learnings.md (preset `learnings`) and
+    ledger.md (preset `ledger`)."""
     if mode not in ("analyze", "converge"):
         return []
     step = "the analysis" if mode == "analyze" else "converge"
     tasks_md = f"specs/{spec}/tasks.md"
-    allowed = {tasks_md} | ({f"specs/{spec}/learnings.md"} if mode == "converge" else set())
-    also = " and keeps `learnings.md`" if mode == "converge" else ""
+    kept = {f"specs/{spec}/learnings.md", f"specs/{spec}/ledger.md"}
+    allowed = {tasks_md} | (kept if mode == "converge" else set())
+    also = " and keeps `learnings.md` and `ledger.md`" if mode == "converge" else ""
     problems = [f"`{path}` must not be changed by {step}; it only appends tasks to `{tasks_md}`{also}."
                 for path in sorted(files) if path not in allowed]
     if base and tip and tasks_md in files:

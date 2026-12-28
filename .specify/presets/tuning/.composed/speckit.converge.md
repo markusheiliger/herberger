@@ -30,14 +30,76 @@ scripts:
    functionality of a P1 user story; citing a quality principle alone does not make a finding
    CRITICAL.
 5. **Coverage table (step 6).** After the findings table, add `## Coverage` with one row per
-   inventory item: `ID | Result | Evidence`, where Result is `met`, `gap`, `needs spec decision`
-   or `not assessed`, and Evidence names the file, test or reason. Every `not assessed` row gives
-   its reason. Add the count per result to the summary metrics; the size of the inventory alone
-   is not coverage.
-6. **Converged (step 7).** In addition to any other condition for the converged outcome in this
+   inventory item: `ID | Result | Evidence`, where Result is `met`, `gap`, `needs spec decision`,
+   `needs human verification` or `not assessed`, and Evidence names the file, test or reason. Every
+   `not assessed` row gives its reason. Add the count per result to the summary metrics; the size
+   of the inventory alone is not coverage.
+6. **Needs human verification.** An item that the code and the existing tests cannot decide on
+   this machine, because judging it needs a person, a device or an environment the runner lacks
+   (for example an unassisted usability session, a measurement on the production network or a
+   release qualification run), is `needs human verification`, with that reason. It is neither a
+   gap nor a spec decision: it appends no task, records no open decision and is assessed. It is
+   listed for the reviewer instead.
+7. **Sweep documentation drift.** When a gap is a mismatch between the code and a document of the
+   feature that describes it (a contract, the data model, research, the quickstart or the plan),
+   check every such document of the feature against the code in this round, not only the one you
+   found, and report every mismatch together: one task per rule, listing each document and section.
+8. **Converged (step 7).** In addition to any other condition for the converged outcome in this
    command, it requires that no coverage row is `not assessed`. A round without actionable
    findings that still has `not assessed` rows leaves `tasks.md` unchanged and reports
    "Incomplete: <n> items not assessed" with their IDs instead of "✅ Converged".
+
+
+## Coverage ledger
+
+> **This section adds to the steps below and supersedes them where it says so.** The core
+> Operating Constraints say the only write is appending to `tasks.md`; this preset also allows
+> creating and rewriting `FEATURE_DIR/ledger.md`. Every other constraint still applies: never
+> modify `spec.md`, `plan.md`, existing tasks or application code.
+
+`FEATURE_DIR/ledger.md` records, for every item of the intent inventory, its last result, the
+files and tests that result rests on, and the commit it was checked at. A round uses it to re-check
+only what may have changed instead of judging unchanged code again. It is bookkeeping: never a
+source of requirements and never a `source-ref`.
+
+### Choose what to re-check (before step 4)
+
+Read `ledger.md` if it exists; if it does not, re-check every item. Before changing any file, note
+the **assessed commit**: the full SHA of `git rev-parse HEAD`, the code this round judges. For each
+distinct `Checked at` commit in the ledger, list the files changed since it
+(`git diff --name-only <checked-at> HEAD`). Re-check an inventory item in step 4 when any of these
+holds:
+
+- it has no ledger row, or its row's `Checked at` commit is unknown to git;
+- its result is `gap` or `not assessed`;
+- a file or test in its Evidence changed or no longer exists;
+- the source it traces to (`spec.md`, `plan.md`, a contract or the constitution) changed;
+- a changed file is the evidence of no row: re-check the items whose behavior that file implements.
+
+Carry every other row forward unchanged: its result stands without reading its code again. In the
+coverage table, a carried row's Evidence reads `carried from <checked-at>`. Add the counts of
+re-checked and carried items to the summary metrics.
+
+### Rewrite ledger.md (after step 7, before steps 8 and 9)
+
+Every round, converged or not, rewrite `ledger.md`. If it does not exist, create it from the
+`ledger-template` template, resolved with `specify preset resolve ledger-template` (installed at
+`.specify/presets/ledger/templates/ledger-template.md`), replacing `[FEATURE NAME]` with the feature
+name. Keep one row per inventory item, in the inventory's order:
+`| ID | Result | Evidence | Checked at |`.
+
+- **ID**: the item's stable reference, as in the coverage table (for example `FR-003`, `US1/AC2`,
+  `SC-002`, `Constitution VII`, `plan: storage decision`).
+- **Result**: `met`, `gap`, `needs spec decision`, `needs human verification` or `not assessed`.
+- **Evidence**: for `met` and `gap`, every file and test the result rests on, separated by `, `;
+  otherwise the reason. Never a `|` inside a cell.
+- **Checked at**: for a re-checked row, the assessed commit noted before step 4, not the commit
+  that records this round (its SHA depends on this file, so it cannot be written into it); a
+  carried row keeps its commit. The next round's diff from the assessed commit then also lists
+  this round's own `tasks.md`, `learnings.md` and `ledger.md` changes; they are never evidence and
+  trigger no re-check.
+
+Drop rows of items no longer in the inventory.
 
 
 ## Spec learnings
@@ -114,10 +176,11 @@ uncreated).
 
 ### Converged
 
-The `converged` outcome in step 7 applies only when the round has **no Gap and no new Open
-decision**. A round whose only findings are new Open decisions appends no tasks but is not
-converged: report "Learnings updated: N new open spec decisions; no tasks appended." instead of
-"✅ Converged". This keeps the `after_converge` hooks in step 9 from treating it as converged.
+The `converged` outcome in step 7 keeps its core meaning: no actionable finding, so no Gap. Open
+decisions, new or known, are not actionable: the code follows the spec as written, and another
+round cannot answer them. A round whose only findings are new Open decisions records them in
+`learnings.md`, appends no tasks and reports converged; the open decisions reach the user when the
+implementation is handed over for review.
 
 
 ## User Input
@@ -397,4 +460,5 @@ After producing the result, check if `.specify/extensions.yml` exists in the pro
 
 End the report with one line: `Learnings: <gaps> gaps · <settled> settled · <new> new open
 decisions · <known> known open decisions` and the path of `learnings.md` when it changed.
+
 

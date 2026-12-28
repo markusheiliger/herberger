@@ -2,11 +2,11 @@
   "schema_version": "1.0",
   "presets": {
     "learnings": {
-      "version": "1.2.0",
+      "version": "1.3.0",
       "source": "local",
-      "manifest_hash": "sha256:27dc4dbfcdd805efb582b440afc2205a57f8b51f8fb57a331063af123dfdfbf9",
+      "manifest_hash": "sha256:64fbb375e95fe2c72b15cb91d726c19a354e6ad82c5ef026aed5a5b8597f8cac",
       "enabled": true,
-      "priority": 10,
+      "priority": 30,
       "registered_commands": {},
       "registered_skills": {
         "copilot": [
@@ -17,21 +17,35 @@
           "speckit-analyze"
         ]
       },
-      "installed_at": "2026-12-27T14:27:19.526539+00:00"
+      "installed_at": "2026-12-28T09:48:26.347984+00:00"
     },
     "tuning": {
-      "version": "1.0.0",
+      "version": "1.1.0",
       "source": "local",
-      "manifest_hash": "sha256:64ddc761da7bb94ed838c9dcd8d8644320c8f5dcc0eea2493fe9c548f1ff3961",
+      "manifest_hash": "sha256:6d6f5e1b7c3e88a44d3f6ed32aaade50c3d0d98a060a25f5534ec2282507bb10",
       "enabled": true,
-      "priority": 5,
+      "priority": 10,
       "registered_commands": {},
       "registered_skills": {
         "copilot": [
           "speckit-converge"
         ]
       },
-      "installed_at": "2026-12-27T18:22:18.281576+00:00"
+      "installed_at": "2026-12-28T09:48:29.600048+00:00"
+    },
+    "ledger": {
+      "version": "1.0.0",
+      "source": "local",
+      "manifest_hash": "sha256:54b38b19b8cb78e61bbd86414ab7048e59db4f0caba51943595daa026bfd855d",
+      "enabled": true,
+      "priority": 20,
+      "registered_commands": {},
+      "registered_skills": {
+        "copilot": [
+          "speckit-converge"
+        ]
+      },
+      "installed_at": "2026-12-28T09:50:24.117847+00:00"
     }
   }
 }

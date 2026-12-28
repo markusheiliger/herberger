@@ -18,8 +18,10 @@ work unless the code no longer follows it; another occurrence of the same rule e
 
 ## Open spec decisions
 
-<!-- One entry per question no source document answers. Converge appends no task for these;
-answering one (for example with /speckit-clarify) turns it into a requirement.
+<!-- One entry per question no source document answers. Converge appends no task for these and
+they do not keep converge going; they are listed on the pull request for review. An answer that
+refines the spec becomes a review task, one that changes it needs a follow-up spec, and one that
+needs no change is recorded under the entry as `- **Answer**: …`.
 
 ### OD1: Recovery after a lost save response
 - **Quality word**: recoverable

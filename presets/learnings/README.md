@@ -25,8 +25,9 @@ occurrence and appends one task per rule that lists them all, instead of one occ
 and keeps one Settled theme per rule. Tasks from earlier Convergence phases are evidence, not new
 intent, and `learnings.md` is never a
 source of requirements. Converge creates or updates `learnings.md` only when a round has a gap or
-a new open decision, before the `after_converge` hooks run, and reports converged only when a
-round has neither.
+a new open decision, before the `after_converge` hooks run, and reports converged when a round has
+no gap, as core converge does: open decisions do not keep the loop going, because no later round
+can answer them.
 
 ## learnings.md
 
@@ -34,7 +35,11 @@ Three sections, from `templates/learnings-template.md`:
 
 - **Settled themes**: the rule each appended task adopted, with its sources and task IDs.
 - **Open spec decisions**: questions no source document answers, with the quality word, the
-  requirement and the evidence. Answer them with `/speckit-clarify`.
+  requirement and the evidence. On GitHub, the implement workflow lists the unanswered ones on the
+  pull request when it marks it ready for review. The spec is not edited after handover: an
+  answer that refines it becomes a review task, an answer that changes what it states needs a
+  follow-up spec with a `## Supersedes` section, and an answer that needs no change is recorded
+  under the decision as `- **Answer**: …`.
 - **Round log**: one line per round that changed the file.
 
 ## Project learnings
@@ -63,7 +68,7 @@ The source lives here; the installed copy and the generated skill are committed,
 GitHub workflows use them as checked out and never run `specify`.
 
 ```bash
-specify preset add --dev presets/learnings    # install
+specify preset add --dev presets/learnings --priority 30   # install (innermost, after tuning and ledger)
 specify preset remove learnings               # then add again after changing the source
 ```
 

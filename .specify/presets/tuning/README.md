@@ -5,10 +5,11 @@ commands only and works with or without other presets.
 
 ## Order
 
-Install it with the lowest priority number of all presets (`--priority 5`; other presets use the
-default 10). Spec Kit composes a command from the core outwards, wrapping first with the preset
-with the highest priority number, so this preset becomes the outermost layer: its section comes
-first in the generated skill and supersedes every section below it, including other presets'.
+Install it with the lowest priority number of all presets (`--priority 10`; the project's presets
+use steps of 10: `tuning` 10, `ledger` 20, `learnings` 30). Spec Kit composes a command from the core outwards, wrapping first
+with the preset with the highest priority number, so this preset becomes the outermost layer: its
+section comes first in the generated skill and supersedes every section below it, including other
+presets'.
 
 ## What it changes
 
@@ -23,7 +24,9 @@ round's fix, and stops:
 | Recent work last | Areas the newest Convergence phases did not touch are assessed first |
 | Code over reproduction | Findings come from reading code and running existing tests; at most one live reproduction per round |
 | Stated behavior only | An edge case no source states needs a spec decision and gets no task; CRITICAL only for MUST violations or broken P1 baselines |
-| Coverage table | One row per inventory item: `met`, `gap`, `needs spec decision` or `not assessed` |
+| Coverage table | One row per inventory item: `met`, `gap`, `needs spec decision`, `needs human verification` or `not assessed` |
+| Needs human verification | An item only a person, device or environment the runner lacks can judge gets no task and no open decision; it is listed for the reviewer |
+| Documentation drift | A mismatch between the code and one feature document triggers a check of every contract and design document in the same round, reported as one task per rule |
 | Converged | Also requires no `not assessed` row; otherwise the round reports "Incomplete" |
 
 ## Install and update
@@ -32,7 +35,7 @@ The source lives here; the installed copy and the generated skill are committed,
 GitHub workflows use them as checked out and never run `specify`.
 
 ```bash
-specify preset add --dev presets/tuning --priority 5   # install
+specify preset add --dev presets/tuning --priority 10  # install
 specify preset remove tuning                           # then add again after changing the source
 ```
 

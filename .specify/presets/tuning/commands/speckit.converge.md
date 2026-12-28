@@ -24,11 +24,21 @@ strategy: wrap
    functionality of a P1 user story; citing a quality principle alone does not make a finding
    CRITICAL.
 5. **Coverage table (step 6).** After the findings table, add `## Coverage` with one row per
-   inventory item: `ID | Result | Evidence`, where Result is `met`, `gap`, `needs spec decision`
-   or `not assessed`, and Evidence names the file, test or reason. Every `not assessed` row gives
-   its reason. Add the count per result to the summary metrics; the size of the inventory alone
-   is not coverage.
-6. **Converged (step 7).** In addition to any other condition for the converged outcome in this
+   inventory item: `ID | Result | Evidence`, where Result is `met`, `gap`, `needs spec decision`,
+   `needs human verification` or `not assessed`, and Evidence names the file, test or reason. Every
+   `not assessed` row gives its reason. Add the count per result to the summary metrics; the size
+   of the inventory alone is not coverage.
+6. **Needs human verification.** An item that the code and the existing tests cannot decide on
+   this machine, because judging it needs a person, a device or an environment the runner lacks
+   (for example an unassisted usability session, a measurement on the production network or a
+   release qualification run), is `needs human verification`, with that reason. It is neither a
+   gap nor a spec decision: it appends no task, records no open decision and is assessed. It is
+   listed for the reviewer instead.
+7. **Sweep documentation drift.** When a gap is a mismatch between the code and a document of the
+   feature that describes it (a contract, the data model, research, the quickstart or the plan),
+   check every such document of the feature against the code in this round, not only the one you
+   found, and report every mismatch together: one task per rule, listing each document and section.
+8. **Converged (step 7).** In addition to any other condition for the converged outcome in this
    command, it requires that no coverage row is `not assessed`. A round without actionable
    findings that still has `not assessed` rows leaves `tasks.md` unchanged and reports
    "Incomplete: <n> items not assessed" with their IDs instead of "✅ Converged".

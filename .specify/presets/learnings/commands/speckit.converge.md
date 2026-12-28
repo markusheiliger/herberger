@@ -77,10 +77,11 @@ uncreated).
 
 ### Converged
 
-The `converged` outcome in step 7 applies only when the round has **no Gap and no new Open
-decision**. A round whose only findings are new Open decisions appends no tasks but is not
-converged: report "Learnings updated: N new open spec decisions; no tasks appended." instead of
-"✅ Converged". This keeps the `after_converge` hooks in step 9 from treating it as converged.
+The `converged` outcome in step 7 keeps its core meaning: no actionable finding, so no Gap. Open
+decisions, new or known, are not actionable: the code follows the spec as written, and another
+round cannot answer them. A round whose only findings are new Open decisions records them in
+`learnings.md`, appends no tasks and reports converged; the open decisions reach the user when the
+implementation is handed over for review.
 
 {CORE_TEMPLATE}
 
