@@ -1,7 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 
-namespace Herberger.Platform.IntegrationTests.Infrastructure;
+namespace Herberger.Platform.ContractTests.Infrastructure;
 
 /// <summary>
 /// A TCP relay in front of a dependency. Tests point the Platform at it to cut the dependency off mid-test and to

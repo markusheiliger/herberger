@@ -24,8 +24,8 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
         Random.Shared.NextBytes(content);
         var club = await StaffSeed.ClubAsync(factory, content);
         var otherVideo = await MediaSeed.AcceptedVideoAsync(factory, club.MatchId, club.Coach.Id, [9, 9, 9]);
-        var (_, jobA) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id);
-        var (_, jobB) = await StaffSeed.JobAsync(factory, otherVideo.Id, club.Coach.Id);
+        var (analysisA, jobA) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id);
+        var (analysisB, jobB) = await StaffSeed.JobAsync(factory, otherVideo.Id, club.Coach.Id);
         var registration = await StaffSeed.ManagerAsync(factory, club.Administrator.Id);
         using var manager = StaffSession.For(factory, registration.Secret);
         var (_, credentialA) = await manager.ClaimAsync(jobA);
@@ -46,6 +46,11 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
         var read = await a.GetAsync($"/job/inputs/{club.VideoId}");
         await _contract.AssertMatchesAsync(read);
         Assert.Equal(content, await read.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+        var head = await a.SendAsync(HttpMethod.Head, $"/job/inputs/{club.VideoId}");
+        await _contract.AssertMatchesAsync(head);
+        Assert.Equal(HttpStatusCode.OK, head.StatusCode);
+        Assert.Equal(content.LongLength, head.Content.Headers.ContentLength);
+        Assert.Empty(await head.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
         using var rangeRequest = new HttpRequestMessage(HttpMethod.Get, $"{StaffSession.Prefix}/job/inputs/{club.VideoId}");
         rangeRequest.Headers.Range = new RangeHeaderValue(100, 199);
         var range = await a.Client.SendAsync(rangeRequest, TestContext.Current.CancellationToken);
@@ -55,6 +60,9 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
         var otherInput = await a.GetAsync($"/job/inputs/{otherVideo.Id}");
         await _contract.AssertMatchesAsync(otherInput);
         Assert.Equal(HttpStatusCode.NotFound, otherInput.StatusCode);
+        var foreignHead = await a.SendAsync(HttpMethod.Head, $"/job/inputs/{otherVideo.Id}");
+        Assert.Equal(HttpStatusCode.NotFound, foreignHead.StatusCode);
+        Assert.Empty(await foreignHead.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
         Assert.Equal(HttpStatusCode.NotFound, (await a.GetAsync($"/job/inputs/{Guid.NewGuid()}")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await b.GetAsync($"/job/inputs/{otherVideo.Id}")).StatusCode);
 
@@ -66,7 +74,7 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
         using var managerOnJob = StaffSession.For(factory, registration.Secret);
         Assert.Equal(HttpStatusCode.Unauthorized, (await managerOnJob.GetAsync("/job")).StatusCode);
 
-        var progress = await a.SendAsync(HttpMethod.Post, "/job/progress", new { percent = 40, message = "halfway" });
+        var progress = await a.SendAsync(HttpMethod.Post, "/job/progress", new { percent = 40 });
         await _contract.AssertMatchesAsync(progress);
         Assert.Equal(HttpStatusCode.OK, progress.StatusCode);
         var badProgress = await a.SendAsync(HttpMethod.Post, "/job/progress", new { percent = 150 });
@@ -99,11 +107,42 @@ public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFs
             Assert.Equal(HttpStatusCode.Unauthorized, ended.StatusCode);
         }
 
-        var repeated = await a.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "failed", failureReason = "changed my mind" });
+        var repeated = await a.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "failed" });
         await _contract.AssertMatchesAsync(repeated);
         Assert.Equal(HttpStatusCode.OK, repeated.StatusCode);
         Assert.Equal(stored, await repeated.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         Assert.Equal("succeeded", await Seed.QueryAsync<string>(factory, "SELECT state FROM app.job WHERE id = @jobA", new { jobA }));
+
+        await Seed.ExecuteAsync(factory, "UPDATE app.analysis SET stage = 'withdrawn' WHERE id IN (@analysisA, @analysisB)", new { analysisA, analysisB });
+        Assert.Equal(HttpStatusCode.Unauthorized, (await a.GetAsync("/job")).StatusCode);
+        Assert.Equal(stored, await (await a.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "failed" }))
+            .Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await b.GetAsync("/job")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await b.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "failed" })).StatusCode);
+    }
+
+    [Fact]
+    public async Task Descriptor_metadata_outage_is_retryable_and_does_not_end_the_claim()
+    {
+        await using var relay = new TcpRelay(objectStore.Endpoint);
+        await using var factory = await PlatformFactory.CreateAsync(
+            postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
+            new Dictionary<string, string?> { ["Herberger:ObjectStore:Endpoint"] = relay.Endpoint.ToString() });
+        var club = await StaffSeed.ClubAsync(factory, [1]);
+        var (_, jobId) = await StaffSeed.JobAsync(factory, club.VideoId, club.Coach.Id);
+        var registration = await StaffSeed.ManagerAsync(factory, club.Administrator.Id);
+        using var manager = StaffSession.For(factory, registration.Secret);
+        var (_, credential) = await manager.ClaimAsync(jobId);
+        using var job = StaffSession.For(factory, credential);
+        Assert.Equal(HttpStatusCode.OK, (await job.GetAsync("/job")).StatusCode);
+
+        await relay.StopAsync();
+        var unavailable = await job.GetAsync("/job");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
+        await _contract.AssertMatchesAsync(unavailable);
+        Assert.NotNull(unavailable.Headers.RetryAfter);
+        Assert.Equal("https://herberger.app/problems/dependency-unavailable", await ManagementSession.ProblemTypeAsync(unavailable));
+        Assert.Equal("claimed", await Seed.QueryAsync<string>(factory, "SELECT state FROM app.job WHERE id = @jobId", new { jobId }));
     }
 
     [Fact]
