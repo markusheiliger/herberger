@@ -1,9 +1,10 @@
 # Platform CI actions
 
-The composite actions that set up, build, test and deploy the Platform in CI.
-`.github/workflows/build-and-test.yml` runs `prepare`, `build`, `test` and `package` in this order
-in its `platform` job, and the implementation agent runs `prepare` before it works on the code.
-`.github/workflows/deploy.yml` runs `deploy` in its `platform` job.
+The Platform owns its toolchain setup, builds, checks and tests. Pipelines invoke these
+composite actions rather than defining Platform-specific steps. Each action also documents
+what to run from the repository root without a pipeline, after its prerequisites are in place.
+Run `prepare`, `build` and `test` in order to run the automated quickstart checks. The
+disposable Compose k6 run in quickstart §6 is added in T127.
 
 Back to the [Platform README](../README.md).
 

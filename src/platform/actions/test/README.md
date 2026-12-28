@@ -1,6 +1,20 @@
 # Test Platform
 
-`action.yml` runs the Platform's tests. It runs after [build](../build/README.md).
+`action.yml` runs after [build](../build/README.md). Integration and contract tests use
+parallel xUnit collections; the integration step fails if the suite crosses 30 minutes.
+The suites cover the local AppHost, restart recovery and the Compose stamp. Playwright covers
+the Management Web UI, including keyboard, accessibility and interaction timing checks.
+
+With Docker running and the build outputs available, run the suites from the repository root
+on Linux. Stop on the first failure:
+
+```bash
+dotnet test --project src/platform/tests/unit/Herberger.Platform.UnitTests --no-build &&
+timeout --kill-after=10s 30m dotnet test --project src/platform/tests/integration/Herberger.Platform.IntegrationTests --no-build &&
+dotnet test --project src/platform/tests/contract/Herberger.Platform.ContractTests --no-build &&
+npm --prefix src/platform/src/Herberger.Platform.ManagementUi test &&
+npm --prefix src/platform/src/Herberger.Platform.ManagementUi run e2e
+```
 
 Back to the [Platform CI actions](../README.md).
 
