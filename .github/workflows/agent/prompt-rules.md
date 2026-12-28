@@ -60,3 +60,53 @@ example `T480: quarantine the test, tracked in #<issue>, because the failure cou
 reproduced`). Put `<...>` placeholders where only the maintainer can supply a value, such as an
 issue they create. Leave `retry` out when only a fix outside this session (a secret, a workflow
 change) can unblock it.
+
+When your `retry` tracks deferred work in `#<issue>` (for example a quarantined test), also add
+`"issue": {"title": "...", "body": "..."}`. The maintainer creates it from a pre-filled link, and
+later starts a new spec from it with `/speckit-specify #<number>`, which uses the issue's
+`## Spec input` section as the feature description. Write it so that spec needs no clarification
+round:
+
+- Base it on the whole problem, not only this occurrence: when `learnings.md` has a Settled theme
+  for the same rule, cover every occurrence it lists.
+- Title: under 80 characters, naming the problem to solve, not the task ID.
+- No closing keywords (`Fixes`, `Closes`, `Resolves`) and no `speckit:` labels; mention the spec's
+  issue (the pull request body's `Closes #<number>`) and pull request #{{pull_request}} as plain
+  `#<number>` references, and link this run
+  (`$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID`).
+- Keep the body under about 4,000 characters (it travels in a URL); summarize long evidence.
+- Use exactly this structure, with every heading present:
+
+```markdown
+## Tracking
+
+- **Deferred**: what the maintainer's decision defers (for example the quarantined test and file).
+- **Found in**: #<spec issue> and #<pull request>, task T###, run <run URL>.
+- **Done when**: the condition that closes this issue.
+
+## Spec input
+
+### Problem
+Who is affected and what goes wrong, in plain words, without the implementation.
+
+### Evidence
+One line per occurrence: file or area, observed symptom, task ID.
+
+### Requirements
+Numbered, testable MUST statements of the outcome.
+
+### Constraints
+Constitution principles and rules a fix must keep (what must not be weakened).
+
+### Scope
+In scope and out of scope, one list each.
+
+### Success criteria
+Measurable outcomes (counts, repetitions, durations).
+
+### Decisions already made
+Choices the maintainer or the constitution already settled, so clarify does not ask again.
+
+### Open questions
+At most three, each with options and the recommended answer; "None" when nothing is open.
+```

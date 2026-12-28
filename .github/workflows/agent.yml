@@ -36,6 +36,9 @@ on:
       retry:
         description: For `noop`, the `/retry` note the agent suggests to a maintainer, as a JSON string
         value: ${{ jobs.agent.outputs.retry }}
+      issue:
+        description: The tracking issue `retry` refers to, as a JSON object `{title, body}`; `{}` when none
+        value: ${{ jobs.agent.outputs.issue }}
       push_commit_sha:
         description: The pushed commit; empty when nothing was published
         value: ${{ jobs.publish.outputs.push_commit_sha }}
@@ -61,6 +64,7 @@ jobs:
       outcome: ${{ steps.agent.outputs.outcome }}
       reason: ${{ steps.agent.outputs.reason }}
       retry: ${{ steps.agent.outputs.retry }}
+      issue: ${{ steps.agent.outputs.issue }}
     steps:
       - uses: actions/checkout@v4
         with:

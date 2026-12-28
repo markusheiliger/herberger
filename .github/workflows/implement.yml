@@ -298,6 +298,10 @@ jobs:
             ${{ needs.decide.outputs.action == 'task' && needs.implement.outputs.retry
             || needs.decide.outputs.action == 'converge' && needs.converge.outputs.retry
             || needs.decide.outputs.action == 'merge' && needs.merge.outputs.retry || '' }}
+          AGENT_ISSUE: >-
+            ${{ needs.decide.outputs.action == 'task' && needs.implement.outputs.issue
+            || needs.decide.outputs.action == 'converge' && needs.converge.outputs.issue
+            || needs.decide.outputs.action == 'merge' && needs.merge.outputs.issue || '' }}
           PUSHED: >-
             ${{ needs.decide.outputs.action == 'task' && needs.implement.outputs.push_commit_sha
             || needs.decide.outputs.action == 'converge' && needs.converge.outputs.push_commit_sha
@@ -309,4 +313,5 @@ jobs:
           ANALYZE_OUTCOME: ${{ needs.analyze.outputs.outcome }}
           ANALYZE_REASON: ${{ needs.analyze.outputs.reason }}
           ANALYZE_RETRY: ${{ needs.analyze.outputs.retry }}
+          ANALYZE_ISSUE: ${{ needs.analyze.outputs.issue }}
           ANALYZE_PUSHED: ${{ needs.analyze.outputs.push_commit_sha }}

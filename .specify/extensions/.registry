@@ -2,13 +2,14 @@
   "schema_version": "1.0",
   "extensions": {
     "herberger": {
-      "version": "0.6.0",
+      "version": "0.7.0",
       "source": "local",
-      "manifest_hash": "sha256:1dc946f39c72921141c87162a9f646242248405f42ce0415adc1908fb27f2883",
+      "manifest_hash": "sha256:c93a2c892d23f48fe8606a60c04fcd9404517ffc6706c5ece1ef79881b75dad9",
       "enabled": true,
       "priority": 10,
       "registered_commands": {},
       "registered_skills": [
+        "speckit-herberger-issue",
         "speckit-herberger-timestamp",
         "speckit-herberger-remediate",
         "speckit-herberger-dependencies",
@@ -16,7 +17,7 @@
         "speckit-herberger-dispatch",
         "speckit-herberger-complete"
       ],
-      "installed_at": "2026-12-27T17:32:07.651690+00:00"
+      "installed_at": "2026-12-28T12:12:11.818447+00:00"
     }
   }
 }

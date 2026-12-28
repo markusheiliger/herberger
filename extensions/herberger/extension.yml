@@ -3,8 +3,8 @@ schema_version: "1.0"
 extension:
   id: "herberger"
   name: "Herberger"
-  version: "0.6.0"
-  description: "UTC spec timestamps, analysis remediation, spec dependencies, readiness, dispatch and completion for Spec Kit."
+  version: "0.7.0"
+  description: "Issue-based specs, UTC spec timestamps, analysis remediation, spec dependencies, readiness, dispatch and completion for Spec Kit."
   author: "Markus Heiliger"
   license: "MIT"
 
@@ -20,6 +20,9 @@ requires:
 
 provides:
   commands:
+    - name: "speckit.herberger.issue"
+      file: "commands/issue.md"
+      description: "Start a spec from a GitHub issue: /speckit-specify #<number> uses the issue's Spec input."
     - name: "speckit.herberger.timestamp"
       file: "commands/timestamp.md"
       description: "Use UTC for timestamp-based spec directory prefixes before Specify."
@@ -41,9 +44,14 @@ provides:
 
 hooks:
   before_specify:
-    command: "speckit.herberger.timestamp"
-    optional: false
-    description: "Use a UTC timestamp prefix for the new spec directory"
+    - command: "speckit.herberger.issue"
+      optional: false
+      priority: 10
+      description: "Use a referenced GitHub issue's Spec input as the feature description"
+    - command: "speckit.herberger.timestamp"
+      optional: false
+      priority: 20
+      description: "Use a UTC timestamp prefix for the new spec directory"
   after_specify:
     command: "speckit.herberger.dependencies"
     optional: false
