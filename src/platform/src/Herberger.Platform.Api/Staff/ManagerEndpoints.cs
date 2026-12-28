@@ -25,8 +25,9 @@ public sealed record AvailableJobResponse(Guid JobId, string Kind, decimal Requi
 public sealed record ClaimResponse(Guid AttemptId, string JobCredential, DateTimeOffset ClaimExpiresAt, string PlatformBaseUrl);
 
 /// <summary>
-/// The Staff Manager's endpoints (contracts/staff-api.md § Manager endpoints): discovery shows only a job's kind,
-/// resource needs and attempt number, never club data (User Story 5 scenario 1).
+/// An active Staff Manager can read its own registration, discover and claim jobs, and release its own claims.
+/// Discovery shows only job ID, kind, resource needs and next attempt number, never club data.
+/// Reading claimed inputs requires the separate job credential for that attempt (contracts/staff-api.md).
 /// </summary>
 public static class ManagerEndpoints
 {

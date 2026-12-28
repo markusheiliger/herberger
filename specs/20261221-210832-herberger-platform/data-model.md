@@ -348,7 +348,7 @@ write in the same transaction.
 |---|---|
 | Administrator (`is_administrator`) | All Management operations. On Client endpoints, exactly the same access as any other member (FR-004, FR-013). |
 | Member on Client endpoints (coach) | Teams they are assigned to that aren't archived, and those teams' matches, videos, analyses and artifacts that aren't archived or deleted. Their own notification setting. |
-| Staff Manager (active) | Job discovery (kind and resource needs only), claiming, and releasing its own claims. |
+| Staff Manager (active) | Its own registration, job discovery (only job ID, kind, resource needs and next attempt number), claiming, and releasing its own claims. Claimed inputs require the separate job credential for that attempt. |
 | Job credential (open attempt) | That job's descriptor and input media, progress and outcome reports, and artifact uploads for that attempt. |
 | Job credential (ended attempt with a stored outcome) | Only the mapped `POST /api/staff/v1/job/outcome` can replay that attempt's stored outcome unchanged; no ordinary job access. |
 | Anyone else | Health endpoints and the sign-in, invitation and recovery flows. |
