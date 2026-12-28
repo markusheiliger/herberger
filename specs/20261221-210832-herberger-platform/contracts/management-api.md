@@ -31,7 +31,7 @@ scenario 4).
 | Staff Managers | `GET /staff-managers`; `POST /staff-managers` `{ displayName, contactEmail, registrationId? }` → `201` with `{ id, secret: "hm_…" }` (the secret is shown once); `POST /staff-managers/{id}/revoke`; `GET /staff-managers/{id}`; `GET /staff-managers/{id}/attempts` | Revoking removes access immediately and queues the revocation email to `contactEmail` (FR-038a). Read `settlementStatus` (`pending`, `retrying`, or `completed`) independently of email delivery to follow the background closing of open attempts. |
 | Analyses | `GET /analyses?stage=` ; `GET /analyses/{id}` | Club-wide workflow status (FR-011, FR-033) |
 | Media | `GET /videos?matchId=`; `GET /videos?videoId={id}`; `DELETE /videos/{id}`; `DELETE /artifacts/{id}`; `GET /media-deletions/{id}` | Deleting requires `If-Match` and hides the content immediately. It returns `202` with a `Location` for tracking removal of the stored objects. The UI asks for confirmation first and reports cleanup separately (FR-026). |
-| Email | `GET /email-deliveries?status=failed`; `GET /email-deliveries?deliveryId={id}`; `POST /email-deliveries/{id}/retry` | Delivery failures are shown here only; administrators can follow a queued retry by delivery ID (FR-038a). |
+| Email | `GET /email-deliveries?status=failed`; `GET /email-deliveries?deliveryId={id}`; `POST /email-deliveries/{id}/retry?operationId={operationId}`; `GET /email-deliveries/{id}/retries/{operationId}` | Delivery failures are shown here only (FR-038a). The optional operation ID tracks a specific retry. |
 | Audit | `GET /access-denials` | FR-005 |
 | Settings | `GET /me`; `PATCH /me/notification-settings` | FR-038b |
 
@@ -57,6 +57,20 @@ deadline. As with invitations and teams, a `404` allows an explicit retry with t
 ID and values, but an unavailable check does not. A duplicate ID returns `409` without disclosing or changing
 the secret. A status response never includes the secret; revoke a confirmed active
 registration whose secret was lost and register a replacement.
+
+`POST /email-deliveries/{id}/retry` queues a failed delivery and returns an empty `202`.
+When the caller supplies an `operationId` UUID in the query, `Location` is
+`/api/management/v1/email-deliveries/{id}/retries/{operationId}`. Resubmitting the same
+delivery and operation IDs returns the same receipt without queuing again. An unknown
+delivery returns `404`; a delivery that is not failed returns `409` unless that receipt
+already exists. Without an operation ID, `202` has no `Location`; use
+`GET /email-deliveries?deliveryId={id}` to check the current delivery status.
+
+The receipt read returns `200` with `{ status }` (`queued`, `sent`, or `failed`) or `404`
+if that delivery and operation pair has no receipt. An earlier failed retry stays `failed`
+when a later retry queues the same delivery again. Background operations checks the exact
+receipt to reconcile an unconfirmed submission; a missing receipt is not a failed send,
+and an unavailable check does not establish that the retry was never queued.
 
 ## UI behavior requirements
 

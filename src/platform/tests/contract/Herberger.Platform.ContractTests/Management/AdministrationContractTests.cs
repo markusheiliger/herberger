@@ -178,8 +178,8 @@ public sealed class AdministrationContractTests(PostgresFixture postgres, RustFs
         await SendAsync(admin, HttpMethod.Get, receipt, HttpStatusCode.NotFound);
         await AssertAntiforgeryDenialsAsync(factory, admin, HttpMethod.Post, $"{retry}?operationId={operationId}");
         await SendAsync(admin, HttpMethod.Get, receipt, HttpStatusCode.NotFound);
-        await SendAsync(admin, HttpMethod.Post, $"{retry}?operationId={operationId}", HttpStatusCode.Accepted);
-        Assert.Equal("queued", (await SendAsync(admin, HttpMethod.Get, receipt, HttpStatusCode.OK)).GetProperty("status").GetString());
+        var firstLocation = await AcceptRetryAsync(operationId);
+        await AssertRetryStatusAsync(firstLocation, "queued");
         var tracked = await SendAsync(admin, HttpMethod.Get, $"/email-deliveries?deliveryId={failedId}&limit=1", HttpStatusCode.OK);
         Assert.Equal("queued", Assert.Single(tracked.GetProperty("items").EnumerateArray()).GetProperty("status").GetString());
         var unknown = await SendAsync(admin, HttpMethod.Get, $"/email-deliveries?deliveryId={Guid.NewGuid()}&limit=1", HttpStatusCode.OK);
@@ -189,13 +189,42 @@ public sealed class AdministrationContractTests(PostgresFixture postgres, RustFs
         Assert.Equal("This delivery is not marked as failed. Refresh the email delivery list and retry only if it shows a failure.",
             conflict.GetProperty("detail").GetString());
         await Seed.ExecuteAsync(factory, "UPDATE app.email_delivery SET status = 'failed' WHERE id = @failedId", new { failedId });
-        await SendAsync(admin, HttpMethod.Post, $"{retry}?operationId={operationId}", HttpStatusCode.Accepted);
-        Assert.Equal("failed", (await SendAsync(admin, HttpMethod.Get, receipt, HttpStatusCode.OK)).GetProperty("status").GetString());
-        await SendAsync(admin, HttpMethod.Post, $"{retry}?operationId={Guid.NewGuid()}", HttpStatusCode.Accepted);
-        Assert.Equal("failed", (await SendAsync(admin, HttpMethod.Get, receipt, HttpStatusCode.OK)).GetProperty("status").GetString());
+        Assert.Equal(firstLocation, await AcceptRetryAsync(operationId));
+        await AssertRetryStatusAsync(firstLocation, "failed");
+        var secondLocation = await AcceptRetryAsync(Guid.NewGuid());
+        await AssertRetryStatusAsync(secondLocation, "queued");
+        await AssertRetryStatusAsync(firstLocation, "failed");
+
+        await Seed.ExecuteAsync(factory, "UPDATE app.email_delivery SET status = 'failed' WHERE id = @failedId", new { failedId });
+        Assert.Null(await AcceptRetryAsync(null));
+        var legacy = await SendAsync(admin, HttpMethod.Get, $"/email-deliveries?deliveryId={failedId}&limit=1", HttpStatusCode.OK);
+        Assert.Equal("queued", Assert.Single(legacy.GetProperty("items").EnumerateArray()).GetProperty("status").GetString());
         await SendAsync(admin, HttpMethod.Patch, "/me/notification-settings", HttpStatusCode.BadRequest, new { });
         var settings = await SendAsync(admin, HttpMethod.Patch, "/me/notification-settings", HttpStatusCode.OK, new { enabled = false });
         Assert.False(settings.GetProperty("notificationEmailsEnabled").GetBoolean());
+
+        async Task<Uri?> AcceptRetryAsync(Guid? id)
+        {
+            using var response = await admin.SendAsync(HttpMethod.Post, id is { } operation ? $"{retry}?operationId={operation}" : retry);
+            Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+            await ResponseSchemaValidator.Management.AssertMatchesAsync(response);
+            Assert.Empty(await response.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+            var location = response.Headers.Location;
+            if (id is { } receiptId)
+            {
+                Assert.Equal($"{ManagementSession.Prefix}/email-deliveries/{failedId}/retries/{receiptId}", location?.OriginalString);
+            }
+
+            return location;
+        }
+
+        async Task AssertRetryStatusAsync(Uri? location, string status)
+        {
+            using var response = await admin.Client.GetAsync(Assert.IsType<Uri>(location), TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            await ResponseSchemaValidator.Management.AssertMatchesAsync(response);
+            Assert.Equal(status, (await ManagementSession.JsonAsync(response)).GetProperty("status").GetString());
+        }
     }
 
     [Fact]

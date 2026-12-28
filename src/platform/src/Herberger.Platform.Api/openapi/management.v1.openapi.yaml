@@ -539,13 +539,25 @@ paths:
     post:
       operationId: retryEmailDelivery
       summary: Queue a failed delivery again.
+      description: >-
+        Reusing an operation ID for the same delivery returns the existing receipt without
+        queuing again. Without an operation ID, use the delivery list filtered by deliveryId
+        to check current status.
       parameters:
         - $ref: "#/components/parameters/AntiforgeryToken"
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/OperationId"
       responses:
         "202":
-          description: Queued
+          description: Retry queued or existing receipt acknowledged. No response body.
+          headers:
+            Location:
+              description: >-
+                When operationId is supplied, the receipt URL
+                /api/management/v1/email-deliveries/{id}/retries/{operationId}.
+                Omitted when no operation ID is supplied.
+              schema:
+                type: string
         "400":
           $ref: "#/components/responses/ValidationFailed"
         "401":
@@ -560,6 +572,9 @@ paths:
     get:
       operationId: getEmailRetry
       summary: Check the delivery status of one committed administrator retry.
+      description: >-
+        Tracks the exact delivery and operation ID pair. A failed retry remains failed
+        after a later retry queues the same delivery again. An unknown pair returns 404.
       parameters:
         - $ref: "#/components/parameters/Id"
         - name: operationId
