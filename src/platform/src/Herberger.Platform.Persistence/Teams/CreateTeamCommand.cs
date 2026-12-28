@@ -5,8 +5,8 @@ using Herberger.Platform.Persistence.Sql;
 namespace Herberger.Platform.Persistence.Teams;
 
 /// <summary>
-/// Stores a new team (data-model.md Team.name). Returns false when an active team already has the name; names
-/// compare case-insensitively.
+/// Stores a new team. Returns false when the ID is taken or an active team already has the name,
+/// compared case-insensitively.
 /// </summary>
 public sealed record CreateTeamCommand(Team Team)
 {
