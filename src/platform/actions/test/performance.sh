@@ -9,6 +9,7 @@ project=$(basename "$stamp" | tr '[:upper:]' '[:lower:]')
 compose=(docker compose --project-name "$project" --env-file "$stamp/operator.env"
   -f "$stamp/compose.yaml" -f "$stamp/compose.performance.yaml")
 k6_pid=
+sampler_pid=
 
 cleanup() {
   local status=$?
@@ -23,6 +24,10 @@ cleanup() {
       "${compose[@]}" logs --no-color init platform || echo 'Could not read performance stamp logs.' >&2
     fi
     "${compose[@]}" down --volumes --remove-orphans || status=1
+  fi
+  if [[ -n $sampler_pid ]]; then
+    if kill -0 "$sampler_pid" 2>/dev/null; then kill "$sampler_pid"; fi
+    wait "$sampler_pid" || true
   fi
   rm -rf -- "$stamp"
   exit "$status"
@@ -163,20 +168,23 @@ sample_memory() {
 
 sample_media_processes() {
   docker exec "$container" sh -ec '
-    before=$(date +%s%3N)
-    processes=
-    for stat in /proc/[0-9]*/stat; do
-      # Processes may exit before their stat file can be opened.
-      if ! { IFS= read -r line < "$stat"; } 2>/dev/null; then continue; fi
-      set -f
-      set -- $line
-      set +f
-      case "$2:$3" in
-        "(ffmpeg):Z"|"(ffprobe):Z"|"(ffmpeg):X"|"(ffprobe):X") ;;
-        "(ffmpeg):"*|"(ffprobe):"*) processes="$processes $1:${22}" ;;
-      esac
+    while [ ! -e /tmp/herberger-performance-sampling-done ]; do
+      before=$(date +%s%3N)
+      processes=
+      for stat in /proc/[0-9]*/stat; do
+        # Processes may exit before their stat file can be opened.
+        if ! { IFS= read -r line < "$stat"; } 2>/dev/null; then continue; fi
+        set -f
+        set -- $line
+        set +f
+        case "$2:$3" in
+          "(ffmpeg):Z"|"(ffprobe):Z"|"(ffmpeg):X"|"(ffprobe):X") ;;
+          "(ffmpeg):"*|"(ffprobe):"*) processes="$processes $1:${22}" ;;
+        esac
+      done
+      printf "media %s %s%s\n" "$before" "$(date +%s%3N)" "$processes"
+      sleep 0.025
     done
-    printf "media %s %s%s\n" "$before" "$(date +%s%3N)" "$processes"
   ' >> "$stamp/media-processes.log"
 }
 
@@ -210,12 +218,13 @@ ffmpeg -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=1280x720:rate=30'
   -bufsize 16M -x264-params nal-hrd=cbr -movflags +faststart "$HERBERGER_INTAKE_FILE"
 
 sample_memory
-sample_media_processes
+# Keep Docker exec startup and cgroup sampling out of the media observation interval.
+sample_media_processes &
+sampler_pid=$!
 k6 run --log-format raw --console-output "$stamp/manager-batches.log" "$scenarios/memory-workload.js" &
 k6_pid=$!
 last_memory_sample=$SECONDS
 while kill -0 "$k6_pid" 2>/dev/null; do
-  sample_media_processes
   if (( SECONDS > last_memory_sample )); then
     sample_memory
     last_memory_sample=$SECONDS
@@ -224,6 +233,9 @@ while kill -0 "$k6_pid" 2>/dev/null; do
 done
 wait "$k6_pid"
 k6_pid=
+docker exec "$container" touch /tmp/herberger-performance-sampling-done
+wait "$sampler_pid"
+sampler_pid=
 sample_memory
 awk -f "$scenarios/overlap.awk" "$stamp/media-processes.log" "$stamp/manager-batches.log"
 echo "Platform peak memory: $peak bytes (limit: 1073741824)."
