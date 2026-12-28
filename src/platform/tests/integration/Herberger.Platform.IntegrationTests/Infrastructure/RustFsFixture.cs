@@ -12,7 +12,7 @@ public sealed class RustFsFixture : IAsyncLifetime
     public const string SecretKey = "herberger-test-secret";
     private const int Port = 9000;
 
-    private readonly IContainer _container = new ContainerBuilder("rustfs/rustfs:latest")
+    private readonly IContainer _container = new ContainerBuilder("rustfs/rustfs@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620")
         .WithEnvironment("RUSTFS_ACCESS_KEY", AccessKey)
         .WithEnvironment("RUSTFS_SECRET_KEY", SecretKey)
         .WithEnvironment("RUSTFS_VOLUMES", "/data")
@@ -22,6 +22,8 @@ public sealed class RustFsFixture : IAsyncLifetime
         .WithPortBinding(Port, true)
         .WithWaitStrategy(Wait.ForUnixContainer().UntilInternalTcpPortIsAvailable(Port))
         .Build();
+
+    internal string ImageName => _container.Image.FullName;
 
     public Uri Endpoint => new($"http://{_container.Hostname}:{_container.GetMappedPublicPort(Port)}");
 

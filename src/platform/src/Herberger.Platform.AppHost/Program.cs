@@ -9,10 +9,13 @@ var postgresPassword = builder.AddParameter("postgres-password", new GeneratePar
 var s3AccessKey = builder.AddParameter("s3-access-key", new GenerateParameterDefault { MinLength = 20, Special = false }, secret: true, persist: true);
 var s3SecretKey = builder.AddParameter("s3-secret-key", new GenerateParameterDefault { MinLength = 40, Special = false }, secret: true, persist: true);
 
-var postgres = builder.AddPostgres("postgres", password: postgresPassword).WithDataVolume("herberger-dev-postgres");
+var postgres = builder.AddPostgres("postgres", password: postgresPassword)
+    .WithImageSHA256("e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42")
+    .WithDataVolume("herberger-dev-postgres");
 var database = postgres.AddDatabase("herberger");
 
-var rustfs = builder.AddContainer("rustfs", "rustfs/rustfs", "latest")
+var rustfs = builder.AddContainer("rustfs", "rustfs/rustfs")
+    .WithImageSHA256("2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620")
     .WithEnvironment("RUSTFS_ACCESS_KEY", s3AccessKey)
     .WithEnvironment("RUSTFS_SECRET_KEY", s3SecretKey)
     .WithEnvironment("RUSTFS_VOLUMES", "/data")

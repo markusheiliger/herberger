@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
+import { GenericContainer, ImageName, Wait, type StartedTestContainer } from 'testcontainers';
 import {
   accountTimingLinksVariable,
   administrator,
@@ -50,12 +50,12 @@ export default async function globalSetup(): Promise<void> {
   }
 
   const [postgres, rustfs, smtp] = await Promise.all([
-    new GenericContainer('postgres:17-alpine')
+    serviceContainer('postgres@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325')
       .withEnvironment({ POSTGRES_USER: 'herberger', POSTGRES_PASSWORD: 'e2e-postgres', POSTGRES_DB: 'herberger' })
       .withExposedPorts(5432)
       .withWaitStrategy(Wait.forLogMessage(/database system is ready to accept connections/, 2))
       .start(),
-    new GenericContainer('rustfs/rustfs:latest')
+    serviceContainer('rustfs/rustfs@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620')
       .withEnvironment({
         RUSTFS_ACCESS_KEY: 'e2e-access',
         RUSTFS_SECRET_KEY: 'e2e-secret-key',
@@ -123,6 +123,14 @@ export default async function globalSetup(): Promise<void> {
   await seedTimingFixtures(postgres);
   process.env[accountTimingLinksVariable] = JSON.stringify(await seedAccountTimingLinks(smtp));
   process.env[failedAnalysisLinkVariable] = await smtp.waitForUrl(administrator.email, '/analyses');
+}
+
+function serviceContainer(reference: string): GenericContainer {
+  const resolved = ImageName.fromString(reference).toString();
+  if (!/^[^@\s]+@sha256:[0-9a-f]{64}$/.test(resolved)) {
+    throw new Error(`The Playwright service image must be pinned by digest: ${resolved}`);
+  }
+  return new GenericContainer(reference);
 }
 
 function findApiDll(): string {

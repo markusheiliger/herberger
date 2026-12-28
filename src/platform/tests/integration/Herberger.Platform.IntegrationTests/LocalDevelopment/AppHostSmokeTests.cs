@@ -4,6 +4,7 @@ using System.Net;
 using System.Text.Json;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Testing;
+using Herberger.Platform.IntegrationTests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Herberger.Platform.IntegrationTests.LocalDevelopment;
@@ -31,6 +32,12 @@ public sealed class AppHostSmokeTests
             .Select(r => r.Name)
             .Order(StringComparer.Ordinal);
         Assert.Equal(_platformResources, names);
+        foreach (var name in new[] { "postgres", "rustfs" })
+        {
+            var resource = Assert.Single(appHost.Resources, resource => resource.Name == name);
+            Assert.True(resource.TryGetContainerImageName(out var imageName), $"No image resolved for {name}.");
+            FixtureImageTests.AssertPinned(Assert.IsType<string>(imageName));
+        }
 
         await using var app = await appHost.BuildAsync(ct);
         await app.StartAsync(ct);

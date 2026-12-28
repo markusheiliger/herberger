@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Herberger.Platform.ContractTests.Infrastructure;
+using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Persistence.Migrations;
 using Npgsql;
 
@@ -147,11 +148,17 @@ public sealed class ComposeStampSmokeTests
         try
         {
             PrepareStamp(stamp.FullName, withSmtpPassword);
-            var services = await ComposeAsync(stamp.FullName, cancellation, "config", "--services");
-            AssertSucceeded(services);
+            var config = await ComposeAsync(stamp.FullName, cancellation, "config", "--format", "json");
+            AssertSucceeded(config);
+            using var model = JsonDocument.Parse(config.Output);
+            var services = model.RootElement.GetProperty("services");
             Assert.Equal(
                 ["init", "platform", "postgres", "rustfs"],
-                services.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Order());
+                services.EnumerateObject().Select(service => service.Name).Order(StringComparer.Ordinal));
+            foreach (var name in new[] { "postgres", "rustfs" })
+            {
+                FixtureImageTests.AssertPinned(Assert.IsType<string>(services.GetProperty(name).GetProperty("image").GetString()));
+            }
 
             if (!withSmtpPassword)
             {
@@ -481,6 +488,8 @@ public sealed class ComposeStampSmokeTests
             RedirectStandardError = true,
             UseShellExecute = false,
         };
+        // Test the stamp's defaults, not image overrides exported by an operator.
+        start.Environment.Remove("HERBERGER_RUSTFS_IMAGE");
         foreach (var arg in args)
         {
             start.ArgumentList.Add(arg);

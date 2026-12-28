@@ -4,6 +4,9 @@ set -euo pipefail
 scenarios=src/platform/tests/integration/Herberger.Platform.IntegrationTests/performance
 bash "$scenarios/overlap-test.sh"
 
+# Use the workload's pinned default even if the caller has an operator override.
+unset HERBERGER_RUSTFS_IMAGE
+
 stamp=$(mktemp -d "${RUNNER_TEMP:-/tmp}/herberger-perf-XXXXXXXX")
 project=$(basename "$stamp" | tr '[:upper:]' '[:lower:]')
 compose=(docker compose --project-name "$project" --env-file "$stamp/operator.env"
@@ -52,7 +55,7 @@ EOF
 cat > "$stamp/compose.performance.yaml" <<'EOF'
 services:
   mailpit:
-    image: axllent/mailpit:latest
+    image: axllent/mailpit@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
     networks: [egress]
     ports: ["127.0.0.1:0:8025"]
   platform:
@@ -60,6 +63,15 @@ services:
       mailpit:
         condition: service_started
 EOF
+
+config=$("${compose[@]}" config --format json)
+for service in postgres rustfs mailpit; do
+  image=$(jq -er --arg service "$service" '.services[$service].image' <<< "$config")
+  if [[ ! $image =~ ^[^@[:space:]]+@sha256:[0-9a-f]{64}$ ]]; then
+    echo "The performance stamp's $service image must be pinned by digest: $image" >&2
+    exit 1
+  fi
+done
 
 mkdir "$stamp/secrets"
 for secret in postgres_password s3_access_key s3_secret_key tls_certificate_password; do

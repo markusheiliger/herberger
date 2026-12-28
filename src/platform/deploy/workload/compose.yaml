@@ -107,7 +107,7 @@ services:
         condition: service_healthy
 
   postgres:
-    image: postgres:17-alpine
+    image: postgres@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     restart: unless-stopped
     networks: [internal]
     environment:
@@ -124,7 +124,7 @@ services:
       retries: 12
 
   rustfs:
-    image: ${HERBERGER_RUSTFS_IMAGE:-rustfs/rustfs:latest}
+    image: ${HERBERGER_RUSTFS_IMAGE:-rustfs/rustfs@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620}
     restart: unless-stopped
     networks: [internal]
     environment:
