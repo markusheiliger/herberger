@@ -173,7 +173,7 @@ internal static class ManagementApiContract
             },
             ["GET /email-deliveries"] = new("listEmailDeliveries", "List email deliveries, for example only failed ones (FR-038a).")
             {
-                Parameters = [P.Code("status") with { Enum = ["queued", "sent", "failed"] }, P.Ref("Limit"), P.Ref("Cursor")],
+                Parameters = [P.Code("status") with { Enum = ["queued", "sent", "failed"] }, P.Code("deliveryId"), P.Ref("Limit"), P.Ref("Cursor")],
                 Responses =
                 {
                     [200] = R.Code("OK"),
@@ -182,12 +182,21 @@ internal static class ManagementApiContract
             },
             ["POST /email-deliveries/{id}/retry"] = new("retryEmailDelivery", "Queue a failed delivery again.")
             {
-                Parameters = [P.Ref("Id")],
+                Parameters = [P.Ref("Id"), P.Code("operationId"), P.Ref("Antiforgery")],
                 Responses =
                 {
-                    [202] = R.Bare("Queued"),
+                    [202] = new(ResponseSource.Code, "Queued") { Headers = { ["Location"] = null } },
                 },
-                Problems = [401, 403, 404, 409],
+                Problems = [400, 401, 403, 404, 409],
+            },
+            ["GET /email-deliveries/{id}/retries/{operationId}"] = new("getEmailRetryReceipt", "Read the status of an exact administrator retry.")
+            {
+                Parameters = [P.Ref("Id"), P.Code("operationId")],
+                Responses =
+                {
+                    [200] = R.Code("OK"),
+                },
+                Problems = [401, 403, 404],
             },
             ["GET /access-denials"] = new("listAccessDenials", "List Access Denial entries (FR-005).")
             {
@@ -208,6 +217,7 @@ internal static class ManagementApiContract
             },
             ["PATCH /me/notification-settings"] = new("updateNotificationSettings", "Turn notification emails on or off (FR-038b).")
             {
+                Parameters = [P.Ref("Antiforgery")],
                 Responses =
                 {
                     [200] = R.Code("OK"),
@@ -484,6 +494,16 @@ internal static class ManagementApiContract
                     {
                         NotNull = true,
                         MaxLength = 120,
+                    },
+                    ["EmailRetryReceipt"] = new()
+                    {
+                        Properties =
+                        {
+                            ["status"] = new()
+                            {
+                                Enum = ["queued", "sent", "failed"],
+                            },
+                        },
                     },
                     ["CreateTeamRequest"] = new()
                     {

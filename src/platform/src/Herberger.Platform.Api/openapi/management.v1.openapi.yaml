@@ -473,6 +473,11 @@ paths:
           schema:
             type: string
             enum: [queued, sent, failed]
+        - name: deliveryId
+          in: query
+          schema:
+            type: string
+            format: uuid
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
       responses:
@@ -494,9 +499,21 @@ paths:
       summary: Queue a failed delivery again.
       parameters:
         - $ref: "#/components/parameters/Id"
+        - name: operationId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/Antiforgery"
       responses:
         "202":
           description: Queued
+          headers:
+            Location:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -505,6 +522,31 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /email-deliveries/{id}/retries/{operationId}:
+    get:
+      operationId: getEmailRetryReceipt
+      summary: Read the status of an exact administrator retry.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - name: operationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EmailRetryReceipt"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /access-denials:
     get:
       operationId: listAccessDenials
@@ -544,6 +586,8 @@ paths:
     patch:
       operationId: updateNotificationSettings
       summary: Turn notification emails on or off (FR-038b).
+      parameters:
+        - $ref: "#/components/parameters/Antiforgery"
       requestBody:
         required: true
         content:
@@ -1228,6 +1272,13 @@ components:
           items:
             type: string
             format: uuid
+    EmailRetryReceipt:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [queued, sent, failed]
     NotificationSettingsRequest:
       type: object
       required: [enabled]
