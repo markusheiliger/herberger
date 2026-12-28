@@ -258,6 +258,7 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Sources**: Constitution I/VIII; FR-015/028; US5/AC1; T007; `docs/ux-conventions.md`: Domain terms; `contracts/staff-api.md`: Manager endpoints.
 - **Tasks**: T421
 - **Occurrences**: Management UI `src/pages/StaffManagers.tsx` (page introduction calls Staff Managers computers and says they see only jobs they have claimed, despite the available-jobs discovery contract).
+- **Additional task and occurrence (T473)**: The public summary in `Herberger.Platform.Processing/Workflows/AnalysisWorkflow.cs` says Staff Managers do the processing. Staff Managers discover and claim work and supervise the Staff Containers that run detection or rendering. The summary also cites FR-034 (one stamp per club) for restart persistence instead of FR-027.
 
 ### Team archive reconciliation timing
 
@@ -514,6 +515,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T470
 - **Occurrences**: The video-playback and artifact rows in `contracts/client-api.md` and the job-input row in `contracts/staff-api.md` list only `GET`. The shared OpenAPI and `MediaHeadContract.cs` callers already cover all three `HEAD` operations.
 
+### Workflow Core attempt-end event documentation
+
+- **Rule**: Document `job-attempt-ended` as the job-keyed wake-up event for persisted attempt settlement, including expiry; distinguish recovery publishing from client outcome replay and point compatibility evidence at the restart test.
+- **Sources**: Plan: embedded Workflow Core and restart recovery (R7); FR-027/030/031; original T013/T099/T111/T117.
+- **Tasks**: T472
+- **Occurrences**: `research.md` R7 calls the event `job-attempt-failed` and credits the build task T010 rather than compatibility test task T013. `JobCoordinator.cs`, `AnalysisWorkflow.cs`, `StartupReconciler.cs` and `WithdrawalWakeupService.cs` agree on `job-attempt-ended`.
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -698,3 +706,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-28 · Phase 157 · gaps 3 · settled 2 · new open decisions 0
 - 2026-12-28 · Phase 158 · gaps 1 · settled 3 · new open decisions 0
 - 2026-12-28 · Phase 159 · gaps 3 · settled 3 · new open decisions 0
+- 2026-12-28 · Phase 160 · gaps 2 · settled 0 · new open decisions 0
