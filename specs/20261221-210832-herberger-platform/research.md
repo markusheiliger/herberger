@@ -112,10 +112,17 @@ integration test before it is relied on (constitution Principle IV).
 
 ## R6. Media reads
 
-- **Decision**: An endpoint authorizes each media read, then uses YARP's `IHttpForwarder` to
-  forward it to a short-lived (60-second) presigned GET URL on the internal object-store
-  network. `Range`, `If-Range` and conditional headers pass through, so callers can seek; the
-  response streams back unchanged. A cancelled request cancels the upstream request.
+- **Decision**: An endpoint authorizes each media read, then `MediaReadForwarder` uses YARP's
+  `IHttpForwarder` to forward GET or HEAD to a method-specific, 60-second presigned URL on the
+  internal object-store network. `Range`, `If-Range` and conditional headers pass through.
+  Successful GET bodies stream, including `206 Partial Content` for range reads; HEAD is
+  bodyless. The forwarder preserves media metadata such as `ETag` but strips `x-amz-*`,
+  `Server`, `Location`, `Content-Location` and `Link` from copied response headers.
+  It never forwards store error bodies: GET returns Platform-authored problems for failed
+  preconditions (`412`) and unsatisfiable ranges (`416`), while HEAD returns those statuses
+  without a body. Both retain `Content-Range: bytes */length` on `416` when supplied by storage.
+  A cancelled request cancels the upstream request. See
+  [Media reads](contracts/http-conventions.md#media-reads).
 - **Rationale**: This meets FR-023 (authorized, seekable, no full-file buffering) with the
   selected proxy. The presigned URL never leaves the Platform.
 - **Alternatives considered**: Copying the object stream through the S3 SDK: rejected because
@@ -201,10 +208,15 @@ integration test before it is relied on (constitution Principle IV).
 
 ## R10. Media inspection, preparation and limits
 
-- **Decision**: The intake workflow runs `ffprobe` against a short-lived presigned URL to
-  record the container, codecs, duration, resolution and frame rate. It accepts H.264 video
-  with AAC audio or no audio, in MP4, MOV or MKV, up to 4 hours, up to 3840×2160 pixels, and
-  up to 20 GiB. These limits can be changed in operator configuration.
+- **Decision**: The intake workflow uses `ffprobe` to record the container, codecs, duration,
+  resolution and frame rate. For inspection and preparation, `FfmpegSupervisor` gives `ffprobe`
+  and FFmpeg a loopback HTTP range endpoint provided by `MediaSourceRead`. The relay, not the
+  subprocess, uses the presigned S3 URL to stream source bytes and observe upstream read
+  failures. Intake retries when the source read fails rather than rejecting the video. If the
+  tool times out without a known source failure, `MediaSourceRead` probes a one-byte range to
+  distinguish source unavailability from a tool timeout with a readable source.
+  Intake accepts H.264 video with AAC audio or no audio, in MP4, MOV or MKV, up to 4 hours,
+  up to 3840×2160 pixels, and up to 20 GiB. These limits can be changed in operator configuration.
   - **Preparation** remuxes the video into a fast-start MP4 (FFmpeg stream copy, no
     re-encoding) when needed, and stores it as the playback rendition.
   - **Rejected videos** get a reason and a next step. For example: "Unsupported codec: import
