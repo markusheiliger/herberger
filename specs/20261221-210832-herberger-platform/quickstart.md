@@ -16,21 +16,25 @@ development prerequisites, not support claims (Principle IV).
 
 ## 1. Quality gates (Principle VI)
 
-```powershell
-dotnet format src/platform --verify-no-changes
-dotnet build src/platform -warnaserror
-npm --prefix src/platform/src/Herberger.Platform.ManagementUi run lint
-npm --prefix src/platform/src/Herberger.Platform.ManagementUi run typecheck
-```
+1. Follow [Prepare Platform](../../src/platform/actions/prepare/README.md) from the repository
+   root to restore the .NET and npm packages and install Playwright Chromium and its dependencies.
+2. Follow [Build Platform](../../src/platform/actions/build/README.md) to run the quality gates
+   and build the .NET solution, the Management UI and the local `herberger-platform:ci` image.
 
 **Expected**: no formatting changes, no warnings, and no lint or type errors.
 
 ## 2. Automated suites (Principle VII)
 
+After §1, follow the [AppHost HTTPS prerequisites](../../src/platform/src/Herberger.Platform.AppHost/README.md#development-prerequisites)
+to trust the development certificate for the Aspire smoke test. On Linux, keep `SSL_CERT_DIR`
+set in the shell that runs the integration suite. Then run the suites below as described in
+[Test Platform](../../src/platform/actions/test/README.md). Compose smoke tests use the local
+`herberger-platform:ci` image; Playwright's default setup uses the built API and UI.
+
 ```powershell
-dotnet test src/platform/tests/unit
-dotnet test src/platform/tests/integration   # Testcontainers: PostgreSQL + RustFS
-dotnet test src/platform/tests/contract      # drift + shape checks against src/shared/platform-api and the Management API document
+dotnet test --project src/platform/tests/unit/Herberger.Platform.UnitTests --no-build
+dotnet test --project src/platform/tests/integration/Herberger.Platform.IntegrationTests --no-build
+dotnet test --project src/platform/tests/contract/Herberger.Platform.ContractTests --no-build
 npm --prefix src/platform/src/Herberger.Platform.ManagementUi test
 npm --prefix src/platform/src/Herberger.Platform.ManagementUi run e2e   # Playwright + axe
 ```
@@ -40,7 +44,8 @@ npm --prefix src/platform/src/Herberger.Platform.ManagementUi run e2e   # Playwr
 | Scenario | Proves | Where |
 |---|---|---|
 | A fresh database is migrated; running `initialize` twice leaves the second run without changes | FR-035, FR-036 | integration |
-| A failing migration, a missing secret, or an old schema version keeps `/health/ready` at `503` and returns `503 not-ready` for API calls | User Story 1, scenarios 2, 3 and 5; SC-001 | integration |
+| A missing or unreadable required runtime secret makes `initialize` or Platform startup exit nonzero. The diagnostic names the secret without exposing its value, and no ready listener is available. | User Story 1, scenario 3; FR-043 | `SecretsTests.cs` |
+| With the Platform listener running, incomplete or failed initialization (including a failed migration or an older schema) makes `/health/ready` return HTTP `503` and API calls return `503 not-ready`. | User Story 1, scenarios 2 and 5; SC-001 | `ReadinessTests.cs`, `ComposeStampSmokeTests.cs` |
 | Management API responses validate against `management.v1.openapi.yaml` | FR-041, SC-009 | integration |
 | Revoking the last administrator returns `409 last-administrator` | FR-012 | unit + integration |
 | An administrator not assigned to the team on Client endpoints, a coach on another team's match, a revoked coach, and an anonymous caller are each denied and recorded as Access Denials | FR-042, SC-003 | contract |
@@ -49,13 +54,18 @@ npm --prefix src/platform/src/Herberger.Platform.ManagementUi run e2e   # Playwr
 | A `Range: bytes=1000000-` request returns `206` and streams the data, and Platform memory stays flat for a 2 GiB file | FR-023 | integration |
 | 20 concurrent claims on one job give exactly one `201` | SC-010 | contract |
 | A job credential is rejected for another job's input, for Manager endpoints and after its outcome | User Story 5, scenarios 5 and 6 | contract |
-| With the fake clock advanced 5 minutes without progress, the attempt expires, the job is available again, and the third expiry marks the job failed and queues one administrator email | FR-030, FR-038a | integration |
+| With the fake clock advanced 5 minutes without progress, the attempt expires and the job is available again. The third expiry marks the job failed and captures eligible opted-in administrators in the terminal transaction. Later transactions queue one outbox row per captured recipient in bounded pages and checkpoint each page atomically, including across restart | FR-030, FR-038a, FR-038b | integration |
 | A duplicate outcome report creates no second artifact or workflow step | FR-031 | contract |
 | A completed analysis emails only the requesting coach; a coach who turned notification emails off receives nothing | FR-038a, FR-038b | integration (SMTP test server) |
-| When the relay is down, the triggering action still succeeds, the email ends `failed` after 3 attempts, and an administrator can retry it | Edge cases, FR-011 | integration |
+| When the relay is down, the triggering action still succeeds, the email ends `failed` after 3 attempts in total, and an administrator can retry it | Edge cases, FR-011 | integration |
+| When the relay connection drops after the message was handed over, or the Platform stops while sending, the email ends `failed` as "delivery uncertain" and is not resent automatically | FR-038a, research R17 | integration (SMTP test server) |
+| A job credential replays its stored outcome after the analysis was withdrawn; every other call with it gets `401` | User Story 5, scenario 6 | contract |
 | Revoking a Manager queues the revocation email and makes its open credentials fail | FR-038a, User Story 5, scenario 2 | integration |
 | A job reported with `resourceNeedsUnmet` is recorded as a failure | FR-028a | contract |
 | Management Web UI tasks are completed by keyboard only, with axe reporting no violations | SC-007 | e2e |
+
+The keyboard-only walkthrough runs in the default suite with deterministic fixtures (research
+R18). The manual review in §7.2 does not replace it.
 
 ## 3. Local orchestration (User Story 7)
 
@@ -87,45 +97,63 @@ against the same database). To run it by hand:
 ## 5. Compose stamp smoke test (User Story 1)
 
 The integration suite automates this check (`ComposeStampSmokeTests` starts the stamp with test
-secrets). To run it by hand:
+secrets). To run it by hand, prepare `src/platform/deploy/workload/operator.env`, the image,
+and the secret files as described in the [workload runbook](../../src/platform/deploy/workload/README.md).
+From the repository root, run these commands for direct TLS and authenticated SMTP, as configured
+in `operator.env.example`:
 
 ```powershell
-docker compose -f src/platform/deploy/workload/compose.yaml --env-file <operator.env> up -d
-docker compose -f src/platform/deploy/workload/compose.yaml ps
+docker compose --env-file src/platform/deploy/workload/operator.env -f src/platform/deploy/workload/compose.yaml -f src/platform/deploy/workload/compose.smtp-auth.yaml up -d --no-build
+docker compose --env-file src/platform/deploy/workload/operator.env -f src/platform/deploy/workload/compose.yaml -f src/platform/deploy/workload/compose.smtp-auth.yaml ps -a
 ```
 
+Keep the same `--env-file` and ordered `-f` options for startup, status, and logs. For a relay
+without authentication, clear `HERBERGER_SMTP_USERNAME` in `operator.env` and omit the SMTP
+override and password file. If a proxy terminates TLS, add
+`-f src/platform/deploy/workload/compose.reverse-proxy.yaml` or
+`-f src/platform/deploy/workload/compose.caddy.yaml` after the base file and before the SMTP
+override, if used.
+
 **Expected**:
-- `init` exits with `0` before `platform` starts, and `platform` becomes healthy.
+- `init` logs successful completion of the one-shot process before `platform` becomes healthy,
+  including when Docker restarts only `platform`.
 - `postgres` and `rustfs` publish no host ports.
-- Removing `smtp_password` from the secrets makes the next start fail with a message naming
-  the secret ([operations contract](contracts/operations.md)).
+- With a nonblank `HERBERGER_SMTP_USERNAME`, removing `secrets/smtp_password` makes the next
+  start fail with a message naming the secret (see the [operations contract](contracts/operations.md)).
 
 Whether an operator gets a fresh stamp to ready in under 30 minutes (SC-002) is a manual
 acceptance check (§7.1).
 
 ## 6. Performance check (Principle IX)
 
-`src/platform/actions/test` starts a Compose stamp with test secrets, runs the k6 scripts against it, removes it, and runs the Playwright
-timing tests in the `e2e` suite. A missed threshold fails the run. To run the k6 scripts by hand
-against a running stamp:
+`src/platform/actions/test` runs Playwright timings in the `e2e` suite, then runs the k6
+checks on a disposable Compose stamp. A missed threshold fails the run. To run the same
+Compose check from the repository root after the Build action:
 
-```powershell
-k6 run src/platform/tests/integration/Herberger.Platform.IntegrationTests/performance/management-ui.js
-k6 run src/platform/tests/integration/Herberger.Platform.IntegrationTests/performance/media-range.js
+```bash
+python src/platform/actions/test/performance.py
 ```
+
+To run only k6 against an existing test stamp, follow the
+[performance guide](../../src/platform/tests/integration/Herberger.Platform.IntegrationTests/performance/README.md).
 
 **Expected**:
 - Management actions: visible acknowledgement within 100 ms and 95% complete within 1 second
   (Playwright timings, SC-006).
 - Management HTTP reads: 95% complete within 1 second (k6).
 - Media range reads: first byte within 500 ms (k6, SC-005).
-- The Platform container stays under 1 GiB of memory (research R16).
+- Authenticated media playback and seek: each within 2 s on the local stamp (k6 browser, SC-005).
+- The Platform container stays within 1 GiB with no OOMs or restarts, and the run observes two
+  live FFmpeg or ffprobe processes overlapping an authenticated batch from ten distinct Staff
+  Managers (research R16).
 
 ## 7. Manual acceptance checks
 
 These success criteria can only be verified by a person. Reviewers carry them out during pull
-request review, before merge, and fill in the results table. They never replace the automated
-tests above (Principle VII).
+request review, before merge, and post the filled-in results table in the review that approves
+the merge. They never replace the automated tests above (Principle VII). Research R17 states
+which evidence closes each check and which checks belong to a release or to the Staff
+features instead.
 
 ### 7.1 Operator brings a fresh stamp online (SC-002)
 
@@ -158,5 +186,23 @@ tests above (Principle VII).
 3. Pass when the three steps take under 3 minutes in total without assistance.
 
 | Date | Reviewer | Administrator | Combined active time | Result |
+|---|---|---|---|---|
+| | | | | |
+
+## 8. Deployment acceptance check
+
+This check depends on a club's own network and playback device, so it is carried out when a
+club's stamp is deployed, not before merge (research R17). The automated gate for this feature
+is the local Compose check in §6. The release checklist (`docs/platform-release-checklist.md`)
+asks for the recorded result.
+
+### 8.1 Media latency on the club's network (SC-005)
+
+1. On the club's network, sign in to the Client as a coach of a team with an accepted video.
+2. Start playback, then seek to three different positions, timing each from the request until
+   the picture moves.
+3. Pass when playback and every seek start within 2 seconds.
+
+| Date | Club | Network and playback device | Slowest start | Result |
 |---|---|---|---|---|
 | | | | | |

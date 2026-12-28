@@ -8,7 +8,13 @@ bytes live in the object store, never in the database. A stamp serves exactly on
 (FR-034), so tables carry no club key.
 
 **Conventions**:
-- **Identifiers**: UUIDv7 primary keys (`id`).
+- **Identifiers**: Platform-generated entity IDs use UUIDv7 (`Ids.New`). Management accepts
+  caller-selected UUIDs unchanged for member invitations, team creation and Staff Manager
+  registration; these UUIDs need not be v7. See the
+  [Management creation recovery rules](contracts/management-api.md#administration).
+  Storage keys are defined by the migrations and need not be single UUIDs: for example,
+  Team Assignment and Upload Part use composite keys and Data Protection Key uses an
+  integer identity.
 - **Timestamps**: `timestamptz` columns written from the Platform's `TimeProvider`.
 - **Optimistic concurrency**: `version` integers on records that the Web UI or the Client
   edits.
@@ -30,7 +36,7 @@ A person with an account in the club.
 
 | Field | Type | Rules |
 |---|---|---|
-| `id` | uuid | |
+| `id` | uuid | Uses the invitation's `creationId` unchanged if supplied; otherwise Platform-generated UUIDv7, including at bootstrap |
 | `email` | citext | Required, unique, valid address |
 | `display_name` | text | Required, 1–120 characters |
 | `is_administrator` | boolean | Required, default `false`; grants the Management Web UI and nothing extra in the Client (FR-004) |
@@ -44,8 +50,12 @@ A person with an account in the club.
 | `version` | integer | Optimistic concurrency |
 
 **Rules**:
-- At least one member with `is_administrator = true` and `status = active` must always exist.
-  The rule is enforced in the same transaction as the change (FR-012).
+- Initialization provisions the first administrator as an `invited` member and queues an
+  activation email. An existing invited or active administrator satisfies the bootstrap check.
+- After activation, a demotion or revocation cannot remove the last active administrator
+  (FR-012). `AdministratorWrite` takes a transaction-scoped advisory lock before rechecking the
+  caller; `MembersEndpoints` counts only members with `is_administrator = true` and
+  `status = active` in that same transaction before applying the change.
 - A revoked member's next request is rejected. Each request compares `status` and
   `security_stamp` (research R2).
 
@@ -88,7 +98,7 @@ A group within the club that coaches are assigned to.
 
 | Field | Type | Rules |
 |---|---|---|
-| `id` | uuid | |
+| `id` | uuid | Uses the `creationId` unchanged if supplied; otherwise Platform-generated UUIDv7 |
 | `name` | text | Required, 1–120 characters, unique among non-archived teams |
 | `archived_at` | timestamptz | Null while active; archiving hides the team from coaches (FR-026) |
 | `version` | integer | |
@@ -96,7 +106,7 @@ A group within the club that coaches are assigned to.
 ## Team Assignment
 
 Links a member to a team they coach; any member who isn't revoked can be assigned, including
-administrators.
+administrators. The composite primary key is `(team_id, member_id)`; there is no separate ID.
 
 | Field | Type | Rules |
 |---|---|---|
@@ -130,7 +140,7 @@ A resumable upload of a video or a job artifact (research R5).
 | `target_key` | text | The object-store key; never returned to callers |
 | `s3_upload_id` | text | Internal |
 | `declared_size` | bigint | At most the configured limit (20 GiB by default) |
-| `parts` | one row per part | Part number (1–10,000), ETag and size |
+| `parts` | one `upload_part` row per part | Composite primary key `(upload_session_id, part_number)`; part number (1–10,000), ETag and size |
 | `status` | enum `open` \| `completed` \| `aborted` | |
 | `last_activity_at` | timestamptz | Sessions inactive for 24 hours are aborted |
 
@@ -155,6 +165,32 @@ Uploaded match footage.
 **State transitions**: `pending → accepted`; `pending → rejected`. Only an `accepted` video
 can be analysed (FR-025).
 
+## Media Deletion
+
+The background removal of stored objects after an administrator deletes a video (including its
+analyses' artifacts) or a single artifact (FR-026). The content is hidden as soon as the
+deletion is accepted; this record tracks the cleanup that follows (see
+[Management API: Media](contracts/management-api.md)).
+
+| Field | Type | Rules |
+|---|---|---|
+| `id` | uuid | The operation ID returned in the deletion's `Location` |
+| `video_id` | uuid → Video | Set when a video is deleted |
+| `artifact_id` | uuid → Artifact | Set when a single artifact is deleted; exactly one of `video_id` and `artifact_id` is set |
+| `requested_by` | uuid → Member | The administrator who deleted the content |
+| `requested_at` | timestamptz | |
+| `status` | enum `pending` \| `retrying` \| `completed` | See state transitions below |
+| `discovering` | boolean | `true` until every stored object of the deleted content has been found |
+| `total_objects` | integer | Objects found so far; at least 0 |
+| `remaining_objects` | integer | 0 to `total_objects`; can reach 0 while `discovering` is still `true` |
+| `objects` | one `media_deletion_object` row per stored object | Primary key `(media_deletion_id, object_key)`; `removed_at` is set once removal is confirmed |
+| `completed_at` | timestamptz | Set with `completed` |
+
+**State transitions**: `pending → retrying` (a storage error; the Platform retries
+automatically); `retrying → pending` (the next removal succeeds); `pending → completed` (only
+when `discovering` is `false` and `remaining_objects` is 0). Object keys are never returned to
+callers.
+
 ## Analysis
 
 The durable record of one analysis request for one video.
@@ -167,7 +203,7 @@ The durable record of one analysis request for one video.
 | `workflow_instance_id` | text | The Workflow Core instance |
 | `stage` | enum `waiting` \| `detecting` \| `rendering` \| `completed` \| `failed` \| `withdrawn` | |
 | `stage_changed_at` | timestamptz | Shown to coaches (FR-033) |
-| `failure_reason` | text | User-safe; set when the analysis failed |
+| `failure_reason` | text | User-safe and Platform-authored from the known cause of the final failure (research R17); never caller-supplied text. Set only when the analysis failed |
 
 **State transitions**:
 - `waiting → detecting` (a detection attempt was claimed) → `waiting` (the attempt failed and
@@ -201,7 +237,8 @@ One unit of work within an analysis.
 - `claimed → available`: the attempt failed or its claim expired, and fewer than 3 attempts
   have been made.
 - `claimed → failed`: the attempt failed or expired on the third attempt. This is a final
-  failure: administrators are emailed (FR-038a).
+  failure: the terminal transaction captures the eligible opted-in administrators at
+  failure time for later delivery through the email outbox (FR-038a, FR-038b).
 - `available` or `claimed → withdrawn`: the analysis was withdrawn.
 
 ## Job Attempt
@@ -218,14 +255,17 @@ One claim of a job by a Staff Manager.
 | `claimed_at` | timestamptz | |
 | `last_progress_at` | timestamptz | Each progress report renews the claim |
 | `progress_percent` | smallint | 0–100, optional |
-| `ended_at` | timestamptz | Once set, the credential is invalid |
+| `ended_at` | timestamptz | Once set, ordinary job access ends; only stored-outcome replay may remain |
 | `result` | enum `succeeded` \| `failed` \| `expired` \| `withdrawn` | Null while running |
 | `outcome_payload` | jsonb | The first reported outcome; a duplicate report returns it (FR-031) |
 
 **Rules**: A claim expires when `last_progress_at` (or `claimed_at` before the first report)
-is 5 minutes old (FR-030). The credential works only while `ended_at` is null, and only for
-this attempt's job. After the attempt ends, it works only for a repeated outcome report, which
-returns `outcome_payload` (FR-031).
+is 5 minutes old (FR-030). Ordinary access requires an open, unexpired attempt and is scoped
+to that attempt's job (FR-029). After the attempt ends, only the mapped `POST /api/staff/v1/job/outcome`
+can accept the credential to replay an existing `outcome_payload`. Replay returns the stored
+outcome unchanged and does not advance the workflow (FR-031). Replay also works after the
+analysis was withdrawn (User Story 5, scenario 6). See the
+[Staff credential lifetime contract](contracts/staff-api.md#credential-lifetime).
 
 ## Artifact
 
@@ -251,20 +291,26 @@ A trusted contributor's Manager.
 
 | Field | Type | Rules |
 |---|---|---|
-| `id` | uuid | |
+| `id` | uuid | Uses the `registrationId` unchanged if supplied; otherwise Platform-generated UUIDv7 |
 | `display_name` | text | Required |
 | `contact_email` | citext | Required; receives the revocation email (FR-010, FR-038a) |
 | `secret_hash` | bytea | The secret is shown only once (research R3) |
 | `status` | enum `active` \| `revoked` | |
 | `registered_by`, `registered_at`, `revoked_by`, `revoked_at` | | Audit fields |
 | `last_seen_at` | timestamptz | |
+| `settlement_status` | enum `pending` \| `retrying` \| `completed` | Null while active; set to `pending` on revocation |
 
-Revoking a registration ends every open attempt it claimed (each is counted as a failed
-attempt) and invalidates its job credentials.
+Revoking a registration removes its access and invalidates its job credentials at once. Its
+open attempts then end in the background, each counted as a failed attempt; `settlement_status`
+moves `pending → retrying` on a storage or database error, back to `pending` when the next try
+succeeds, and to `completed` once no open attempt remains. It is reported as `settlementStatus`,
+independently of the revocation email (see [Management API](contracts/management-api.md)).
 
 ## Email Delivery
 
-The email outbox (research R11).
+The email outbox (research R11). Most notification triggers insert delivery rows directly
+in their event transaction. For final job failure, later transactions insert one row per
+captured recipient in bounded pages, checkpointing each page atomically with its inserts.
 
 | Field | Type | Rules |
 |---|---|---|
@@ -272,13 +318,48 @@ The email outbox (research R11).
 | `template` | enum `invitation` \| `recovery` \| `analysis-completed` \| `analysis-failed` \| `job-failed` \| `manager-revoked` | |
 | `recipient` | citext | |
 | `model` | jsonb | Template values; no secrets except single-use tokens, which are removed once the email is sent |
-| `status` | enum `queued` \| `sent` \| `failed` | |
-| `attempt_count` | integer | Up to 3 automatic attempts |
+| `status` | enum `queued` \| `sending` \| `sent` \| `failed` | |
+| `attempt_count` | integer | 1–3 automatic attempts in total |
 | `next_attempt_at` | timestamptz | |
-| `last_error` | text | Shown to administrators |
+| `sending_until` | timestamptz | Lease of the attempt in progress; committed before the relay is contacted |
+| `last_error` | text | Shown to administrators; "Delivery uncertain" when the relay may have accepted the message |
 
-**State transitions**: `queued → sent`; `queued → queued` (an automatic retry);
-`queued → failed`; `failed → queued` (an administrator retries).
+**State transitions**: `queued → sending` (committed before contacting the relay);
+`sending → sent`; `sending → queued` (the relay refused it, and fewer than 3 attempts were
+made); `sending → failed` (the third refusal, or an uncertain acceptance: the connection
+dropped after the message was handed over, or the lease expired while `sending`);
+`failed → queued` (an administrator retries). An uncertain acceptance is never retried
+automatically, so no recipient gets the same email twice without an administrator's decision
+(research R17).
+
+## Email Retry Receipt
+
+Tracks one administrator retry of a failed delivery that supplied an `operationId` (see
+[Management API: Email](contracts/management-api.md)).
+
+| Field | Type | Rules |
+|---|---|---|
+| `email_delivery_id` | uuid → Email Delivery | Primary key with `operation_id` |
+| `operation_id` | uuid | Supplied by the caller; resubmitting the same pair returns this receipt without queuing again |
+| `status` | enum `queued` \| `sent` \| `failed` | `queued` from the retry until the attempts it started end (also while the delivery is `sending`); then `sent` or `failed` and never changed again |
+| `created_at` | timestamptz | |
+
+A later retry of the same delivery creates a new receipt; an earlier `failed` receipt stays
+`failed`.
+
+## Job Failure Recipient
+
+The administrators captured when a job finally fails (research R11, FR-038a, FR-038b).
+
+| Field | Type | Rules |
+|---|---|---|
+| `job_id` | uuid → Job | Primary key with `member_id` |
+| `member_id` | uuid → Member | An active administrator with `notification_emails_enabled` on at capture time |
+| `captured_at` | timestamptz | Written in the transaction that marks the job failed |
+| `enqueued_at` | timestamptz | Null until the recipient's `job-failed` Email Delivery is inserted; set in the same transaction, which is the page checkpoint |
+
+Later transactions enqueue recipients with a null `enqueued_at` in bounded pages, so a restart
+resumes without duplicates.
 
 ## Access Denial
 
@@ -295,8 +376,27 @@ The audit trail for FR-005.
 
 ## Data Protection Key
 
-ASP.NET Core Data Protection keys persisted in PostgreSQL (research R2), stored as
-`(friendly_name, xml)`.
+ASP.NET Core Data Protection keys persisted in PostgreSQL (research R2), with a
+database-generated integer identity `id` as the primary key and `friendly_name` and
+`xml` as the key data.
+
+## Startup Marker
+
+The initialization result for one Platform startup (research R8, R18). It is not a database
+table: it must be readable before any migration has run. The `init` supervisor writes it as a
+status file on a volume shared with `platform`, and the readiness gate reads it (see
+[Operations: Readiness](contracts/operations.md#readiness)).
+
+| Field | Type | Rules |
+|---|---|---|
+| `startup_id` | text | Identifies the Platform startup the result belongs to; a result for another startup is ignored |
+| `state` | enum `running` \| `succeeded` \| `failed` \| `exited` | `succeeded` only after the supervisor confirms that `initialize` exited with code 0; `failed` when it exited naming a failed step; `exited` for any other nonzero exit |
+| `failed_step` | text | Required when `failed`; the step named in contracts/operations.md `initialize` command |
+| `written_at` | timestamptz | |
+
+Only `succeeded` for the current `startup_id` can open readiness. A missing or unreadable marker
+reports `dependency-unavailable` with `check: bootstrap`; `failed` and `exited` report
+`initialization-failed`.
 
 ## Relationships
 
@@ -315,17 +415,30 @@ erDiagram
     MEMBER ||--o{ ANALYSIS : requests
     MEMBER ||--o{ MEMBER_TOKEN : has
     MEMBER ||--o{ MEMBER_REFRESH_TOKEN : has
+    VIDEO ||--o| MEDIA_DELETION : "is removed by"
+    ARTIFACT ||--o| MEDIA_DELETION : "is removed by"
+    EMAIL_DELIVERY ||--o{ EMAIL_RETRY_RECEIPT : "is retried as"
+    JOB ||--o{ JOB_FAILURE_RECIPIENT : notifies
+    MEMBER ||--o{ JOB_FAILURE_RECIPIENT : "is captured as"
 ```
 
 ## Authorization Rules
 
-These rules are implemented in `Herberger.Platform.Domain` and checked before any data is
-read (FR-003).
+Authorization is enforced in layers and checked before any club data is read or changed
+(FR-003). API policies select the credential scheme and
+required role for each protected endpoint. `MemberValidationHandler` rechecks the member's
+status, security stamp and, where required, administrator access; `StaffCredentialHandler`
+validates the Manager registration or job attempt. Resource-scoped queries enforce read access:
+for example, `CanCoachTeamQuery` requires an assignment to a non-archived team. Transactional
+guards recheck authorization for protected writes: `CoachWriteAccess` rechecks the caller and
+team or match scope, and `AdministratorWrite` rechecks administrator access before applying the
+write in the same transaction.
 
 | Caller | May access |
 |---|---|
 | Administrator (`is_administrator`) | All Management operations. On Client endpoints, exactly the same access as any other member (FR-004, FR-013). |
 | Member on Client endpoints (coach) | Teams they are assigned to that aren't archived, and those teams' matches, videos, analyses and artifacts that aren't archived or deleted. Their own notification setting. |
-| Staff Manager (active) | Job discovery (kind and resource needs only), claiming, and releasing its own claims. |
+| Staff Manager (active) | Its own registration, job discovery (only job ID, kind, resource needs and next attempt number), claiming, and releasing its own claims. Claimed inputs require the separate job credential for that attempt. |
 | Job credential (open attempt) | That job's descriptor and input media, progress and outcome reports, and artifact uploads for that attempt. |
+| Job credential (ended attempt with a stored outcome) | Only the mapped `POST /api/staff/v1/job/outcome` can replay that attempt's stored outcome unchanged; no ordinary job access. |
 | Anyone else | Health endpoints and the sign-in, invitation and recovery flows. |

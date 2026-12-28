@@ -29,9 +29,18 @@ name another job (User Story 5, scenario 5).
 |---|---|---|
 | `GET /job` | Job descriptor | `{ jobId, kind, attemptNumber, claimExpiresAt, inputs: [{ inputId, kind, contentType, sizeBytes }], resourceNeeds }`. Render jobs also receive the detection-results input. |
 | `GET /job/inputs/{inputId}` | Stream one input | Range requests supported. Only inputs listed in the descriptor; `404` for anything else. |
-| `POST /job/progress` | Report progress | `{ percent?, message? }`. Renews the claim for 5 more minutes (FR-030). Returns `{ claimExpiresAt }`. |
-| `POST /job/artifacts/uploads` (and its part, status and complete endpoints) | Upload a result | Conventions § Upload sessions. `kind` must match the job: `detection-results` for detection jobs, `overlay-video` for render jobs. `contentType` must be `application/json` for detection results and `video/mp4` for the overlay, the types the Client is served. |
-| `POST /job/outcome` | Report the final outcome | `{ result: "succeeded" \| "failed", artifactUploadIds?: [...], failureReason?, resourceNeedsUnmet?: bool }` → `200` with the stored outcome. Idempotent: a repeated report returns the first stored outcome and changes nothing (FR-031). Artifacts from another attempt are rejected with `409`. A report with `resourceNeedsUnmet: true` is recorded as a failure (FR-028a). |
+| `HEAD /job/inputs/{inputId}` | Get the input's headers without streaming it | Same attempt credential and input scope as GET (`401` for an invalid credential, `404` for an input outside the descriptor). See [Media reads](http-conventions.md#media-reads) for bodyless responses, range and conditional requests, and response headers. |
+| `POST /job/progress` | Report progress | `{ percent? }`. Renews the claim for 5 more minutes (FR-030). Returns `{ claimExpiresAt }`. |
+| `POST /job/artifacts/uploads` | Start an artifact upload session | [Upload sessions](http-conventions.md#upload-sessions). Required `kind` and `contentType` must match the job: `detection-results` and `application/json` for detection, `overlay-video` and `video/mp4` for rendering. |
+| `PUT /job/artifacts/uploads/{uploadId}/parts/{partNumber}` | Send or replace one part | Raw body; returns `204`. |
+| `GET /job/artifacts/uploads/{uploadId}` | Show upload progress | Returns the session status and received part numbers for resuming. |
+| `POST /job/artifacts/uploads/{uploadId}/complete` | Finish the upload | `200` with the completed upload receipt (`uploadId`, `status: "completed"`, `receivedParts`). Repeating completion with an active job credential returns the same receipt. Completion does not publish the artifact. |
+| `DELETE /job/artifacts/uploads/{uploadId}` | Cancel an open upload | Returns `204`; the session is `aborted`. |
+| `POST /job/outcome` | Report the final outcome | `{ result: "succeeded" \| "failed", artifactUploadIds?: [...], resourceNeedsUnmet?: bool }` → `200` with the stored outcome. Success requires exactly one completed upload of the expected kind owned by this attempt; otherwise the Platform returns `409`. An accepted successful outcome publishes the artifact. A repeated report returns the first stored outcome and changes nothing (FR-031). A report with `resourceNeedsUnmet: true` is recorded as a failure (FR-028a). The Platform writes the failure reason itself from the known cause; Staff send no free text (research R17). |
+
+If `GET /job` cannot load input metadata, known dependency outages return
+`503 dependency-unavailable` with `Retry-After`; unexpected failures return `500 unexpected`.
+Neither response ends the claim, and the caller can retry while the claim is active.
 
 ## Credential lifetime
 
@@ -39,7 +48,8 @@ name another job (User Story 5, scenario 5).
 |---|---|
 | Outcome reported | Valid only for repeated `POST /job/outcome` calls, which return the stored outcome; all other calls, including `GET /job`, get `401` |
 | No progress for 5 minutes | The attempt is `expired` and every call gets `401` |
-| Analysis withdrawn, or the Manager is revoked | Every call gets `401` |
+| Analysis withdrawn | Every call gets `401`, except a repeated `POST /job/outcome` for an attempt that already reported one, which returns the stored outcome (User Story 5, scenario 6) |
+| The Manager is revoked | Every call gets `401` |
 
 ## Contract tests (FR-041, FR-042)
 

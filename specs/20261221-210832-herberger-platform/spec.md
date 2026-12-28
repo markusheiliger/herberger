@@ -407,7 +407,9 @@ Management Web UI and Client contract against it.
 - **FR-032**: The Platform MUST NOT perform detection or rendering itself; it MUST only
   coordinate the jobs and store their results.
 - **FR-033**: Workflow stage, last change time, failure reason and results MUST be visible to
-  authorized coaches (for their matches) and to administrators (for the whole club).
+  authorized coaches for their matches. Administrators MUST see the stage, last change time,
+  failure reason and each result's kind and size for the whole club; reviewing result content
+  stays in the desktop Client (FR-013).
 
 #### Operation
 

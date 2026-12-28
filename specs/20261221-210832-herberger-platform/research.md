@@ -63,12 +63,16 @@ integration test before it is relied on (constitution Principle IV).
 - **Decision**: Registering a Manager issues a 256-bit random secret, shown once. The Platform
   stores only its SHA-256 hash, together with the contributor's contact email. Claiming a
   job issues a separate 256-bit job credential, stored as a hash. It is bound to one job
-  attempt and becomes invalid when that attempt succeeds, fails, is withdrawn or expires
-  (FR-029). Both credentials are sent as bearer tokens with distinct prefixes (`hm_` for
-  Managers, `hj_` for jobs) and are checked against PostgreSQL on every request.
+  attempt. Ending the attempt stops ordinary job access (FR-029). An ended attempt with a
+  stored outcome can use its credential only to replay the mapped `POST /job/outcome`, which
+  returns that outcome unchanged (FR-031). Both credentials are sent as bearer tokens with
+  distinct prefixes (`hm_` for Managers, `hj_` for jobs) and are checked against PostgreSQL on
+  every request.
 - **Rationale**: Random 256-bit secrets need only a fast hash. Checking the database on each
   request makes revocation and expiry immediate (User Story 5, scenarios 2, 6 and 7). Binding
-  a credential to one attempt keeps a retried job's previous credential from working.
+  a credential to one attempt keeps it from granting access to a later attempt. The replay
+  exception lets the original caller recover the result of a report whose response was lost
+  without creating another artifact or advancing the workflow again.
 - **Alternatives considered**: Signed, self-contained job tokens: rejected because they
   cannot be revoked before they expire. Client certificates for Managers: rejected as too
   complex for contributors to operate.
@@ -101,9 +105,14 @@ integration test before it is relied on (constitution Principle IV).
 - **Decision**: Uploads use upload sessions. The caller creates a session, sends numbered
   parts of 8–64 MiB, and then completes the session. Each part is streamed directly into an
   S3 multipart-upload part, so the Platform never buffers a whole file. Re-sending a part
-  replaces it, which makes retries safe. Media becomes visible only when the session is
-  completed (FR-019). Sessions inactive for 24 hours are aborted, and their parts are removed.
-  Staff Containers upload artifacts the same way, using their job credential.
+  replaces it, which makes retries safe. Client completion returns `202` with the video ID
+  for pending inspection (FR-019); playback requires acceptance. Staff Containers use their
+  job credential and specify `kind` and `contentType`: `detection-results` with
+  `application/json`, or `overlay-video` with `video/mp4`. Staff completion returns `200`
+  with a completed upload receipt; only acceptance of a successful job outcome referencing
+  the upload publishes the artifact (FR-031). Repeated completion returns the original
+  result while the caller remains authorized. Callers can cancel open sessions; sessions
+  inactive for 24 hours are aborted and their parts removed.
 - **Rationale**: This mechanism needs no extra dependency, maps one-to-one onto S3 multipart
   uploads, and makes interrupted uploads resumable.
 - **Alternatives considered**: The tus protocol through `tusdotnet`: rejected because it adds a
@@ -112,10 +121,17 @@ integration test before it is relied on (constitution Principle IV).
 
 ## R6. Media reads
 
-- **Decision**: An endpoint authorizes each media read, then uses YARP's `IHttpForwarder` to
-  forward it to a short-lived (60-second) presigned GET URL on the internal object-store
-  network. `Range`, `If-Range` and conditional headers pass through, so callers can seek; the
-  response streams back unchanged. A cancelled request cancels the upstream request.
+- **Decision**: An endpoint authorizes each media read, then `MediaReadForwarder` uses YARP's
+  `IHttpForwarder` to forward GET or HEAD to a method-specific, 60-second presigned URL on the
+  internal object-store network. `Range`, `If-Range` and conditional headers pass through.
+  Successful GET bodies stream, including `206 Partial Content` for range reads; HEAD is
+  bodyless. The forwarder preserves media metadata such as `ETag` but strips `x-amz-*`,
+  `Server`, `Location`, `Content-Location` and `Link` from copied response headers.
+  It never forwards store error bodies: GET returns Platform-authored problems for failed
+  preconditions (`412`) and unsatisfiable ranges (`416`), while HEAD returns those statuses
+  without a body. Both retain `Content-Range: bytes */length` on `416` when supplied by storage.
+  A cancelled request cancels the upstream request. See
+  [Media reads](contracts/http-conventions.md#media-reads).
 - **Rationale**: This meets FR-023 (authorized, seekable, no full-file buffering) with the
   selected proxy. The presigned URL never leaves the Platform.
 - **Alternatives considered**: Copying the object stream through the S3 SDK: rejected because
@@ -129,18 +145,22 @@ integration test before it is relied on (constitution Principle IV).
   dependency, not direct EF use in Platform code. Two workflow definitions exist:
   - **Media intake**: inspect the upload, prepare derived media, then accept or reject the
     video.
-  - **Analysis**: create a detection job, wait for its outcome event, create a render job,
-    wait for its outcome event, then complete. A final failure or a withdrawal ends the
-    workflow.
+  - **Analysis**: create a detection job and wait for `job-attempt-ended` events keyed by job
+    ID until the job succeeds or fails permanently. On detection success, create a render
+    job and wait the same way. On render success, complete the analysis. A final failure
+    or a withdrawal ends the workflow.
 
   Job claiming, expiry and attempt counts live in Platform tables accessed with Dapper, not in
   Workflow Core. A hosted service checks claims every 30 seconds using the Platform's
-  injectable `TimeProvider` (so tests stay deterministic). It expires claims that have not
-  reported progress for 5 minutes and publishes a job-attempt-failed event to the workflow.
+  injectable `TimeProvider` (so tests stay deterministic). After 5 minutes without progress
+  it ends the attempt as `expired` and publishes `job-attempt-ended` for the job (FR-030).
   Outcomes are idempotent per attempt: the first outcome is stored, and a repeated report
-  returns the stored result without publishing another event (FR-031). Workflow Core uses its
-  default single-node lock and queue providers, which match the one-Platform-per-stamp
-  deployment.
+  returns the stored result without publishing another event (FR-031). Independently of
+  outcome reports, the reconciler can publish another `job-attempt-ended` wake-up for
+  unconsumed job state, and the withdrawal dispatcher uses the same event for queued
+  withdrawals. The workflow re-reads persisted state on each wake-up, so replay does not
+  advance it twice (FR-027, FR-031). Workflow Core uses its default single-node lock and queue
+  providers, which match the one-Platform-per-stamp deployment.
 - **Rationale**: This is the selected embedded engine. Persisted workflows resume after a
   restart (User Story 6). Keeping claims in Platform tables makes the 5-minute and 3-attempt
   rules explicit, testable and independent of the engine's internals.
@@ -151,7 +171,7 @@ integration test before it is relied on (constitution Principle IV).
 - **Risk**: Workflow Core's compatibility with .NET 10 and its PostgreSQL provider must be
   confirmed by an integration test early in implementation. If that test fails, the outcome
   is recorded as an architecture change under Principle V; no replacement is chosen silently.
-- **Verified (T010)**: Workflow Core 3.23 with its PostgreSQL provider persists a waiting
+- **Verified by a compatibility test**: Workflow Core 3.23 with its PostgreSQL provider persists a waiting
   workflow and resumes it in a new host on .NET 10. Its EF Core migrations are generated for the
   library's `wfc` schema; a custom schema name makes EF Core 9 refuse to start with "pending model
   changes", so the Platform keeps `wfc`. This is a naming detail, not an architecture change: the
@@ -165,14 +185,24 @@ integration test before it is relied on (constitution Principle IV).
     non-zero on failure.
   - The default mode serves requests.
 
-  In Compose, the Platform service depends on the `init` service with
-  `condition: service_completed_successfully`. When it starts, the Platform also checks that
-  the database's migration version matches the latest migration it ships. Until it does,
-  readiness reports `initializing` or `initialization-failed`, and every non-health request
-  receives HTTP 503 with the problem type `not-ready` (FR-035, FR-039).
-- **Rationale**: Gating twice covers both Compose ordering and manual misuse, such as starting
-  the Platform without the `init` service. Migrations that are already applied do nothing,
-  which meets FR-036.
+  In Compose, the Platform listener starts after PostgreSQL and RustFS are healthy. The `init`
+  supervisor runs a separate one-shot `initialize` process for each Platform start, including
+  automatic restarts. Readiness requires that process to exit with code 0 for the current
+  startup attempt and that the database schema version match the latest migration the Platform
+  ships. The `/health/ready` JSON probe reports `initializing` when initialization is incomplete
+  and `initialization-failed` for a mismatched schema or failed startup step. It instead reports
+  `dependency-unavailable` with `check: bootstrap` when it cannot read the current startup
+  marker, `check: postgres` when the PostgreSQL probe fails, or `check: object-store` when the
+  object-store probe fails. Ordinary requests rejected by the gate receive `503 not-ready` with
+  `Retry-After` instead, regardless of the probe status. An unreadable startup marker closes the
+  gate even after readiness; once readiness is established, ordinary operations handle PostgreSQL
+  and object-store outages themselves (FR-035, FR-039; see
+  [Operations: Readiness](contracts/operations.md#readiness)). In local Aspire development,
+  `WaitForCompletion(initialize)` instead holds Platform startup until the separate initialization
+  resource finishes successfully.
+- **Rationale**: Starting the Compose listener before initialization completes makes failures
+  diagnosable through health endpoints without serving ordinary requests or accepting a prior
+  startup's result. Already-applied migrations do nothing, which meets FR-036.
 - **Alternatives considered**: Migrating when the Platform starts: rejected because the
   architecture requires a separate one-shot gate. A separate migration image: rejected in R1.
 
@@ -198,10 +228,15 @@ integration test before it is relied on (constitution Principle IV).
 
 ## R10. Media inspection, preparation and limits
 
-- **Decision**: The intake workflow runs `ffprobe` against a short-lived presigned URL to
-  record the container, codecs, duration, resolution and frame rate. It accepts H.264 video
-  with AAC audio or no audio, in MP4, MOV or MKV, up to 4 hours, up to 3840×2160 pixels, and
-  up to 20 GiB. These limits can be changed in operator configuration.
+- **Decision**: The intake workflow uses `ffprobe` to record the container, codecs, duration,
+  resolution and frame rate. For inspection and preparation, `FfmpegSupervisor` gives `ffprobe`
+  and FFmpeg a loopback HTTP range endpoint provided by `MediaSourceRead`. The relay, not the
+  subprocess, uses the presigned S3 URL to stream source bytes and observe upstream read
+  failures. Intake retries when the source read fails rather than rejecting the video. If the
+  tool times out without a known source failure, `MediaSourceRead` probes a one-byte range to
+  distinguish source unavailability from a tool timeout with a readable source.
+  Intake accepts H.264 video with AAC audio or no audio, in MP4, MOV or MKV, up to 4 hours,
+  up to 3840×2160 pixels, and up to 20 GiB. These limits can be changed in operator configuration.
   - **Preparation** remuxes the video into a fast-start MP4 (FFmpeg stream copy, no
     re-encoding) when needed, and stores it as the playback rendition.
   - **Rejected videos** get a reason and a next step. For example: "Unsupported codec: import
@@ -217,19 +252,24 @@ integration test before it is relied on (constitution Principle IV).
 
 ## R11. Email delivery
 
-- **Decision**: Email goes through an outbox in PostgreSQL. A notification is written in the
-  same transaction as the event that triggers it. A hosted dispatcher sends queued messages
-  through MailKit to the configured SMTP relay, retrying automatically up to 3 times
-  (after 1, 5 and 15 minutes). After that the message is marked failed and shown in the
+- **Decision**: Email goes through an outbox in PostgreSQL. Other notification triggers write
+  directly to the outbox in their event transaction. For a final job failure, the terminal
+  transaction instead captures the eligible opted-in administrators at failure time. Later
+  transactions enqueue one outbox row per captured recipient in bounded pages, checkpointing
+  each page atomically with its inserts so processing can resume without duplicates.
+  A hosted dispatcher sends queued messages
+  through MailKit to the configured SMTP relay. A message gets at most 3 automatic attempts in
+  total: the first send, then retries after 1 and 5 minutes. An uncertain relay acceptance is
+  never resent automatically (R17). After that the message is marked failed and shown in the
   Management Web UI, where an administrator can retry it (FR-011). No email is sent about a
   failed delivery. Templates are Fluid (Liquid) files embedded in `Herberger.Platform.Email`,
   rendered as HTML and plain text. Template values are HTML-encoded and include no
   user-supplied HTML, so no HTML sanitizer is needed; the sanitizer remains unselected.
-  Recipients are chosen by the domain notification rules (FR-038a), and the member's setting
-  is checked when the message is queued (FR-038b).
-- **Rationale**: The triggering action never waits for the mail relay (edge case). Writing in
-  the same transaction ensures no notification is lost and none is sent for a rolled-back
-  change.
+  Recipients are chosen by the domain notification rules (FR-038a), and member preferences
+  are checked in the triggering transaction, at enqueue or at recipient capture (FR-038b).
+- **Rationale**: The triggering action never waits for the mail relay (edge case). Committing
+  the outbox rows or the recipient snapshot with the event ensures no notification is lost
+  and none is sent for a rolled-back change.
 - **Alternatives considered**: Sending email during the request: rejected because the action
   would fail or wait whenever the relay does. Sending without automatic retries: rejected
   because a short relay outage would then require manual work from administrators.
@@ -240,9 +280,12 @@ integration test before it is relied on (constitution Principle IV).
   with Dapper and Npgsql. Each class has a matching, co-located `.sql` file compiled as an
   embedded resource, loaded through one shared `SqlResource` helper. Lists use keyset (cursor)
   pagination: 50 items per page by default and 100 at most (FR-021). Writes that must happen
-  together share an explicit transaction. Checks for concurrent changes, such as the
-  last-administrator rule and single-claim rule, use guarded `UPDATE` statements that return
-  the number of affected rows.
+  together share an explicit transaction. A fresh stamp starts with an invited first
+  administrator. After activation, administrator demotions and revocations are serialized by
+  a transaction-scoped PostgreSQL advisory lock (`AdministratorWrite`); `MembersEndpoints`
+  counts active administrators under that lock and rejects a change that would remove the
+  last one (FR-012). Single-claim writes use guarded `UPDATE` statements that return the
+  number of affected rows.
 - **Rationale**: This follows Principle III and the user's preferred embedded-SQL convention.
   Keyset pagination stays fast on large tables. Guarded updates make SC-010 (exactly one
   successful claim) deterministic.
@@ -252,11 +295,21 @@ integration test before it is relied on (constitution Principle IV).
 
 ## R13. Errors, auditing and observability
 
-- **Decision**: Every error response is an RFC 9457 problem document with a stable `type`, a
-  user-safe `title` and `detail`, and a `traceId`; it never contains stack traces or internal
-  identifiers (FR-017). A denied request returns 404 when revealing that the resource exists
-  would leak data, and 403 otherwise (FR-005). Each denial is written to an `access_denial`
-  audit table that administrators can view; entries are kept 90 days by default. Aspire
+- **Decision**: Every Platform HTTP error response with a body uses an RFC 9457 problem
+  document with a stable `type`, a user-safe `title` and `detail`, and a `traceId`; it never
+  contains stack traces or internal identifiers (FR-017). The exception is the `503`
+  status report from `GET /health/ready`: it uses `application/json` with string `status`
+  and `check` fields (FR-039). Ordinary requests rejected by the readiness gate still receive
+  `503 not-ready` with `Retry-After` (FR-035). HEAD errors have no body, as specified in
+  [HTTP conventions](contracts/http-conventions.md#errors); see R6 for media error statuses
+  and headers. Missing, invalid, revoked or expired credentials return `401 unauthenticated`.
+  An authenticated caller without permission receives `403 forbidden` when the resource's
+  existence isn't sensitive. A concealed resource returns `404 not-found`, the same response
+  as a missing resource (FR-005). These denials are written to the `access_denial` audit
+  table, which administrators can view; entries are kept 90 days by default. The
+  [Staff job outcome endpoint](contracts/staff-api.md#job-endpoints-job-job-credential) also
+  audits out-of-scope artifact upload references. It returns a non-disclosing `409 conflict`
+  without distinguishing a missing upload from one outside the attempt's scope. Aspire
   service defaults provide OpenTelemetry logs, metrics and traces, plus `/health/live` and
   `/health/ready` checks.
 - **Rationale**: This meets FR-005 and FR-017 and the constitution's rule against exposing
@@ -289,7 +342,8 @@ integration test before it is relied on (constitution Principle IV).
   - **Time**: tests use `FakeTimeProvider` instead of the wall clock.
   - **Management Web UI tests**: Vitest and Testing Library for components; Playwright with
     `@axe-core/playwright` for end-to-end and WCAG 2.2 AA checks (SC-007); Playwright timings
-    for SC-006.
+    for SC-006. The keyboard-only administration walkthrough runs in the default suite with
+    deterministic fixtures (R18).
   - **Quality gates**: `Directory.Build.props` enables nullable references, .NET analyzers
     and warnings as errors. `.editorconfig` and `dotnet format --verify-no-changes` check
     formatting. ESLint, Prettier and `tsc --noEmit` check the UI. The block's
@@ -312,9 +366,185 @@ integration test before it is relied on (constitution Principle IV).
   - **Resource budget**: the Platform container stays under 1 GiB of memory with 2 FFmpeg
     processes and 10 active Managers.
 
-  A load test with k6 covers these targets against a Compose stamp, run automatically by the
-  test action with thresholds that fail the run. They are planning baselines, not support claims.
+  - Playwright `src/platform/src/Herberger.Platform.ManagementUi/e2e/performance.spec.ts`
+    gates visible Management acknowledgement and completion (quickstart §6).
+  - `src/platform/actions/test/performance.py`
+    runs k6 against a disposable Compose stamp: Management HTTP reads complete within 1 s
+    at p95, the first byte of a range read arrives within 500 ms, and authenticated playback
+    and seek each start within 2 s. The script also gates cgroup peak memory, OOMs and
+    restarts, and requires two live FFmpeg or ffprobe processes to overlap an authenticated
+    batch from ten distinct Staff Managers (quickstart §6).
+  - [`WorkflowRecoveryTests.cs`](../../src/platform/tests/integration/Herberger.Platform.IntegrationTests/Processing/WorkflowRecoveryTests.cs)
+    and `ComposeStampSmokeTests.cs` in the same project's `Deployment` folder
+    enforce the 60-second readiness-to-recovery budget on a restarted host and Compose stamp,
+    respectively (quickstart §4).
+
+  These thresholds fail the corresponding automated checks when missed. They are planning
+  baselines, not support claims.
 - **Rationale**: These turn the spec's success criteria into budgets the Platform can measure
   (Principle IX).
 - **Alternatives considered**: No resource budget: rejected because stamps run on modest
   hardware.
+
+## R17. Decisions on questions the spec leaves open
+
+The spec fixes the behavior below only up to a quality word or an edge case. Each decision
+picks the reading that keeps the spec's intent and the published contracts consistent.
+
+- **Email after an uncertain relay acceptance** (FR-038a, "one email"):
+  - **Decision**: At most one automatic delivery. The dispatcher commits `sending` with a lease
+    before it contacts the relay. A refusal is retried automatically. When acceptance can't be
+    confirmed (the connection drops after the message was handed over, or the Platform stops
+    while `sending`), the delivery becomes `failed` with "Delivery uncertain" and is never resent
+    automatically. An administrator can retry it like any failed delivery (FR-011).
+  - **Rationale**: A duplicate notification can't be taken back; an uncertain one is visible
+    and recoverable in the existing failed-delivery flow.
+  - **Alternatives considered**: Retrying automatically: rejected because it can send the
+    same email twice without anyone deciding to.
+- **Automatic email attempts** (R11):
+  - **Decision**: 3 attempts in total: the first send, then retries after 1 and 5 minutes.
+  - **Rationale**: Matches "up to 3 automatic attempts" in the data model and the 3-attempt
+    rule for jobs.
+  - **Alternatives considered**: The first send plus 3 retries: rejected as a fourth attempt
+    the data model doesn't allow.
+- **Management sign-out** (FR-002, FR-003):
+  - **Decision**: `POST /auth/sign-out` clears the cookie with or without a valid session and
+    needs no antiforgery header. It is an explicit exception to the session and antiforgery
+    rules.
+  - **Rationale**: Signed-in members without administrator access and stale sessions must
+    always be able to sign out. Signing someone out changes no club data.
+  - **Alternatives considered**: Requiring a session and antiforgery: rejected because it
+    traps exactly the users who most need to sign out.
+- **Client logout** (FR-002, FR-006):
+  - **Decision**: `POST /auth/logout` takes `{ refreshToken }` and needs no bearer token. It
+    revokes that device's refresh token and always returns `204`.
+  - **Rationale**: A device must be able to sign out after its short-lived access token has
+    expired; `204` for any token reveals nothing about token validity.
+  - **Alternatives considered**: Requiring a current bearer token: rejected because an
+    expired access token would block logout.
+- **Concurrency of a member's own notification setting** (FR-038b, FR-007):
+  - **Decision**: The setting is a single boolean owned by the member; the last write wins
+    and no `If-Match` is needed in either API. It is a documented exception in the
+    [HTTP conventions](contracts/http-conventions.md#concurrency).
+  - **Rationale**: Only the member edits it, and a lost update is corrected by the member's
+    next toggle.
+  - **Alternatives considered**: Versioned updates: rejected as friction without protecting
+    anything.
+- **Archiving a match** (FR-007, FR-018, FR-026):
+  - **Decision**: Archive requires `If-Match` like every other update. Archiving an already
+    archived match returns `204` without checking the version.
+  - **Rationale**: Archiving withdraws analyses and hides media, so it must not act on a
+    stale view; repeating a completed archive is harmless.
+  - **Alternatives considered**: An unversioned, idempotent archive: rejected as inconsistent
+    with the general concurrency rule.
+- **Staff report text** (FR-029, FR-031, FR-033):
+  - **Decision**: Progress reports carry only a percentage, and outcomes carry no free text.
+    The Platform writes the failure reason itself from the known cause (reported failure,
+    unmet resource needs, expired claim, released claim, ran out of attempts).
+  - **Rationale**: Staff run on hardware the club doesn't control. Their text is untrusted and
+    must never become a reason shown to coaches; a field the Platform ignores would only
+    mislead Staff implementers.
+  - **Alternatives considered**: Storing bounded diagnostic text: rejected because nothing in
+    the spec consumes it and it would need sanitizing.
+- **Coach-visible status between job attempts** (User Story 4, scenario 4; FR-030, FR-033):
+  - **Decision**: A failed attempt that is retried returns the analysis to `waiting`;
+    `failureReason` is set only when the analysis finally fails. There is no separate retry
+    indicator.
+  - **Rationale**: Scenario 4 describes the final failure, which is the only state the coach
+    must act on; `stage` and `stageChangedAt` already show progress.
+  - **Alternatives considered**: An intermediate "retrying" indicator: rejected as contract
+    surface the spec doesn't ask for.
+- **Analysis results visible to administrators** (FR-013, FR-033):
+  - **Decision**: Management shows stage, timing, failure reason and each artifact's kind and
+    size, not artifact content.
+  - **Rationale**: Reviewing results is coaching work, which stays in the Client.
+  - **Alternatives considered**: Showing artifact content: rejected by FR-013.
+- **Stored outcome after withdrawal** (User Story 5, scenario 6; FR-029, FR-031):
+  - **Decision**: Withdrawal ends every use of a job credential except repeating an outcome
+    report that was already stored, which returns the stored outcome unchanged.
+  - **Rationale**: Scenario 6 lists withdrawn jobs among the finished ones that still allow
+    this replay; returning a stored outcome discloses and changes nothing.
+  - **Alternatives considered**: Ending replay on withdrawal: rejected because it contradicts
+    scenario 6.
+- **Evidence that closes the acceptance checks** (Principles IV, VII):
+  - **Decision**:
+    - **Manual checks** (SC-002, the review part of SC-007, SC-008): a reviewer other than the
+      implementer runs [quickstart](quickstart.md) §7 and posts the filled-in tables in the
+      review that approves the merge.
+    - **Media latency on a club's network** (SC-005): this feature's gate is the local Compose
+      k6 check (R16). The result on a club's own network and playback device is recorded at
+      that club's deployment, not before merge (quickstart §8).
+    - **Release qualification** (FR-045, Principle IV): the feature ships the release
+      checklist and makes no support claim. A release run and its published matrix belong to
+      the release.
+    - **Staff consumers** (User Story 5, scenario 4; User Story 7, scenario 2): the Platform-side
+      contract tests close this feature. Evidence from a real container handoff and the real
+      SDK belongs to the Staff features, which the spec puts out of scope.
+    - **Full integration suite** (Principle VII): it must finish within 30 minutes on the CI
+      runner, using parallel test collections that share one container per collection. A run
+      that doesn't finish counts as a failed run, not as missing evidence.
+  - **Rationale**: Each check names who closes it, when and with what evidence, so none is
+    left open at review.
+  - **Alternatives considered**: Leaving the evidence to the reviewer: rejected because these
+    checks are then raised again at every review.
+
+## R18. Cross-cutting rules for every endpoint and screen
+
+These rules apply across the feature from the first task, so each new endpoint or screen gets
+them when it is built rather than in a later pass.
+
+- **Errors and diagnostics** (FR-017, R13):
+  - Every failure returns a Platform-authored problem `detail` saying what the caller can do
+    next. Validation problems list each field in an `errors` map, and the UI shows each error at
+    its field.
+  - Object-store, S3 SDK, multipart and FFmpeg failures are reported without keys, URLs,
+    request IDs or raw tool output. Logs and traces redact credentials, including invitation
+    and recovery tokens in request paths.
+  - The known cause of a final analysis failure is kept as its user-safe reason (R17).
+- **Media** (FR-019 to FR-023, R5, R6):
+  - Every media `GET` has a matching `HEAD` with the same access rules and headers.
+  - Upload parts stream directly to the object store and are never buffered in full.
+    Completing an upload never publishes it (R5).
+  - Deleting media removes every stored object of the video and its analyses, including
+    playback renditions and artifacts. Cleanup confirms each removal and reports progress.
+- **Asynchronous feedback in the Management Web UI** (FR-016, SC-006):
+  - Every submission (forms, dialogs, editors, list filters and paged reads) shows pending
+    feedback within 100 ms and always ends in a final result, including for an earlier draft
+    the user has replaced and for a retried first page during live updates.
+  - A lost response is reconciled by reading the exact record by ID; submissions are never
+    replayed automatically.
+  - Live lists recover after an interrupted page load and reload explicitly after an
+    operation.
+- **Accessibility and wording in the Management Web UI** (FR-015, SC-007, Principle VIII):
+  - Automated axe scans cover every page, and a keyboard-only walkthrough covers every
+    administrative task. Both run in the default suite with deterministic fixtures (fake
+    clock, seeded sessions), never quarantined or retried.
+  - Pages reflow at 320 CSS pixels; pointer targets are at least 24×24 pixels; accessible
+    names contain the visible label.
+  - Direct entry to a page puts the first keyboard stop on its main heading. When a status
+    check replaces a control, focus moves to its result. Failures are announced assertively.
+  - Destructive actions ask for confirmation, and the confirm button names the action; this
+    includes removing administrator access. Empty lists explain what to do next, unknown
+    routes offer a way back, and permission denials name an administrator to contact without
+    disclosing whether a resource exists.
+  - Artifacts and Staff Managers use the same labels as the Client and `docs/ux-conventions.md`.
+- **Security and auditing** (FR-003, FR-005, R2, R13):
+  - Sign-in lockout state is persisted, so a restart doesn't reset it.
+  - Access Denials are kept across restarts; a transient failure to write one is retried
+    rather than dropped. Rejected invitation and recovery links are recorded as denials.
+  - The antiforgery header is named in the Management contract. Fallback routes for an
+    unknown version list the supported versions.
+  - Authorization has one live implementation per rule and no unused parallel code.
+- **Operation and tests** (FR-035, FR-036, User Story 6, Principle VII):
+  - The startup marker distinguishes a successful `initialize` exit, a failed step, and an
+    uncategorized process exit; only a successful exit for the current startup opens
+    readiness.
+  - Completed results and durable job checkpoints survive a restart, which the Compose restart
+    test checks.
+  - Test service images are pinned by digest, and a documented local sequence reproduces the
+    CI checks from a clean checkout.
+  - Memory stays within the R16 budget under concurrent video intake and Staff load.
+- **Rationale**: Each rule follows from the spec and the constitution. Building them into
+  each task avoids reworking every endpoint and screen after the fact.
+- **Alternatives considered**: Leaving them to convergence after implementation: rejected
+  because that turns into one round per occurrence across the whole feature.

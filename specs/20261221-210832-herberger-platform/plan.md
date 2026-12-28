@@ -24,6 +24,11 @@ durable processing state. It is a Linux ASP.NET Core application on .NET 10 LTS 
 - **Deploys as one Docker Compose stamp per club**: a one-shot `initialize` step must succeed
   before the Platform reports ready.
 
+This plan was revised after a first implementation of the spec, which was not merged. Its
+convergence rounds refined the contracts and data model below, and they showed which design
+questions the spec leaves open and which rules every endpoint and screen must follow from the
+start. Research R17 records the decisions on those questions, and R18 the cross-cutting rules.
+
 ## Technical Context
 
 **Language/Version**: C# on .NET 10 LTS (ASP.NET Core). TypeScript in strict mode for the
@@ -67,11 +72,12 @@ contracts.
 - **Secrets**: supplied only through key-per-file files.
 
 **Scale/Scope**: Planning baselines of up to 50 teams, 500 members and 10 concurrently active
-Staff Managers per stamp; videos up to 20 GiB and 4 hours. The deliverables are 9 .NET
-projects, 3 test projects, 2 OpenAPI contracts and a Compose stamp.
+Staff Managers per stamp; videos up to 20 GiB and 4 hours. The deliverables are eight
+production/development .NET projects, a separate React/Vite Management Web UI, three .NET
+test projects, two shared OpenAPI contracts and a Compose stamp.
 
 All Technical Context items are resolved; none still needs clarification. See
-[research.md](research.md) R1–R16.
+[research.md](research.md) R1–R18.
 
 ## Constitution Check
 
@@ -82,19 +88,20 @@ All Technical Context items are resolved; none still needs clarification. See
 | I. Component Boundaries | **Platform** work only. The Management Web UI is served by the Platform (FR-014). Detection and rendering stay in Staff Containers, and camera normalization stays in the Client (FR-024, FR-032). AppHost starts no Staff or Client resources. | Pass |
 | II. Platform-Enforced Access | **Authenticated HTTPS only**. Each request is re-checked for the member, Manager or job credential (R2, R3). Job credentials are bound to one attempt. **Private media**: media reads are authorized and proxied, and object-store URLs never leave the Platform (R6). **Isolated storage**: PostgreSQL and RustFS have no host ports. **Secrets**: key-per-file only (R9). | Pass |
 | III. Explicit Persistence and Deployment | **Stack**: PostgreSQL with Dapper and CQRS (R12), FluentMigrator in the one-shot `initialize` step that gates readiness (R8), RustFS through the S3 API only, and Workflow Core embedded (R7). **Deployment**: one Compose stamp per club. Workflow Core's PostgreSQL provider uses EF Core internally; this is a library dependency, not Platform data access. | Pass |
-| IV. Qualified Support Claims | **No support claims**: no host OS, CPU or GPU support is claimed. Releases publish the combinations they tested (FR-045). **Compatibility test**: Workflow Core on .NET 10 is verified by a test before it is relied on (R7 risk). | Pass |
+| IV. Qualified Support Claims | **No support claims**: no host OS, CPU or GPU support is claimed. Releases publish the combinations they tested (FR-045); a release qualification run belongs to the release, not to this feature (R17). **Compatibility test**: Workflow Core on .NET 10 is verified by a test before it is relied on (R7 risk). | Pass |
 | V. Reviewable Compliance | **Affected scope**: the spec lists the affected components and boundaries. **Verification**: contracts, access control, initialization and support claims each have stated checks (FR-041 to FR-045; [quickstart](quickstart.md)). **Layout extension**: the three new projects are recorded in R1. | Pass |
 | VI. Code Quality | **Build checks**: analyzers with warnings as errors, `.editorconfig`, `dotnet format`, ESLint, Prettier and `tsc` (R15). One area per project (R1). **Documentation**: contracts are documented where they are defined (OpenAPI). **Errors**: handled through problem documents (R13). | Pass |
-| VII. Testing Standards | **Real dependencies**: unit tests for domain rules; integration tests against real PostgreSQL and RustFS. **Contract tests** for every interface another component consumes (Client, Staff and Management APIs). **Deterministic**: tests use `FakeTimeProvider` and no external network. **Before merge**: the full suite passes; every check runs through `src/platform/actions/{prepare,build,test}`, on its own or in any pipeline (R15). **Tasks** are completable without a person; SC-002, the review part of SC-007 and SC-008 are manual acceptance checks ([quickstart](quickstart.md) §7) carried out at review. | Pass |
-| VIII. User Experience Consistency | **Shared conventions**: `docs/ux-conventions.md` defines terms and patterns shared with the Client (R14). **UX targets**: immediate feedback and final states, WCAG 2.2 AA checked with axe, and user-safe error text (FR-015 to FR-017). | Pass |
+| VII. Testing Standards | **Real dependencies**: unit tests for domain rules; integration tests against real PostgreSQL and RustFS. **Contract tests** for every interface another component consumes (Client, Staff and Management APIs). **Deterministic**: tests use `FakeTimeProvider` and no external network. **Before merge**: the full suite passes; every check runs through `src/platform/actions/{prepare,build,test}`, on its own or in any pipeline (R15). **Tasks** are completable without a person; SC-002, the review part of SC-007 and SC-008 are manual acceptance checks ([quickstart](quickstart.md) §7) carried out at review, with the evidence each one needs stated in R17. The full integration suite must finish within its time budget (R17). | Pass |
+| VIII. User Experience Consistency | **Shared conventions**: `docs/ux-conventions.md` defines terms and patterns shared with the Client (R14). **UX targets**: immediate feedback and final states, WCAG 2.2 AA checked with axe on every page, a keyboard-only walkthrough in the default test suite, and user-safe error text (FR-015 to FR-017; R18). | Pass |
 | IX. Performance Requirements | **Targets** stated above and measured automatically with k6 and Playwright timings, failing the test run when missed (R15, R16). **Bounded work**: lists use keyset pagination with at most 100 items; media streams. **Job resources**: jobs declare CPU, memory and GPU needs, and unmet needs fail explicitly (FR-028a). | Pass |
 
 **Post-design re-check** (after Phase 1): **Pass**. The [data model](data-model.md) and
 [contracts](contracts/) introduce no new service, store or component dependency, and keep
 `src/shared` limited to contracts. The [operations contract](contracts/operations.md) adds no
 container beyond the four documented ones. The only layout change is the three libraries from
-R1, which extend the existing one-area-per-project pattern. This is not a constitution
-deviation, so Complexity Tracking stays empty.
+R1, which extend the existing one-area-per-project pattern. The R17 decisions and R18 rules
+change contract details and add the `sending` email state, but no service, store or
+dependency. This is not a constitution deviation, so Complexity Tracking stays empty.
 
 ## Project Structure
 
@@ -103,7 +110,7 @@ deviation, so Complexity Tracking stays empty.
 ```text
 specs/20261221-210832-herberger-platform/
 ├── plan.md              # This file
-├── research.md          # Phase 0 decisions R1–R16
+├── research.md          # Phase 0 decisions R1–R18
 ├── data-model.md        # Entities, states and authorization rules
 ├── quickstart.md        # Validation guide
 ├── contracts/
@@ -149,8 +156,9 @@ src/
     │   │                                        # FluentMigrator migrations, Data Protection keys
     │   └── Herberger.Platform.Storage/          # AWSSDK.S3: multipart uploads, presigning, bucket
     ├── deploy/
-    │   ├── compose.yaml                         # platform, init, postgres, rustfs
-    │   └── README.md                            # Operator steps, secrets, configuration
+    │   └── workload/
+    │       ├── compose.yaml                     # platform, init, postgres, rustfs
+    │       └── README.md                        # Operator steps, secrets, configuration
     └── tests/
         ├── unit/Herberger.Platform.UnitTests/
         ├── integration/Herberger.Platform.IntegrationTests/   # + performance/ k6 scripts
