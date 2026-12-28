@@ -7,7 +7,7 @@ namespace Herberger.Platform.ContractTests.Client;
 /// Client teams and matches against client.v1.openapi.yaml, and the denials every caller outside the team gets
 /// (contracts/client-api.md; FR-041, FR-042, SC-003).
 /// </summary>
-[Collection(ContractDependenciesCollection.Name)]
+[Collection(ClientContractCollection.Name)]
 public sealed class ClientTeamsMatchesContractTests(PostgresFixture postgres, RustFsFixture objectStore)
 {
     private static readonly ResponseSchemaValidator _contract = ResponseSchemaValidator.Client;

@@ -11,7 +11,7 @@ namespace Herberger.Platform.ContractTests.Staff;
 /// afterwards only a repeated outcome report returns the stored outcome (User Story 5 scenarios 5 and 6, FR-029,
 /// FR-031, FR-042).
 /// </summary>
-[Collection(ContractDependenciesCollection.Name)]
+[Collection(StaffContractCollection.Name)]
 public sealed class JobCredentialIsolationTests(PostgresFixture postgres, RustFsFixture objectStore)
 {
     private static readonly ResponseSchemaValidator _contract = ResponseSchemaValidator.Staff;

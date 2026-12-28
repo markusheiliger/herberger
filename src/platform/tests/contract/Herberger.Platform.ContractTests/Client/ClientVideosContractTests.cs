@@ -7,7 +7,7 @@ namespace Herberger.Platform.ContractTests.Client;
 /// Client video uploads, details and playback against client.v1.openapi.yaml, and the denials every caller
 /// outside the team gets (contracts/client-api.md § Videos; FR-041, FR-042, SC-003).
 /// </summary>
-[Collection(ContractDependenciesCollection.Name)]
+[Collection(ClientContractCollection.Name)]
 public sealed class ClientVideosContractTests(PostgresFixture postgres, RustFsFixture objectStore)
 {
     private static readonly ResponseSchemaValidator _contract = ResponseSchemaValidator.Client;

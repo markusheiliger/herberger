@@ -7,7 +7,7 @@ namespace Herberger.Platform.ContractTests.Staff;
 /// The Staff Manager endpoints against staff.v1.openapi.yaml: discovery shows no club data, revoked or unknown
 /// Managers get 401, and concurrent claims produce exactly one winner (contracts/staff-api.md; FR-041, SC-010).
 /// </summary>
-[Collection(ContractDependenciesCollection.Name)]
+[Collection(StaffContractCollection.Name)]
 public sealed class StaffManagerContractTests(PostgresFixture postgres, RustFsFixture objectStore)
 {
     private static readonly ResponseSchemaValidator _contract = ResponseSchemaValidator.Staff;

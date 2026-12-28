@@ -9,7 +9,7 @@ namespace Herberger.Platform.ContractTests.Client;
 /// Client analyses and artifact streaming against client.v1.openapi.yaml, and the denials every caller outside
 /// the team gets (contracts/client-api.md § Analyses; FR-020, FR-025, FR-033).
 /// </summary>
-[Collection(ContractDependenciesCollection.Name)]
+[Collection(ClientContractCollection.Name)]
 public sealed class ClientAnalysesContractTests(PostgresFixture postgres, RustFsFixture objectStore)
 {
     private static readonly ResponseSchemaValidator _contract = ResponseSchemaValidator.Client;
