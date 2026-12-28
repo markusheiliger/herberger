@@ -50,13 +50,13 @@ internal static class StaffApiContract
                 },
                 Problems = [401, 404],
             },
-            ["GET /job"] = new("getJob", "The job this credential belongs to, with the inputs it may read.")
+            ["GET /job"] = new("getJob", "Read the job's declared resources and inputs. A dependency outage does not end the claim.")
             {
                 Responses =
                 {
                     [200] = R.Code("OK"),
                 },
-                Problems = [401],
+                Problems = [401, 503],
             },
             ["GET /job/inputs/{inputId}"] = new("readJobInput", "Stream one listed input; supports Range, If-Range, ETag and HEAD (research R6).")
             {
@@ -76,8 +76,13 @@ internal static class StaffApiContract
                 {
                     [200] = R.Bare("The whole input's headers"),
                     [206] = R.Bare("The requested range's headers"),
+                    [304] = R.Bare("Not modified"),
+                    [401] = R.Bare("The attempt credential is not valid"),
+                    [404] = R.Bare("The input is not listed for this attempt"),
+                    [412] = R.Bare("A conditional header didn't match"),
+                    [416] = new(ResponseSource.Code, "The range is outside the input") { Headers = { ["Content-Range"] = null } },
+                    [503] = new(ResponseSource.Code, "An input dependency is unavailable; the claim stays active") { Headers = { ["Retry-After"] = null } },
                 },
-                Problems = [401, 404],
             },
             ["POST /job/progress"] = new("reportProgress", "Report progress; renews the claim for 5 more minutes (FR-030).")
             {
@@ -132,7 +137,7 @@ internal static class StaffApiContract
                 },
                 Problems = [401, 404, 409, 503],
             },
-            ["POST /job/outcome"] = new("reportOutcome", "Report the final outcome. Idempotent; a repeated report returns the stored outcome (FR-031).")
+            ["POST /job/outcome"] = new("reportOutcome", "Report the final outcome. Success publishes exactly one completed artifact upload; repeating the report returns the stored outcome (FR-031).")
             {
                 Responses =
                 {
@@ -207,6 +212,7 @@ internal static class StaffApiContract
             },
             ["ProgressReport"] = new()
             {
+                Closed = true,
                 Properties =
                 {
                     ["percent"] = new()
@@ -247,6 +253,7 @@ internal static class StaffApiContract
             },
             ["OutcomeReport"] = new()
             {
+                Closed = true,
                 Properties =
                 {
                     ["result"] = new()
@@ -257,6 +264,10 @@ internal static class StaffApiContract
                     ["resourceNeedsUnmet"] = new()
                     {
                         Description = "True when the Manager couldn't provide the declared resources; recorded as a failure (FR-028a).",
+                    },
+                    ["artifactUploadIds"] = new()
+                    {
+                        Description = "For success, exactly one completed upload of the expected kind owned by this attempt.",
                     },
                 },
             },

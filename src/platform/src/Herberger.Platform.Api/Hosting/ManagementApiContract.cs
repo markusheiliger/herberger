@@ -374,6 +374,7 @@ internal static class ManagementApiContract
             },
             ["StaffManager"] = new()
             {
+                Optional = ["settlementStatus"],
                 Properties =
                 {
                     ["status"] = new()

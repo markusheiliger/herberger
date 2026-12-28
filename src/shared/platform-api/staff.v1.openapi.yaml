@@ -117,7 +117,7 @@ paths:
   /job:
     get:
       operationId: getJob
-      summary: The job this credential belongs to, with the inputs it may read.
+      summary: Read the job's declared resources and inputs. A dependency outage does not end the claim.
       security:
         - jobCredential: []
       responses:
@@ -129,6 +129,8 @@ paths:
                 $ref: "#/components/schemas/JobDescriptor"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
   /job/inputs/{inputId}:
     get:
       operationId: readJobInput
@@ -192,10 +194,26 @@ paths:
           description: The whole input's headers
         "206":
           description: The requested range's headers
+        "304":
+          description: Not modified
         "401":
-          $ref: "#/components/responses/Unauthenticated"
+          description: The attempt credential is not valid
         "404":
-          $ref: "#/components/responses/NotFound"
+          description: The input is not listed for this attempt
+        "412":
+          description: A conditional header didn't match
+        "416":
+          description: The range is outside the input
+          headers:
+            Content-Range:
+              schema:
+                type: string
+        "503":
+          description: An input dependency is unavailable; the claim stays active
+          headers:
+            Retry-After:
+              schema:
+                type: string
   /job/progress:
     post:
       operationId: reportProgress
@@ -343,7 +361,7 @@ paths:
   /job/outcome:
     post:
       operationId: reportOutcome
-      summary: Report the final outcome. Idempotent; a repeated report returns the stored outcome (FR-031).
+      summary: Report the final outcome. Success publishes exactly one completed artifact upload; repeating the report returns the stored outcome (FR-031).
       security:
         - jobCredential: []
       requestBody:
@@ -487,13 +505,12 @@ components:
           $ref: "#/components/schemas/ResourceNeeds"
     ProgressReport:
       type: object
+      additionalProperties: false
       properties:
         percent:
           type: ["null", integer]
           minimum: 0
           maximum: 100
-        message:
-          type: ["null", string]
     Progress:
       type: object
       required: [claimExpiresAt]
@@ -523,6 +540,7 @@ components:
           description: Must match the job; detection jobs produce detection-results and render jobs overlay-video.
     OutcomeReport:
       type: object
+      additionalProperties: false
       required: [result]
       properties:
         result:
@@ -530,11 +548,10 @@ components:
           enum: [succeeded, failed]
         artifactUploadIds:
           type: ["null", array]
+          description: For success, exactly one completed upload of the expected kind owned by this attempt.
           items:
             type: string
             format: uuid
-        failureReason:
-          type: ["null", string]
         resourceNeedsUnmet:
           type: ["null", boolean]
           description: True when the Manager couldn't provide the declared resources; recorded as a failure (FR-028a).
