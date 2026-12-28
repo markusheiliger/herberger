@@ -1,3 +1,5 @@
+SELECT pg_advisory_xact_lock(202612210001);
+
 WITH inserted AS (
     INSERT INTO app.club (id, name, created_at)
     SELECT @Id, @Name, @Now
