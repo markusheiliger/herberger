@@ -13,7 +13,7 @@ var s3SecretKey = builder.AddParameter("s3-secret-key", new GenerateParameterDef
 var postgres = builder.AddPostgres("postgres", password: postgresPassword).WithDataVolume("herberger-dev-postgres");
 var database = postgres.AddDatabase("herberger");
 
-var rustfs = builder.AddContainer("rustfs", "rustfs/rustfs", "latest")
+var rustfs = builder.AddContainer("rustfs", "rustfs/rustfs@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620")
     .WithEnvironment("RUSTFS_ACCESS_KEY", s3AccessKey)
     .WithEnvironment("RUSTFS_SECRET_KEY", s3SecretKey)
     .WithEnvironment("RUSTFS_VOLUMES", "/data")
@@ -29,15 +29,24 @@ var initialize = builder.AddDotnetProject("initialize", PlatformProject)
 
 var platform = builder.AddDotnetProject("platform", PlatformProject)
     .WithHttpEndpoint(name: "http")
+    .WithHttpsEndpoint(name: "https")
     .WithPlatformConfiguration(database, rustfs, s3AccessKey, s3SecretKey)
-    .WithHttpHealthCheck("/health/ready")
+    .WithHttpHealthCheck("/health/ready", endpointName: "http")
     .WaitForCompletion(initialize);
 
+#pragma warning disable ASPIRECERTIFICATES001 // Aspire configures the localhost certificate for Vite in development only.
 var managementUi = builder.AddViteApp("management-ui", "../Herberger.Platform.ManagementUi")
-    .WithReference(platform)
+    .WithHttpsDeveloperCertificate()
+    .WithDeveloperCertificateTrust(true)
+    .WithReference(platform.GetEndpoint("https"))
+    .WithHttpHealthCheck("/health/ready", endpointName: "http")
     .WaitFor(platform);
+#pragma warning restore ASPIRECERTIFICATES001
 
-platform.WithEnvironment("Herberger__PublicBaseUrl", managementUi.GetEndpoint("http"));
+// Aspire upgrades the Vite endpoint's scheme to HTTPS but keeps its original name.
+var managementEndpoint = managementUi.GetEndpoint("http");
+initialize.WithEnvironment("Herberger__PublicBaseUrl", managementEndpoint);
+platform.WithEnvironment("Herberger__PublicBaseUrl", managementEndpoint);
 
 builder.Build().Run();
 

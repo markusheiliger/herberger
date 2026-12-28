@@ -6,8 +6,8 @@ namespace Herberger.Platform.Api.Hosting;
 
 /// <summary>
 /// Transport security (FR-002, research R9): Kestrel serves HTTPS with the operator's certificate secret, or,
-/// in trusted reverse-proxy mode, accepts forwarded headers from the operator's proxy. Plain HTTP to the outside
-/// is only served in development.
+/// in trusted reverse-proxy mode, accepts forwarded headers from the operator's proxy. The development
+/// orchestrator supplies Kestrel's listener addresses and HTTPS certificate.
 /// </summary>
 public static class TlsAndForwardedHeaders
 {
@@ -48,12 +48,12 @@ public static class TlsAndForwardedHeaders
     {
         ArgumentNullException.ThrowIfNull(app);
         ArgumentNullException.ThrowIfNull(options);
-        if (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing"))
+        if (app.Environment.IsEnvironment("Testing"))
         {
             return app;
         }
 
-        if (options.ReverseProxy.Trusted)
+        if (options.ReverseProxy.Trusted && !app.Environment.IsDevelopment())
         {
             app.UseForwardedHeaders();
         }
