@@ -1,6 +1,7 @@
 using Herberger.Platform.Api.Problems;
 using Herberger.Platform.Domain.Common;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Herberger.Platform.UnitTests.Http;
@@ -48,7 +49,37 @@ public sealed class ProblemMappingTests
         Assert.All(ProblemTypes.All, t =>
         {
             Assert.False(string.IsNullOrWhiteSpace(t.Title));
+            Assert.False(string.IsNullOrWhiteSpace(ProblemMapping.Create(t, null).Detail));
             Assert.StartsWith("https://herberger.app/problems/", t.Type, StringComparison.Ordinal);
         });
+    }
+
+    [Theory]
+    [InlineData("validation-failed", 400)]
+    [InlineData("unsupported-version", 400)]
+    [InlineData("unauthenticated", 401)]
+    [InlineData("forbidden", 403)]
+    [InlineData("not-found", 404)]
+    [InlineData("conflict", 409)]
+    [InlineData("last-administrator", 409)]
+    [InlineData("precondition-failed", 412)]
+    [InlineData("too-large", 413)]
+    [InlineData("unsupported-media-type", 415)]
+    [InlineData("range-not-satisfiable", 416)]
+    [InlineData("precondition-required", 428)]
+    [InlineData("not-ready", 503)]
+    public void Contract_slug_maps_to_its_documented_status(string slug, int status)
+    {
+        var problem = ProblemMapping.Create(ProblemTypes.ForSlug(slug), null);
+        Assert.Equal(status, problem.Status);
+        Assert.Equal($"https://herberger.app/problems/{slug}", problem.Type);
+    }
+
+    [Fact]
+    public void Validation_errors_preserve_the_field_map()
+    {
+        var errors = new Dictionary<string, string[]> { ["name"] = ["Enter a team name."] };
+        var result = Assert.IsType<ProblemHttpResult>(ProblemMapping.Validation(errors));
+        Assert.Same(errors, result.ProblemDetails.Extensions["errors"]);
     }
 }
