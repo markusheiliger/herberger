@@ -62,6 +62,12 @@ public sealed class ClientVideosContractTests(PostgresFixture postgres, RustFsFi
         var playback = await client.GetAsync($"/videos/{accepted.Id}/playback");
         await _contract.AssertMatchesAsync(playback);
         Assert.Equal(content, await playback.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+        var head = await client.SendAsync(HttpMethod.Head, $"/videos/{accepted.Id}/playback");
+        Assert.Equal(playback.StatusCode, head.StatusCode);
+        Assert.Equal(playback.Headers.ETag, head.Headers.ETag);
+        Assert.Equal(playback.Content.Headers.ContentType, head.Content.Headers.ContentType);
+        Assert.Equal(playback.Content.Headers.ContentLength, head.Content.Headers.ContentLength);
+        Assert.Empty(await head.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
 
         var cancelled = await client.SendAsync(
             HttpMethod.Post, $"/matches/{matchId}/videos/uploads", new { fileName = "other.mkv", sizeBytes = 10L, contentType = "video/x-matroska" });
@@ -126,6 +132,10 @@ public sealed class ClientVideosContractTests(PostgresFixture postgres, RustFsFi
                 {
                     await _contract.AssertMatchesAsync(response);
                 }
+                else
+                {
+                    Assert.Empty(await response.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+                }
             }
         }
 
@@ -138,6 +148,7 @@ public sealed class ClientVideosContractTests(PostgresFixture postgres, RustFsFi
 
         Assert.Equal(1, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.upload_session"));
         Assert.Equal("open", await Seed.QueryAsync<string>(factory, "SELECT status FROM app.upload_session WHERE id = @uploadId", new { uploadId }));
+        Assert.True(await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.access_denial") >= requests.Length * 4);
     }
 
     private Task<PlatformFactory> CreateAsync() => PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());

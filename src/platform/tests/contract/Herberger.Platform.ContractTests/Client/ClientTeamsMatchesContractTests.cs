@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text;
 using Herberger.Platform.ContractTests.Infrastructure;
 
 namespace Herberger.Platform.ContractTests.Client;
@@ -56,11 +57,46 @@ public sealed class ClientTeamsMatchesContractTests(PostgresFixture postgres, Ru
         await _contract.AssertMatchesAsync(list);
         Assert.Single((await ManagementSession.JsonAsync(list)).GetProperty("items").EnumerateArray());
 
-        var archived = await client.SendAsync(HttpMethod.Post, $"/matches/{matchId}/archive");
+        var missingArchiveVersion = await client.SendAsync(HttpMethod.Post, $"/matches/{matchId}/archive");
+        Assert.Equal(HttpStatusCode.PreconditionRequired, missingArchiveVersion.StatusCode);
+        await _contract.AssertMatchesAsync(missingArchiveVersion);
+        var archived = await client.SendAsync(HttpMethod.Post, $"/matches/{matchId}/archive", ifMatch: version + 1);
         await _contract.AssertMatchesAsync(archived);
         Assert.Equal(HttpStatusCode.NoContent, archived.StatusCode);
+        var repeated = await client.SendAsync(HttpMethod.Post, $"/matches/{matchId}/archive");
+        Assert.Equal(HttpStatusCode.NoContent, repeated.StatusCode);
+        await _contract.AssertMatchesAsync(repeated);
         Assert.Empty((await ManagementSession.JsonAsync(await client.GetAsync($"/teams/{teamId}/matches"))).GetProperty("items").EnumerateArray());
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/matches/{matchId}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Match_lists_are_bounded_and_require_json_for_creation()
+    {
+        await using var factory = await CreateAsync();
+        var coach = await Seed.MemberAsync(factory, "Carl Coach", false);
+        var teamId = await MediaSeed.TeamAsync(factory, "Under 12", coach.Id);
+        await Seed.ExecuteAsync(factory,
+            """
+            INSERT INTO app.match (id, team_id, title, created_by, created_at)
+            SELECT gen_random_uuid(), @teamId, 'Game ' || n, @Id, @now FROM generate_series(1, 101) AS n
+            """, new { teamId, coach.Id, now = factory.Time.GetUtcNow() });
+        using var client = await ClientSession.SignInAsync(factory, coach);
+        var path = $"/teams/{teamId}/matches";
+        var page = await client.GetAsync($"{path}?limit=100");
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        await _contract.AssertMatchesAsync(page);
+        var body = await ManagementSession.JsonAsync(page);
+        Assert.Equal(100, body.GetProperty("items").GetArrayLength());
+        var cursor = Uri.EscapeDataString(body.GetProperty("nextCursor").GetString()!);
+        var nextPage = await client.GetAsync($"{path}?limit=100&cursor={cursor}");
+        await _contract.AssertMatchesAsync(nextPage);
+        Assert.Single((await ManagementSession.JsonAsync(nextPage)).GetProperty("items").EnumerateArray());
+
+        using var content = new StringContent("Not JSON", Encoding.UTF8, "text/plain");
+        var unsupported = await client.Client.PostAsync(ClientSession.Prefix + path, content, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.UnsupportedMediaType, unsupported.StatusCode);
+        await _contract.AssertMatchesAsync(unsupported);
     }
 
     [Fact]
