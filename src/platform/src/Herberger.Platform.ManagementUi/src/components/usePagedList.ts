@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api, ApiError, pagePath, type Page } from '../api/client';
 import { useNotify } from './Notices';
 
@@ -9,6 +9,7 @@ export interface PagedList<T> {
   hasMore: boolean;
   loadMore: () => void;
   reload: () => void;
+  retry: () => void;
   replace: (item: T, key: (item: T) => string) => void;
   prepend: (item: T) => void;
   remove: (predicate: (item: T) => boolean) => void;
@@ -18,6 +19,7 @@ interface ListState<T> {
   source: string;
   epoch: number;
   path: string;
+  submitted: boolean;
   items: T[];
   cursor: string | null;
   loading: boolean;
@@ -57,20 +59,23 @@ function applied<T>(state: ListState<T>, loaded: Loaded<T>, append: boolean): Li
 }
 
 /** Loads a list page by page with "Load more" (docs/ux-conventions.md § Lists). */
-export function usePagedList<T>(path: string): PagedList<T> {
+export function usePagedList<T>(path: string, label: string): PagedList<T> {
   const notify = useNotify();
-  const [generation, setGeneration] = useState(0);
-  const source = `${path}#${generation}`;
+  const [refresh, setRefresh] = useState({ generation: 0, retry: false });
+  const source = `${path}#${refresh.generation}`;
   const [state, setState] = useState<ListState<T>>({
     source,
     epoch: 0,
     path,
+    submitted: true,
     items: [],
     cursor: null,
     loading: true,
     error: null,
   });
   const pageInFlight = useRef<number | null>(null);
+  const currentEpoch = useRef<number | null>(null);
+  const firstPageStarted = useRef<number | null>(null);
 
   // A new path or a reload starts over; resetting during render avoids showing the previous list's items.
   if (state.source !== source) {
@@ -78,6 +83,7 @@ export function usePagedList<T>(path: string): PagedList<T> {
       source,
       epoch: state.epoch + 1,
       path,
+      submitted: state.path !== path || refresh.retry,
       items: state.path === path ? state.items : [],
       cursor: null,
       loading: true,
@@ -85,17 +91,37 @@ export function usePagedList<T>(path: string): PagedList<T> {
     });
   }
 
-  useEffect(() => {
-    let cancelled = false;
-    void load<T>(path, null).then((loaded) => {
-      if (!cancelled) {
-        setState((current) => applied(current, loaded, false));
-      }
-    });
+  const epoch = state.epoch;
+  useLayoutEffect(() => {
+    currentEpoch.current = epoch;
     return () => {
-      cancelled = true;
+      currentEpoch.current = null;
     };
-  }, [path, generation]);
+  }, [epoch]);
+
+  const finish = useCallback(
+    (loaded: Loaded<T>, submittedEpoch: number, operation: string, append: boolean, submitted: boolean) => {
+      if (currentEpoch.current === submittedEpoch) {
+        setState((current) => (current.epoch === submittedEpoch ? applied(current, loaded, append) : current));
+      } else if (submitted) {
+        if ('error' in loaded) {
+          notify('error', `${operation}: ${loaded.error.message}`);
+        } else {
+          notify('success', `${operation}: ${loaded.page.items.length} entries loaded.`);
+        }
+      }
+    },
+    [notify],
+  );
+
+  useEffect(() => {
+    if (firstPageStarted.current === epoch) {
+      return;
+    }
+    firstPageStarted.current = epoch;
+    const operation = refresh.retry ? `Retry loading ${label}` : `Load ${label}`;
+    void load<T>(path, null).then((loaded) => finish(loaded, epoch, operation, false, state.submitted));
+  }, [epoch, finish, label, path, refresh.retry, state.submitted]);
 
   const loadMore = useCallback(() => {
     if (state.cursor === null || state.loading || pageInFlight.current === state.epoch) {
@@ -107,12 +133,11 @@ export function usePagedList<T>(path: string): PagedList<T> {
       if (pageInFlight.current === state.epoch) {
         pageInFlight.current = null;
       }
-      setState((current) => (current.epoch === state.epoch ? applied(current, loaded, true) : current));
-      if ('error' in loaded) {
-        notify('error', loaded.error.message);
-      }
+      finish(loaded, state.epoch, `Load more ${label}`, true, true);
     });
-  }, [notify, path, state.epoch, state.cursor, state.loading]);
+  }, [finish, label, path, state.epoch, state.cursor, state.loading]);
+
+  const reload = useCallback(() => setRefresh((r) => ({ generation: r.generation + 1, retry: false })), []);
 
   return {
     items: state.items,
@@ -120,7 +145,8 @@ export function usePagedList<T>(path: string): PagedList<T> {
     error: state.error,
     hasMore: state.cursor !== null,
     loadMore,
-    reload: () => setGeneration((g) => g + 1),
+    reload,
+    retry: () => setRefresh((r) => ({ generation: r.generation + 1, retry: true })),
     replace: (item, key) =>
       setState((current) => ({
         ...current,

@@ -16,7 +16,10 @@ type Retry = { delivery: EmailDelivery; operationId: string; receiptPath: string
 export function EmailDeliveries() {
   const filterId = useId();
   const [status, setStatus] = useState('failed');
-  const list = usePagedList<EmailDelivery>(status === '' ? '/email-deliveries' : `/email-deliveries?status=${status}`);
+  const list = usePagedList<EmailDelivery>(
+    status === '' ? '/email-deliveries' : `/email-deliveries?status=${status}`,
+    status === '' ? 'all email deliveries' : `${status} email deliveries`,
+  );
   const retry = useAction();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [receipts, setReceipts] = useState<Retry[]>([]);
@@ -40,7 +43,7 @@ export function EmailDeliveries() {
       setReceipts((current) => [...current, { delivery, operationId, receiptPath }]);
       list.reload();
       return `The email to ${delivery.recipient} is queued again.`;
-    });
+    }, `Retry email to ${delivery.recipient}`);
     setBusyId(null);
   };
 
@@ -132,7 +135,7 @@ function RetryReceipt({ receipt, onRead }: { receipt: Retry; onRead: () => void 
         return undefined;
       }
       return `The email retry for ${receipt.delivery.recipient} is ${data.status}.`;
-    });
+    }, `Check retry for ${receipt.delivery.recipient}`);
     if (success) {
       document.getElementById(result)?.focus();
     }

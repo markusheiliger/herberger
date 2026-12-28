@@ -18,7 +18,10 @@ interface Deleting {
 export function Analyses() {
   const filterId = useId();
   const [stage, setStage] = useState('');
-  const list = usePagedList<ManagedAnalysis>(stage === '' ? '/analyses' : `/analyses?stage=${stage}`);
+  const list = usePagedList<ManagedAnalysis>(
+    stage === '' ? '/analyses' : `/analyses?stage=${stage}`,
+    stage === '' ? 'all processing requests' : `processing requests (${stageLabel(stage)})`,
+  );
   const [deleting, setDeleting] = useState<Deleting | null>(null);
 
   return (

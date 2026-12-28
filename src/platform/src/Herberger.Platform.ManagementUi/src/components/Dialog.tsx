@@ -5,10 +5,11 @@ interface DialogProps {
   open: boolean;
   onClose: () => void;
   children: ReactNode;
+  pending?: boolean;
 }
 
 /** A modal dialog; Escape and "Cancel" close it, and focus returns to where it was. */
-export function Dialog({ title, open, onClose, children }: DialogProps) {
+export function Dialog({ title, open, onClose, children, pending = false }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
 
@@ -26,7 +27,12 @@ export function Dialog({ title, open, onClose, children }: DialogProps) {
   }, [open]);
 
   return (
-    <dialog ref={ref} aria-labelledby={titleId} onClose={onClose} onCancel={onClose}>
+    <dialog
+      ref={ref}
+      aria-labelledby={titleId}
+      onClose={onClose}
+      onCancel={pending ? (event) => event.preventDefault() : onClose}
+    >
       {open ? (
         <>
           <h2 id={titleId}>{title}</h2>
@@ -63,10 +69,10 @@ export function ConfirmDialog({
   onCancel,
 }: ConfirmDialogProps) {
   return (
-    <Dialog title={title} open={open} onClose={onCancel}>
+    <Dialog title={title} open={open} onClose={onCancel} pending={pending}>
       <p>{message}</p>
       <div className="dialog-actions">
-        <button type="button" data-initial-focus onClick={onCancel}>
+        <button type="button" data-initial-focus disabled={pending} onClick={onCancel}>
           Cancel
         </button>
         <button type="button" className="danger" aria-busy={pending} onClick={pending ? undefined : onConfirm}>

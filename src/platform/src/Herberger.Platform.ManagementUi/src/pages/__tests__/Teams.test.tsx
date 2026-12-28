@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
-import { administrator, fakeApi, page } from '../../test/fakeApi';
+import { administrator, deferred, fakeApi, page } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -24,6 +24,33 @@ const team = {
   coachIds: [] as string[],
   version: 2,
 };
+
+test('closing a coach picker during a page load keeps the result out of the next picker', async () => {
+  const held = deferred();
+  const other = { ...team, id: 'other', name: 'U19' };
+  fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team, other]) },
+    { path: /eligibleForCoaching=true&limit=50$/, body: page([], 'more') },
+    { path: /eligibleForCoaching=true&limit=50&cursor=more$/, body: page([coach]), delay: held.promise },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await user.click(await screen.findByRole('button', { name: 'Edit coaches of U17' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Coaches of U17', hidden: true }));
+  await user.click(await dialog.findByRole('button', { name: 'Load more eligible members', hidden: true }));
+  expect(dialog.getByRole('button', { name: 'Loading eligible members…', hidden: true })).toHaveAttribute(
+    'aria-busy',
+    'true',
+  );
+  await user.click(dialog.getByRole('button', { name: 'Cancel', hidden: true }));
+  await user.click(screen.getByRole('button', { name: 'Edit coaches of U19' }));
+  const replacement = within(screen.getByRole('dialog', { name: 'Coaches of U19', hidden: true }));
+  await replacement.findByRole('button', { name: 'Load more eligible members', hidden: true });
+  held.resolve();
+  expect(await screen.findByText('Load more eligible coaches for U17: 1 entries loaded.')).toBeInTheDocument();
+  expect(replacement.queryByLabelText('Cole Coach')).not.toBeInTheDocument();
+});
 
 test('creating a team with a taken name shows the conflict at the field', async () => {
   fakeApi([

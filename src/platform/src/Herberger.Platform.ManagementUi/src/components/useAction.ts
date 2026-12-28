@@ -6,18 +6,18 @@ export interface ActionState {
   pending: boolean;
   error: ApiError | null;
   /** Runs the work; shows the pending state at once and a final notice when it ends. Returns whether it succeeded. */
-  run: (work: () => Promise<string | undefined>) => Promise<boolean>;
+  run: (work: () => Promise<string | undefined>, label?: string) => Promise<boolean>;
 }
 
 /** One user action with pending feedback and a final success or error notice (FR-016). */
 export function useAction(): ActionState {
   const notify = useNotify();
-  const [pending, setPending] = useState(false);
+  const [inFlight, setInFlight] = useState(0);
   const [error, setError] = useState<ApiError | null>(null);
 
   const run = useCallback(
-    async (work: () => Promise<string | undefined>) => {
-      setPending(true);
+    async (work: () => Promise<string | undefined>, label?: string) => {
+      setInFlight((count) => count + 1);
       setError(null);
       try {
         const message = await work();
@@ -36,14 +36,14 @@ export function useAction(): ActionState {
                 detail: 'Something went wrong. Try again.',
               });
         setError(apiError);
-        notify('error', apiError.message);
+        notify('error', label === undefined ? apiError.message : `${label}: ${apiError.message}`);
         return false;
       } finally {
-        setPending(false);
+        setInFlight((count) => count - 1);
       }
     },
     [notify],
   );
 
-  return { pending, error, run };
+  return { pending: inFlight !== 0, error, run };
 }

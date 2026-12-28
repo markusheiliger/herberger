@@ -9,10 +9,12 @@ export function useCreation<T, TRecord>(
   createPath: string,
   recordPath: (id: string) => string,
   onCreated: (record: TRecord) => string,
+  describe: (values: T) => string,
   idField: 'creationId' | 'registrationId' = 'creationId',
 ) {
   const action = useAction();
   const [unconfirmed, setUnconfirmed] = useState<Unconfirmed<T> | null>(null);
+  const [submittedValues, setSubmittedValues] = useState<T | null>(null);
 
   const check = async (attempt: Attempt<T>) => {
     let data: TRecord;
@@ -36,6 +38,7 @@ export function useCreation<T, TRecord>(
 
   const submit = (attempt: Attempt<T>, retry: boolean) =>
     action.run(async () => {
+      setSubmittedValues(attempt.values);
       let data: TRecord;
       try {
         ({ data } = await api<TRecord>(createPath, {
@@ -50,14 +53,18 @@ export function useCreation<T, TRecord>(
       }
       setUnconfirmed(null);
       return onCreated(data);
-    });
+    }, describe(attempt.values));
 
   return {
     ...action,
+    submittedValues,
     unconfirmed: unconfirmed !== null,
     canRetry: unconfirmed?.missing === true,
     create: (values: T) => submit({ creationId: crypto.randomUUID(), values }, false),
-    checkAgain: () => (unconfirmed === null ? Promise.resolve(false) : action.run(() => check(unconfirmed.attempt))),
+    checkAgain: () =>
+      unconfirmed === null
+        ? Promise.resolve(false)
+        : action.run(() => check(unconfirmed.attempt), describe(unconfirmed.attempt.values)),
     retryOriginal: () => (unconfirmed?.missing === true ? submit(unconfirmed.attempt, true) : Promise.resolve(false)),
   };
 }

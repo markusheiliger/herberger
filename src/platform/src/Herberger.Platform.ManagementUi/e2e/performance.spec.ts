@@ -46,7 +46,12 @@ function installTiming({
     document.addEventListener(
       event,
       (e) => {
-        if (e.target instanceof Element && target !== undefined && e.target.closest(target) !== null) {
+        if (
+          start === undefined &&
+          e.target instanceof Element &&
+          target !== undefined &&
+          e.target.closest(target) !== null
+        ) {
           start = performance.now();
         }
       },
@@ -175,6 +180,33 @@ test('club administration acknowledges in 100 ms and completes p95 in one second
       'sent',
     ),
   );
+
+  let releasePage: () => void = () => {};
+  const heldPage = new Promise<void>((resolve) => {
+    releasePage = resolve;
+  });
+  await page.route(
+    '**/email-deliveries?status=queued&limit=50',
+    async (route) => {
+      await heldPage;
+      await route.fulfill({ json: { items: [], nextCursor: null } });
+    },
+    { times: 1 },
+  );
+  const superseded = measure(
+    page,
+    page.getByLabel('Show'),
+    notice('Load queued email deliveries: 0 entries loaded.'),
+    'queued',
+  );
+  try {
+    await expect(page.locator('.table-wrap')).toHaveAttribute('aria-busy', 'true');
+    await page.getByLabel('Show').selectOption('sent');
+    await expect(page.getByText(coach.email).first()).toBeVisible();
+  } finally {
+    releasePage();
+  }
+  measurements.set('superseded list filter', await superseded);
 
   for (const [action, measured] of measurements) {
     expect(measured.acknowledgement, `${action}: visible pending feedback`).not.toBeNull();

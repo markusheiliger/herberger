@@ -1,7 +1,7 @@
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
-import { administrator, fakeApi, page } from '../../test/fakeApi';
+import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -15,6 +15,58 @@ const failed = {
   lastError: 'Delivery uncertain',
   createdAt: '2026-01-01T10:00:00Z',
 };
+
+test.each(['first page', 'next page', 'retried first page'])(
+  'a superseded %s reports its own result without replacing the current filter',
+  async (request) => {
+    const held = deferred();
+    const sent = { ...failed, recipient: 'sent@example.org', status: 'sent' };
+    const queued = { ...failed, recipient: 'queued@example.org', status: 'queued' };
+    const routes: FakeRoute[] = [
+      { path: '/me', body: administrator },
+      { path: /status=failed/, body: page([failed], 'next') },
+      { path: /status=sent/, body: page([sent]) },
+      { path: /status=queued/, body: page([queued]), delay: held.promise },
+      {
+        path: /status=failed.*cursor=next/,
+        status: 503,
+        body: { title: 'Unavailable', status: 503, detail: 'Try loading the next page again.' },
+        delay: held.promise,
+      },
+    ];
+    if (request === 'retried first page') {
+      routes.push({ path: /status=queued/, status: 503, body: { title: 'List unavailable', status: 503 } });
+    }
+    fakeApi(routes);
+    const user = userEvent.setup();
+    renderApp('/email-deliveries');
+    await screen.findByText(failed.recipient);
+    const filter = screen.getByLabelText('Show');
+    if (request === 'next page') {
+      await user.click(screen.getByRole('button', { name: 'Load more' }));
+    } else {
+      await user.selectOptions(filter, 'queued');
+      if (request === 'retried first page') {
+        routes.pop();
+        await user.click(await screen.findByRole('button', { name: 'Try again' }));
+      }
+    }
+    expect(screen.getByRole('table').parentElement).toHaveAttribute('aria-busy', 'true');
+    await user.selectOptions(filter, 'sent');
+    await screen.findByText(sent.recipient);
+    held.resolve();
+    if (request === 'next page') {
+      expect(
+        await screen.findByText('Load more failed email deliveries: Try loading the next page again.'),
+      ).toBeVisible();
+    } else {
+      const operation = request === 'first page' ? 'Load' : 'Retry loading';
+      expect(await screen.findByText(`${operation} queued email deliveries: 1 entries loaded.`)).toBeVisible();
+    }
+    expect(screen.queryByText(queued.recipient)).not.toBeInTheDocument();
+    expect(screen.getByText(sent.recipient)).toBeVisible();
+  },
+);
 
 test('failed deliveries are listed by default and can be retried', async () => {
   let queued = false;
@@ -44,6 +96,33 @@ test('failed deliveries are listed by default and can be retried', async () => {
   const operationId = submitted?.path.split('operationId=')[1];
   expect(operationId).toMatch(/^[0-9a-f-]{36}$/);
   expect(calls.some(({ path }) => path === `/email-deliveries/${failed.id}/retries/${operationId}`)).toBe(true);
+});
+
+test('a retried first page reports its result when a live reload overtakes it', async () => {
+  const retryPage = deferred();
+  const mutation = deferred();
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: /status=failed/, body: page([failed]) },
+    { method: 'POST', path: `/email-deliveries/${failed.id}/retry`, status: 202, delay: mutation.promise },
+  ];
+  fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/email-deliveries');
+  await user.click(await screen.findByRole('button', { name: `Retry email to ${failed.recipient}` }));
+  const filter = screen.getByLabelText('Show');
+  routes.push({ path: /status=queued/, status: 503, body: { title: 'List unavailable', status: 503 } });
+  await user.selectOptions(filter, 'queued');
+  const retry = await screen.findByRole('button', { name: 'Try again' });
+  routes.push({ path: /status=queued/, body: page([failed]), delay: retryPage.promise });
+  await user.click(retry);
+  expect(screen.getByRole('table').parentElement).toHaveAttribute('aria-busy', 'true');
+  routes.push({ path: /status=queued/, body: page([{ ...failed, recipient: 'newer@example.org', status: 'queued' }]) });
+  mutation.resolve();
+  expect(await screen.findByText('newer@example.org')).toBeVisible();
+  retryPage.resolve();
+  expect(await screen.findByText('Retry loading queued email deliveries: 1 entries loaded.')).toBeVisible();
+  expect(screen.getByRole('table')).not.toHaveTextContent(failed.recipient);
 });
 
 test('no failed deliveries means nothing to do', async () => {

@@ -12,7 +12,7 @@ import { usePagedList } from '../components/usePagedList';
 import { useCreation } from '../operations/useCreation';
 
 export function Teams() {
-  const list = usePagedList<Team>('/teams');
+  const list = usePagedList<Team>('/teams', 'teams');
   const [renaming, setRenaming] = useState<Team | null>(null);
   const [coaching, setCoaching] = useState<Team | null>(null);
   const [archiving, setArchiving] = useState<Team | null>(null);
@@ -129,9 +129,11 @@ function CreateTeamForm({ onCreated }: { onCreated: (team: Team) => void }) {
       onCreated(team);
       return `${team.name} is created.`;
     },
+    ({ name }) => `Create team ${name}`.trimEnd(),
   );
   const revision = useRef(0);
   const [name, setName] = useState('');
+  const error = action.submittedValues?.name === name ? action.error : null;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -157,7 +159,7 @@ function CreateTeamForm({ onCreated }: { onCreated: (team: Team) => void }) {
             revision.current++;
             setName(e.target.value);
           }}
-          error={action.error?.fieldError('name') ?? (action.error?.status === 409 ? action.error.message : undefined)}
+          error={error?.fieldError('name') ?? (error?.status === 409 ? error.message : undefined)}
           required
         />
         <PendingButton type="submit" pending={action.pending} disabled={action.unconfirmed} pendingLabel="Creating…">
@@ -179,25 +181,26 @@ function RenameDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => v
     const ok = await action.run(async () => {
       renamed = (await api<Team>(`/teams/${team.id}`, { method: 'PATCH', body: { name }, ifMatch: team.version })).data;
       return `The team is now called ${renamed.name}.`;
-    });
+    }, `Rename ${team.name} to ${name}`);
     if (ok) {
       onDone(renamed);
     }
   };
 
   return (
-    <Dialog title={`Rename ${team.name}`} open onClose={() => onDone()}>
+    <Dialog title={`Rename ${team.name}`} open pending={action.pending} onClose={() => onDone()}>
       <form onSubmit={(event) => void submit(event)} noValidate>
         <TextField
           label="New team name"
           value={name}
+          readOnly={action.pending}
           maxLength={120}
           onChange={(e) => setName(e.target.value)}
           error={action.error?.fieldError('name') ?? (action.error?.status === 409 ? action.error.message : undefined)}
           required
         />
         <div className="dialog-actions">
-          <button type="button" onClick={() => onDone()}>
+          <button type="button" disabled={action.pending} onClick={() => onDone()}>
             Cancel
           </button>
           <PendingButton type="submit" pending={action.pending} pendingLabel="Saving…">
@@ -211,7 +214,7 @@ function RenameDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => v
 
 function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => void }) {
   const action = useAction();
-  const members = usePagedList<Member>('/members?eligibleForCoaching=true');
+  const members = usePagedList<Member>('/members?eligibleForCoaching=true', `eligible coaches for ${team.name}`);
   const [selected, setSelected] = useState(new Set(team.coachIds));
 
   const toggle = (id: string, checked: boolean) =>
@@ -248,14 +251,14 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
         })
       ).data;
       return `The coaches of ${team.name} are saved.`;
-    });
+    }, `Save coaches of ${team.name}`);
     if (ok) {
       onDone(updated);
     }
   };
 
   return (
-    <Dialog title={`Coaches of ${team.name}`} open onClose={() => onDone()}>
+    <Dialog title={`Coaches of ${team.name}`} open pending={action.pending} onClose={() => onDone()}>
       <form onSubmit={(event) => void submit(event)} noValidate>
         <fieldset disabled={action.pending} aria-busy={members.loading}>
           <legend>Choose the members who coach this team. Administrators can coach too.</legend>
@@ -265,6 +268,9 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
           {!members.loading && members.items.length === 0 && members.error === null ? (
             <p>There are no members to choose from. Invite members on the Members page first.</p>
           ) : null}
+          {!members.loading && members.items.length > 0 && members.error === null && (
+            <p aria-live="polite">{members.items.length} eligible members loaded.</p>
+          )}
           {members.items.map((m) => (
             <div className="checkbox" key={m.id}>
               <input
@@ -287,10 +293,10 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
               pendingLabel="Loading eligible members…"
               onClick={members.loadMore}
             >
-              Load more eligible members
+              {members.error === null ? 'Load more eligible members' : 'Try loading more eligible members again'}
             </PendingButton>
           ) : members.error !== null ? (
-            <button type="button" onClick={members.reload}>
+            <button type="button" onClick={members.retry}>
               Try again
             </button>
           ) : null}
@@ -299,7 +305,7 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
           <p className="field-error">{action.error.fieldError('memberIds')}</p>
         )}
         <div className="dialog-actions">
-          <button type="button" onClick={() => onDone()}>
+          <button type="button" disabled={action.pending} onClick={() => onDone()}>
             Cancel
           </button>
           <PendingButton type="submit" pending={action.pending} pendingLabel="Saving…">

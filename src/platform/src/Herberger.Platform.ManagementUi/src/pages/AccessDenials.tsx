@@ -6,7 +6,7 @@ import { callerKindLabel, denialReasonLabel, formatDateTime } from '../format';
 
 /** The Access Denial audit trail (FR-005). Entries are kept for 90 days. */
 export function AccessDenials() {
-  const list = usePagedList<AccessDenial>('/access-denials');
+  const list = usePagedList<AccessDenial>('/access-denials', 'access denials');
   return (
     <>
       <PageTitle title="Access denials" />

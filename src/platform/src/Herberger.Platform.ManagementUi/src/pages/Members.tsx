@@ -13,14 +13,14 @@ import { formatDateTime, memberStatusLabel } from '../format';
 import { useCreation } from '../operations/useCreation';
 
 export function Members() {
-  const list = usePagedList<Member>('/members');
+  const list = usePagedList<Member>('/members', 'members');
   const rowAction = useAction();
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
   const [revoking, setRevoking] = useState<Member | null>(null);
   const [demoting, setDemoting] = useState<Member | null>(null);
 
   const change = async (member: Member, path: string, body: unknown, message: string) => {
-    setBusyId(member.id);
+    setBusyIds((ids) => new Set(ids).add(member.id));
     await rowAction.run(async () => {
       const { data } = await api<Member>(path, {
         method: body === undefined ? 'POST' : 'PATCH',
@@ -30,8 +30,12 @@ export function Members() {
       list.replace(data, (m) => m.id);
       list.reload();
       return message;
+    }, `Change access for ${member.displayName}`);
+    setBusyIds((ids) => {
+      const next = new Set(ids);
+      next.delete(member.id);
+      return next;
     });
-    setBusyId(null);
   };
 
   const revoke = async () => {
@@ -70,7 +74,7 @@ export function Members() {
           {
             header: 'Actions',
             cell: (m) => {
-              const busy = busyId === m.id && rowAction.pending;
+              const busy = busyIds.has(m.id);
               if (m.status === 'revoked') {
                 return (
                   <PendingButton
@@ -115,6 +119,7 @@ export function Members() {
                   <button
                     type="button"
                     className="danger"
+                    disabled={busy}
                     aria-label={`Revoke access for ${m.displayName}`}
                     onClick={() => setRevoking(m)}
                   >
@@ -131,7 +136,7 @@ export function Members() {
         title="Revoke access"
         message={`Revoke access for ${revoking?.displayName ?? ''}? They are signed out at once and can’t sign in until they are invited again.`}
         confirmLabel="Revoke access"
-        pending={rowAction.pending}
+        pending={revoking !== null && busyIds.has(revoking.id)}
         pendingLabel="Revoking…"
         onConfirm={() => void revoke()}
         onCancel={() => setRevoking(null)}
@@ -141,7 +146,7 @@ export function Members() {
         title="Remove administrator access"
         message={`Remove administrator access for ${demoting?.displayName ?? ''}? They can still coach assigned teams.`}
         confirmLabel="Remove administrator access"
-        pending={rowAction.pending}
+        pending={demoting !== null && busyIds.has(demoting.id)}
         pendingLabel="Removing access…"
         onConfirm={() => {
           if (demoting !== null) {
@@ -167,6 +172,7 @@ function InviteForm({ onInvited }: { onInvited: (member: Member) => void }) {
       onInvited(member);
       return `Invitation sent to ${member.email}.`;
     },
+    ({ email }) => `Invite ${email || 'member'}`,
   );
   const draft = useRef(0);
   const [email, setEmail] = useState('');
@@ -199,7 +205,7 @@ function InviteForm({ onInvited }: { onInvited: (member: Member) => void }) {
             draft.current++;
             setEmail(e.target.value);
           }}
-          error={action.error?.fieldError('email')}
+          error={action.submittedValues?.email === email ? action.error?.fieldError('email') : undefined}
           required
         />
         <TextField
@@ -210,7 +216,9 @@ function InviteForm({ onInvited }: { onInvited: (member: Member) => void }) {
             draft.current++;
             setDisplayName(e.target.value);
           }}
-          error={action.error?.fieldError('displayName')}
+          error={
+            action.submittedValues?.displayName === displayName ? action.error?.fieldError('displayName') : undefined
+          }
           required
         />
         <div className="checkbox">

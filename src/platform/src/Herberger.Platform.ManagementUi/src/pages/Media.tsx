@@ -76,7 +76,7 @@ export function ArtifactDeletionDialog({
 
 /** Media administration (FR-026): see the club's videos and delete one with its stored files. */
 export function Media() {
-  const list = usePagedList<ManagedVideo>('/videos');
+  const list = usePagedList<ManagedVideo>('/videos', 'videos');
   const [deleting, setDeleting] = useState<ManagedVideo | null>(null);
   const [cleanups, setCleanups] = useState<{ file: string; progress: DeletionProgress }[]>([]);
   const remove = useAction();

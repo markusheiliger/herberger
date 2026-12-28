@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { api } from '../api/client';
+import { useRef, useState, type FormEvent } from 'react';
+import { api, ApiError } from '../api/client';
 import type { ManagerAttempt, StaffManager, StaffManagerRegistered } from '../api/types';
 import { CreationRecovery } from '../components/CreationRecovery';
 import { DataTable } from '../components/DataTable';
@@ -23,7 +23,7 @@ const settlementLabels = {
  * jobs it claimed, and revoke it.
  */
 export function StaffManagers() {
-  const list = usePagedList<StaffManager>('/staff-managers');
+  const list = usePagedList<StaffManager>('/staff-managers', 'Staff Manager registrations');
   const [secret, setSecret] = useState<StaffManagerRegistered | null>(null);
   const [revoking, setRevoking] = useState<StaffManager | null>(null);
   const [inspecting, setInspecting] = useState<StaffManager | null>(null);
@@ -133,25 +133,31 @@ function RegisterForm({
 }) {
   const [displayName, setDisplayName] = useState('');
   const [contactEmail, setContactEmail] = useState('');
+  const revision = useRef(0);
+  const submittedRevision = useRef(0);
   const action = useCreation<{ displayName: string; contactEmail: string }, StaffManager & { secret?: string }>(
     '/staff-managers',
     (id) => `/staff-managers/${id}`,
     ({ secret, ...registered }) => {
       onRegistered(registered);
-      setDisplayName('');
-      setContactEmail('');
+      if (submittedRevision.current === revision.current) {
+        setDisplayName('');
+        setContactEmail('');
+      }
       if (secret !== undefined) {
         onSecret({ ...registered, secret });
         return `${registered.displayName} is registered. Copy its secret now.`;
       }
       return `${registered.displayName} is registered, but its secret cannot be recovered. Revoke this registration and register a replacement.`;
     },
+    ({ displayName: name }) => `Register Staff Manager ${name}`.trimEnd(),
     'registrationId',
   );
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!action.pending && !action.unconfirmed) {
+      submittedRevision.current = revision.current;
       await action.create({ displayName, contactEmail });
     }
   };
@@ -165,8 +171,13 @@ function RegisterForm({
           hint="For example the contributor's name and computer."
           value={displayName}
           maxLength={120}
-          onChange={(e) => setDisplayName(e.target.value)}
-          error={action.error?.fieldError('displayName')}
+          onChange={(e) => {
+            revision.current++;
+            setDisplayName(e.target.value);
+          }}
+          error={
+            action.submittedValues?.displayName === displayName ? action.error?.fieldError('displayName') : undefined
+          }
           required
         />
         <TextField
@@ -175,8 +186,13 @@ function RegisterForm({
           type="email"
           value={contactEmail}
           maxLength={254}
-          onChange={(e) => setContactEmail(e.target.value)}
-          error={action.error?.fieldError('contactEmail')}
+          onChange={(e) => {
+            revision.current++;
+            setContactEmail(e.target.value);
+          }}
+          error={
+            action.submittedValues?.contactEmail === contactEmail ? action.error?.fieldError('contactEmail') : undefined
+          }
           required
         />
         <PendingButton type="submit" pending={action.pending} disabled={action.unconfirmed} pendingLabel="Registering…">
@@ -190,15 +206,25 @@ function RegisterForm({
 
 /** The secret exists only in this response; the Platform keeps a hash (research R3). */
 function SecretDialog({ registered, onClose }: { registered: StaffManagerRegistered; onClose: () => void }) {
-  const [copied, setCopied] = useState<'idle' | 'copied' | 'failed'>('idle');
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(registered.secret);
-      setCopied('copied');
-    } catch {
-      setCopied('failed');
-    }
-  };
+  const copy = useAction();
+  const [copied, setCopied] = useState(false);
+  const copySecret = () =>
+    copy.run(async () => {
+      setCopied(false);
+      try {
+        await navigator.clipboard.writeText(registered.secret);
+      } catch {
+        throw new ApiError({
+          type: 'about:blank',
+          status: 0,
+          title: 'Copying did not work.',
+          detail:
+            "Copying didn't work. If the secret is still visible, select it and copy it manually; otherwise revoke this registration and register a replacement.",
+        });
+      }
+      setCopied(true);
+      return `Copied the secret for ${registered.displayName}.`;
+    }, `Copy secret for ${registered.displayName}`);
 
   return (
     <Dialog title={`Secret for ${registered.displayName}`} open onClose={onClose}>
@@ -207,17 +233,19 @@ function SecretDialog({ registered, onClose }: { registered: StaffManagerRegiste
         the registration and register the Manager again.
       </p>
       <TextField label="Secret" value={registered.secret} readOnly onFocus={(e) => e.target.select()} />
-      <p aria-live="polite" className="hint">
-        {copied === 'copied'
-          ? 'Copied.'
-          : copied === 'failed'
-            ? "Copying didn't work. Select the secret and copy it."
-            : ''}
+      <p aria-live={copy.error ? 'assertive' : 'polite'} className="hint">
+        {copy.error?.message ?? (copied ? 'Copied.' : '')}
       </p>
       <div className="dialog-actions">
-        <button type="button" data-initial-focus onClick={() => void copy()}>
+        <PendingButton
+          type="button"
+          data-initial-focus
+          pending={copy.pending}
+          pendingLabel="Copying…"
+          onClick={() => void copySecret()}
+        >
           Copy secret
-        </button>
+        </PendingButton>
         <button type="button" onClick={onClose}>
           I have stored the secret
         </button>
@@ -227,7 +255,7 @@ function SecretDialog({ registered, onClose }: { registered: StaffManagerRegiste
 }
 
 function AttemptsDialog({ manager, onClose }: { manager: StaffManager; onClose: () => void }) {
-  const list = usePagedList<ManagerAttempt>(`/staff-managers/${manager.id}/attempts`);
+  const list = usePagedList<ManagerAttempt>(`/staff-managers/${manager.id}/attempts`, `jobs of ${manager.displayName}`);
   return (
     <Dialog title={`Jobs of ${manager.displayName}`} open onClose={onClose}>
       <DataTable

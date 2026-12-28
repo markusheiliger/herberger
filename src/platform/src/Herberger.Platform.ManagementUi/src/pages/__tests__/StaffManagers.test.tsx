@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
-import { administrator, fakeApi, page } from '../../test/fakeApi';
+import { administrator, deferred, fakeApi, page } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -29,7 +29,8 @@ test('registering shows the secret once with a copy button', async () => {
   ]);
   // userEvent installs its own clipboard; replace it afterwards.
   const user = userEvent.setup();
-  const writeText = vi.fn().mockResolvedValue(undefined);
+  const clipboard = deferred();
+  const writeText = vi.fn().mockReturnValue(clipboard.promise);
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
   renderApp('/staff-managers');
 
@@ -48,10 +49,12 @@ test('registering shows the secret once with a copy button', async () => {
 
   await user.click(within(dialog).getByRole('button', { name: 'Copy secret', hidden: true }));
   expect(writeText).toHaveBeenCalledWith('hm_secret-value');
-  expect(within(dialog).getByText('Copied.')).toBeInTheDocument();
+  expect(within(dialog).getByRole('button', { name: 'Copying…', hidden: true })).toHaveAttribute('aria-busy', 'true');
 
   await user.click(within(dialog).getByRole('button', { name: 'I have stored the secret', hidden: true }));
   expect(screen.queryByDisplayValue('hm_secret-value')).not.toBeInTheDocument();
+  clipboard.resolve();
+  expect(await screen.findByText('Copied the secret for Attic rig.')).toBeVisible();
   expect(await screen.findByRole('cell', { name: 'Attic rig' })).toBeInTheDocument();
 });
 
