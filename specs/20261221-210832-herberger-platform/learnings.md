@@ -419,6 +419,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T453
 - **Occurrences**: `AccessPolicy.cs` declares unused team-scope predicates alongside live SQL checks; `NotificationRules.JobFailedRecipients` is only called by `JobTests.cs`, while the live recipient snapshot uses `JobFailureNotifications.CaptureAsync.sql`. `Team.cs`, `Match.cs`, `Video.cs`, `Analysis.cs`, `Job.cs` and `ResourceNeeds.cs` also have unused or test-only transition/validation members listed in T453; `AnalysisRows.ToAnalysis` has no caller.
 
+### Media read boundary documentation
+
+- **Rule**: Describe caller-facing YARP reads separately from the .NET relay for inspection and preparation, including which layer sees the presigned destination and which response details the Platform changes.
+- **Sources**: Plan media reads and inspection (research R6/R10); `contracts/http-conventions.md`, Media reads.
+- **Tasks**: T455.
+- **Occurrences**: `research.md` R6 describes the response as unchanged despite `MediaReadForwarder.cs` filtering headers and replacing selected error bodies; R10 describes ffprobe reading the presigned URL directly despite the production substitution in `FfmpegSupervisor.cs` and `MediaSourceRead.cs`, shared by `MediaInspector.cs` and `MediaPreparer.cs`.
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -580,3 +587,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-28 · Phase 149 · gaps 2 · settled 5 · new open decisions 1
 - 2026-12-28 · no tasks · gaps 0 · settled 3 · new open decisions 1
 - 2026-12-28 · Phase 150 · gaps 2 · settled 3 · new open decisions 0
+- 2026-12-28 · Phase 151 · gaps 1 · settled 3 · new open decisions 0
