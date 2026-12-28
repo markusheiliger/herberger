@@ -18,6 +18,10 @@ Back to [Shared contracts](../README.md).
 The Management Web UI's API is not shared: the Platform keeps its document in
 `src/platform/src/Herberger.Platform.Api/openapi/management.v1.openapi.yaml`.
 
+The documents are written in the form the Platform's OpenAPI serializer emits, so its drift
+test can compare them exactly: `openapi: 3.1.1`, `"null"` first in type lists, and no
+`required: false` on parameters.
+
 The Platform implements every operation in both documents. Consumers are not built yet, so
 these contracts are verified from the Platform side only.
 

@@ -9,7 +9,11 @@ It hosts:
 
 - the Client API (`/api/client/v1`, bearer tokens), the Management API (`/api/management/v1`,
   cookie session with antiforgery) and the Staff API (`/api/staff/v1`, Staff Manager and job
-  credentials), each checked against its OpenAPI document by the contract tests;
+  credentials), each checked against its OpenAPI document by the contract tests. The
+  generated document (`/openapi/{client,staff,management}.json`) takes paths, parameters,
+  bodies, success statuses and schemas from the endpoints, and the operation IDs, summaries,
+  problem responses and descriptions from `Hosting/*ApiContract.cs`; generation fails when the
+  two disagree;
 - authenticated media reads, streamed from the private object store through YARP;
 - one-shot initialization (`initialize`: configuration, migrations, bucket, club) and the
   readiness gate that answers `503 not-ready` until initialization succeeded;

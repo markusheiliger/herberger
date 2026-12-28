@@ -9,7 +9,7 @@ public sealed class ResponseSchemaValidatorTests
         foreach (var path in new[] { RepositoryPaths.ClientDocument, RepositoryPaths.StaffDocument, RepositoryPaths.ManagementDocument })
         {
             var document = YamlJson.Load(path);
-            Assert.Equal("3.1.0", document["openapi"]!.GetValue<string>());
+            Assert.StartsWith("3.1.", document["openapi"]!.GetValue<string>(), StringComparison.Ordinal);
             Assert.NotNull(document["components"]!["schemas"]!["Problem"]);
             Assert.NotNull(document["components"]!["schemas"]!["PageInfo"]);
         }

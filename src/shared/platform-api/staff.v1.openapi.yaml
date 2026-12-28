@@ -1,4 +1,4 @@
-openapi: 3.1.0
+openapi: 3.1.1
 info:
   title: Herberger Platform Staff API
   version: 1.0.0
@@ -39,25 +39,21 @@ paths:
         - $ref: "#/components/parameters/Cursor"
         - name: kind
           in: query
-          required: false
           schema:
             type: string
             enum: [detection, render]
         - name: maxCpuCores
           in: query
-          required: false
           description: Only jobs that need at most this many CPU cores.
           schema:
             type: number
         - name: maxMemoryMib
           in: query
-          required: false
           description: Only jobs that need at most this much memory.
           schema:
             type: integer
         - name: gpuAvailable
           in: query
-          required: false
           description: When false, only jobs that don't require a GPU.
           schema:
             type: boolean
@@ -148,7 +144,6 @@ paths:
             format: uuid
         - name: Range
           in: header
-          required: false
           schema:
             type: string
       responses:
@@ -190,7 +185,6 @@ paths:
             format: uuid
         - name: Range
           in: header
-          required: false
           schema:
             type: string
       responses:
@@ -495,11 +489,11 @@ components:
       type: object
       properties:
         percent:
-          type: [integer, "null"]
+          type: ["null", integer]
           minimum: 0
           maximum: 100
         message:
-          type: [string, "null"]
+          type: ["null", string]
     Progress:
       type: object
       required: [claimExpiresAt]
@@ -535,14 +529,14 @@ components:
           type: string
           enum: [succeeded, failed]
         artifactUploadIds:
-          type: [array, "null"]
+          type: ["null", array]
           items:
             type: string
             format: uuid
         failureReason:
-          type: [string, "null"]
+          type: ["null", string]
         resourceNeedsUnmet:
-          type: [boolean, "null"]
+          type: ["null", boolean]
           description: True when the Manager couldn't provide the declared resources; recorded as a failure (FR-028a).
     Outcome:
       type: object
@@ -557,7 +551,7 @@ components:
             type: string
             format: uuid
         failureReason:
-          type: [string, "null"]
+          type: ["null", string]
         resourceNeedsUnmet:
           type: boolean
         reportedAt:
@@ -577,7 +571,7 @@ components:
         status:
           type: integer
         detail:
-          type: [string, "null"]
+          type: ["null", string]
           description: What happened and what the caller can do next.
         traceId:
           type: string
@@ -599,7 +593,7 @@ components:
       required: [nextCursor]
       properties:
         nextCursor:
-          type: [string, "null"]
+          type: ["null", string]
           description: Opaque cursor for the next page, or null on the last page.
     UploadSessionCreate:
       type: object
@@ -660,7 +654,6 @@ components:
     Limit:
       name: limit
       in: query
-      required: false
       description: Page size; 50 by default and at most 100.
       schema:
         type: integer
@@ -670,7 +663,6 @@ components:
     Cursor:
       name: cursor
       in: query
-      required: false
       description: The opaque `nextCursor` from the previous page.
       schema:
         type: string

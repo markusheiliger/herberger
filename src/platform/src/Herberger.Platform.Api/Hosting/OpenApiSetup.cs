@@ -2,6 +2,7 @@ using Herberger.Platform.Api.Authentication;
 using Herberger.Platform.Api.Routing;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http.Metadata;
+using Microsoft.AspNetCore.OpenApi;
 using Microsoft.OpenApi;
 
 namespace Herberger.Platform.Api.Hosting;
@@ -17,16 +18,16 @@ public static class OpenApiSetup
     public static IServiceCollection AddPlatformOpenApi(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
-        AddDocument(services, ApiRoutes.ManagementDocument, ApiRoutes.Management, "Management",
+        AddDocument(services, ApiRoutes.ManagementDocument, ApiRoutes.Management, "Management", ManagementApiContract.Document,
             "The Management Web UI's interface for club administration. It is Platform-internal and not shared with other components (research R4), but documented contract-first like the shared APIs.",
             "The Platform's own Management API, used only by the Management Web UI it serves.",
             new Credential(PlatformClaims.ManagementScheme, "managementCookie",
                 "The administrator's session cookie. Unsafe methods also need the X-XSRF-TOKEN header.", ManagementCookieSetup.CookieName));
-        AddDocument(services, ApiRoutes.ClientDocument, ApiRoutes.Client, "Client",
+        AddDocument(services, ApiRoutes.ClientDocument, ApiRoutes.Client, "Client", ClientApiContract.Document,
             "The desktop Client's interface to a club's Platform: teams, matches, video, analyses and artifacts. Owned by the Platform (FR-006).",
             "The club stamp's Client API (HTTPS only).",
             new Credential(PlatformClaims.ClientScheme, "memberBearer", "A one-hour access token from POST /auth/token or POST /auth/refresh."));
-        AddDocument(services, ApiRoutes.StaffDocument, ApiRoutes.Staff, "Staff",
+        AddDocument(services, ApiRoutes.StaffDocument, ApiRoutes.Staff, "Staff", StaffApiContract.Document,
             "The interface for trusted Staff Managers (job discovery and claims) and for the Staff SDK inside Detector and Render Containers (one job's inputs, progress, artifacts and outcome). The Platform coordinates jobs; it never runs detection or rendering itself (FR-032).",
             "The club stamp's Staff API (HTTPS only).",
             new Credential(PlatformClaims.StaffManagerScheme, "managerSecret", "A Staff Manager secret (`hm_\u2026`), valid only under /manager."),
@@ -36,11 +37,13 @@ public static class OpenApiSetup
     }
 
     private static void AddDocument(
-        IServiceCollection services, string name, string prefix, string title, string description, string serverDescription,
-        params Credential[] credentials) =>
+        IServiceCollection services, string name, string prefix, string title, DocumentContract contract, string description,
+        string serverDescription, params Credential[] credentials) =>
         services.AddOpenApi(name, options =>
         {
             options.ShouldInclude = endpoint => endpoint.GroupName == name;
+            options.CreateSchemaReferenceId = type =>
+                OpenApiOptions.CreateDefaultSchemaReferenceId(type) is null ? null : OpenApiContractTransformer.SchemaName(type.Type);
             options.AddDocumentTransformer((document, _, _) =>
             {
                 document.Info.Title = $"Herberger Platform {title} API";
@@ -81,6 +84,8 @@ public static class OpenApiSetup
                 document.Security = Requirements(document, credentials);
                 return Task.CompletedTask;
             });
+            options.AddDocumentTransformer((document, context, cancellationToken) =>
+                OpenApiContractTransformer.ApplyAsync(document, contract, context, cancellationToken));
             options.AddOperationTransformer(async (operation, context, _) =>
             {
                 var metadata = context.Description.ActionDescriptor.EndpointMetadata;

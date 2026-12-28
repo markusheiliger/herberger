@@ -1,4 +1,4 @@
-openapi: 3.1.0
+openapi: 3.1.1
 info:
   title: Herberger Platform Client API
   version: 1.0.0
@@ -600,7 +600,7 @@ components:
         status:
           type: integer
         detail:
-          type: [string, "null"]
+          type: ["null", string]
           description: What happened and what the caller can do next.
         traceId:
           type: string
@@ -622,7 +622,7 @@ components:
       required: [nextCursor]
       properties:
         nextCursor:
-          type: [string, "null"]
+          type: ["null", string]
           description: Opaque cursor for the next page, or null on the last page.
     UploadSessionCreate:
       type: object
@@ -741,7 +741,7 @@ components:
           items:
             $ref: "#/components/schemas/Team"
         nextCursor:
-          type: [string, "null"]
+          type: ["null", string]
     MatchRequest:
       type: object
       properties:
@@ -750,10 +750,10 @@ components:
           minLength: 1
           maxLength: 200
         kickoffAt:
-          type: [string, "null"]
+          type: ["null", string]
           format: date-time
         notes:
-          type: [string, "null"]
+          type: ["null", string]
           maxLength: 10000
     Match:
       type: object
@@ -768,10 +768,10 @@ components:
         title:
           type: string
         kickoffAt:
-          type: [string, "null"]
+          type: ["null", string]
           format: date-time
         notes:
-          type: [string, "null"]
+          type: ["null", string]
         createdAt:
           type: string
           format: date-time
@@ -786,7 +786,7 @@ components:
           items:
             $ref: "#/components/schemas/Match"
         nextCursor:
-          type: [string, "null"]
+          type: ["null", string]
     Video:
       type: object
       description: A video without object-store keys (FR-022).
@@ -804,22 +804,22 @@ components:
           type: string
           description: pending, accepted or rejected; tolerate new values.
         rejectionReason:
-          type: [string, "null"]
+          type: ["null", string]
         container:
-          type: [string, "null"]
+          type: ["null", string]
         videoCodec:
-          type: [string, "null"]
+          type: ["null", string]
         audioCodec:
-          type: [string, "null"]
+          type: ["null", string]
         durationMs:
-          type: [integer, "null"]
+          type: ["null", integer]
           format: int64
         width:
-          type: [integer, "null"]
+          type: ["null", integer]
         height:
-          type: [integer, "null"]
+          type: ["null", integer]
         frameRate:
-          type: [number, "null"]
+          type: ["null", number]
         sizeBytes:
           type: integer
           format: int64
@@ -835,7 +835,7 @@ components:
           items:
             $ref: "#/components/schemas/Video"
         nextCursor:
-          type: [string, "null"]
+          type: ["null", string]
     VideoUploadCompleted:
       type: object
       required: [videoId, inspectionState]
@@ -900,7 +900,7 @@ components:
           items:
             $ref: "#/components/schemas/Analysis"
         nextCursor:
-          type: [string, "null"]
+          type: ["null", string]
   parameters:
     TeamId:
       name: teamId
@@ -947,14 +947,12 @@ components:
     Range:
       name: Range
       in: header
-      required: false
       description: A single byte range, for example `bytes=0-1048575`.
       schema:
         type: string
     Limit:
       name: limit
       in: query
-      required: false
       description: Page size; 50 by default and at most 100.
       schema:
         type: integer
@@ -964,7 +962,6 @@ components:
     Cursor:
       name: cursor
       in: query
-      required: false
       description: The opaque `nextCursor` from the previous page.
       schema:
         type: string
