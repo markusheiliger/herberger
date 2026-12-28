@@ -34,6 +34,9 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
         await AnalysisDriver.SucceedAsync(factory, detection, "detection-results", Encoding.UTF8.GetBytes("""{"players":[]}"""));
 
         var renderJob = await club.WaitForJobAsync(analysisId, "render");
+        var renderNeeds = await Seed.QueryAsync<(decimal Cpu, int Memory, bool Gpu)>(
+            factory, "SELECT required_cpu_cores, required_memory_mib, requires_gpu FROM app.job WHERE id = @renderJob", new { renderJob });
+        Assert.Equal((2m, 4096, false), renderNeeds);
         Assert.Equal("rendering", await club.StageAsync(analysisId));
         var (_, render) = await club.Manager.ClaimAsync(renderJob);
         await AnalysisDriver.SucceedAsync(factory, render, "overlay-video", [0, 0, 0, 24, 102, 116, 121, 112]);
@@ -56,6 +59,9 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
 
         await club.FailAsync(jobId, 2);
         Assert.Equal("waiting", await club.StageAsync(analysisId));
+        var waiting = await ManagementSession.JsonAsync(await club.Coach.GetAsync($"/analyses/{analysisId}"));
+        Assert.Equal("waiting", waiting.GetProperty("stage").GetString());
+        Assert.False(waiting.TryGetProperty("failureReason", out _));
         await club.FailAsync(jobId, 1);
 
         await club.WaitForStageAsync(analysisId, "failed");
