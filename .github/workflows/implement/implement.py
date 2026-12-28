@@ -48,12 +48,12 @@ emits a warning annotation and links its comment at the top of the run summary. 
 branches call agent.yml.
 """
 
+import html
 import json
 import os
 import re
 import subprocess
 import sys
-import urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
@@ -331,7 +331,7 @@ class Run:
         issue_data = self.github.get(f"issues/{self.issue}")
         labels = [l for l in label_names(issue_data) if not l.startswith(STATUS_PREFIX)] + [FAILED]
         self.github.set_labels(self.issue, labels)
-        message = stop_comment(reason, self.url, self.branch, retry, issue, self.github.repository, self.pull)
+        message = stop_comment(reason, self.url, self.branch, retry, issue)
         link = self.github.comment(self.issue, message)
         if self.pull:
             link = self.github.comment(self.pull, message) or link
@@ -371,48 +371,39 @@ class Run:
         self.log("Marked the spec Implemented and the pull request ready for review.")
 
 
-MAX_ISSUE_URL = 8000
 ISSUE_PLACEHOLDER = re.compile(r"#<[^<>]+>")
 
 
-def new_issue_url(repository, title, body):
-    server = env("GITHUB_SERVER_URL", "https://github.com")
-    return f"{server}/{repository}/issues/new?" + urllib.parse.urlencode(
-        {"title": title, "body": body}, quote_via=urllib.parse.quote)
+def issue_preview(issue, retry):
+    """The tracking issue the commands workflow's `/issue` creates, as a collapsed preview between
+    hidden markers it reads back (title and suggested note are hidden attributes)."""
+    hide = lambda text: " ".join(text.split()).replace("--", "- -")
+    return ("<details><summary>Tracking issue preview: " + html.escape(issue["title"]) + "</summary>\n\n"
+            f"<!-- speckit-issue-title: {hide(issue['title'])} -->\n<!-- speckit-retry: {hide(retry)} -->\n"
+            "<!-- speckit-issue-body -->\n" + issue["body"] + "\n<!-- /speckit-issue-body -->\n\n</details>")
 
 
-def issue_steps(issue, retry, repository, pull):
-    """Steps that create the tracking issue a suggested note refers to with `#<...>`, then post the note.
-    A description too long for a URL is shown in the comment to paste into the pre-filled form."""
-    url = new_issue_url(repository, issue["title"], issue["body"])
-    pasted = ""
-    if len(url) > MAX_ISSUE_URL:
-        where = f" on #{pull}" if pull else ""
-        url = new_issue_url(repository, issue["title"],
-                            f"Paste the issue description from the stop comment{where}: expand **Issue description**.")
-        pasted = ("\n\n<details><summary>Issue description</summary>\n\n````markdown\n"
-                  + issue["body"] + "\n````\n\n</details>")
-    return ("**Recommended:** track the deferred work in an issue, then continue with your decision.\n\n"
-            f"1. **[Open a pre-filled tracking issue]({url})**, review it and click **Create**. Its "
-            "`## Spec input` section can later start a new spec with `/speckit-specify #<number>`."
-            + (" The form asks you to paste the description shown below." if pasted else "")
-            + "\n2. Comment this on the pull request, with the new issue's number in place of the "
-            "`#<...>` placeholder. The next attempt follows your note as your decision for the "
-            "stopped work.\n\n" + command_block(f"/retry {retry}") + pasted)
+def issue_steps(issue, retry):
+    """Commands that create the tracking issue a suggested note refers to with `#<...>`, then continue."""
+    return ("**Recommended:** comment this on the pull request. `/issue` creates the tracking issue "
+            "previewed below; `/retry` then continues with your note as your decision for the stopped "
+            "work, with `#<issue>` replaced by the new issue's number. The issue's `## Spec input` "
+            "section can later start a new spec with `/speckit-specify #<number>`.\n\n"
+            + command_block(f"/issue\n/retry {retry}") + "\n\n" + issue_preview(issue, retry))
 
 
-def stop_comment(reason, url, branch, retry="", issue=None, repository="", pull=0):
+def stop_comment(reason, url, branch, retry="", issue=None):
     """The comment of a stopped implementation: one recommended `/retry` to continue, with the others
     collapsed. `retry` is the note the agent suggests; without one, fixing the cause comes first.
-    `issue` ({title, body}) adds a pre-filled tracking-issue link when the note needs its number."""
+    `issue` ({title, body}) adds `/issue` and its preview when the note needs the issue's number."""
     head = f"Implement stopped: {reason}\n\nRun: {url}\n\n"
     fix = f"Fix the cause yourself on `{branch}`, then continue with a plain `/retry`."
     decide = ("Decide how the agent should finish the stopped work, then continue with "
               "`/retry <your decision>`; the next attempt follows your note.")
     if retry:
         others = f"\n\n<details><summary>Other ways to continue</summary>\n\n- {decide}\n- {fix}\n\n</details>"
-        if issue and repository and ISSUE_PLACEHOLDER.search(retry):
-            return head + issue_steps(issue, retry, repository, pull) + others
+        if issue and ISSUE_PLACEHOLDER.search(retry):
+            return head + issue_steps(issue, retry) + others
         placeholder = (" Replace each `<...>` placeholder first, for example with the number of an "
                        "issue you create." if re.search(r"<[^<>]+>", retry) else "")
         return (head + "**Recommended:** comment this on the pull request. The next attempt follows "
