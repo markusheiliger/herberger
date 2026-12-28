@@ -1,10 +1,11 @@
 import { browser } from 'k6/browser';
-import { Trend } from 'k6/metrics';
+import { Counter, Trend } from 'k6/metrics';
 import { base, bearer, client, insecureSkipTLSVerify, seedPlayback } from './seed.js';
 
 const fixture = open(__ENV.HERBERGER_VIDEO_FILE, 'b');
 const playback = new Trend('media_playback_start', true);
 const seek = new Trend('media_seek_start', true);
+const frames = new Counter('media_measured_frames');
 
 export const options = {
   insecureSkipTLSVerify,
@@ -14,8 +15,9 @@ export const options = {
     },
   },
   thresholds: {
-    media_playback_start: ['count>=1', 'max<=2000'],
-    media_seek_start: ['count>=3', 'max<=2000'],
+    media_playback_start: ['max<=2000'],
+    media_seek_start: ['max<=2000'],
+    media_measured_frames: ['count==4'],
   },
 };
 
@@ -69,6 +71,7 @@ export default async function ({ accessToken, videoId }) {
 
     playback.add(timings.playbackMs);
     for (const elapsed of timings.seeks) seek.add(elapsed);
+    frames.add(1 + timings.seeks.length);
   } finally {
     await context.close();
   }

@@ -3,8 +3,8 @@
 The Platform owns its toolchain setup, builds, checks and tests. Pipelines invoke these
 composite actions rather than defining Platform-specific steps. Each action also documents
 what to run from the repository root without a pipeline, after its prerequisites are in place.
-Run `prepare`, `build` and `test` in order to run the automated quickstart checks. The
-disposable Compose k6 run in quickstart §6 is added in T127.
+Run `prepare`, `build` and `test` in order to run the automated quickstart checks, including
+the disposable Compose performance and resource gates.
 
 Back to the [Platform README](../README.md).
 

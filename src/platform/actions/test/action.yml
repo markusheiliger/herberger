@@ -1,5 +1,5 @@
 name: Test Platform
-description: Run the Platform unit, integration and contract tests and the Management Web UI tests. Run Build Platform first.
+description: Run the Platform and Management Web UI tests and the Compose performance gates. Run Build Platform first.
 
 runs:
   using: composite
@@ -33,3 +33,7 @@ runs:
       shell: bash
       working-directory: src/platform/src/Herberger.Platform.ManagementUi
       run: npm run e2e
+
+    - name: Platform performance and resource budgets
+      shell: bash
+      run: python3 "$GITHUB_ACTION_PATH/performance.py"
