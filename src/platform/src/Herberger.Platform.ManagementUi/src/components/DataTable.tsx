@@ -55,8 +55,16 @@ export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTabl
         </tbody>
       </table>
       <p aria-live="polite" className="list-status">
-        {list.loading ? 'Loading…' : `${list.items.length} entries loaded.`}
+        {list.loading ? 'Loading…' : list.error === null ? `${list.items.length} entries loaded.` : ''}
       </p>
+      {list.error !== null && !list.hasMore ? (
+        <div className="list-error">
+          <p role="alert">{list.error.message}</p>
+          <button type="button" onClick={list.reload}>
+            Try again
+          </button>
+        </div>
+      ) : null}
       {list.hasMore ? (
         <button type="button" onClick={list.loadMore} aria-busy={list.loading} aria-disabled={list.loading}>
           {list.loading ? 'Loading…' : list.error === null ? 'Load more' : 'Try loading more again'}

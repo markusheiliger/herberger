@@ -38,10 +38,19 @@ test('inviting a member sends the antiforgery token and adds them to the list', 
     status: 'invited',
     version: 1,
   };
+  let recorded = false;
   const calls = fakeApi([
     { path: '/me', body: administrator },
-    { path: '/members', body: page([coach]) },
-    { method: 'POST', path: '/members/invitations', status: 201, body: invited },
+    { path: '/members', reply: () => page(recorded ? [coach, invited] : [coach]) },
+    {
+      method: 'POST',
+      path: '/members/invitations',
+      status: 201,
+      reply: () => {
+        recorded = true;
+        return invited;
+      },
+    },
   ]);
   const user = userEvent.setup();
   renderApp('/members');
@@ -54,7 +63,12 @@ test('inviting a member sends the antiforgery token and adds them to the list', 
   expect(screen.getByRole('cell', { name: 'New Member' })).toBeInTheDocument();
   const post = calls.find((c) => c.method === 'POST');
   expect(post?.headers['X-XSRF-TOKEN']).toBe('token-1');
-  expect(post?.body).toEqual({ email: 'new@example.org', displayName: 'New Member', isAdministrator: false });
+  expect(post?.body).toEqual({
+    email: 'new@example.org',
+    displayName: 'New Member',
+    isAdministrator: false,
+    creationId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+  });
 });
 
 test('a field error is shown next to its field', async () => {
@@ -84,10 +98,18 @@ test('a field error is shown next to its field', async () => {
 });
 
 test('revoking asks for confirmation with Cancel focused, then sends If-Match', async () => {
+  let member = coach;
   const calls = fakeApi([
     { path: '/me', body: administrator },
-    { path: '/members', body: page([coach]) },
-    { method: 'POST', path: `/members/${coach.id}/revoke`, body: { ...coach, status: 'revoked', version: 4 } },
+    { path: '/members', reply: () => page([member]) },
+    {
+      method: 'POST',
+      path: `/members/${coach.id}/revoke`,
+      reply: () => {
+        member = { ...coach, status: 'revoked', version: 4 };
+        return member;
+      },
+    },
   ]);
   const user = userEvent.setup();
   renderApp('/members');
@@ -101,6 +123,30 @@ test('revoking asks for confirmation with Cancel focused, then sends If-Match', 
   expect(await screen.findByRole('status')).toHaveTextContent('Cole Coach’s access is revoked.');
   expect(screen.getByRole('cell', { name: 'Access revoked' })).toBeInTheDocument();
   expect(calls.find((c) => c.method === 'POST')?.headers['If-Match']).toBe('"3"');
+});
+
+test('removing administrator access requires confirmation', async () => {
+  let member = { ...coach, isAdministrator: true };
+  const calls = fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/members', reply: () => page([member]) },
+    {
+      method: 'PATCH',
+      path: `/members/${coach.id}`,
+      reply: () => {
+        member = { ...member, isAdministrator: false, version: 4 };
+        return member;
+      },
+    },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/members');
+  await user.click(await screen.findByRole('button', { name: 'Remove administrator access for Cole Coach' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Remove administrator access', hidden: true });
+  expect(calls.filter(({ method }) => method === 'PATCH')).toHaveLength(0);
+  await user.click(within(dialog).getByRole('button', { name: 'Remove administrator access', hidden: true }));
+  expect(await screen.findByRole('status')).toHaveTextContent('Cole Coach no longer has administrator access.');
+  expect(calls.find(({ method }) => method === 'PATCH')?.body).toEqual({ isAdministrator: false });
 });
 
 test('more members load on request', async () => {

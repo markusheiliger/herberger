@@ -12,23 +12,38 @@ const failed = {
   recipient: 'new@example.org',
   status: 'failed',
   attemptCount: 4,
-  lastError: 'Relay refused the connection.',
+  lastError: 'Delivery uncertain',
   createdAt: '2026-01-01T10:00:00Z',
 };
 
 test('failed deliveries are listed by default and can be retried', async () => {
+  let queued = false;
   const calls = fakeApi([
     { path: '/me', body: administrator },
-    { path: '/email-deliveries', body: page([failed]) },
-    { method: 'POST', path: `/email-deliveries/${failed.id}/retry`, status: 202 },
+    { path: '/email-deliveries', reply: () => page(queued ? [] : [failed]) },
+    {
+      method: 'POST',
+      path: `/email-deliveries/${failed.id}/retry`,
+      status: 202,
+      reply: () => {
+        queued = true;
+      },
+    },
+    { path: new RegExp(`/email-deliveries/${failed.id}/retries/[0-9a-f-]{36}$`), body: { status: 'sent' } },
   ]);
   const user = userEvent.setup();
   renderApp('/email-deliveries');
-  expect(await screen.findByRole('cell', { name: 'Relay refused the connection.' })).toBeInTheDocument();
+  expect(await screen.findByText('Delivery uncertain')).toBeInTheDocument();
   expect(calls[1]?.path).toContain('status=failed');
   await user.click(screen.getByRole('button', { name: 'Retry email to new@example.org' }));
   expect(await screen.findByRole('status')).toHaveTextContent('The email to new@example.org is queued again.');
-  expect(screen.getByRole('cell', { name: 'Queued' })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Check retry status' }));
+  const completed = await screen.findByText('new@example.org: Sent');
+  expect(completed).toHaveFocus();
+  const submitted = calls.find(({ method }) => method === 'POST');
+  const operationId = submitted?.path.split('operationId=')[1];
+  expect(operationId).toMatch(/^[0-9a-f-]{36}$/);
+  expect(calls.some(({ path }) => path === `/email-deliveries/${failed.id}/retries/${operationId}`)).toBe(true);
 });
 
 test('no failed deliveries means nothing to do', async () => {
@@ -37,7 +52,7 @@ test('no failed deliveries means nothing to do', async () => {
     { path: '/email-deliveries', body: page([]) },
   ]);
   renderApp('/email-deliveries');
-  expect(await screen.findByText('No email has failed. Nothing needs your attention.')).toBeInTheDocument();
+  expect(await screen.findByText('No failed email deliveries need your attention.')).toBeInTheDocument();
 });
 
 test('access denials are listed with readable reasons', async () => {

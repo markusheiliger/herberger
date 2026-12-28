@@ -19,6 +19,9 @@ export function Settings() {
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (action.pending) {
+      return;
+    }
     void action.run(async () => {
       const { data } = await api<Me>('/me/notification-settings', { method: 'PATCH', body: { enabled } });
       update(data);

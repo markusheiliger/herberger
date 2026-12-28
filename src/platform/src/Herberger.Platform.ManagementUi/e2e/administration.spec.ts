@@ -69,7 +69,7 @@ test('an administrator signs in, invites, assigns, archives and revokes using on
   await page.keyboard.press('Space');
   await keyboardPress(page, coaches.getByRole('button', { name: 'Save coaches' }));
   await expect(page.getByRole('status')).toHaveText(`The coaches of ${teamName} are saved.`);
-  await expect(page.getByRole('row', { name: new RegExp(teamName) })).toContainText(coach.displayName);
+  await expect(page.getByRole('row', { name: new RegExp(teamName) })).toContainText('1 coach');
 
   await keyboardPress(page, page.getByRole('button', { name: `Archive team ${teamName}` }));
   const archive = page.getByRole('dialog', { name: 'Archive team' });

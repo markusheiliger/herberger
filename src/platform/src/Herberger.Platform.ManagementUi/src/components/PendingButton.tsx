@@ -13,6 +13,7 @@ export function PendingButton({ pending, pendingLabel, children, className, ...r
       className={className}
       aria-busy={pending}
       aria-disabled={pending || rest.disabled === true}
+      aria-label={pending && rest['aria-label'] ? `${pendingLabel} ${rest['aria-label']}` : rest['aria-label']}
       onClick={pending ? (event) => event.preventDefault() : rest.onClick}
     >
       {pending ? (

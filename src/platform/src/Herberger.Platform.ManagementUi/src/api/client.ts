@@ -111,7 +111,12 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
     throw new ApiError(await readProblem(response));
   }
 
-  const text = await response.text();
+  let text: string;
+  try {
+    text = await response.text();
+  } catch {
+    throw new ApiError(networkProblem);
+  }
   try {
     return { data: (text.length > 0 ? JSON.parse(text) : undefined) as T, etag: response.headers.get('ETag') };
   } catch (caught) {

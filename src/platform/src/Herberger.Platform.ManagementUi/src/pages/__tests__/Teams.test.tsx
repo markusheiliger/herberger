@@ -46,32 +46,51 @@ test('creating a team with a taken name shows the conflict at the field', async 
 });
 
 test('assigning a coach sends the selection with If-Match', async () => {
+  let current = team;
   const calls = fakeApi([
     { path: '/me', body: administrator },
-    { path: '/teams', body: page([team]) },
-    { path: '/members', body: page([coach]) },
-    { method: 'PUT', path: `/teams/${team.id}/coaches`, body: { ...team, coachIds: [coach.id], version: 3 } },
+    { path: '/teams', reply: () => page([current]) },
+    { path: /^\/members\?eligibleForCoaching=true&limit=50$/, body: page([], 'more') },
+    { path: /eligibleForCoaching=true&limit=50&cursor=more$/, body: page([coach]) },
+    {
+      method: 'PUT',
+      path: `/teams/${team.id}/coaches`,
+      reply: () => {
+        current = { ...team, coachIds: [coach.id], version: 3 };
+        return current;
+      },
+    },
   ]);
   const user = userEvent.setup();
   renderApp('/teams');
   expect(await screen.findByRole('cell', { name: 'No coaches yet' })).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Edit coaches of U17' }));
   const dialog = await screen.findByRole('dialog', { name: 'Coaches of U17', hidden: true });
+  expect(within(dialog).getByText(/500 coaches and 32 KiB/)).toBeInTheDocument();
+  await user.click(await within(dialog).findByRole('button', { name: 'Load more eligible members', hidden: true }));
   await user.click(await within(dialog).findByLabelText('Cole Coach'));
   await user.click(within(dialog).getByRole('button', { name: 'Save coaches', hidden: true }));
 
-  expect(await screen.findByRole('cell', { name: 'Cole Coach' })).toBeInTheDocument();
+  expect(await screen.findByRole('cell', { name: '1 coach' })).toBeInTheDocument();
   const put = calls.find((c) => c.method === 'PUT');
   expect(put?.body).toEqual({ memberIds: [coach.id] });
   expect(put?.headers['If-Match']).toBe('"2"');
 });
 
 test('archiving needs confirmation', async () => {
+  let current = team;
   fakeApi([
     { path: '/me', body: administrator },
-    { path: '/teams', body: page([team]) },
+    { path: '/teams', reply: () => page([current]) },
     { path: '/members', body: page([]) },
-    { method: 'POST', path: `/teams/${team.id}/archive`, body: { ...team, archived: true, version: 3 } },
+    {
+      method: 'POST',
+      path: `/teams/${team.id}/archive`,
+      reply: () => {
+        current = { ...team, archived: true, version: 3 };
+        return current;
+      },
+    },
   ]);
   const user = userEvent.setup();
   renderApp('/teams');

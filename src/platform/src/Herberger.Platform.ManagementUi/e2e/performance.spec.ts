@@ -57,7 +57,11 @@ function installTiming({
 
 async function timing(page: Page): Promise<Timing> {
   await expect(page.locator('html')).toHaveAttribute('data-operation-timing', /"result":/, { timeout: 5000 });
-  return JSON.parse((await page.locator('html').getAttribute('data-operation-timing'))!) as Timing;
+  const measured = await page.locator('html').getAttribute('data-operation-timing');
+  if (measured === null) {
+    throw new Error('The timing result disappeared.');
+  }
+  return JSON.parse(measured) as Timing;
 }
 
 async function measure(page: Page, control: Locator, result: Signal, value?: string): Promise<Timing> {
@@ -101,7 +105,11 @@ test('club administration acknowledges in 100 ms and completes p95 in one second
   await page.goto('/teams');
   measurements.set('session check', await timing(page));
 
-  const headers = { 'X-XSRF-TOKEN': (await page.context().cookies()).find(({ name }) => name === 'XSRF-TOKEN')!.value };
+  const token = (await page.context().cookies()).find(({ name }) => name === 'XSRF-TOKEN');
+  if (token === undefined) {
+    throw new Error('Missing antiforgery cookie for the timing fixture.');
+  }
+  const headers = { 'X-XSRF-TOKEN': token.value };
   for (let start = 0; start < 52; start += 8) {
     const batch = Array.from({ length: Math.min(8, 52 - start) }, (_, index) =>
       page.request.post('/api/management/v1/teams', { data: { name: `Timing Team ${start + index}` }, headers }),

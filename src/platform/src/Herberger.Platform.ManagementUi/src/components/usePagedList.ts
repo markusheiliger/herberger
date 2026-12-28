@@ -16,6 +16,8 @@ export interface PagedList<T> {
 
 interface ListState<T> {
   source: string;
+  epoch: number;
+  path: string;
   items: T[];
   cursor: string | null;
   loading: boolean;
@@ -59,12 +61,28 @@ export function usePagedList<T>(path: string): PagedList<T> {
   const notify = useNotify();
   const [generation, setGeneration] = useState(0);
   const source = `${path}#${generation}`;
-  const [state, setState] = useState<ListState<T>>({ source, items: [], cursor: null, loading: true, error: null });
-  const pageInFlight = useRef<string | null>(null);
+  const [state, setState] = useState<ListState<T>>({
+    source,
+    epoch: 0,
+    path,
+    items: [],
+    cursor: null,
+    loading: true,
+    error: null,
+  });
+  const pageInFlight = useRef<number | null>(null);
 
   // A new path or a reload starts over; resetting during render avoids showing the previous list's items.
   if (state.source !== source) {
-    setState({ source, items: [], cursor: null, loading: true, error: null });
+    setState({
+      source,
+      epoch: state.epoch + 1,
+      path,
+      items: state.path === path ? state.items : [],
+      cursor: null,
+      loading: true,
+      error: null,
+    });
   }
 
   useEffect(() => {
@@ -80,21 +98,21 @@ export function usePagedList<T>(path: string): PagedList<T> {
   }, [path, generation]);
 
   const loadMore = useCallback(() => {
-    if (state.cursor === null || state.loading || pageInFlight.current === source) {
+    if (state.cursor === null || state.loading || pageInFlight.current === state.epoch) {
       return;
     }
-    pageInFlight.current = source;
+    pageInFlight.current = state.epoch;
     setState((current) => ({ ...current, loading: true, error: null }));
     void load<T>(path, state.cursor).then((loaded) => {
-      if (pageInFlight.current === source) {
+      if (pageInFlight.current === state.epoch) {
         pageInFlight.current = null;
       }
-      setState((current) => (current.source === source ? applied(current, loaded, true) : current));
+      setState((current) => (current.epoch === state.epoch ? applied(current, loaded, true) : current));
       if ('error' in loaded) {
         notify('error', loaded.error.message);
       }
     });
-  }, [notify, path, source, state.cursor, state.loading]);
+  }, [notify, path, state.epoch, state.cursor, state.loading]);
 
   return {
     items: state.items,

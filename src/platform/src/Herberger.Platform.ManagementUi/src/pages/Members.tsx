@@ -1,7 +1,8 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { api } from '../api/client';
 import type { Member } from '../api/types';
 import { DataTable } from '../components/DataTable';
+import { CreationRecovery } from '../components/CreationRecovery';
 import { ConfirmDialog } from '../components/Dialog';
 import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
@@ -9,12 +10,14 @@ import { TextField } from '../components/TextField';
 import { useAction } from '../components/useAction';
 import { usePagedList } from '../components/usePagedList';
 import { formatDateTime, memberStatusLabel } from '../format';
+import { useCreation } from '../operations/useCreation';
 
 export function Members() {
   const list = usePagedList<Member>('/members');
   const rowAction = useAction();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<Member | null>(null);
+  const [demoting, setDemoting] = useState<Member | null>(null);
 
   const change = async (member: Member, path: string, body: unknown, message: string) => {
     setBusyId(member.id);
@@ -25,6 +28,7 @@ export function Members() {
         ifMatch: member.version,
       });
       list.replace(data, (m) => m.id);
+      list.reload();
       return message;
     });
     setBusyId(null);
@@ -45,7 +49,12 @@ export function Members() {
   return (
     <>
       <PageTitle title="Members" />
-      <InviteForm onInvited={list.prepend} />
+      <InviteForm
+        onInvited={(member) => {
+          list.prepend(member);
+          list.reload();
+        }}
+      />
       <h2>All members</h2>
       <DataTable
         caption="Members of the club"
@@ -91,14 +100,14 @@ export function Members() {
                     pendingLabel="Saving…"
                     aria-label={`${accessLabel} for ${m.displayName}`}
                     onClick={() =>
-                      void change(
-                        m,
-                        `/members/${m.id}`,
-                        { isAdministrator: !m.isAdministrator },
-                        m.isAdministrator
-                          ? `${m.displayName} no longer has administrator access.`
-                          : `${m.displayName} now has administrator access.`,
-                      )
+                      m.isAdministrator
+                        ? setDemoting(m)
+                        : void change(
+                            m,
+                            `/members/${m.id}`,
+                            { isAdministrator: true },
+                            `${m.displayName} now has administrator access.`,
+                          )
                     }
                   >
                     {accessLabel}
@@ -127,27 +136,51 @@ export function Members() {
         onConfirm={() => void revoke()}
         onCancel={() => setRevoking(null)}
       />
+      <ConfirmDialog
+        open={demoting !== null}
+        title="Remove administrator access"
+        message={`Remove administrator access for ${demoting?.displayName ?? ''}? They can still coach assigned teams.`}
+        confirmLabel="Remove administrator access"
+        pending={rowAction.pending}
+        pendingLabel="Removing access…"
+        onConfirm={() => {
+          if (demoting !== null) {
+            void change(
+              demoting,
+              `/members/${demoting.id}`,
+              { isAdministrator: false },
+              `${demoting.displayName} no longer has administrator access.`,
+            ).then(() => setDemoting(null));
+          }
+        }}
+        onCancel={() => setDemoting(null)}
+      />
     </>
   );
 }
 
 function InviteForm({ onInvited }: { onInvited: (member: Member) => void }) {
-  const action = useAction();
+  const action = useCreation<{ email: string; displayName: string; isAdministrator: boolean }, Member>(
+    '/members/invitations',
+    (id) => `/members/${id}`,
+    (member) => {
+      onInvited(member);
+      return `Invitation sent to ${member.email}.`;
+    },
+  );
+  const draft = useRef(0);
   const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [isAdministrator, setIsAdministrator] = useState(false);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const invited = await action.run(async () => {
-      const { data } = await api<Member>('/members/invitations', {
-        method: 'POST',
-        body: { email, displayName, isAdministrator },
-      });
-      onInvited(data);
-      return `Invitation sent to ${data.email}.`;
-    });
-    if (invited) {
+    if (action.pending || action.unconfirmed) {
+      return;
+    }
+    const submittedDraft = draft.current;
+    const invited = await action.create({ email, displayName, isAdministrator });
+    if (invited && submittedDraft === draft.current) {
       setEmail('');
       setDisplayName('');
       setIsAdministrator(false);
@@ -162,7 +195,10 @@ function InviteForm({ onInvited }: { onInvited: (member: Member) => void }) {
           label="Email address"
           type="email"
           value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          onChange={(e) => {
+            draft.current++;
+            setEmail(e.target.value);
+          }}
           error={action.error?.fieldError('email')}
           required
         />
@@ -170,7 +206,10 @@ function InviteForm({ onInvited }: { onInvited: (member: Member) => void }) {
           label="Name"
           value={displayName}
           maxLength={120}
-          onChange={(e) => setDisplayName(e.target.value)}
+          onChange={(e) => {
+            draft.current++;
+            setDisplayName(e.target.value);
+          }}
           error={action.error?.fieldError('displayName')}
           required
         />
@@ -179,14 +218,18 @@ function InviteForm({ onInvited }: { onInvited: (member: Member) => void }) {
             id="invite-administrator"
             type="checkbox"
             checked={isAdministrator}
-            onChange={(e) => setIsAdministrator(e.target.checked)}
+            onChange={(e) => {
+              draft.current++;
+              setIsAdministrator(e.target.checked);
+            }}
           />
           <label htmlFor="invite-administrator">Administrator access</label>
         </div>
-        <PendingButton type="submit" pending={action.pending} pendingLabel="Sending…">
+        <PendingButton type="submit" pending={action.pending} disabled={action.unconfirmed} pendingLabel="Sending…">
           Send invitation
         </PendingButton>
       </form>
+      <CreationRecovery {...action} />
     </section>
   );
 }

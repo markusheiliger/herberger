@@ -14,10 +14,9 @@ export function useCreation<T, TRecord>(
   const [unconfirmed, setUnconfirmed] = useState<Unconfirmed<T> | null>(null);
 
   const check = async (attempt: Attempt<T>) => {
+    let data: TRecord;
     try {
-      const { data } = await api<TRecord>(recordPath(attempt.creationId), { signal: AbortSignal.timeout(5000) });
-      setUnconfirmed(null);
-      return onCreated(data);
+      ({ data } = await api<TRecord>(recordPath(attempt.creationId), { signal: AbortSignal.timeout(5000) }));
     } catch (error) {
       const missing = error instanceof ApiError && error.status === 404;
       setUnconfirmed({ attempt, missing });
@@ -30,6 +29,8 @@ export function useCreation<T, TRecord>(
           : 'The record could not be checked. Check again before retrying.',
       });
     }
+    setUnconfirmed(null);
+    return onCreated(data);
   };
 
   const submit = (attempt: Attempt<T>, retry: boolean) =>

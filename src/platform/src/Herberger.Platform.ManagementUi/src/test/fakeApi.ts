@@ -5,6 +5,7 @@ export interface FakeRoute {
   path: string | RegExp;
   status?: number;
   body?: unknown;
+  reply?: (call: Call) => unknown;
   /** Waits for this promise before answering, to observe the pending state. */
   delay?: Promise<void>;
 }
@@ -25,7 +26,8 @@ export function fakeApi(routes: FakeRoute[]): Call[] {
       const method = init.method ?? 'GET';
       const path = input.replace('/api/management/v1', '');
       const body = typeof init.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined;
-      calls.push({ method, path, headers: (init.headers ?? {}) as Record<string, string>, body });
+      const call = { method, path, headers: (init.headers ?? {}) as Record<string, string>, body };
+      calls.push(call);
       const route = [...routes]
         .reverse()
         .find(
@@ -43,7 +45,8 @@ export function fakeApi(routes: FakeRoute[]): Call[] {
         await route.delay;
       }
       const status = route.status ?? 200;
-      return new Response(route.body === undefined ? null : JSON.stringify(route.body), {
+      const responseBody = route.reply === undefined ? route.body : route.reply(call);
+      return new Response(responseBody === undefined ? null : JSON.stringify(responseBody), {
         status,
         headers: { 'Content-Type': status >= 400 ? 'application/problem+json' : 'application/json' },
       });
