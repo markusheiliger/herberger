@@ -3,7 +3,8 @@ using Herberger.Platform.Persistence.Sql;
 
 namespace Herberger.Platform.Persistence.Recovery;
 
-/// <summary>The current job of every analysis whose workflow still runs although that job already ended: the workflow hasn't consumed the end yet, possibly because the Platform stopped before publishing it (FR-031).</summary>
+/// <summary>Terminal jobs for runnable workflows. A workflow checkpoint can still be waiting on detection
+/// even after the transaction creating the render job committed, so the newest job alone isn't sufficient.</summary>
 public static class ListUnconsumedJobEndsQuery
 {
     public static async Task<IReadOnlyList<Guid>> ExecuteAsync(DbSession session, CancellationToken cancellationToken)

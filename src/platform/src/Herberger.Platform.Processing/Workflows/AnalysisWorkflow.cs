@@ -99,9 +99,16 @@ public sealed class SettleJobStep(PlatformDatabase database, IProcessingNotifica
         ArgumentNullException.ThrowIfNull(context);
         var cancellationToken = context.CancellationToken;
 
-        // Events published from now on belong to the next wait; earlier ones were handled by reading the state.
-        Data.WaitFrom = DateTime.UtcNow;
+        var jobId = Data.JobId;
+        var nextWaitFrom = DateTime.UtcNow;
         await database.WriteAsync(s => SettleAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        if (Data.JobId == jobId)
+        {
+            Data.WaitFrom = nextWaitFrom;
+        }
+
+        // A new job has a different event key. Keep the earlier bound: its outcome may already have
+        // been published if creating the job committed before the previous workflow checkpoint did.
         return ExecutionResult.Next();
     }
 

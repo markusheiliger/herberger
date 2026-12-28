@@ -4,6 +4,7 @@ using System.Text;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Processing.Recovery;
+using Herberger.Platform.Processing.Workflows;
 using Microsoft.Extensions.DependencyInjection;
 using WorkflowCore.Interface;
 using WorkflowCore.Models;
@@ -105,8 +106,10 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
         await AnalysisDriver.WaitForAsync(async () => await StageAsync(after, stale) == "waiting");
     }
 
-    [Fact]
-    public async Task An_outcome_reported_around_a_restart_advances_its_workflow_once()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_outcome_reported_around_a_restart_advances_its_workflow_once(bool renderAlreadyCreated)
     {
         Guid analysisId, jobId, uploadId, unstarted;
         string credential;
@@ -138,6 +141,19 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
             await Seed.ExecuteAsync(
                 before, """DELETE FROM wfc."Event" WHERE "EventKey" = @key""", new { key = jobId.ToString("N") });
 
+            if (renderAlreadyCreated)
+            {
+                // The application committed the detection step, but the workflow checkpoint still waits on detection.
+                await Seed.ExecuteAsync(
+                    before,
+                    """
+                    UPDATE app.analysis SET stage = 'rendering' WHERE id = @analysisId;
+                    INSERT INTO app.job (id, analysis_id, kind, required_cpu_cores, required_memory_mib, requires_gpu, state, created_at)
+                    VALUES (@renderId, @analysisId, 'render', 2, 4096, false, 'available', @now);
+                    """,
+                    new { analysisId, renderId = Guid.NewGuid(), now = PlatformFactory.Start.AddSeconds(1) });
+            }
+
             // And it stops after storing a request but before starting its workflow.
             unstarted = Guid.NewGuid();
             await Seed.ExecuteAsync(
@@ -148,7 +164,14 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
 
         await using var after = Restart(dependencies);
 
-        await AnalysisDriver.WaitForAsync(async () => await StageAsync(after, analysisId) == "rendering");
+        var persisted = after.Services.GetRequiredService<IPersistenceProvider>();
+        var workflowId = await Seed.QueryAsync<string>(
+            after, "SELECT workflow_instance_id FROM app.analysis WHERE id = @analysisId", new { analysisId });
+        await AnalysisDriver.WaitForAsync(async () =>
+        {
+            var instance = await persisted.GetWorkflowInstance(workflowId, TestContext.Current.CancellationToken);
+            return instance.Data is AnalysisData data && data.JobId != jobId && instance.NextExecution is null;
+        });
         await AnalysisDriver.WaitForAsync(async () =>
             await Seed.QueryAsync<long>(after, "SELECT count(*) FROM app.job WHERE analysis_id = @unstarted AND kind = 'detection'", new { unstarted }) == 1);
 
