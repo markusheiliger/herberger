@@ -126,7 +126,7 @@ export default async function globalSetup(): Promise<void> {
 }
 
 function serviceContainer(reference: string): GenericContainer {
-  const resolved = ImageName.fromString(reference).toString();
+  const resolved = ImageName.fromString(reference).string;
   if (!/^[^@\s]+@sha256:[0-9a-f]{64}$/.test(resolved)) {
     throw new Error(`The Playwright service image must be pinned by digest: ${resolved}`);
   }
