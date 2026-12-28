@@ -24,7 +24,7 @@ public sealed record AttemptEndedData(Guid AttemptId, string Result);
 /// <summary>
 /// Coordinates jobs for Staff Managers; it never runs detection or rendering itself (FR-032). Every attempt that
 /// ends — by outcome, release, expiry or revocation — settles its job in the same transaction: the job succeeds, is
-/// made available again, or after <see cref="Job.MaxAttempts"/> attempts fails and the job-failed emails are queued
+/// made available again, or after <see cref="Job.MaxAttempts"/> attempts fails and notification recipients are captured
 /// (FR-030, FR-038a). After the commit, a Workflow Core <see cref="AttemptEndedEvent"/> keyed by the job is published
 /// (research R7).
 /// </summary>
@@ -174,7 +174,7 @@ public sealed partial class JobCoordinator(
     private async Task<IReadOnlyList<EndedAttempt>> SettleAsync(
         DbSession session, IReadOnlyList<EndedAttempt> attempts, AttemptResult result, string? failureReason, CancellationToken cancellationToken)
     {
-        IReadOnlyList<Domain.Members.Member>? administrators = null;
+        var now = time.GetUtcNow();
         foreach (var attempt in attempts)
         {
             var row = await new GetJobForUpdateQuery(attempt.JobId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false)
@@ -194,17 +194,12 @@ public sealed partial class JobCoordinator(
 
             if (settlement == JobSettlement.Retry && job.Kind == JobKind.Detection)
             {
-                await AdvanceAsync(session, job.AnalysisId, AnalysisStage.Waiting, time.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+                await AdvanceAsync(session, job.AnalysisId, AnalysisStage.Waiting, now, cancellationToken).ConfigureAwait(false);
             }
 
             if (settlement == JobSettlement.FinalFailure)
             {
-                administrators ??= NotificationRules.JobFailedRecipients(
-                    await ListAdministratorsQuery.ExecuteAsync(session, cancellationToken).ConfigureAwait(false));
-                foreach (var administrator in administrators)
-                {
-                    await notifications.JobFailedAsync(session, job, administrator.Email, cancellationToken).ConfigureAwait(false);
-                }
+                await new CaptureJobFailureRecipientsCommand(job.Id, now).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
             }
         }
 
