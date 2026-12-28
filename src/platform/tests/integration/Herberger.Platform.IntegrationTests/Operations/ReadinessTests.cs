@@ -44,6 +44,24 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
     }
 
     [Fact]
+    public async Task Readiness_gate_responses_match_the_api_contracts()
+    {
+        const string id = "00000000-0000-0000-0000-000000000001";
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(), migrate: false);
+        // Use the real HTTP transport, which suppresses the response body for HEAD.
+        factory.UseKestrel(0);
+        using var client = factory.CreateClient();
+
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, ("initializing", "migrations")), await GetReadyAsync(client));
+        await AssertNotReadyProblemAsync(client, "/api/client/v1/auth/token", HttpMethod.Post, ResponseSchemaValidator.Client);
+        await AssertNotReadyProblemAsync(client, "/api/management/v1/auth/recovery", HttpMethod.Post, ResponseSchemaValidator.Management);
+        await AssertNotReadyProblemAsync(client, "/api/staff/v1/manager/jobs/available", HttpMethod.Get, ResponseSchemaValidator.Staff);
+        await AssertNotReadyProblemAsync(client, $"/api/client/v1/videos/{id}/playback", HttpMethod.Head, ResponseSchemaValidator.Client);
+        await AssertNotReadyProblemAsync(client, $"/api/client/v1/artifacts/{id}", HttpMethod.Head, ResponseSchemaValidator.Client);
+        await AssertNotReadyProblemAsync(client, $"/api/staff/v1/job/inputs/{id}", HttpMethod.Head, ResponseSchemaValidator.Staff);
+    }
+
+    [Fact]
     public async Task Only_probes_bypass_initialization_and_health_paths_never_serve_the_spa()
     {
         const string index = "<html><body>Management SPA fixture</body></html>";
@@ -532,14 +550,26 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
         }
     }
 
-    private static async Task AssertNotReadyProblemAsync(HttpClient client, string path, HttpMethod? method = null)
+    private static async Task AssertNotReadyProblemAsync(
+        HttpClient client, string path, HttpMethod? method = null, ResponseSchemaValidator? contract = null)
     {
         var ct = TestContext.Current.CancellationToken;
         using var request = new HttpRequestMessage(method ?? HttpMethod.Get, path);
         using var response = await client.SendAsync(request, ct);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.True(response.Headers.RetryAfter?.Delta > TimeSpan.Zero);
+        if (contract is not null)
+        {
+            await contract.AssertMatchesAsync(response);
+        }
+
+        if (method == HttpMethod.Head)
+        {
+            Assert.Empty(await response.Content.ReadAsByteArrayAsync(ct));
+            return;
+        }
+
         Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
-        Assert.NotNull(response.Headers.RetryAfter);
         using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
         Assert.Equal("https://herberger.app/problems/not-ready", problem.RootElement.GetProperty("type").GetString());
     }
@@ -549,6 +579,7 @@ public sealed class ReadinessTests(PostgresFixture postgres, RustFsFixture objec
         var ct = TestContext.Current.CancellationToken;
         using var response = await client.GetAsync("/health/ready", ct);
         Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+        Assert.Null(response.Headers.RetryAfter);
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
         var body = json.RootElement;
         Assert.Equal(JsonValueKind.Object, body.ValueKind);

@@ -36,6 +36,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "415":
           $ref: "#/components/responses/UnsupportedMediaType"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /auth/refresh:
     post:
       operationId: refreshToken
@@ -60,6 +62,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "415":
           $ref: "#/components/responses/UnsupportedMediaType"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /auth/logout:
     post:
       operationId: logout
@@ -78,6 +82,8 @@ paths:
           $ref: "#/components/responses/ValidationFailed"
         "415":
           $ref: "#/components/responses/UnsupportedMediaType"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /me:
     get:
       operationId: getMe
@@ -93,6 +99,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /me/notification-settings:
     patch:
       operationId: updateNotificationSettings
@@ -118,6 +126,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "415":
           $ref: "#/components/responses/UnsupportedMediaType"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /teams:
     get:
       operationId: listTeams
@@ -138,6 +148,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /teams/{teamId}/matches:
     parameters:
       - $ref: "#/components/parameters/TeamId"
@@ -162,6 +174,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/NotReady"
     post:
       operationId: createMatch
       summary: Create a match for the team.
@@ -188,6 +202,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "415":
           $ref: "#/components/responses/UnsupportedMediaType"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /matches/{matchId}:
     parameters:
       - $ref: "#/components/parameters/MatchId"
@@ -206,6 +222,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/NotReady"
     patch:
       operationId: updateMatch
       parameters:
@@ -237,6 +255,8 @@ paths:
           $ref: "#/components/responses/UnsupportedMediaType"
         "428":
           $ref: "#/components/responses/PreconditionRequired"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /matches/{matchId}/archive:
     parameters:
       - $ref: "#/components/parameters/MatchId"
@@ -252,6 +272,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /matches/{matchId}/videos:
     parameters:
       - $ref: "#/components/parameters/MatchId"
@@ -275,6 +297,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /matches/{matchId}/videos/uploads:
     parameters:
       - $ref: "#/components/parameters/MatchId"
@@ -328,6 +352,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/NotReady"
     delete:
       operationId: cancelVideoUpload
       responses:
@@ -429,6 +455,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /videos/{videoId}/playback:
     parameters:
       - $ref: "#/components/parameters/VideoId"
@@ -1112,7 +1140,10 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
     NotReady:
-      description: "not-ready: initialization hasn't succeeded"
+      description: "not-ready: the Platform readiness gate is closed; retry after Retry-After."
+      headers:
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
       content:
         application/problem+json:
           schema:
@@ -1184,12 +1215,17 @@ components:
       description: The requested byte range is outside the representation; no body.
       headers: *unsatisfiedRangeHeaders
     StreamHeadUnavailable:
-      description: A backing service or stored object is unavailable; retry later. No body.
+      description: >-
+        The Platform readiness gate is closed (not-ready), or a backing service or stored
+        object is unavailable (dependency-unavailable). Retry after Retry-After. No body.
       headers:
         Retry-After:
           $ref: "#/components/headers/RetryAfter"
     DependencyUnavailable:
-      description: "dependency-unavailable: the database or object store can't be reached; retry later"
+      description: >-
+        not-ready: the Platform readiness gate is closed.
+        dependency-unavailable: the database or object store cannot be reached.
+        Retry after Retry-After.
       headers:
         Retry-After:
           $ref: "#/components/headers/RetryAfter"

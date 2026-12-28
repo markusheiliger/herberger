@@ -42,6 +42,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "415":
           $ref: "#/components/responses/UnsupportedMediaType"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /auth/sign-out:
     post:
       operationId: signOut
@@ -56,6 +58,8 @@ paths:
               description: Expires the Management session cookie.
               schema:
                 type: string
+        "503":
+          $ref: "#/components/responses/NotReady"
   /auth/invitations/{token}/activate:
     post:
       operationId: activateInvitation
@@ -78,6 +82,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "415":
           $ref: "#/components/responses/UnsupportedMediaType"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /auth/recovery:
     post:
       operationId: requestRecovery
@@ -96,6 +102,8 @@ paths:
           $ref: "#/components/responses/ValidationFailed"
         "415":
           $ref: "#/components/responses/UnsupportedMediaType"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /auth/recovery/{token}:
     post:
       operationId: resetPassword
@@ -118,6 +126,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "415":
           $ref: "#/components/responses/UnsupportedMediaType"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /members:
     get:
       operationId: listMembers
@@ -143,6 +153,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /members/invitations:
     post:
       operationId: inviteMember
@@ -179,6 +191,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "415":
           $ref: "#/components/responses/UnsupportedMediaType"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /members/{id}:
     get:
       operationId: getMember
@@ -201,6 +215,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/NotReady"
     patch:
       operationId: updateMember
       summary: Grant or remove administrator access; rotates the member's security stamp.
@@ -238,6 +254,8 @@ paths:
           $ref: "#/components/responses/UnsupportedMediaType"
         "428":
           $ref: "#/components/responses/PreconditionRequired"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /members/{id}/revoke:
     post:
       operationId: revokeMember
@@ -266,6 +284,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "428":
           $ref: "#/components/responses/PreconditionRequired"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /members/{id}/reinvite:
     post:
       operationId: reinviteMember
@@ -294,6 +314,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "428":
           $ref: "#/components/responses/PreconditionRequired"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /teams:
     get:
       operationId: listTeams
@@ -314,6 +336,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/NotReady"
     post:
       operationId: createTeam
       summary: Create a team.
@@ -349,6 +373,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "415":
           $ref: "#/components/responses/UnsupportedMediaType"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /teams/{id}:
     get:
       operationId: getTeam
@@ -371,6 +397,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/NotReady"
     patch:
       operationId: renameTeam
       summary: Rename an active team.
@@ -408,6 +436,8 @@ paths:
           $ref: "#/components/responses/UnsupportedMediaType"
         "428":
           $ref: "#/components/responses/PreconditionRequired"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /teams/{id}/archive:
     post:
       operationId: archiveTeam
@@ -436,6 +466,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "428":
           $ref: "#/components/responses/PreconditionRequired"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /teams/{id}/coaches:
     get:
       operationId: listTeamCoaches
@@ -459,6 +491,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/NotReady"
     put:
       operationId: setTeamCoaches
       summary: Replace the members who coach a team. Any member who isn't revoked can be assigned, administrators included.
@@ -503,6 +537,8 @@ paths:
           $ref: "#/components/responses/UnsupportedMediaType"
         "428":
           $ref: "#/components/responses/PreconditionRequired"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /email-deliveries:
     get:
       operationId: listEmailDeliveries
@@ -535,6 +571,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /email-deliveries/{id}/retry:
     post:
       operationId: retryEmailDelivery
@@ -568,6 +606,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /email-deliveries/{id}/retries/{operationId}:
     get:
       operationId: getEmailRetry
@@ -601,6 +641,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /access-denials:
     get:
       operationId: listAccessDenials
@@ -621,6 +663,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /me:
     get:
       operationId: getMe
@@ -636,6 +680,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /me/notification-settings:
     patch:
       operationId: updateNotificationSettings
@@ -663,6 +709,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "415":
           $ref: "#/components/responses/UnsupportedMediaType"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /videos:
     get:
       operationId: listVideos
@@ -695,6 +743,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /videos/{id}:
     delete:
       operationId: deleteVideo
@@ -741,6 +791,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/NotReady"
     post:
       operationId: registerStaffManager
       summary: Register a Staff Manager. The secret is returned only in this response.
@@ -770,6 +822,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "415":
           $ref: "#/components/responses/UnsupportedMediaType"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /staff-managers/{id}:
     get:
       operationId: getStaffManager
@@ -790,6 +844,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /staff-managers/{id}/revoke:
     post:
       operationId: revokeStaffManager
@@ -812,6 +868,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /staff-managers/{id}/attempts:
     get:
       operationId: listStaffManagerAttempts
@@ -835,6 +893,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /artifacts/{id}:
     delete:
       operationId: deleteArtifact
@@ -1523,6 +1583,11 @@ components:
       schema:
         type: string
         format: uuid
+  headers:
+    RetryAfter:
+      description: Seconds to wait before retrying. Always sent for not-ready.
+      schema:
+        type: integer
   responses:
     MediaDeletionAccepted:
       description: Removed from coach access; physical deletion is queued.
@@ -1585,13 +1650,21 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
     NotReady:
-      description: "not-ready: initialization hasn't succeeded"
+      description: "not-ready: the Platform readiness gate is closed; retry after Retry-After."
+      headers:
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
       content:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
     DependencyUnavailable:
-      description: "dependency-unavailable: the database or object store can't be reached; retry later"
+      description: >-
+        not-ready: the Platform readiness gate is closed; retry after Retry-After.
+        dependency-unavailable: the database or object store cannot be reached; retry later.
+      headers:
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
       content:
         application/problem+json:
           schema:

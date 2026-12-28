@@ -73,12 +73,17 @@ scenario 2).
 
 ## Readiness
 
-| `/health/ready` status | Meaning | Non-health requests |
+| `/health/ready` status | `check` | Meaning |
 |---|---|---|
-| `initializing` | The schema has not been confirmed or bootstrap has not finished | `503 not-ready` |
-| `initialization-failed` | The schema does not match, or a bootstrap step failed. `check` identifies the failed step; a successful retry clears it. | `503 not-ready` |
-| `dependency-unavailable` | PostgreSQL or the object store can't be reached | Affected operations get `503` with a retryable problem |
-| `ready` | Serving | Served normally |
+| `initializing` | `migrations` or `bootstrap` | The schema has not been confirmed or bootstrap has not finished. |
+| `initialization-failed` | Failed step | The schema does not match, or a bootstrap step failed. A successful retry clears it. |
+| `dependency-unavailable` | `bootstrap` | The current startup marker could not be read. Ordinary requests stay gated, even if they were previously served. |
+| `dependency-unavailable` | `postgres` or `object-store` | The PostgreSQL or object-store probe failed. Until readiness has been established, ordinary requests stay gated. Once the gate has opened, affected operations handle outages themselves and may return `503 dependency-unavailable`. |
+| `ready` | Omitted | Serving normally. |
+
+The probe returns JSON status, not a problem document. Ordinary requests rejected by the gate
+receive `503 not-ready` with `Retry-After`, regardless of the probe's failure status or check.
+For `HEAD`, the response has the same status and retry header but no body.
 
 ## Local development (not a deployment)
 

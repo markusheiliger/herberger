@@ -79,7 +79,44 @@ public sealed class OpenApiDriftTests(ContractTestFactory factory) : IClassFixtu
         Assert.True(
             JsonNode.DeepEquals(committed, generated),
             $"The generated {documentName} OpenAPI document differs from {Path.GetFileName(committedPath)} in: {string.Join(", ", differentSections)}.");
+
+        AssertReadinessResponses(generated);
     }
+
+    private static void AssertReadinessResponses(JsonNode document)
+    {
+        foreach (var (path, item) in document["paths"]!.AsObject())
+        {
+            foreach (var (method, operation) in item!.AsObject())
+            {
+                if (method is not ("get" or "head" or "post" or "put" or "patch" or "delete" or "options" or "trace"))
+                {
+                    continue;
+                }
+
+                var response = ResolveComponent(document, "responses", operation?["responses"]?["503"]);
+                var description = (string?)response?["description"];
+                var retryAfter = ResolveComponent(document, "headers", response?["headers"]?["Retry-After"]);
+                var context = $"{method.ToUpperInvariant()} {path} 503";
+                Assert.True(description?.Contains("not-ready", StringComparison.Ordinal) == true, $"{context} must describe the readiness gate.");
+                Assert.True((string?)retryAfter?["schema"]?["type"] == "integer", $"{context} must declare Retry-After in seconds.");
+                if (method == "head")
+                {
+                    Assert.True(response?["content"] is null, $"{context} must not declare a body.");
+                }
+                else
+                {
+                    var schema = response?["content"]?["application/problem+json"]?["schema"];
+                    Assert.True(schema is not null, $"{context} must declare a problem document.");
+                }
+            }
+        }
+    }
+
+    private static JsonNode? ResolveComponent(JsonNode document, string section, JsonNode? declaration) =>
+        (string?)declaration?["$ref"] is { } reference
+            ? document["components"]?[section]?[reference.Split('/')[^1]]
+            : declaration;
 
     /// <summary>"METHOD /path STATUS" for every 2xx response, with the server prefix removed.</summary>
     private static HashSet<string> Operations(JsonNode document, string prefixToStrip)

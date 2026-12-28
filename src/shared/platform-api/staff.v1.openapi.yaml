@@ -28,6 +28,8 @@ paths:
                 $ref: "#/components/schemas/ManagerMe"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /manager/jobs/available:
     get:
       operationId: listAvailableJobs
@@ -72,6 +74,8 @@ paths:
           $ref: "#/components/responses/ValidationFailed"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /manager/jobs/{jobId}/claims:
     post:
       operationId: claimJob
@@ -98,6 +102,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /manager/claims/{attemptId}:
     delete:
       operationId: releaseClaim
@@ -118,6 +124,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "404":
           $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /job:
     get:
       operationId: getJob
@@ -249,6 +257,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "415":
           $ref: "#/components/responses/UnsupportedMediaType"
+        "503":
+          $ref: "#/components/responses/NotReady"
   /job/artifacts/uploads:
     post:
       operationId: createArtifactUpload
@@ -304,6 +314,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "404":
           $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/NotReady"
     delete:
       operationId: cancelArtifactUpload
       summary: Cancel an upload and remove its parts.
@@ -420,6 +432,8 @@ paths:
           $ref: "#/components/responses/TooLarge"
         "415":
           $ref: "#/components/responses/UnsupportedMediaType"
+        "503":
+          $ref: "#/components/responses/NotReady"
 
 components:
   securitySchemes:
@@ -840,7 +854,10 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
     NotReady:
-      description: "not-ready: initialization hasn't succeeded"
+      description: "not-ready: the Platform readiness gate is closed; retry after Retry-After."
+      headers:
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
       content:
         application/problem+json:
           schema:
@@ -875,12 +892,17 @@ components:
       description: The requested byte range is outside the input; no body.
       headers: *unsatisfiedRangeHeaders
     StreamHeadUnavailable:
-      description: A backing service or stored input is unavailable; retry later. No body.
+      description: >-
+        The Platform readiness gate is closed (not-ready), or a backing service or stored
+        input is unavailable (dependency-unavailable). Retry after Retry-After. No body.
       headers:
         Retry-After:
           $ref: "#/components/headers/RetryAfter"
     JobDescriptorUnavailable:
-      description: "dependency-unavailable: job input metadata or a backing service is unavailable; retry with the same active claim"
+      description: >-
+        not-ready: the Platform readiness gate is closed.
+        dependency-unavailable: job input metadata or a backing service is unavailable.
+        Retry after Retry-After with the same active claim.
       headers:
         Retry-After:
           $ref: "#/components/headers/RetryAfter"
@@ -889,7 +911,10 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
     DependencyUnavailable:
-      description: "dependency-unavailable: a backing service is unavailable; retry after the Retry-After interval"
+      description: >-
+        not-ready: the Platform readiness gate is closed.
+        dependency-unavailable: a backing service is unavailable.
+        Retry after Retry-After.
       headers:
         Retry-After:
           $ref: "#/components/headers/RetryAfter"
