@@ -70,16 +70,16 @@ internal static class ManagementApiContract
                 {
                     [201] = new(ResponseSource.Code, "Invited") { Headers = { ["ETag"] = "ETag", ["Location"] = null } },
                 },
-                ["GET /members/{id}"] = new("getMember", "Read one member, including revoked members.")
-                {
-                    Parameters = [P.Ref("Id")],
-                    Responses =
-                    {
-                        [200] = new(ResponseSource.Code, "OK") { Headers = { ["ETag"] = "ETag" } },
-                    },
-                    Problems = [401, 403, 404],
-                },
                 Problems = [400, 401, 403, 409],
+            },
+            ["GET /members/{id}"] = new("getMember", "Read one member, including revoked members.")
+            {
+                Parameters = [P.Ref("Id")],
+                Responses =
+                {
+                    [200] = new(ResponseSource.Code, "OK") { Headers = { ["ETag"] = "ETag" } },
+                },
+                Problems = [401, 403, 404],
             },
             ["PATCH /members/{id}"] = new("updateMember", "Grant or remove administrator access; rotates the member's security stamp.")
             {
@@ -124,16 +124,16 @@ internal static class ManagementApiContract
                 {
                     [201] = new(ResponseSource.Code, "Created") { Headers = { ["ETag"] = "ETag", ["Location"] = null } },
                 },
-                ["GET /teams/{id}"] = new("getTeam", "Read one team, including archived teams.")
-                {
-                    Parameters = [P.Ref("Id")],
-                    Responses =
-                    {
-                        [200] = new(ResponseSource.Code, "OK") { Headers = { ["ETag"] = "ETag" } },
-                    },
-                    Problems = [401, 403, 404],
-                },
                 Problems = [400, 401, 403, 409],
+            },
+            ["GET /teams/{id}"] = new("getTeam", "Read one team, including archived teams.")
+            {
+                Parameters = [P.Ref("Id")],
+                Responses =
+                {
+                    [200] = new(ResponseSource.Code, "OK") { Headers = { ["ETag"] = "ETag" } },
+                },
+                Problems = [401, 403, 404],
             },
             ["PATCH /teams/{id}"] = new("renameTeam", "Rename an active team.")
             {
@@ -495,27 +495,27 @@ internal static class ManagementApiContract
                         NotNull = true,
                         MaxLength = 120,
                     },
-                    ["EmailRetryReceipt"] = new()
+                },
+            },
+            ["EmailRetryReceipt"] = new()
+            {
+                Properties =
+                {
+                    ["status"] = new()
                     {
-                        Properties =
-                        {
-                            ["status"] = new()
-                            {
-                                Enum = ["queued", "sent", "failed"],
-                            },
-                        },
+                        Enum = ["queued", "sent", "failed"],
                     },
-                    ["CreateTeamRequest"] = new()
+                },
+            },
+            ["CreateTeamRequest"] = new()
+            {
+                Optional = ["creationId"],
+                Properties =
+                {
+                    ["name"] = new()
                     {
-                        Optional = ["creationId"],
-                        Properties =
-                        {
-                            ["name"] = new()
-                            {
-                                NotNull = true,
-                                MaxLength = 120,
-                            },
-                        },
+                        NotNull = true,
+                        MaxLength = 120,
                     },
                 },
             },

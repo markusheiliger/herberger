@@ -146,7 +146,7 @@ public static class TeamsEndpoints
         }
 
         var bytes = new byte[MaxRosterBytes + 1];
-        var length = await http.Request.Body.ReadAtLeastAsync(bytes, bytes.Length, throwIfEndOfStream: false, cancellationToken).ConfigureAwait(false);
+        var length = await http.Request.Body.ReadAtLeastAsync(bytes, bytes.Length, false, cancellationToken).ConfigureAwait(false);
         if (length > MaxRosterBytes)
         {
             return ProblemMapping.Problem(ProblemTypes.TooLarge, tooLarge);
