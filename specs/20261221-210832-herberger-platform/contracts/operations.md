@@ -88,7 +88,7 @@ scenario 2).
 | `initializing` | `migrations` or `bootstrap` | The schema has not been confirmed or bootstrap has not finished. |
 | `initialization-failed` | Failed step | The schema does not match, or a bootstrap step failed. A successful retry clears it. |
 | `dependency-unavailable` | `bootstrap` | The current startup marker could not be read. Ordinary requests stay gated, even if they were previously served. |
-| `dependency-unavailable` | `postgres` or `object-store` | The PostgreSQL or object-store probe failed. Until readiness has been established, ordinary requests stay gated. Once the gate has opened, affected operations handle outages themselves and may return `503 dependency-unavailable`. |
+| `dependency-unavailable` | `postgres` or `object-store` | The PostgreSQL or object-store probe failed. Until readiness has been established, ordinary requests stay gated. Once the gate has opened, affected operations get `503 dependency-unavailable` with a retryable problem. |
 | `ready` | Omitted | Serving normally. |
 
 The probe returns JSON status, not a problem document. Ordinary requests rejected by the gate

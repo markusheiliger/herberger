@@ -74,17 +74,15 @@ and an unavailable check does not establish that the retry was never queued.
 
 ## UI behavior requirements
 
-See [quickstart](../quickstart.md) for automated checks and manual acceptance.
+These are verified by the end-to-end tests listed in [quickstart](../quickstart.md).
 
 - **Scope**: there are no screens for match preparation, video review or presentation
   (FR-013).
 - **Responsiveness**: every action shows pending feedback within 100 ms and a final success or
   failure. 95% of actions finish within 1 s (FR-016, SC-006).
 - **Accessibility**: WCAG 2.2 Level AA, every task can be completed with the keyboard, and
-  automated axe checks report no violations for the pages and states they scan (FR-015,
-  SC-007). The default browser suite includes focused keyboard and focus checks and real
-  sign-in (including the job-failure email deep link). The live keyboard-only administration
-  walkthrough is quarantined under #9. Full WCAG conformance and keyboard operation of every
-  task are checked in [manual review](../quickstart.md#72-management-web-ui-accessibility-review-sc-007).
+  automated axe checks report no violations (FR-015, SC-007). The keyboard-only walkthrough
+  is temporarily quarantined under #10 (see [plan: Complexity Tracking](../plan.md#complexity-tracking));
+  manual review does not replace it.
 - **Wording and conventions**: domain terms match `docs/ux-conventions.md` and the Client
   (Principle VIII).

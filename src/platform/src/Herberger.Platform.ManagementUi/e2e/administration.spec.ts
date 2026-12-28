@@ -1800,7 +1800,7 @@ test('signing in from a redirected deep link and signing out focus the destinati
   await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeFocused();
 });
 
-// Quarantined in #9 until live keyboard sign-in is stable in the full suite.
+// Quarantined in #10 until live keyboard sign-in is stable in the full suite.
 test.fixme('an administrator signs in, invites, assigns, revokes and archives using only the keyboard', async ({
   page,
 }) => {

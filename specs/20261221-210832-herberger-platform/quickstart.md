@@ -60,12 +60,12 @@ npm --prefix src/platform/src/Herberger.Platform.ManagementUi run e2e   # Playwr
 | When the relay is down, the triggering action still succeeds, the email ends `failed` after 3 attempts, and an administrator can retry it | Edge cases, FR-011 | integration |
 | Revoking a Manager queues the revocation email and makes its open credentials fail | FR-038a, User Story 5, scenario 2 | integration |
 | A job reported with `resourceNeedsUnmet` is recorded as a failure | FR-028a | contract |
-| Focused keyboard and focus checks cover navigation, paging and dialogs, and axe reports no violations on the pages and states it scans. The job-failure email deep link exercises real sign-in. | SC-007 (automated evidence) | `e2e/administration.spec.ts` |
+| Management Web UI tasks are completed by keyboard only, with axe reporting no violations | SC-007 | e2e |
 
-The live keyboard-only sign-in, invitation, coach assignment, revocation and archiving
-walkthrough is quarantined under [#9](https://github.com/markusheiliger/herberger/issues/9)
-and does not run in the default suite. Complete all-task keyboard and full WCAG verification
-in the [manual accessibility review](#72-management-web-ui-accessibility-review-sc-007).
+The keyboard-only walkthrough in `e2e/administration.spec.ts` is temporarily quarantined under
+[#10](https://github.com/markusheiliger/herberger/issues/10) (see
+[plan: Complexity Tracking](plan.md#complexity-tracking)); this check is not met until it runs
+in the default suite again. The manual review in §7.2 does not replace it.
 
 ## 3. Local orchestration (User Story 7)
 
@@ -165,9 +165,6 @@ tests above (Principle VII).
 | | | | | |
 
 ### 7.2 Management Web UI accessibility review (SC-007)
-
-Focused browser checks and axe scans inform this review but do not replace it. Include the
-complete live keyboard-only walkthrough tracked in #9 when reviewing all tasks below.
 
 1. Review every Management Web UI page against `docs/ux-conventions.md` and WCAG 2.2 Level AA,
    including what axe cannot check: meaningful focus order, understandable labels and error

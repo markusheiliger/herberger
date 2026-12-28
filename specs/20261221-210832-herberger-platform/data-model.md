@@ -335,7 +335,8 @@ erDiagram
 
 ## Authorization Rules
 
-Authorization is enforced in layers (FR-003). API policies select the credential scheme and
+Authorization is enforced in layers and checked before any club data is read or changed
+(FR-003). API policies select the credential scheme and
 required role for each protected endpoint. `MemberValidationHandler` rechecks the member's
 status, security stamp and, where required, administrator access; `StaffCredentialHandler`
 validates the Manager registration or job attempt. Resource-scoped queries enforce read access:
