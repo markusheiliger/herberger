@@ -505,8 +505,9 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 
 - **Rule**: Failed `GET /health/ready` probes return the documented status/check JSON. Ordinary requests rejected at the readiness gate use an RFC 9457 `not-ready` problem document and `Retry-After`, with a bodyless HEAD response.
 - **Sources**: FR-035/039; `contracts/http-conventions.md`: Errors and Health; `contracts/operations.md`: Readiness; `research.md` R13.
-- **Tasks**: T468.
+- **Tasks**: T468, T475.
 - **Occurrences**: The general Errors section of `contracts/http-conventions.md` and the error decision in `research.md` R13 omit the exception implemented by `ReadinessMiddleware.cs` and described by the Health section. `ReadinessTests.cs` distinguishes probe status from gated-request problems.
+- **Additional occurrences**: All three v1 OpenAPI documents have an unreferenced `NotReady` component; existing operation-level dependency `503` entries do not describe the readiness gate. `contracts/operations.md` omits `dependency-unavailable` with check `bootstrap`; `ReadinessTests.cs` verifies this probe status and the separate `not-ready` response on ordinary requests.
 
 ### HEAD in consumer media endpoint tables
 
@@ -528,6 +529,20 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Sources**: Constitution VII; plan: Testing (R15).
 - **Tasks**: T474
 - **Occurrences**: PostgreSQL and RustFS in the .NET `PostgresFixture.cs` and `RustFsFixture.cs`, Playwright `e2e/global-setup.ts`, `AppHostSmokeTests.cs` via AppHost `Program.cs`, and workload `compose.yaml` used by `ComposeStampSmokeTests.cs` and `src/platform/actions/test/performance.sh`; Mailpit in the performance script's override.
+
+### Upload completion is not publication
+
+- **Rule**: Document Client completion as pending video inspection and Staff completion as a receipt for the subsequent outcome report. Include Staff-specific upload fields and the entire session lifecycle.
+- **Sources**: FR-006/019/024/029/031; `contracts/http-conventions.md`: Upload sessions; plan R5.
+- **Tasks**: T476.
+- **Occurrences**: The common walkthrough and `research.md` R5 conflate completing an upload with publication; `contracts/staff-api.md` omits cancellation in its endpoint table, and the common create example omits the required Staff `kind`. The Client and Staff v1 OpenAPI files and `VideosEndpoints.cs` and `JobEndpoints.cs` distinguish the two responses.
+
+### Caller-facing HTTPS and internal proxy transport
+
+- **Rule**: Require caller-facing HTTPS without treating the deployment's trusted proxy hop or health probes as caller-facing HTTP interfaces.
+- **Sources**: FR-002/006; `contracts/http-conventions.md`: Transport and authentication; `contracts/operations.md`: Services; plan R9.
+- **Tasks**: T477.
+- **Occurrences**: `contracts/http-conventions.md` names local development as the only cleartext exception, whereas AppHost uses HTTPS for callers and `TlsAndForwardedHeaders.cs`, `compose.caddy.yaml` and `compose.reverse-proxy.yaml` support an HTTP hop behind a trusted production proxy and cleartext health checks.
 
 ## Open spec decisions
 
@@ -715,3 +730,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-28 · Phase 159 · gaps 3 · settled 3 · new open decisions 0
 - 2026-12-28 · Phase 160 · gaps 2 · settled 0 · new open decisions 0
 - 2026-12-28 · Phase 161 · gaps 1 · settled 0 · new open decisions 0
+- 2026-12-28 · Phase 162 · gaps 3 · settled 4 · new open decisions 0
