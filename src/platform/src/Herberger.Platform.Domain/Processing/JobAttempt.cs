@@ -35,14 +35,6 @@ public static class JobAttempt
         reportedSuccess && !resourceNeedsUnmet ? AttemptResult.Succeeded : AttemptResult.Failed;
 
     /// <summary>The user-safe reason stored for a failed outcome.</summary>
-    public static string FailureReasonOf(bool resourceNeedsUnmet, string? reportedReason)
-    {
-        if (resourceNeedsUnmet)
-        {
-            return ResourceNeedsUnmetReason;
-        }
-
-        var reason = reportedReason?.Trim();
-        return string.IsNullOrEmpty(reason) ? DefaultFailureReason : reason.Length > 500 ? reason[..500] : reason;
-    }
+    public static string FailureReasonOf(bool resourceNeedsUnmet) =>
+        resourceNeedsUnmet ? ResourceNeedsUnmetReason : DefaultFailureReason;
 }

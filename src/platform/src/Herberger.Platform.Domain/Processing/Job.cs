@@ -115,11 +115,13 @@ public sealed class Job
         {
             case AttemptResult.Succeeded:
                 State = JobState.Succeeded;
+                FailureReason = null;
                 return JobSettlement.Succeeded;
             case AttemptResult.Withdrawn:
                 State = JobState.Withdrawn;
                 return JobSettlement.Withdrawn;
-            default:
+            case AttemptResult.Failed:
+            case AttemptResult.Expired:
                 FailureReason = failureReason;
                 if (AttemptCount >= MaxAttempts)
                 {
@@ -129,6 +131,8 @@ public sealed class Job
 
                 State = JobState.Available;
                 return JobSettlement.Retry;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(result));
         }
     }
 
