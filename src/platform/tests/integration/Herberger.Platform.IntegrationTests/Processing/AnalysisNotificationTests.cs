@@ -1,5 +1,7 @@
 using Herberger.Platform.ContractTests.Infrastructure;
+using Herberger.Platform.Email.Dispatch;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Herberger.Platform.IntegrationTests.Processing;
 
@@ -13,7 +15,8 @@ public sealed class AnalysisNotificationTests(PostgresFixture postgres, RustFsFi
     [Fact]
     public async Task Only_the_requesting_coach_is_emailed_when_the_analysis_completes()
     {
-        await using var factory = await AnalysisWorkflowTests.CreateAsync(postgres, objectStore);
+        await using var smtp = new SmtpCaptureServer();
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, smtp.Port);
         using var club = await AnalysisDriver.ClubAsync(factory);
         var otherCoach = await Seed.MemberAsync(factory, "Olga Other", false);
         await Seed.ExecuteAsync(factory, "INSERT INTO app.team_assignment (team_id, member_id, assigned_at) VALUES (@TeamId, @Id, now())", new { club.TeamId, otherCoach.Id });
@@ -28,6 +31,9 @@ public sealed class AnalysisNotificationTests(PostgresFixture postgres, RustFsFi
         await club.WaitForStageAsync(analysisId, "completed");
 
         Assert.Equal([club.CoachMember.Email], await RecipientsAsync(factory, "analysis-completed"), StringComparer.OrdinalIgnoreCase);
+        await factory.Services.GetRequiredService<EmailDispatcher>().DispatchDueAsync(TestContext.Current.CancellationToken);
+        await AnalysisDriver.WaitForAsync(() => Task.FromResult(smtp.Messages.Count != 0));
+        Assert.Equal(club.CoachMember.Email, Assert.Single(smtp.Messages).To.Mailboxes.Single().Address, ignoreCase: true);
     }
 
     [Theory]
@@ -39,13 +45,15 @@ public sealed class AnalysisNotificationTests(PostgresFixture postgres, RustFsFi
     {
         await using var factory = await AnalysisWorkflowTests.CreateAsync(postgres, objectStore);
         using var club = await AnalysisDriver.ClubAsync(factory);
+        var otherCoach = await Seed.MemberAsync(factory, "Olga Other", false);
+        await Seed.ExecuteAsync(factory, "INSERT INTO app.team_assignment (team_id, member_id, assigned_at) VALUES (@TeamId, @Id, now())", new { club.TeamId, otherCoach.Id });
         var analysisId = await club.RequestAsync();
         var jobId = await club.WaitForJobAsync(analysisId, "detection");
 
         var sql = change switch
         {
             "notifications-off" => "UPDATE app.member SET notification_emails_enabled = false WHERE id = @Id",
-            "revoked" => "UPDATE app.member SET status = 'revoked' WHERE id = @Id",
+            "revoked" => "UPDATE app.member SET status = 'revoked', revoked_at = now() WHERE id = @Id",
             "unassigned" => "DELETE FROM app.team_assignment WHERE member_id = @Id",
             _ => null,
         };
