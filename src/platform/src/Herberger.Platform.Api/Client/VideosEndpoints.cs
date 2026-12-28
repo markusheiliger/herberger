@@ -28,7 +28,8 @@ public static class VideosEndpoints
     public static RouteGroupBuilder MapClientVideos(this RouteGroupBuilder group)
     {
         ArgumentNullException.ThrowIfNull(group);
-        group.MapPost(Uploads, CreateUploadAsync).Produces<UploadCreatedResponse>(StatusCodes.Status201Created);
+        group.MapPost(Uploads, CreateUploadAsync).Accepts<UploadCreateRequest>("application/json", "*/*")
+            .Produces<UploadCreatedResponse>(StatusCodes.Status201Created);
         group.MapPut(Uploads + "/{uploadId:guid}/parts/{partNumber:int}", PutPartAsync)
             .Produces(StatusCodes.Status204NoContent)
             .WithMetadata(new RequestSizeLimitAttribute(UploadSessionService.MaxPartSize));
@@ -127,10 +128,9 @@ public static class VideosEndpoints
             await intake.StartAsync(videoId).ConfigureAwait(false);
         }
 
-        var row = await database.ReadAsync(s => new GetVideoQuery(videoId, null).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
         return TypedResults.Accepted(
             $"{Routing.ApiRoutes.Client}/videos/{videoId}",
-            new VideoUploadCompletedResponse(videoId, row?.InspectionState ?? EnumText.ToText(InspectionState.Pending)));
+            new VideoUploadCompletedResponse(videoId, EnumText.ToText(InspectionState.Pending)));
     }
 
     private static async Task<IResult> CancelUploadAsync(

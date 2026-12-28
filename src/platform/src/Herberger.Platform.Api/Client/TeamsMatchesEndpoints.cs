@@ -23,9 +23,11 @@ public static class TeamsMatchesEndpoints
         ArgumentNullException.ThrowIfNull(group);
         group.MapGet("/teams", ListTeamsAsync).Produces<PageResponse<ClientTeamResponse>>();
         group.MapGet("/teams/{teamId:guid}/matches", ListMatchesAsync).Produces<PageResponse<MatchResponse>>();
-        group.MapPost("/teams/{teamId:guid}/matches", CreateMatchAsync).Produces<MatchResponse>(StatusCodes.Status201Created);
+        group.MapPost("/teams/{teamId:guid}/matches", CreateMatchAsync)
+            .Accepts<MatchRequest>("application/json", "*/*")
+            .Produces<MatchResponse>(StatusCodes.Status201Created);
         group.MapGet("/matches/{matchId:guid}", GetMatchAsync).Produces<MatchResponse>();
-        group.MapPatch("/matches/{matchId:guid}", UpdateMatchAsync).Produces<MatchResponse>();
+        group.MapPatch("/matches/{matchId:guid}", UpdateMatchAsync).Accepts<MatchRequest>("application/json", "*/*").Produces<MatchResponse>();
         group.MapPost("/matches/{matchId:guid}/archive", ArchiveMatchAsync).Produces(StatusCodes.Status204NoContent);
         return group;
     }
