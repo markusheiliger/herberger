@@ -44,7 +44,8 @@ npm --prefix src/platform/src/Herberger.Platform.ManagementUi run e2e   # Playwr
 | Scenario | Proves | Where |
 |---|---|---|
 | A fresh database is migrated; running `initialize` twice leaves the second run without changes | FR-035, FR-036 | integration |
-| A failing migration, a missing secret, or an old schema version keeps `/health/ready` at `503` and returns `503 not-ready` for API calls | User Story 1, scenarios 2, 3 and 5; SC-001 | integration |
+| A missing or unreadable required runtime secret makes `initialize` or Platform startup exit nonzero. The diagnostic names the secret without exposing its value, and no ready listener is available. | User Story 1, scenario 3; FR-043 | `SecretsTests.cs` |
+| With the Platform listener running, incomplete or failed initialization (including a failed migration or an older schema) makes `/health/ready` return HTTP `503` and API calls return `503 not-ready`. | User Story 1, scenarios 2 and 5; SC-001 | `ReadinessTests.cs`, `ComposeStampSmokeTests.cs` |
 | Management API responses validate against `management.v1.openapi.yaml` | FR-041, SC-009 | integration |
 | Revoking the last administrator returns `409 last-administrator` | FR-012 | unit + integration |
 | An administrator not assigned to the team on Client endpoints, a coach on another team's match, a revoked coach, and an anonymous caller are each denied and recorded as Access Denials | FR-042, SC-003 | contract |
