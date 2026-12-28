@@ -6,8 +6,12 @@ These rules apply to every Platform HTTP interface: [Client](client-api.md),
 
 ## Transport and authentication
 
-- **Transport**: HTTPS only. Plain HTTP is never served; local development is the only
-  exception (FR-002).
+- **Transport**: Caller-facing API and Management Web UI traffic uses HTTPS in production
+  and under Aspire (FR-002). Production can terminate TLS at the Platform or at a trusted
+  reverse proxy; the proxy-to-Platform hop can use HTTP, with forwarded headers accepted
+  only from the configured immediate peer. Internal `/health/live` and `/health/ready`
+  probes can also use HTTP on a cleartext listener. Neither is a public HTTP interface.
+  See [Operations: Services](operations.md#services).
 - **Authentication** by caller:
 
   | Caller | Mechanism | Prefix |

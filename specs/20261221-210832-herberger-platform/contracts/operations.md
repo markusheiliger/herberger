@@ -8,7 +8,7 @@ host operating systems, CPU architectures or hardware (Principle IV; FR-045).
 
 | Service | Image | Role | Exposed |
 |---|---|---|---|
-| `platform` | Herberger Platform (Linux) | Serves the API and the Management Web UI | HTTPS port (default `443`) |
+| `platform` | Herberger Platform (Linux) | Serves the API and the Management Web UI | Direct HTTPS (host port defaults to `443`), or behind a trusted TLS-terminating proxy |
 | `init` | The same image | Runs a separate one-shot `initialize` process for each Platform start | Nothing |
 | `postgres` | PostgreSQL | Club data and workflow state | Internal network only |
 | `rustfs` | RustFS | Private media and artifacts | Internal network only |
@@ -17,10 +17,20 @@ host operating systems, CPU architectures or hardware (Principle IV; FR-045).
   startup, including Docker's automatic restarts. The listener can diagnose failures before serving
   ordinary requests; a prior startup's initialization result cannot make the Platform ready.
 - No other service exists: no UI container, workflow server, broker or cache.
+- **Direct HTTPS (default)**: the Compose stamp publishes the Platform's TLS listener.
+  Kestrel terminates TLS with the operator-supplied certificate. API and Management Web UI
+  callers use HTTPS.
 - **Automatic HTTPS (optional)**: the `compose.caddy.yaml` override adds a `caddy` service that
-  obtains Let's Encrypt certificates for `HERBERGER_PUBLIC_HOST`, terminates TLS and forwards to
-  `platform` in trusted reverse-proxy mode. `platform` then publishes no port and needs no TLS
-  secrets (research R9).
+  obtains Let's Encrypt certificates for `HERBERGER_PUBLIC_HOST`, terminates caller-facing
+  TLS, and forwards over HTTP to `platform:8080`. `platform` then publishes no port and
+  needs no TLS secrets (research R9).
+- **Operator reverse proxy (alternative)**: `compose.reverse-proxy.yaml` lets the operator's
+  proxy terminate caller-facing TLS and forward over HTTP to the Platform listener, which
+  must be reachable only by the proxy. Both proxy overrides accept forwarded headers only
+  from the configured immediate proxy IP; ordinary requests without an effective HTTPS
+  scheme are rejected.
+- **Internal probes**: `/health/live` and `/health/ready` can use HTTP on the proxy-mode
+  listener. The Compose readiness check uses HTTP in proxy mode and HTTPS in direct mode.
 
 ## Secrets
 
@@ -89,4 +99,6 @@ For `HEAD`, the response has the same status and retry header but no body.
 
 `Herberger.Platform.AppHost` starts PostgreSQL, RustFS, the `initialize` step, the Platform
 and the Vite development server for the Management Web UI with one command. Staff components
-are not started (FR-040).
+are not started (FR-040). API callers and browsers use HTTPS. Vite also forwards Management
+API calls to the Platform's HTTPS endpoint. Aspire checks `/health/ready` over the Platform's
+internal HTTP endpoint; the HTTP listener does not serve API or UI traffic.
