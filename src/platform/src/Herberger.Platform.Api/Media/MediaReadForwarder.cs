@@ -37,6 +37,11 @@ public sealed class MediaReadForwarder(IHttpForwarder forwarder, ObjectStore obj
             _client,
             ForwarderRequestConfig.Empty,
             transformer).ConfigureAwait(false);
+        if (context.RequestAborted.IsCancellationRequested)
+        {
+            return Results.Empty;
+        }
+
         if ((error != ForwarderError.None || transformer.UpstreamFailed) && !context.Response.HasStarted)
         {
             context.Response.Clear();
@@ -47,6 +52,13 @@ public sealed class MediaReadForwarder(IHttpForwarder forwarder, ObjectStore obj
         if (!context.Response.HasStarted && transformer.ConditionalFailure is { } problem)
         {
             context.Response.ContentLength = null;
+            if (problem == ProblemTypes.RangeNotSatisfiable
+                && !context.Response.Headers.ContainsKey("Content-Range")
+                && await objectStore.GetInfoAsync(key, context.RequestAborted).ConfigureAwait(false) is { } info)
+            {
+                context.Response.Headers.ContentRange = FormattableString.Invariant($"bytes */{info.SizeBytes}");
+            }
+
             return ProblemMapping.Problem(problem);
         }
 
@@ -57,6 +69,11 @@ public sealed class MediaReadForwarder(IHttpForwarder forwarder, ObjectStore obj
 
     private sealed class PresignedTransformer(Uri target) : HttpTransformer
     {
+        private static readonly HashSet<string> _mediaHeaders = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "Accept-Ranges", "Content-Length", "Content-Range", "Content-Type", "ETag", "Last-Modified",
+        };
+
         /// <summary>The store answered with an error other than a failed precondition or an unsatisfiable range.</summary>
         public bool UpstreamFailed { get; private set; }
         public ProblemType? ConditionalFailure { get; private set; }
@@ -80,15 +97,28 @@ public sealed class MediaReadForwarder(IHttpForwarder forwarder, ObjectStore obj
         public override async ValueTask<bool> TransformResponseAsync(
             HttpContext httpContext, HttpResponseMessage? proxyResponse, CancellationToken cancellationToken)
         {
-            var proceed = await base.TransformResponseAsync(httpContext, proxyResponse, cancellationToken).ConfigureAwait(false);
             var headers = httpContext.Response.Headers;
-            foreach (var name in headers.Keys.Where(k => k.StartsWith("x-amz-", StringComparison.OrdinalIgnoreCase) || k.Equals("Server", StringComparison.OrdinalIgnoreCase)).ToArray())
+            if (proxyResponse is null)
             {
-                headers.Remove(name);
+                return await base.TransformResponseAsync(httpContext, proxyResponse, cancellationToken).ConfigureAwait(false);
+            }
+
+            foreach (var header in proxyResponse.Headers.Concat(proxyResponse.Content.Headers))
+            {
+                if (_mediaHeaders.Contains(header.Key))
+                {
+                    headers[header.Key] = header.Value.ToArray();
+                }
             }
 
             headers.XContentTypeOptions = "nosniff";
-            if (proxyResponse is { StatusCode: >= HttpStatusCode.BadRequest })
+            if (proxyResponse.StatusCode == HttpStatusCode.NotModified)
+            {
+                headers.Remove("Content-Length");
+                return false;
+            }
+
+            if (proxyResponse.StatusCode is not (HttpStatusCode.OK or HttpStatusCode.PartialContent))
             {
                 // Store error bodies name the bucket and key, so they never reach the caller.
                 headers.ContentLength = 0;
@@ -103,7 +133,13 @@ public sealed class MediaReadForwarder(IHttpForwarder forwarder, ObjectStore obj
                 return false;
             }
 
-            return proceed;
+            return true;
+        }
+
+        public override ValueTask TransformResponseTrailersAsync(
+            HttpContext httpContext, HttpResponseMessage proxyResponse, CancellationToken cancellationToken)
+        {
+            return ValueTask.CompletedTask;
         }
     }
 }
