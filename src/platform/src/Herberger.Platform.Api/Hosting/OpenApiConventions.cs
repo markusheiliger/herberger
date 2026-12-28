@@ -12,7 +12,7 @@ internal static class OpenApiConventions
 {
     private const string ProblemMediaType = "application/problem+json";
 
-    private static readonly Dictionary<int, string> ProblemResponses = new()
+    private static readonly Dictionary<int, string> _problemResponses = new()
     {
         [400] = "ValidationFailed",
         [401] = "Unauthenticated",
@@ -26,7 +26,7 @@ internal static class OpenApiConventions
         [503] = "DependencyUnavailable",
     };
 
-    private static readonly Dictionary<string, string> ProblemDescriptions = new(StringComparer.Ordinal)
+    private static readonly Dictionary<string, string> _problemDescriptions = new(StringComparer.Ordinal)
     {
         ["ValidationFailed"] = "validation-failed or unsupported-version",
         ["Unauthenticated"] = "unauthenticated: credentials are missing, invalid, revoked or expired",
@@ -42,7 +42,7 @@ internal static class OpenApiConventions
     };
 
     public static string ProblemResponse(int status) =>
-        ProblemResponses.TryGetValue(status, out var name)
+        _problemResponses.TryGetValue(status, out var name)
             ? name
             : throw new InvalidOperationException($"No problem response is documented for status {status}.");
 
@@ -111,7 +111,7 @@ internal static class OpenApiConventions
 
     public static IOpenApiResponse Response(string name, OpenApiDocument document, IReadOnlyDictionary<string, string> descriptions)
     {
-        if (ProblemDescriptions.TryGetValue(name, out var description))
+        if (_problemDescriptions.TryGetValue(name, out var description))
         {
             var response = new OpenApiResponse
             {

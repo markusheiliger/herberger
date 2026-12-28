@@ -13,7 +13,7 @@ namespace Herberger.Platform.Api.Hosting;
 internal static class OpenApiContractTransformer
 {
     /// <summary>Component names that differ from the code type's name.</summary>
-    private static readonly Dictionary<Type, string> SchemaNames = new()
+    private static readonly Dictionary<Type, string> _schemaNames = new()
     {
         [typeof(Client.ClientTeamResponse)] = "Team",
         [typeof(Client.ClientNotificationSettingsRequest)] = "NotificationSettingsRequest",
@@ -36,7 +36,7 @@ internal static class OpenApiContractTransformer
             return SchemaName(type.GetGenericArguments()[0]) + "Page";
         }
 
-        if (SchemaNames.TryGetValue(type, out var name))
+        if (_schemaNames.TryGetValue(type, out var name))
         {
             return name;
         }
