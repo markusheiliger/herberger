@@ -67,8 +67,9 @@ contracts.
 - **Secrets**: supplied only through key-per-file files.
 
 **Scale/Scope**: Planning baselines of up to 50 teams, 500 members and 10 concurrently active
-Staff Managers per stamp; videos up to 20 GiB and 4 hours. The deliverables are 9 .NET
-projects, 3 test projects, 2 OpenAPI contracts and a Compose stamp.
+Staff Managers per stamp; videos up to 20 GiB and 4 hours. The deliverables are eight
+production/development .NET projects, a separate React/Vite Management Web UI, three .NET
+test projects, two shared OpenAPI contracts and a Compose stamp.
 
 All Technical Context items are resolved; none still needs clarification. See
 [research.md](research.md) R1–R16.
