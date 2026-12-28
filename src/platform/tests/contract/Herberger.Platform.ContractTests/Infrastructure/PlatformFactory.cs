@@ -1,9 +1,11 @@
 using Herberger.Platform.Persistence.Migrations;
+using Herberger.Platform.Storage;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
+using Microsoft.Extensions.Options;
 
 namespace Herberger.Platform.ContractTests.Infrastructure;
 
@@ -35,14 +37,23 @@ public sealed class PlatformFactory(PlatformDependencies dependencies, IReadOnly
         ArgumentNullException.ThrowIfNull(postgres);
         ArgumentNullException.ThrowIfNull(objectStore);
         var connectionString = await postgres.CreateDatabaseAsync();
+        var bucket = RustFsFixture.NewBucketName();
         if (migrate)
         {
             new MigrationRunner(connectionString).MigrateUp();
             global::Herberger.Platform.Processing.WorkflowStore.EnsureCreated(connectionString);
+            using var store = new ObjectStore(Options.Create(new ObjectStoreOptions
+            {
+                Endpoint = objectStore.Endpoint,
+                Bucket = bucket,
+                AccessKey = RustFsFixture.AccessKey,
+                SecretKey = RustFsFixture.SecretKey,
+            }), TimeProvider.System);
+            await store.EnsurePrivateBucketAsync(TestContext.Current.CancellationToken);
         }
 
         return new PlatformFactory(
-            new PlatformDependencies(connectionString, objectStore.Endpoint, RustFsFixture.NewBucketName(), smtpPort),
+            new PlatformDependencies(connectionString, objectStore.Endpoint, bucket, smtpPort),
             settings);
     }
 
