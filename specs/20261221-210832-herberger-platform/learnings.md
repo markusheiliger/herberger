@@ -357,8 +357,9 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 
 - **Rule**: A Compose attempt cannot open readiness until its one-shot initializer exits successfully. The supervisor's confirmed exit, not a child's pre-exit success marker, finalizes the attempt.
 - **Sources**: Constitution III; FR-035; US1/AC1–2; SC-001; `contracts/operations.md`: `initialize` and Readiness.
-- **Tasks**: T441
+- **Tasks**: T441, T452
 - **Occurrences**: `InitializeCommand.RunAsync` publishes success inside asynchronous teardown; `InitializationStatusFile`/`ReadinessGate` accept it; the shared workload `compose.yaml` supervisor observes the actual exit later and its result is inherited by the HTTPS overrides and installer.
+- **Further occurrence (T452)**: `research.md` R8 still attributes the gate to a Compose completion dependency even though the deployed coordinator now gates on the current supervisor-confirmed exit, as described in `contracts/operations.md`.
 
 ### Durable job checkpoint in Compose restart tests
 
@@ -402,6 +403,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Sources**: Constitution VI; research R2; Client API contract, Session; original T024, T065 and T079.
 - **Tasks**: T450
 - **Occurrences**: Client and Management `AuthEndpoints.cs` both ignore `AccessFailedAsync` and `ResetAccessFailedCountAsync` results. `MemberUserStore.cs` returns a concurrency failure when the versioned `SaveMemberAuthCommand.sql` update does not apply.
+
+### Access Denial retention across restarts
+
+- **Rule**: Retain Access Denial entries for the stated 90-day window even when the stamp restarts more often than its scheduled purge; audit reads do not return expired entries while cleanup is pending.
+- **Sources**: FR-005; research R13; `data-model.md`: Access Denial; T029/T039.
+- **Tasks**: T451
+- **Occurrences**: `AccessDenialPurgeService.cs` waits one day before its first purge; `ListAccessDenialsQuery.sql` and `AccessDenialsEndpoints.cs` page without an age cutoff; `AccessDenialRecordingTests.cs` directly runs the purge instead of exercising startup or an overdue read.
 
 ## Open spec decisions
 
@@ -482,6 +490,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Open question**: Is the administrative inventory of artifact kinds and sizes sufficient, or must administrators be able to inspect some artifact content without gaining desktop Client coaching or video-review features?
 - **Evidence**: Management `AnalysesEndpoints.cs` returns artifact metadata and `AnalysisDetails.tsx` displays kind and size, not content. The Management contract promises club-wide workflow status and the Client contract exposes the actual result streams. FR-013 keeps video review in the Client.
 
+### OD12: Full integration-suite execution evidence
+
+- **Quality word**: full automated suite passes.
+- **Requirement**: Constitution VII; plan: Testing; T127.
+- **Open question**: Which clean, complete integration run establishes acceptance for this revision? Focused checks do not replace the full-suite gate.
+- **Evidence**: The full .NET integration run produced no test result before it was stopped after more than 11 minutes on the convergence runner. The output did not identify an individual failing test. The other suites and targeted checks provide separate evidence.
+
 ## Round log
 
 - 2026-12-26 · Phase 88 · gaps 2 · settled 0 · new open decisions 0
@@ -547,3 +562,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-28 · Phase 146 · gaps 2 · settled 5 · new open decisions 1
 - 2026-12-28 · Phase 147 · gaps 1 · settled 5 · new open decisions 1
 - 2026-12-28 · Phase 148 · gaps 1 · settled 5 · new open decisions 0
+- 2026-12-28 · Phase 149 · gaps 2 · settled 5 · new open decisions 1
