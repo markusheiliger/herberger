@@ -1,20 +1,16 @@
-// SC-006 budget (research R16): 95% of Management Web UI actions complete within 1 s.
-// Each iteration loads the Web UI and the data behind its pages, as an administrator does.
 import http from 'k6/http';
-import { check, group } from 'k6';
-
-const base = __ENV.HERBERGER_URL;
-const email = __ENV.HERBERGER_ADMIN_EMAIL;
-const password = __ENV.HERBERGER_ADMIN_PASSWORD;
+import { check } from 'k6';
+import { administrator, base, createMatch, insecureSkipTLSVerify } from './seed.js';
 
 export const options = {
-  insecureSkipTLSVerify: __ENV.HERBERGER_INSECURE_TLS === 'true',
+  insecureSkipTLSVerify,
+  discardResponseBodies: true,
   scenarios: {
     administrators: { executor: 'constant-vus', vus: Number(__ENV.VUS || 5), duration: __ENV.DURATION || '2m' },
   },
   thresholds: {
-    'http_req_duration{action:management}': ['p(95)<1000'],
-    checks: ['rate>0.99'],
+    'http_req_duration{action:management}': ['p(95)<=1000'],
+    checks: ['rate==1'],
   },
 };
 
@@ -31,23 +27,17 @@ const pages = [
 ];
 
 export function setup() {
-  if (!base || !email || !password) {
-    throw new Error('Set HERBERGER_URL, HERBERGER_ADMIN_EMAIL and HERBERGER_ADMIN_PASSWORD.');
-  }
+  const admin = administrator();
+  createMatch(admin);
+  return { session: admin.session };
 }
 
-export default function () {
-  const jar = http.cookieJar();
-  const signIn = http.post(`${base}/api/management/v1/auth/sign-in`, JSON.stringify({ email, password }), {
-    headers: { 'Content-Type': 'application/json' },
-    tags: { action: 'management' },
-  });
-  check(signIn, { 'signed in': (r) => r.status === 200 });
-
-  group('pages', () => {
-    for (const path of pages) {
-      const response = http.get(`${base}${path}`, { jar, tags: { action: 'management' } });
-      check(response, { [`${path} succeeds`]: (r) => r.status === 200 });
-    }
-  });
+export default function ({ session }) {
+  for (const path of pages) {
+    const response = http.get(`${base}${path}`, {
+      cookies: { '__Host-herberger': session },
+      tags: { action: 'management' },
+    });
+    check(response, { [`${path} succeeds`]: (r) => r.status === 200 });
+  }
 }
