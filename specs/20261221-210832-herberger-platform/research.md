@@ -140,18 +140,22 @@ integration test before it is relied on (constitution Principle IV).
   dependency, not direct EF use in Platform code. Two workflow definitions exist:
   - **Media intake**: inspect the upload, prepare derived media, then accept or reject the
     video.
-  - **Analysis**: create a detection job, wait for its outcome event, create a render job,
-    wait for its outcome event, then complete. A final failure or a withdrawal ends the
-    workflow.
+  - **Analysis**: create a detection job and wait for `job-attempt-ended` events keyed by job
+    ID until the job succeeds or fails permanently. On detection success, create a render
+    job and wait the same way. On render success, complete the analysis. A final failure
+    or a withdrawal ends the workflow.
 
   Job claiming, expiry and attempt counts live in Platform tables accessed with Dapper, not in
   Workflow Core. A hosted service checks claims every 30 seconds using the Platform's
-  injectable `TimeProvider` (so tests stay deterministic). It expires claims that have not
-  reported progress for 5 minutes and publishes a job-attempt-failed event to the workflow.
+  injectable `TimeProvider` (so tests stay deterministic). After 5 minutes without progress
+  it ends the attempt as `expired` and publishes `job-attempt-ended` for the job (FR-030).
   Outcomes are idempotent per attempt: the first outcome is stored, and a repeated report
-  returns the stored result without publishing another event (FR-031). Workflow Core uses its
-  default single-node lock and queue providers, which match the one-Platform-per-stamp
-  deployment.
+  returns the stored result without publishing another event (FR-031). Independently of
+  outcome reports, the reconciler can publish another `job-attempt-ended` wake-up for
+  unconsumed job state, and the withdrawal dispatcher uses the same event for queued
+  withdrawals. The workflow re-reads persisted state on each wake-up, so replay does not
+  advance it twice (FR-027, FR-031). Workflow Core uses its default single-node lock and queue
+  providers, which match the one-Platform-per-stamp deployment.
 - **Rationale**: This is the selected embedded engine. Persisted workflows resume after a
   restart (User Story 6). Keeping claims in Platform tables makes the 5-minute and 3-attempt
   rules explicit, testable and independent of the engine's internals.
@@ -162,7 +166,7 @@ integration test before it is relied on (constitution Principle IV).
 - **Risk**: Workflow Core's compatibility with .NET 10 and its PostgreSQL provider must be
   confirmed by an integration test early in implementation. If that test fails, the outcome
   is recorded as an architecture change under Principle V; no replacement is chosen silently.
-- **Verified (T010)**: Workflow Core 3.23 with its PostgreSQL provider persists a waiting
+- **Verified (T013)**: Workflow Core 3.23 with its PostgreSQL provider persists a waiting
   workflow and resumes it in a new host on .NET 10. Its EF Core migrations are generated for the
   library's `wfc` schema; a custom schema name makes EF Core 9 refuse to start with "pending model
   changes", so the Platform keeps `wfc`. This is a naming detail, not an architecture change: the
