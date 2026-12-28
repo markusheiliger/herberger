@@ -98,6 +98,16 @@ public sealed class ComposeStampSmokeTests
             Assert.Equal(await StartupIdAsync("request.json"), await StartupIdAsync("result.json"));
             Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(ReadyUrl(address), cancellation)).StatusCode);
 
+            var origin = ReadyUrl(address);
+            foreach (var path in new[] { "invitations", "recovery" })
+            {
+                var token = Guid.NewGuid().ToString("N");
+                using var response = await client.GetAsync(new Uri(origin, $"/{path}/{token}"), cancellation);
+                var logs = await ComposeAsync("logs", "--no-color", "init", "platform");
+                Assert.DoesNotContain(token, logs, StringComparison.Ordinal);
+                Assert.DoesNotContain(password, logs, StringComparison.Ordinal);
+            }
+
             File.Copy(Path.Combine(workload, "compose.smtp-auth.yaml"), Path.Combine(directory.FullName, "compose.smtp-auth.yaml"));
             File.AppendAllText(envPath, "\nHERBERGER_SMTP_USERNAME=mailer\n");
             var missing = await DockerAsync(cancellation, "compose", "--env-file", envPath,
