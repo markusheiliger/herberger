@@ -7,6 +7,7 @@ using Herberger.Platform.Persistence.MediaDeletions;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Videos;
 using Herberger.Platform.Processing.Workflows;
+using Microsoft.AspNetCore.Http.HttpResults;
 
 namespace Herberger.Platform.Api.Management;
 
@@ -150,7 +151,7 @@ public static class MediaEndpoints
         return CleanupAccepted(deletionId);
     }
 
-    private static IResult CleanupAccepted(Guid deletionId) =>
+    private static Accepted<MediaDeletionProgress> CleanupAccepted(Guid deletionId) =>
         TypedResults.Accepted($"{Routing.ApiRoutes.Management}/media-deletions/{deletionId}",
             new MediaDeletionProgress(deletionId, "pending", true, 0, 0));
 }
