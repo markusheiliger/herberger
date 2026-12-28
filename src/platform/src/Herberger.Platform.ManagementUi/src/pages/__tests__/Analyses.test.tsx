@@ -88,12 +88,12 @@ test('processing lists the stage, last change and failure reason of every reques
     { path: /^\/analyses\?stage=failed/, body: page([failed]) },
   ]);
   const user = userEvent.setup();
-  renderApp('/analyses');
-  expect(await screen.findByRole('heading', { level: 1, name: 'Processing status' })).toBeInTheDocument();
+  await act(async () => renderApp('/analyses'));
+  expect(screen.getByRole('heading', { level: 1, name: 'Processing status' })).toBeInTheDocument();
   expect(
     screen.getByText(/Staff Managers supervise the Staff Containers that perform detection and rendering\./),
   ).toBeInTheDocument();
-  expect(await screen.findByRole('cell', { name: "Detection didn't succeed after 3 attempts." })).toBeInTheDocument();
+  expect(screen.getByRole('cell', { name: "Detection didn't succeed after 3 attempts." })).toBeInTheDocument();
   expect(screen.getByRole('cell', { name: 'Failed' })).toBeInTheDocument();
   expect(screen.getByRole('cell', { name: 'Completed' })).toBeInTheDocument();
   expect(screen.getByRole('columnheader', { name: 'Artifacts' })).toBeVisible();

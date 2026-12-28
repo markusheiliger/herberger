@@ -33,8 +33,8 @@ test('an empty list says how to add members', async () => {
     { path: '/me', body: administrator },
     { path: '/members', body: page([]) },
   ]);
-  renderApp('/members');
-  expect(await screen.findByText(/There are no members yet\. Invite someone/)).toBeInTheDocument();
+  await act(async () => renderApp('/members'));
+  expect(screen.getByText(/There are no members yet\. Invite someone/)).toBeInTheDocument();
 });
 
 test('a pending next-page denial withdraws an open member revocation', async () => {
@@ -45,8 +45,10 @@ test('a pending next-page denial withdraws an open member revocation', async () 
     { path: /\/members\?.*cursor=next$/, status: 401, delay: next.promise },
   ]);
   const user = userEvent.setup();
-  renderApp('/members');
-  await user.click(await screen.findByRole('button', { name: 'Load more' }));
+  await act(async () => renderApp('/members'));
+  expect(screen.getByRole('cell', { name: coach.displayName })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Load more' }));
+  expect(calls.at(-1)?.path).toMatch(/cursor=next$/);
   await user.click(screen.getByRole('button', { name: `Revoke access for ${coach.displayName}` }));
   const dialog = () => screen.queryByRole('dialog', { name: 'Revoke access', hidden: true });
   expect(dialog()).toHaveTextContent(coach.displayName);
@@ -80,8 +82,9 @@ test.each(['committed', 'unconfirmed', 'checking'])(
       { path, body: updated, delay: late.promise },
     ]);
     const user = userEvent.setup();
-    renderApp('/members');
-    await user.click(await screen.findByRole('button', { name: 'Load more' }));
+    await act(async () => renderApp('/members'));
+    await user.click(screen.getByRole('button', { name: 'Load more' }));
+    expect(calls.at(-1)?.path).toMatch(/cursor=next$/);
     await user.click(screen.getByRole('button', { name: `Grant administrator access for ${coach.displayName}` }));
     await act(async () => next.resolve());
     const guidance = within(screen.getByRole('main')).getByRole('alert');
@@ -117,8 +120,8 @@ test('an invitation sends the antiforgery token and reconciles with later member
     { path: /\/members\?.*cursor=last$/, body: page([{ ...coach, id: 'last', displayName: 'Last member' }]) },
   ]);
   const user = userEvent.setup();
-  renderApp('/members');
-  await screen.findByText('Cole Coach');
+  await act(async () => renderApp('/members'));
+  expect(screen.getByRole('cell', { name: coach.displayName })).toBeVisible();
   await user.type(screen.getByLabelText('Email address'), 'new@example.org');
   await user.type(screen.getByLabelText('Name'), 'New Member');
   await user.click(screen.getByRole('button', { name: 'Send invitation' }));
@@ -152,9 +155,9 @@ test.each(['committed', 'unavailable', 'pre-existing', 'dropped'] as const)(
     ];
     const calls = fakeApi(routes);
     const user = userEvent.setup();
-    renderApp('/members');
-    if (firstCheck === 'pre-existing') await screen.findByRole('cell', { name: coach.email });
-    else await screen.findByText(/There are no members yet/);
+    await act(async () => renderApp('/members'));
+    if (firstCheck === 'pre-existing') expect(screen.getByRole('cell', { name: coach.email })).toBeVisible();
+    else expect(screen.getByText(/There are no members yet/)).toBeVisible();
     routes.push(
       firstCheck === 'unavailable'
         ? { path: `/members/${id}`, status: 503 }
@@ -549,8 +552,8 @@ test('more members load on request', async () => {
     { path: /cursor=next/, body: page([second]) },
   ]);
   const user = userEvent.setup();
-  renderApp('/members');
-  await user.click(await screen.findByRole('button', { name: 'Load more' }));
+  await act(async () => renderApp('/members'));
+  await user.click(screen.getByRole('button', { name: 'Load more' }));
   expect(await screen.findByText('Second Page')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
 });
@@ -791,8 +794,8 @@ test.each([
   ];
   const calls = fakeApi(routes);
   const user = userEvent.setup();
-  renderApp('/members');
-  await user.click(await screen.findByRole('button', { name: 'Load more' }));
+  await act(async () => renderApp('/members'));
+  await user.click(screen.getByRole('button', { name: 'Load more' }));
   await user.click(await screen.findByRole('button', { name: operation.button }));
   if (operation.confirmation !== undefined) {
     const dialog = screen.getByRole('dialog', { name: operation.confirmation });

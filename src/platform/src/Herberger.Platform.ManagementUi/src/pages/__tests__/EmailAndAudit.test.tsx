@@ -80,8 +80,8 @@ test.each(['sent', 'failed'])('a requeued delivery leaves the failed filter and 
   ];
   const calls = fakeApi(routes);
   const user = userEvent.setup();
-  const started = renderApp('/email-deliveries');
-  expect(await screen.findByRole('cell', { name: 'Relay refused the connection.' })).toBeInTheDocument();
+  const started = await act(async () => renderApp('/email-deliveries'));
+  expect(screen.getByRole('cell', { name: 'Relay refused the connection.' })).toBeInTheDocument();
   expect(calls[1]?.path).toContain('status=failed');
   routes.push({ path: /status=failed/, body: page([]) });
   await user.click(screen.getByRole('button', { name: 'Retry email to new@example.org' }));
@@ -221,8 +221,8 @@ test('no failed deliveries means nothing to do', async () => {
     { path: '/me', body: administrator },
     { path: '/email-deliveries', body: page([]) },
   ]);
-  renderApp('/email-deliveries');
-  expect(await screen.findByText('No email has failed. Nothing needs your attention.')).toBeInTheDocument();
+  await act(async () => renderApp('/email-deliveries'));
+  expect(screen.getByText('No email has failed. Nothing needs your attention.')).toBeInTheDocument();
 });
 
 test.each(['before the deadline', 'after reload'])('the exact email retry is confirmed %s', async (recovery) => {
@@ -556,8 +556,8 @@ test('access denials are listed with readable reasons', async () => {
       ]),
     },
   ]);
-  renderApp('/access-denials');
-  expect(await screen.findByRole('cell', { name: 'No permission' })).toBeInTheDocument();
+  await act(async () => renderApp('/access-denials'));
+  expect(screen.getByRole('cell', { name: 'No permission' })).toBeInTheDocument();
   expect(screen.getByRole('cell', { name: 'Member' })).toBeInTheDocument();
 });
 

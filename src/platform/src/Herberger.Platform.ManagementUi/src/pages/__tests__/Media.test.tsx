@@ -115,8 +115,8 @@ test('videos list their match, team, status and size', async () => {
     { path: '/me', body: administrator },
     { path: '/videos', body: page([video]) },
   ]);
-  renderApp('/media');
-  expect(await screen.findByRole('cell', { name: 'game.mkv' })).toBeInTheDocument();
+  await act(async () => renderApp('/media'));
+  expect(screen.getByRole('cell', { name: 'game.mkv' })).toBeInTheDocument();
   expect(screen.getByRole('cell', { name: 'Home game' })).toBeInTheDocument();
   expect(screen.getByRole('cell', { name: 'Accepted' })).toBeInTheDocument();
   expect(screen.getByRole('cell', { name: /^1[.,]5 GB$/ })).toBeInTheDocument();

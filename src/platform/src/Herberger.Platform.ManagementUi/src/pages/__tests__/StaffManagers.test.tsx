@@ -62,8 +62,9 @@ test.each(['registered', 'unconfirmed', 'checking'])(
       { path: `/staff-managers/${id}`, body: registered, delay: late.promise },
     ]);
     const user = userEvent.setup();
-    renderApp('/staff-managers');
-    await user.click(await screen.findByRole('button', { name: 'Load more' }));
+    await act(async () => renderApp('/staff-managers'));
+    await user.click(screen.getByRole('button', { name: 'Load more' }));
+    expect(calls.at(-1)?.path).toMatch(/cursor=next$/);
     await user.type(screen.getByLabelText(/^Name/), registered.displayName);
     await user.type(screen.getByLabelText(/^Contact email/), registered.contactEmail);
     const submit = screen.getByRole('button', { name: 'Register Staff Manager' });
@@ -100,8 +101,9 @@ test('a late confirmed revocation cannot override a denied registrations list', 
     },
   ]);
   const user = userEvent.setup();
-  renderApp('/staff-managers');
-  await user.click(await screen.findByRole('button', { name: 'Load more' }));
+  await act(async () => renderApp('/staff-managers'));
+  await user.click(screen.getByRole('button', { name: 'Load more' }));
+  expect(calls.at(-1)?.path).toMatch(/cursor=next$/);
   await user.click(screen.getByRole('button', { name: `Revoke ${rig.displayName}` }));
   const dialog = within(screen.getByRole('dialog', { hidden: true }));
   await user.click(dialog.getByRole('button', { name: 'Revoke Staff Manager', hidden: true }));
@@ -601,8 +603,8 @@ test('a lost revocation response on a later page checks that registration withou
   ];
   const calls = fakeApi(routes);
   const user = userEvent.setup();
-  renderApp('/staff-managers');
-  await user.click(await screen.findByRole('button', { name: 'Load more' }));
+  await act(async () => renderApp('/staff-managers'));
+  await user.click(screen.getByRole('button', { name: 'Load more' }));
   await user.click(await screen.findByRole('button', { name: 'Revoke Later rig' }));
   const dialog = screen.getByRole('dialog', { name: 'Revoke Staff Manager' });
   await user.click(within(dialog).getByRole('button', { name: 'Revoke Staff Manager' }));

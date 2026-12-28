@@ -118,8 +118,10 @@ test.each(
   ];
   const calls = fakeApi(routes);
   const user = userEvent.setup();
-  renderApp('/teams');
-  await user.click(await screen.findByRole('button', { name: 'Load more' }));
+  await act(async () => renderApp('/teams'));
+  expect(screen.getByRole('cell', { name: team.name })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Load more' }));
+  expect(calls.at(-1)?.path).toMatch(/cursor=later$/);
 
   let submit: HTMLElement;
   if (operation.opener === null) {
@@ -291,8 +293,8 @@ test('a team stays actionable and focused when its authoritative page arrives', 
     { path: /\/teams\?.*cursor=last$/, body: page([{ ...team, id: 'last', name: 'Last team' }]) },
   ]);
   const user = userEvent.setup();
-  renderApp('/teams');
-  await user.type(await screen.findByLabelText('Team name'), created.name);
+  await act(async () => renderApp('/teams'));
+  await user.type(screen.getByLabelText('Team name'), created.name);
   await user.click(screen.getByRole('button', { name: 'Create team' }));
   const rename = await screen.findByRole('button', { name: 'Rename New team' });
   await user.click(screen.getByRole('button', { name: 'Load more' }));
@@ -319,8 +321,8 @@ test.each(['committed', 'unavailable', 'late'])(
     const created = { ...team, id, version: 1 };
     const lookup = { path: `/teams/${id}`, body: created };
     const user = userEvent.setup();
-    renderApp('/teams');
-    await screen.findByRole('cell', { name: team.name });
+    await act(async () => renderApp('/teams'));
+    expect(screen.getByRole('cell', { name: team.name })).toBeVisible();
     routes.push(
       result === 'unavailable'
         ? { path: lookup.path, status: 503 }
@@ -817,8 +819,8 @@ test.each([
   ];
   const calls = fakeApi(routes);
   const user = userEvent.setup();
-  renderApp('/teams');
-  const opener = await screen.findByRole('button', { name: 'Archive team U17' });
+  await act(async () => renderApp('/teams'));
+  const opener = screen.getByRole('button', { name: 'Archive team U17' });
   await user.click(screen.getByRole('button', { name: 'Load more' }));
   expect(calls.some(({ path }) => path === laterPath)).toBe(true);
   opener.focus();
@@ -1015,8 +1017,8 @@ test.each([{ failure: 'body' }, { status: 502, body: { title: 'Bad Gateway' } }]
     ];
     const calls = fakeApi(routes);
     const user = userEvent.setup();
-    renderApp('/teams');
-    await user.click(await screen.findByRole('button', { name: 'Load more' }));
+    await act(async () => renderApp('/teams'));
+    await user.click(screen.getByRole('button', { name: 'Load more' }));
     await user.click(await screen.findByRole('button', { name: 'Rename U17' }));
     const dialog = within(screen.getByRole('dialog', { name: 'Rename U17' }));
     const name = dialog.getByLabelText('New team name');
