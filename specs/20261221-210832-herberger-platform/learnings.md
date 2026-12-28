@@ -469,6 +469,20 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T462.
 - **Occurrences**: `quickstart.md` §2 expects an HTTP 503 for missing secrets together with migration failures and older schemas. `SecretsTests.cs` checks named process failure and no readiness; `ReadinessTests.cs` and `ComposeStampSmokeTests.cs` check the running-but-not-ready response. The operations contract and workload runbook already distinguish the two outcomes.
 
+### Named action on destructive confirmation buttons
+
+- **Rule**: The confirm button repeats the specific action named in the dialog; the dialog still names the item and consequence and initially focuses Cancel.
+- **Sources**: FR-015; `docs/ux-conventions.md`: Destructive actions; original T007/T068.
+- **Tasks**: T463.
+- **Occurrences**: Management `src/pages/StaffManagers.tsx` titles the dialog "Revoke Staff Manager" but labels the final button "Revoke". The member, team, video and artifact confirmation buttons already repeat the named action.
+
+### Management email retry receipt documentation
+
+- **Rule**: The Management contract narrative describes how an administrator follows an individual email retry without confusing a later retry of the same delivery for the original operation.
+- **Sources**: FR-041; SC-009; `contracts/management-api.md`: Email.
+- **Tasks**: T464.
+- **Occurrences**: The Email row in `contracts/management-api.md` describes only lookup by delivery ID. `EmailDeliveriesEndpoints.cs` returns a receipt `Location` for a supplied operation ID, and Management `src/components/BackgroundOperations.tsx` follows the distinct per-retry route. `management.v1.openapi.yaml` declares the ID and route but not the conditional 202 `Location`; `AdministrationContractTests.cs` constructs the expected path instead of asserting the response header.
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -569,6 +583,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Open question**: Does the replay exception for an already reported outcome survive subsequent withdrawal of its analysis, or is withdrawal an unconditional credential cutoff even for replay? An attempt with no previously reported outcome has nothing to replay.
 - **Evidence**: US5/AC6 includes a withdrawn job in the scenario with a duplicate-report exception. FR-029 and the Staff credential-lifetime table say withdrawal ends access; `GetAttemptByCredentialQuery.sql` excludes withdrawn analyses before `StaffCredentialHandler.cs` checks whether an ended attempt has a stored outcome.
 
+### OD15: Client logout credential
+
+- **Quality word**: authenticated session operation.
+- **Requirement**: FR-002/003/006; `contracts/client-api.md`: Session; `contracts/http-conventions.md`: Authentication.
+- **Open question**: Should Client logout explicitly permit revocation with the refresh token alone after the access token expires, or require a current bearer token as well? The latter would change what the published v1 endpoint accepts.
+- **Evidence**: `contracts/client-api.md` requires a bearer token outside sign-in but does not state a logout exception. Client `AuthEndpoints.cs` calls `RevokeRefreshTokenCommand` with the presented refresh token and returns 204 whether or not it was valid; `client.v1.openapi.yaml` declares no bearer requirement for logout. `ClientAuthContractTests.Logout_revokes_only_the_presented_device` exercises the refresh-token route. This is separate from the browser cookie and antiforgery decision in OD3.
+
 ## Round log
 
 - 2026-12-26 · Phase 88 · gaps 2 · settled 0 · new open decisions 0
@@ -642,3 +663,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-28 · Phase 153 · gaps 2 · settled 4 · new open decisions 0
 - 2026-12-28 · Phase 154 · gaps 1 · settled 3 · new open decisions 1
 - 2026-12-28 · Phase 155 · gaps 1 · settled 3 · new open decisions 0
+- 2026-12-28 · Phase 156 · gaps 2 · settled 3 · new open decisions 1
