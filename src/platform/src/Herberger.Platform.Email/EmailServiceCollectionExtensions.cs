@@ -32,6 +32,8 @@ public static class EmailServiceCollectionExtensions
                 o.DispatcherEnabled = !string.Equals(configuration["Herberger:Email:DispatcherEnabled"], "false", StringComparison.OrdinalIgnoreCase);
             });
         services.AddSingleton<EmailOutbox>();
+        services.AddSingleton<JobFailureRecipientsEnqueuer>();
+        services.AddHostedService(sp => sp.GetRequiredService<JobFailureRecipientsEnqueuer>());
         services.AddSingleton<TemplateRenderer>();
         services.AddSingleton<ISmtpSender, MailKitSmtpSender>();
         services.AddSingleton<EmailDispatcher>();
