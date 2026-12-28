@@ -1,9 +1,6 @@
-using System.Globalization;
 using Herberger.Platform.Domain.Common;
 using Herberger.Platform.Domain.Notifications;
 using Herberger.Platform.Domain.Processing;
-using Herberger.Platform.Email;
-using Herberger.Platform.Email.Outbox;
 using Herberger.Platform.Persistence.Analyses;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Staff;
@@ -33,7 +30,7 @@ public sealed record AttemptEndedData(Guid AttemptId, string Result);
 /// </summary>
 public sealed partial class JobCoordinator(
     PlatformDatabase database,
-    EmailOutbox outbox,
+    IProcessingNotifications notifications,
     IWorkflowHost workflows,
     TimeProvider time,
     ILogger<JobCoordinator> logger)
@@ -168,11 +165,10 @@ public sealed partial class JobCoordinator(
                     return (false, []);
                 }
 
-                await outbox.EnqueueAsync(
+                await notifications.ManagerRevokedAsync(
                     session,
-                    EmailTemplate.ManagerRevoked,
                     NotificationRules.ManagerRevokedRecipient(manager!.ContactEmail),
-                    new Dictionary<string, string?> { ["managerName"] = manager.DisplayName },
+                    manager.DisplayName,
                     cancellationToken).ConfigureAwait(false);
                 var settled = await SettleAsync(session, attempts, AttemptResult.Failed, JobAttempt.RevokedReason, cancellationToken).ConfigureAwait(false);
                 return (true, settled);
@@ -214,18 +210,7 @@ public sealed partial class JobCoordinator(
                     await ListAdministratorsQuery.ExecuteAsync(session, cancellationToken).ConfigureAwait(false));
                 foreach (var administrator in administrators)
                 {
-                    await outbox.EnqueueAsync(
-                        session,
-                        EmailTemplate.JobFailed,
-                        administrator.Email,
-                        new Dictionary<string, string?>
-                        {
-                            ["jobKind"] = EnumText.ToText(job.Kind),
-                            ["analysisId"] = job.AnalysisId.ToString(),
-                            ["attemptCount"] = job.AttemptCount.ToString(CultureInfo.InvariantCulture),
-                            ["failureReason"] = job.FailureReason,
-                        },
-                        cancellationToken).ConfigureAwait(false);
+                    await notifications.JobFailedAsync(session, job, administrator.Email, cancellationToken).ConfigureAwait(false);
                 }
             }
         }

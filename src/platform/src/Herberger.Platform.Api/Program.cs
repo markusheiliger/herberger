@@ -84,6 +84,7 @@ internal static class PlatformHost
         services.AddPlatformPersistence(connectionString);
         services.AddPlatformStorage(configuration);
         services.AddPlatformEmail(configuration);
+        services.AddSingleton<IProcessingNotifications, ProcessingEmailNotifications>();
         services.AddPlatformProcessing(configuration, connectionString);
         services.AddHostedService<ReadinessWatcher>();
         services.AddScoped<UploadSessionService>();

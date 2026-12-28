@@ -1,9 +1,6 @@
 using System.Text.Json;
 using Herberger.Platform.Domain.Common;
-using Herberger.Platform.Domain.Notifications;
 using Herberger.Platform.Domain.Processing;
-using Herberger.Platform.Email;
-using Herberger.Platform.Email.Outbox;
 using Herberger.Platform.Persistence.Analyses;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Staff;
@@ -94,7 +91,7 @@ public sealed class CreateDetectionJobStep(PlatformDatabase database, IOptions<J
 }
 
 /// <summary>Acts on the job the workflow waited for, from its stored state.</summary>
-public sealed class SettleJobStep(PlatformDatabase database, EmailOutbox outbox, IOptions<JobResourceDefaults> resources, TimeProvider time)
+public sealed class SettleJobStep(PlatformDatabase database, IProcessingNotifications notifications, IOptions<JobResourceDefaults> resources, TimeProvider time)
     : StepBodyAsync
 {
     private static readonly JsonSerializerOptions _payloadJson = new(JsonSerializerDefaults.Web);
@@ -143,7 +140,7 @@ public sealed class SettleJobStep(PlatformDatabase database, EmailOutbox outbox,
                 {
                     if (await AdvanceAsync(session, AnalysisStage.Completed, null, now, cancellationToken).ConfigureAwait(false))
                     {
-                        await NotifyAsync(session, EmailTemplate.AnalysisCompleted, null, cancellationToken).ConfigureAwait(false);
+                        await notifications.AnalysisSettledAsync(session, Data.AnalysisId, null, cancellationToken).ConfigureAwait(false);
                     }
 
                     Data.Finished = true;
@@ -155,7 +152,7 @@ public sealed class SettleJobStep(PlatformDatabase database, EmailOutbox outbox,
                 var reason = Analysis.FailureReasonFor(kind);
                 if (await AdvanceAsync(session, AnalysisStage.Failed, reason, now, cancellationToken).ConfigureAwait(false))
                 {
-                    await NotifyAsync(session, EmailTemplate.AnalysisFailed, reason, cancellationToken).ConfigureAwait(false);
+                    await notifications.AnalysisSettledAsync(session, Data.AnalysisId, reason, cancellationToken).ConfigureAwait(false);
                 }
 
                 Data.Finished = true;
@@ -199,29 +196,6 @@ public sealed class SettleJobStep(PlatformDatabase database, EmailOutbox outbox,
                 artifactId, analysisId, attempt.Id, Job.ArtifactKindOf(kind), found.TargetKey, found.ContentType, found.DeclaredSize, time.GetUtcNow())
                 .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
         }
-    }
-
-    private async Task NotifyAsync(DbSession session, EmailTemplate template, string? reason, CancellationToken cancellationToken)
-    {
-        var context = await new GetAnalysisNotificationQuery(Data.AnalysisId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-        var recipient = context is null ? null : NotificationRules.AnalysisOutcomeRecipient(context.Requester, context.StillCoachesTeam);
-        if (recipient is null)
-        {
-            return;
-        }
-
-        await outbox.EnqueueAsync(
-            session,
-            template,
-            recipient.Email,
-            new Dictionary<string, string?>
-            {
-                ["videoName"] = context!.VideoName,
-                ["matchTitle"] = context.MatchTitle,
-                ["teamName"] = context.TeamName,
-                ["failureReason"] = reason,
-            },
-            cancellationToken).ConfigureAwait(false);
     }
 
     private sealed record StoredOutcome(IReadOnlyList<Guid>? ArtifactUploadIds);
