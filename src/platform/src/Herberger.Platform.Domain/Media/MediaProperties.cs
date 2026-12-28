@@ -8,4 +8,5 @@ public sealed record MediaProperties(
     long? DurationMs,
     int? Width,
     int? Height,
-    double? FrameRate);
+    double? FrameRate,
+    long? SizeBytes = null);

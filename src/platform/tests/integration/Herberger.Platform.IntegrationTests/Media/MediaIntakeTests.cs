@@ -79,7 +79,7 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
     {
         await using var factory = await PlatformFactory.CreateAsync(
             postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
-            new Dictionary<string, string?> { ["Herberger:Media:MaxDuration"] = "00:00:01" });
+            new Dictionary<string, string?> { ["Herberger:Media:MaxDurationSeconds"] = "1" });
         var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
         using var _ = client;
         var clip = await GenerateClipAsync("mkv", "-c:v", "libx264", "-pix_fmt", "yuv420p");
