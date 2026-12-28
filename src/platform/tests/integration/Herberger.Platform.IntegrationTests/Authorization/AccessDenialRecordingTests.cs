@@ -95,6 +95,35 @@ public sealed class AccessDenialRecordingTests(PostgresFixture postgres, RustFsF
         Assert.Single(await DenialsAsync(factory));
     }
 
+    [Fact]
+    public async Task A_transient_audit_write_is_retried_and_the_entry_survives_restart()
+    {
+        PlatformDependencies dependencies;
+        await using (var first = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort()))
+        {
+            dependencies = first.Dependencies;
+            await using var connection = await first.Services.GetRequiredService<PlatformDatabase>().DataSource.OpenConnectionAsync(
+                TestContext.Current.CancellationToken);
+            await connection.ExecuteAsync("""
+                CREATE SEQUENCE app.audit_write_attempt;
+                CREATE FUNCTION app.fail_first_audit_write() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF nextval('app.audit_write_attempt') = 1 THEN
+                        RAISE EXCEPTION 'transient test failure' USING ERRCODE = '40001';
+                    END IF;
+                    RETURN NEW;
+                END;
+                $$;
+                CREATE TRIGGER fail_first_audit_write BEFORE INSERT ON app.access_denial
+                    FOR EACH ROW EXECUTE FUNCTION app.fail_first_audit_write();
+                """);
+            await Handle(first, NewContext(first, new ClaimsPrincipal(new ClaimsIdentity())), PolicyAuthorizationResult.Challenge());
+        }
+
+        await using var restarted = new PlatformFactory(dependencies);
+        Assert.Equal(("anonymous", (Guid?)null, $"GET /{Template}", "unauthenticated"), Assert.Single(await DenialsAsync(restarted)));
+    }
+
     private static DefaultHttpContext NewContext(PlatformFactory factory, ClaimsPrincipal user)
     {
         var context = new DefaultHttpContext { RequestServices = factory.Services.CreateScope().ServiceProvider, User = user };

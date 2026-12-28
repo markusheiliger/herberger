@@ -25,6 +25,7 @@ public sealed class SmtpCaptureServer : IAsyncDisposable
         Accept,
         Refuse,
         DropAfterData,
+        HoldAfterData,
     }
 
     public SmtpCaptureServer(Delivery delivery = Delivery.Accept)
@@ -42,12 +43,16 @@ public sealed class SmtpCaptureServer : IAsyncDisposable
 
     public IReadOnlyCollection<MimeMessage> Messages => _store.Messages;
 
+    public Task WaitForMessageAsync(CancellationToken cancellationToken) =>
+        _store.MessageReceived.Task.WaitAsync(cancellationToken);
+
     /// <summary>A port with nothing listening on it.</summary>
     public static int UnreachablePort() => FreePort();
 
     public async ValueTask DisposeAsync()
     {
         await _stop.CancelAsync();
+        _store.Release.TrySetResult();
         _server.Shutdown();
         try
         {
@@ -71,6 +76,10 @@ public sealed class SmtpCaptureServer : IAsyncDisposable
     {
         private readonly ConcurrentQueue<MimeMessage> _messages = new();
 
+        public TaskCompletionSource MessageReceived { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public IReadOnlyCollection<MimeMessage> Messages => _messages.ToArray();
 
         public override async Task<SmtpResponse> SaveAsync(
@@ -83,6 +92,12 @@ public sealed class SmtpCaptureServer : IAsyncDisposable
 
             await using var stream = new MemoryStream(buffer.ToArray());
             _messages.Enqueue(await MimeMessage.LoadAsync(stream, cancellationToken));
+            MessageReceived.TrySetResult();
+            if (delivery == Delivery.HoldAfterData)
+            {
+                await Release.Task.WaitAsync(cancellationToken);
+            }
+
             if (delivery == Delivery.DropAfterData)
             {
                 context.Pipe.Dispose();
