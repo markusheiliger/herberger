@@ -7,9 +7,12 @@ services:
   platform:
     environment:
       Herberger__ReverseProxy__Trusted: "true"
+      Herberger__ReverseProxy__TrustedPeer: ${HERBERGER_PROXY_TRUSTED_PEER:?Set the immediate proxy IP in operator.env}
     ports: !override
       - "${HERBERGER_PROXY_BIND:-127.0.0.1}:${HERBERGER_HTTP_PORT:-8080}:8080"
-    secrets: !override [postgres_password, s3_access_key, s3_secret_key, smtp_password]
+    secrets: !override [postgres_password, s3_access_key, s3_secret_key]
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8080/health/ready"]
 
 secrets:
   tls_certificate: !reset null

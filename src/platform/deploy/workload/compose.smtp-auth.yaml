@@ -1,0 +1,9 @@
+# Apply after compose.yaml and any proxy override.
+services:
+  platform:
+    secrets:
+      - smtp_password
+
+secrets:
+  smtp_password:
+    file: ./secrets/smtp_password
