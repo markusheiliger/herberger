@@ -176,4 +176,11 @@ because this is the first code in the repository; the Client and Staff will reus
 
 ## Complexity Tracking
 
-No constitution violations.
+**Temporary testing exception (Principle VII, [#9](https://github.com/markusheiliger/herberger/issues/9))**:
+The maintainer approved quarantining only the live keyboard-only administration walkthrough in
+`e2e/administration.spec.ts`. The full suite reported no signed-in session before reaching Members;
+a focused rerun passed, so an application or fixture fix is not justified by the available evidence.
+The default suite still runs real administrator sign-in through the job-failure email deep link and
+separate keyboard/focus regressions for destination headings, paging and dialogs. Remove the
+quarantine once the intermittent sign-in failure is diagnosed and fixed and the intact walkthrough
+passes reliably in the full browser suite without longer timeouts, retries or weaker assertions.
