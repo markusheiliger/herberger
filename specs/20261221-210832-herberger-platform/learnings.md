@@ -218,8 +218,9 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 
 - **Rule**: A duplicate report routed to the Staff outcome operation returns the stored result unchanged. Ended credentials remain unusable on other operations.
 - **Sources**: FR-029/031; US5/AC6; US6/AC4; T090/T097; `contracts/staff-api.md`.
-- **Tasks**: T405
+- **Tasks**: T405, T471
 - **Occurrences**: `Herberger.Platform.Api/Authentication/StaffCredentialHandler.cs` uses a case-sensitive path check in `IsUsable` instead of the outcome POST mapped in `Staff/JobEndpoints.cs`.
+- **Additional occurrence (T471)**: `research.md` R3 describes unconditional invalidation after success or failure, omitting the outcome-only replay exception in `contracts/staff-api.md` and `JobOutcomeContractTests.cs`.
 
 ### Supported API version in fallback routes
 
@@ -301,10 +302,11 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 
 - **Rule**: Keyboard regression scenarios must establish their intended session and complete draft values before exercising the behavior under test. Incidental authentication or keyboard-entry races must not make the full automated suite flaky; retain separate real authentication and keyboard-only coverage.
 - **Sources**: Constitution VII; plan: testing and quality tooling (research R15); T059/T127.
-- **Tasks**: T431, T433, T449
+- **Tasks**: T431, T433, T449, T469
 - **Occurrences**: Management UI `e2e/administration.spec.ts` shared `signIn`, `keyboardFill`, `keyboardPress` and `tabTo` setup. The background-result dismissal regression timed out during sign-in with no signed-in session; the Staff Manager dialog-return regression submitted only `R` from its intended `Runner <UUID>` name and waited for the wrong secret dialog. Each passed in the other full run, and the six initial browser failures passed together in isolation. The serial full suite still failed on the Staff Manager case; the investigation must distinguish test setup from a demonstrated application focus/input race.
 - **Additional occurrences (T433)**: In `e2e/administration.spec.ts`, the full suite timed out before the 320-CSS-pixel Media reflow test could reach the seeded video's Delete button via `keyboardPress`. Its stubbed session and video list are part of setup, not the behavior under test. Three isolated runs passed, so the failure does not yet identify an application reflow or focus defect.
 - **Additional occurrences (T449)**: The shared frozen-clock receipt-focus fixture in `e2e/administration.spec.ts` advances exactly five seconds from visible acknowledgement rather than synchronizing with the receipt poll scheduled by `src/components/BackgroundOperations.tsx`. The email-delivery denial variant timed out with the receipt still pending, before moving focus to Retry. All video, artifact and email variants passed on focused rerun; this does not demonstrate a product focus failure.
+- **Additional occurrence (T469)**: In `e2e/administration.spec.ts`, the direct-entry unknown-address case timed out waiting for the `Page not found` heading in the full run and one of three focused runs, before it checked keyboard behavior. `App.test.tsx` verifies the fallback heading in isolation. The browser failure does not yet distinguish test setup from the shipped route.
 
 ### Access-denial auditing for rejected account links
 
@@ -505,6 +507,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T468.
 - **Occurrences**: The general Errors section of `contracts/http-conventions.md` and the error decision in `research.md` R13 omit the exception implemented by `ReadinessMiddleware.cs` and described by the Health section. `ReadinessTests.cs` distinguishes probe status from gated-request problems.
 
+### HEAD in consumer media endpoint tables
+
+- **Rule**: List the bodyless `HEAD` counterpart beside each published Client and Staff media `GET` and point to the common conditional and range semantics.
+- **Sources**: FR-006/023; `contracts/http-conventions.md`: Media reads; Client and Staff v1 OpenAPI.
+- **Tasks**: T470
+- **Occurrences**: The video-playback and artifact rows in `contracts/client-api.md` and the job-input row in `contracts/staff-api.md` list only `GET`. The shared OpenAPI and `MediaHeadContract.cs` callers already cover all three `HEAD` operations.
+
 ## Open spec decisions
 
 ### OD1: Notification delivery after uncertain SMTP acceptance
@@ -688,3 +697,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-28 · Phase 156 · gaps 2 · settled 3 · new open decisions 1
 - 2026-12-28 · Phase 157 · gaps 3 · settled 2 · new open decisions 0
 - 2026-12-28 · Phase 158 · gaps 1 · settled 3 · new open decisions 0
+- 2026-12-28 · Phase 159 · gaps 3 · settled 3 · new open decisions 0
