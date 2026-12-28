@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using System.Net;
+using System.Text.Json;
 using Dapper;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.Email;
@@ -154,11 +157,44 @@ public sealed class EmailOutboxTests(PostgresFixture postgres, RustFsFixture obj
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => dispatch);
         }
 
-        await using var restarted = new PlatformFactory(dependencies);
-        restarted.Time.Advance(TimeSpan.FromMinutes(20));
-        Assert.Equal(0, await restarted.Services.GetRequiredService<EmailDispatcher>().DispatchDueAsync(ct));
-        Assert.Equal(("failed", 1, "Delivery uncertain"), await GetDeliveryAsync(restarted.Services.GetRequiredService<PlatformDatabase>(), ct));
-        Assert.Single(smtp.Messages);
+        var bootstrap = Directory.CreateTempSubdirectory("herberger-email-restart-");
+        try
+        {
+            await using var restarted = new PlatformFactory(dependencies, new Dictionary<string, string?>
+            {
+                ["Herberger:Bootstrap:Directory"] = bootstrap.FullName,
+                ["Herberger:Bootstrap:StartupId"] = "restart",
+                ["Herberger:Email:DispatcherEnabled"] = "true",
+            });
+            restarted.Time.Advance(TimeSpan.FromMinutes(20));
+            using var client = restarted.CreateClient();
+            using var notReady = await client.GetAsync("/health/ready", ct);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, notReady.StatusCode);
+            var database = restarted.Services.GetRequiredService<PlatformDatabase>();
+            Assert.Equal("sending", (await GetDeliveryAsync(database, ct)).Status);
+
+            await File.WriteAllTextAsync(Path.Combine(bootstrap.FullName, "result.json"), JsonSerializer.Serialize(new
+            {
+                startup_id = "restart",
+                state = "succeeded",
+                written_at = restarted.Time.GetUtcNow(),
+            }), ct);
+
+            var timer = Stopwatch.StartNew();
+            var delivery = await GetDeliveryAsync(database, ct);
+            while (delivery.Status == "sending" && timer.Elapsed < TimeSpan.FromSeconds(15))
+            {
+                await Task.Delay(100, ct);
+                delivery = await GetDeliveryAsync(database, ct);
+            }
+
+            Assert.Equal(("failed", 1, "Delivery uncertain"), delivery);
+            Assert.Single(smtp.Messages);
+        }
+        finally
+        {
+            bootstrap.Delete(recursive: true);
+        }
     }
 
     private static async Task<(string Status, int AttemptCount, string LastError)> GetDeliveryAsync(
