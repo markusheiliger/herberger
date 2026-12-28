@@ -26,7 +26,7 @@ internal static class InitializationSupervisor
                 WriteMarker(startup, "running", null);
                 var (exitCode, step) = await InitializeAsync().ConfigureAwait(false);
                 WriteMarker(startup, exitCode == 0 ? "succeeded" : step is null ? "exited" : "failed", step);
-                await Console.WriteLineAsync($"Initialization for startup {startup} exited with code {exitCode}.").ConfigureAwait(false);
+                await Console.Out.WriteLineAsync($"Initialization for startup {startup} exited with code {exitCode}.").ConfigureAwait(false);
                 completed = startup;
             }
 
