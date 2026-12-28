@@ -53,7 +53,66 @@ public sealed class SecretsTests : IDisposable
         AssertNoSecretValues(run.Output);
     }
 
+    [Theory]
+    [InlineData("initialize")]
+    [InlineData("serve")]
+    public async Task A_secret_that_cannot_be_read_names_the_secret(string mode)
+    {
+        WriteRequiredSecrets();
+        var path = Path.Combine(_secrets, "s3_secret_key");
+        File.Delete(path);
+        File.CreateSymbolicLink(path, path);
+
+        var run = await RunPlatformAsync(mode);
+
+        AssertFailure(run, "s3_secret_key");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("http://club.example.org")]
+    [InlineData("https://club.example.org/members")]
+    [InlineData("https://club.example.org/?x=1")]
+    [InlineData("https://club.example.org/#members")]
+    [InlineData("https://alice:password@club.example.org")]
+    public async Task Missing_or_invalid_public_origin_is_rejected_in_both_modes(string? origin)
+    {
+        WriteRequiredSecrets();
+        var settings = new Dictionary<string, string?> { ["Herberger__PublicBaseUrl"] = origin };
+        foreach (var mode in new[] { "initialize", "serve" })
+        {
+            AssertFailure(await RunPlatformAsync(mode, settings), "Herberger:PublicBaseUrl");
+        }
+    }
+
+    [Fact]
+    public async Task Smtp_password_is_required_only_with_a_nonblank_username()
+    {
+        WriteRequiredSecrets();
+        var settings = new Dictionary<string, string?> { ["Herberger__Smtp__UserName"] = "mailer" };
+        foreach (var mode in new[] { "initialize", "serve" })
+        {
+            AssertFailure(await RunPlatformAsync(mode, settings), "smtp_password");
+        }
+
+        settings["Herberger__Smtp__UserName"] = "   ";
+        var run = await RunPlatformAsync("initialize", settings);
+        AssertFailure(run, "'migrations'");
+        Assert.DoesNotContain("smtp_password", run.Output, StringComparison.Ordinal);
+    }
+
     public void Dispose() => Directory.Delete(_secrets, recursive: true);
+
+    private void WriteRequiredSecrets() =>
+        WriteSecrets(("postgres_password", PostgresPassword), ("s3_access_key", AccessKey), ("s3_secret_key", SecretKey));
+
+    private static void AssertFailure((int ExitCode, string Output) run, string setting)
+    {
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Contains(setting, run.Output, StringComparison.Ordinal);
+        Assert.DoesNotContain("The Platform is ready", run.Output, StringComparison.Ordinal);
+        AssertNoSecretValues(run.Output);
+    }
 
     private void WriteSecrets(params (string Name, string Value)[] secrets)
     {
@@ -71,7 +130,8 @@ public sealed class SecretsTests : IDisposable
         }
     }
 
-    private async Task<(int ExitCode, string Output)> RunPlatformAsync(params string[] args)
+    private async Task<(int ExitCode, string Output)> RunPlatformAsync(
+        string mode = "serve", IReadOnlyDictionary<string, string?>? settings = null)
     {
         var start = new ProcessStartInfo("dotnet")
         {
@@ -80,9 +140,9 @@ public sealed class SecretsTests : IDisposable
             UseShellExecute = false,
         };
         start.ArgumentList.Add(PlatformExecutable());
-        foreach (var arg in args)
+        if (mode == "initialize")
         {
-            start.ArgumentList.Add(arg);
+            start.ArgumentList.Add(mode);
         }
 
         start.Environment["ASPNETCORE_ENVIRONMENT"] = "Production";
@@ -99,6 +159,10 @@ public sealed class SecretsTests : IDisposable
         start.Environment["Herberger__ReverseProxy__Trusted"] = "true";
         start.Environment["Herberger__ReverseProxy__TrustedPeer"] = "127.0.0.1";
         start.Environment["Herberger__Email__DispatcherEnabled"] = "false";
+        foreach (var (key, value) in settings ?? new Dictionary<string, string?>())
+        {
+            start.Environment[key] = value;
+        }
 
         using var process = Process.Start(start)!;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
