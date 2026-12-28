@@ -8,6 +8,8 @@ using Microsoft.Extensions.Options;
 
 namespace Herberger.Platform.Api.Authentication;
 
+internal sealed class ReplaysJobOutcome;
+
 /// <summary>
 /// Authenticates Staff Manager secrets and job credentials against PostgreSQL on every request, so revocation and
 /// the end of an attempt take effect immediately (research R3, FR-029). A job credential works only while its
@@ -72,8 +74,7 @@ public sealed class StaffCredentialHandler(
         }
 
         return attempt.OutcomePayload is not null
-            && HttpMethods.IsPost(Request.Method)
-            && Request.Path.Equals(Routing.ApiRoutes.StaffJob + "/outcome", StringComparison.Ordinal);
+            && Context.GetEndpoint()?.Metadata.GetMetadata<ReplaysJobOutcome>() is not null;
     }
 
     private AuthenticateResult Success(Guid id, string kind)

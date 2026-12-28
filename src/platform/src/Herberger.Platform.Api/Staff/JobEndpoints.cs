@@ -63,7 +63,7 @@ public static class JobEndpoints
         group.MapGet(Uploads + "/{uploadId:guid}", GetUploadAsync).Produces<UploadProgressResponse>();
         group.MapPost(Uploads + "/{uploadId:guid}/complete", CompleteUploadAsync).Produces<UploadProgressResponse>();
         group.MapDelete(Uploads + "/{uploadId:guid}", CancelUploadAsync).Produces(StatusCodes.Status204NoContent);
-        group.MapPost("/outcome", ReportOutcomeAsync).Produces<OutcomeResponse>();
+        group.MapPost("/outcome", ReportOutcomeAsync).WithMetadata(new ReplaysJobOutcome()).Produces<OutcomeResponse>();
         return group;
     }
 
