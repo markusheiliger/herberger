@@ -149,6 +149,7 @@ internal static class PlatformHost
         app.UseManagementUi();
         app.UseAuthentication();
         app.UseAuthorization();
+        app.Use(ApiRoutes.RequireJsonContentType);
 
         app.MapDefaultEndpoints();
         app.MapReadiness();

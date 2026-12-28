@@ -1,4 +1,7 @@
 using Herberger.Platform.Api.Problems;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Http.Metadata;
+using Microsoft.Net.Http.Headers;
 
 namespace Herberger.Platform.Api.Routing;
 
@@ -52,8 +55,24 @@ public static class ApiRoutes
             ? NotFound()
             : ProblemMapping.Problem(
                 ProblemTypes.UnsupportedVersion,
-                $"Version '{version}' is not supported. Update the application to use a supported version.",
-                new Dictionary<string, object?> { ["supportedVersions"] = SupportedVersions });
+                extensions: new Dictionary<string, object?> { ["supportedVersions"] = SupportedVersions });
+
+    public static async Task RequireJsonContentType(HttpContext context, RequestDelegate next)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(next);
+        var accepts = context.GetEndpoint()?.Metadata.GetMetadata<IAcceptsMetadata>();
+        if (accepts is not null && accepts.ContentTypes.Contains("application/json", StringComparer.OrdinalIgnoreCase)
+            && (!accepts.IsOptional || context.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody == true)
+            && (!MediaTypeHeaderValue.TryParse(context.Request.ContentType, out var type)
+                || !string.Equals(type.MediaType.Value, "application/json", StringComparison.OrdinalIgnoreCase)))
+        {
+            await ProblemMapping.Problem(ProblemTypes.UnsupportedMediaType).ExecuteAsync(context).ConfigureAwait(false);
+            return;
+        }
+
+        await next(context).ConfigureAwait(false);
+    }
 
     private static IResult NotFound() =>
         ProblemMapping.Problem(ProblemTypes.NotFound, "Nothing exists at this address. Check the address and the API version.");
