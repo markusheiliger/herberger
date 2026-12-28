@@ -1,5 +1,5 @@
 WITH presented AS (
-    SELECT id, member_id, revoked_at, expires_at
+    SELECT id, member_id, revoked_at, expires_at, replaced_by
     FROM app.member_refresh_token
     WHERE token_hash = @TokenHash
     FOR UPDATE
@@ -8,7 +8,7 @@ reused AS (
     UPDATE app.member_refresh_token t
     SET revoked_at = @Now
     FROM presented p
-    WHERE p.revoked_at IS NOT NULL AND t.member_id = p.member_id AND t.revoked_at IS NULL
+    WHERE p.replaced_by IS NOT NULL AND t.member_id = p.member_id AND t.revoked_at IS NULL
     RETURNING 1
 ),
 issued AS (
