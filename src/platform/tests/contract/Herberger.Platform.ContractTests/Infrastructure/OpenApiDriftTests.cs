@@ -4,8 +4,7 @@ namespace Herberger.Platform.ContractTests.Infrastructure;
 
 /// <summary>
 /// The OpenAPI document the Platform generates for each interface must match its committed, contract-first
-/// file (FR-041). The comparison covers every operation (path and method) and its success status codes;
-/// response bodies are checked against the committed schemas by <see cref="ResponseSchemaValidator"/>.
+/// file (FR-041). Real response bodies are also checked by <see cref="ResponseSchemaValidator"/>.
 /// </summary>
 public sealed class OpenApiDriftTests(ContractTestFactory factory) : IClassFixture<ContractTestFactory>
 {
@@ -26,17 +25,34 @@ public sealed class OpenApiDriftTests(ContractTestFactory factory) : IClassFixtu
 
         using var client = factory.CreateClient();
         var generatedJson = await client.GetStringAsync($"/openapi/{documentName}.json", TestContext.Current.CancellationToken);
-        var generated = JsonNode.Parse(generatedJson)!;
+        var generated = JsonNode.Parse(generatedJson)!.AsObject();
 
         var expected = Operations(committed, string.Empty);
         var actual = Operations(generated, prefix);
 
+        // ASP.NET uses absolute route patterns; the committed paths are relative to the versioned server.
+        var paths = generated["paths"]!.AsObject();
+        foreach (var (path, operation) in paths.ToArray())
+        {
+            if (path.StartsWith(prefix + "/", StringComparison.Ordinal))
+            {
+                paths.Remove(path);
+                paths.Add(path[prefix.Length..], operation);
+            }
+        }
+
         var missing = expected.Except(actual).Order().ToArray();
         var undocumented = actual.Except(expected).Order().ToArray();
+        var differingSections = committed.AsObject().Select(property => property.Key)
+            .Union(generated.Select(property => property.Key), StringComparer.Ordinal)
+            .Where(key => !JsonNode.DeepEquals(committed[key], generated[key]))
+            .Order()
+            .ToArray();
         Assert.True(
-            missing.Length == 0 && undocumented.Length == 0,
+            JsonNode.DeepEquals(committed, generated),
             $"""
             The {documentName} API drifted from {Path.GetFileName(committedPath)}.
+            Differing document sections: {string.Join(", ", differingSections)}
             Documented but not implemented: {string.Join(", ", missing)}
             Implemented but not documented: {string.Join(", ", undocumented)}
             """);
