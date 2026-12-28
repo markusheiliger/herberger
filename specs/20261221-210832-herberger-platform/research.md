@@ -325,8 +325,12 @@ integration test before it is relied on (constitution Principle IV).
     validate real responses against the contract schemas (FR-041).
   - **Time**: tests use `FakeTimeProvider` instead of the wall clock.
   - **Management Web UI tests**: Vitest and Testing Library for components; Playwright with
-    `@axe-core/playwright` for end-to-end and WCAG 2.2 AA checks (SC-007); Playwright timings
-    for SC-006.
+    `@axe-core/playwright` for focused keyboard/focus tests and axe scans of selected pages and
+    states, plus real sign-in through flows such as the job-failure email deep link. The live
+    keyboard-only administration walkthrough is quarantined under #9 (see
+    [plan: Complexity Tracking](plan.md#complexity-tracking)). Full WCAG 2.2 AA and all-task
+    keyboard verification remain [manual acceptance](quickstart.md#72-management-web-ui-accessibility-review-sc-007)
+    (SC-007). Playwright timings cover SC-006.
   - **Quality gates**: `Directory.Build.props` enables nullable references, .NET analyzers
     and warnings as errors. `.editorconfig` and `dotnet format --verify-no-changes` check
     formatting. ESLint, Prettier and `tsc --noEmit` check the UI. The block's
