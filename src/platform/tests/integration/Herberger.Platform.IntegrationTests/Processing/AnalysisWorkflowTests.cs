@@ -67,8 +67,10 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
         Assert.Equal((6.5m, 12288, true), needs);
     }
 
-    [Fact]
-    public async Task A_final_job_failure_fails_the_analysis_with_a_user_safe_reason()
+    [Theory]
+    [InlineData(false, Analysis.DetectionFailedReason)]
+    [InlineData(true, "couldn't provide the resources")]
+    public async Task A_final_job_failure_fails_the_analysis_with_a_user_safe_reason(bool resourceNeedsUnmet, string explanation)
     {
         await using var factory = await CreateAsync(postgres, objectStore);
         using var club = await AnalysisDriver.ClubAsync(factory);
@@ -80,11 +82,11 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
         var waiting = await ManagementSession.JsonAsync(await club.Coach.GetAsync($"/analyses/{analysisId}"));
         Assert.Equal("waiting", waiting.GetProperty("stage").GetString());
         Assert.False(waiting.TryGetProperty("failureReason", out _));
-        await club.FailAsync(jobId, 1);
+        await club.FailAsync(jobId, 1, resourceNeedsUnmet);
 
         await club.WaitForStageAsync(analysisId, "failed");
         var analysis = await ManagementSession.JsonAsync(await club.Coach.GetAsync($"/analyses/{analysisId}"));
-        Assert.Equal(Analysis.DetectionFailedReason, analysis.GetProperty("failureReason").GetString());
+        Assert.Contains(explanation, analysis.GetProperty("failureReason").GetString(), StringComparison.Ordinal);
         Assert.DoesNotContain("model crashed", analysis.GetRawText(), StringComparison.Ordinal);
         Assert.Equal(0L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.job WHERE kind = 'render'"));
     }
@@ -194,13 +196,14 @@ internal sealed class AnalysisDriver : IDisposable
         WaitForAsync(async () => await StageAsync(analysisId) == stage);
 
     /// <summary>Claims the job and reports a failed outcome, <paramref name="times"/> times.</summary>
-    public async Task FailAsync(Guid jobId, int times)
+    public async Task FailAsync(Guid jobId, int times, bool resourceNeedsUnmet = false)
     {
         for (var i = 0; i < times; i++)
         {
             var (_, credential) = await Manager.ClaimAsync(jobId);
             using var job = StaffSession.For(Factory, credential);
-            Assert.Equal(HttpStatusCode.OK, (await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "failed" })).StatusCode);
+            Assert.Equal(HttpStatusCode.OK,
+                (await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "failed", resourceNeedsUnmet })).StatusCode);
         }
     }
 

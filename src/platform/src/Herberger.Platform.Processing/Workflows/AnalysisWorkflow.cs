@@ -144,7 +144,7 @@ public sealed class SettleJobStep(PlatformDatabase database, IProcessingNotifica
                 break;
 
             case JobState.Failed:
-                var reason = Analysis.FailureReasonFor(kind);
+                var reason = Analysis.FailureReasonFor(kind, job.FailureReason);
                 if (await AdvanceAsync(session, AnalysisStage.Failed, reason, now, cancellationToken).ConfigureAwait(false))
                 {
                     await notifications.AnalysisSettledAsync(session, Data.AnalysisId, reason, cancellationToken).ConfigureAwait(false);
