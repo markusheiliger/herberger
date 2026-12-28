@@ -7,46 +7,61 @@ under [automatic HTTPS](#with-automatic-https-caddy):
 | Service | Role | Exposed |
 |---|---|---|
 | `platform` | Serves the REST APIs and the Management Web UI | HTTPS host port (default `443`, container port `8443`) |
-| `init` | The same image, run once with `initialize`: migrations, private bucket, first administrator | Nothing; exits |
+| `init` | The same image supervises a separate one-shot `initialize` for every Platform start | Nothing |
 | `postgres` | Club data and workflow state | Internal network only |
 | `rustfs` | Private media and artifacts (S3-compatible) | Internal network only |
 
-`platform` starts only after `init` completed successfully and `postgres` and `rustfs` are
-healthy. Until initialization has succeeded, `/health/ready` reports a non-ready status and
-every other request gets `503 not-ready`.
+`platform` starts after PostgreSQL and RustFS are healthy. `init` applies migrations, ensures the
+bucket is private, and queues the first administrator's invitation. Until the one-shot process for
+the **current** Platform startup succeeds, `/health/ready` reports a non-ready status and ordinary
+requests receive `503 not-ready`. A restart cannot reuse the previous result.
 
 No host operating system, CPU architecture or hardware is claimed as supported. The images are
 Linux images; whether a given host runs them is for the operator to verify.
 
 ## Deploy a stamp
 
-1. Build the Platform image from the repository root, or set `HERBERGER_PLATFORM_IMAGE` to an
-   image you already have:
+1. Install Docker Engine and the Docker Compose plugin (Compose 2.24.4 or later for overrides).
+   Obtain a trusted PKCS#12 certificate for the public HTTPS origin (or choose one proxy mode below),
+   and arrange access to an SMTP relay. Clone this repository. From the repository root, build the
+   Platform image, or set `HERBERGER_PLATFORM_IMAGE` to an image you already have:
 
    ```sh
    docker build -f src/platform/src/Herberger.Platform.Api/Dockerfile -t herberger-platform:latest .
    ```
 
-2. In this folder, copy `operator.env.example` to `operator.env` and replace every value.
-3. Create the secret files in `./secrets` (see below). The folder is never committed.
-4. Start the stamp:
+2. In `src/platform/deploy/workload`, copy `operator.env.example` to `operator.env`, replace the
+   placeholder values and set `HERBERGER_PUBLIC_BASE_URL` to the public HTTPS origin. Configure DNS
+   and allow inbound traffic only to the chosen HTTPS listener.
+3. Create `./secrets` with restricted access on the host and supply the applicable files below.
+   The mounted files must be readable by the non-root container users. Never commit the folder.
+4. Start the stamp. For direct TLS and an unauthenticated SMTP relay:
 
    ```sh
-   docker compose --env-file operator.env up -d
+   docker compose --env-file operator.env -f compose.yaml up -d
+   docker compose --env-file operator.env -f compose.yaml logs init platform
+   curl --fail --show-error https://club.example.org/health/ready
    ```
 
-5. Check that `init` exited with code `0` (`docker compose ps -a`) and that `platform` is
-   healthy. The first administrator receives an invitation email.
+5. Use your actual public origin in the probe; it must return HTTP 200 and `{"status":"ready"}`.
+   The `init` log shows the current startup's one-shot process exited with code `0`, and the
+   first administrator receives an invitation email.
 
-Running `init` again (`docker compose --env-file operator.env run --rm init`) on an
-up-to-date stamp changes nothing and exits `0`. When it fails, it exits non-zero and its log
-names the step that failed: `configuration`, `migrations`, `object-store` or `club`.
+If the probe is not ready, inspect its `check` and the `init` and `platform` logs. Correct the
+reported failure, then restart `platform` to run initialization again. Initialization itself
+is idempotent; a failed run exits nonzero and names the failed step when known.
+
+Keep the `--env-file` and ordered `-f` options for all commands: **base**, **one proxy override**
+if used, then **SMTP authentication** if used. A relay with a blank username does not use an
+SMTP password file. With a nonblank username, create `secrets/smtp_password` and pass
+`-f compose.smtp-auth.yaml` after the other files.
 
 ### Behind your own reverse proxy
 
 When a proxy you operate terminates TLS, add the override file. The Platform then listens on
-plain HTTP on the configured host port (default `127.0.0.1:8080`), trusts forwarded headers,
-and needs no TLS secrets:
+plain HTTP on the configured host port (default `127.0.0.1:8080`) and needs no TLS secrets.
+Set `HERBERGER_PROXY_TRUSTED_PEER` to the immediate proxy IP as seen by the container. Restrict
+access to the proxy alone; the Platform ignores forwarded headers from other peers:
 
 ```sh
 docker compose -f compose.yaml -f compose.reverse-proxy.yaml --env-file operator.env up -d
@@ -58,7 +73,8 @@ To let the stamp obtain and renew a Let's Encrypt certificate itself, use `compo
 instead of the reverse-proxy override. It adds a [Caddy](https://caddyserver.com) container that
 terminates TLS for `HERBERGER_PUBLIC_HOST` with the [Caddyfile](Caddyfile) and forwards to the
 Platform. The Platform runs in trusted reverse-proxy mode, publishes no port of its own and needs
-no TLS secrets. The host name must resolve to this host, and ports 80 and 443 must reach it:
+no TLS secrets. The host name must resolve to this host, and port 443 must reach it for
+TLS-ALPN-01 certificate issuance:
 
 ```sh
 docker compose -f compose.yaml -f compose.caddy.yaml --env-file operator.env up -d
@@ -93,7 +109,7 @@ shows a value.
 |---|---|---|
 | `postgres_password` | `postgres`, `init`, `platform` | The database password |
 | `s3_access_key`, `s3_secret_key` | `rustfs`, `init`, `platform` | The object-store credentials |
-| `smtp_password` | `platform` | The relay password; leave the file empty when the relay needs no authentication |
+| `smtp_password` | `platform` | The relay password; required only for a nonblank username and only mounted by `compose.smtp-auth.yaml` |
 | `tls_certificate` | `platform` | The PKCS#12 (`.pfx`) certificate for the public host name; not used behind a proxy or with Caddy |
 | `tls_certificate_password` | `platform` | The certificate password; not used behind a proxy or with Caddy |
 
@@ -105,18 +121,22 @@ shows a value.
 |---|---|---|---|
 | `HERBERGER_CLUB_NAME` | `Herberger__Club__Name` | Yes, on first initialization | The club's display name |
 | `HERBERGER_FIRST_ADMINISTRATOR_EMAIL` | `Herberger__Club__FirstAdministratorEmail` | Yes, on first initialization | Receives the first invitation |
-| `HERBERGER_PUBLIC_BASE_URL` | `Herberger__PublicBaseUrl` | Yes | Used in email links |
+| `HERBERGER_PUBLIC_BASE_URL` | `Herberger__PublicBaseUrl` | Yes | HTTPS origin for email links and Staff job claims; a port and trailing slash are allowed, but not paths, credentials, queries or fragments |
 | `HERBERGER_SMTP_HOST`, `_PORT`, `_USERNAME`, `_FROM`, `_USE_STARTTLS` | `Herberger__Smtp__*` | Host and From: yes | The external relay |
 | `HERBERGER_OBJECT_STORE_BUCKET` | `Herberger__ObjectStore__Bucket` | No | The private media bucket |
 | `HERBERGER_HTTPS_PORT` | | No (default `443`) | The host port for HTTPS |
 | `HERBERGER_PUBLIC_HOST` | | With Caddy | The host name Caddy serves and gets the certificate for |
+| `HERBERGER_PROXY_TRUSTED_PEER` | `Herberger__ReverseProxy__TrustedPeer` | With your own proxy | The immediate proxy IP as seen by the Platform |
+| `HERBERGER_CADDY_SUBNET`, `HERBERGER_CADDY_PEER` | | No | Dedicated address range and immediate peer IP; choose nonoverlapping values for multiple stamps on one host |
 | `HERBERGER_PLATFORM_IMAGE`, `HERBERGER_RUSTFS_IMAGE`, `HERBERGER_CADDY_IMAGE` | | No | Image references |
 
 `compose.yaml` fixes the database settings (`Herberger__Database__Host`, `__Port`, `__Name`,
 `__UserName`) and the object-store endpoint (`Herberger__ObjectStore__Endpoint`) to the stamp's
-own services. The media limits (`Herberger__Media__MaxSizeBytes`, `__MaxDurationSeconds`,
-`__MaxWidth`, `__MaxHeight`) are optional; add them to the `platform` environment to change the
-defaults.
+own services. `Herberger__ObjectStore__Region` is optional. The media limits
+(`Herberger__Media__MaxSizeBytes`, `__MaxDurationSeconds`, `__MaxWidth`, `__MaxHeight`) and job
+resource declarations (`Herberger__Jobs__Detection__CpuCores`, `__MemoryMib`, `__RequiresGpu`, and
+the same under `Herberger__Jobs__Render__`) are optional Platform settings. Jobs default to
+4 CPU cores and 8192 MiB for detection, 2 CPU cores and 4096 MiB for rendering, and no GPU.
 
 The authoritative contract is
 [contracts/operations.md](../../../../specs/20261221-210832-herberger-platform/contracts/operations.md).
