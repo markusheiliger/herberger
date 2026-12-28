@@ -50,8 +50,12 @@ A person with an account in the club.
 | `version` | integer | Optimistic concurrency |
 
 **Rules**:
-- At least one member with `is_administrator = true` and `status = active` must always exist.
-  The rule is enforced in the same transaction as the change (FR-012).
+- Initialization provisions the first administrator as an `invited` member and queues an
+  activation email. An existing invited or active administrator satisfies the bootstrap check.
+- After activation, a demotion or revocation cannot remove the last active administrator
+  (FR-012). `AdministratorWrite` takes a transaction-scoped advisory lock before rechecking the
+  caller; `MembersEndpoints` counts only members with `is_administrator = true` and
+  `status = active` in that same transaction before applying the change.
 - A revoked member's next request is rejected. Each request compares `status` and
   `security_stamp` (research R2).
 

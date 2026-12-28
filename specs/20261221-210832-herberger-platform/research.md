@@ -272,9 +272,12 @@ integration test before it is relied on (constitution Principle IV).
   with Dapper and Npgsql. Each class has a matching, co-located `.sql` file compiled as an
   embedded resource, loaded through one shared `SqlResource` helper. Lists use keyset (cursor)
   pagination: 50 items per page by default and 100 at most (FR-021). Writes that must happen
-  together share an explicit transaction. Checks for concurrent changes, such as the
-  last-administrator rule and single-claim rule, use guarded `UPDATE` statements that return
-  the number of affected rows.
+  together share an explicit transaction. A fresh stamp starts with an invited first
+  administrator. After activation, administrator demotions and revocations are serialized by
+  a transaction-scoped PostgreSQL advisory lock (`AdministratorWrite`); `MembersEndpoints`
+  counts active administrators under that lock and rejects a change that would remove the
+  last one (FR-012). Single-claim writes use guarded `UPDATE` statements that return the
+  number of affected rows.
 - **Rationale**: This follows Principle III and the user's preferred embedded-SQL convention.
   Keyset pagination stays fast on large tables. Guarded updates make SC-010 (exactly one
   successful claim) deterministic.
