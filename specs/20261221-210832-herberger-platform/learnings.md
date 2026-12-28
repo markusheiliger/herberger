@@ -384,8 +384,16 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 
 - **Rule**: A stamp configured for unauthenticated SMTP can omit the password file; authenticated relays still require a readable runtime key-per-file secret.
 - **Sources**: `contracts/operations.md`: Secrets; original T054.
-- **Tasks**: T446
+- **Tasks**: T446, T447
 - **Occurrences**: Workload `compose.yaml`, `compose.caddy.yaml` and `compose.reverse-proxy.yaml` always mount `smtp_password`; `install.sh` always copies it; the runbook and `actions/test/performance.sh` use an empty placeholder. `Program.cs` already requires it conditionally.
+- **Further occurrences**: `MailKitSmtpSender.cs` still treats whitespace-only usernames as authenticated, unlike the startup, installer and Bicep checks. The operations configuration table and quickstart §5 still describe the username or password as unconditionally required.
+
+### Reproducible local validation sequence
+
+- **Rule**: Local instructions for the automated Platform suites must put the same prerequisites in place as the prepare, build and test actions.
+- **Sources**: plan: Testing; original T011 and T127.
+- **Tasks**: T448
+- **Occurrences**: `quickstart.md` §1–2 and `src/platform/actions/test/README.md` omit the prerequisite build sequence. Playwright global setup refuses to run before the UI build, image-backed Compose tests require `herberger-platform:ci`, and the Aspire test requires local HTTPS setup.
 
 ## Open spec decisions
 
@@ -452,6 +460,13 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Open question**: Which release record will provide the tested deployment combinations and separate GPU, workload and unattended Docker qualification for this revision?
 - **Evidence**: `docs/platform-release-checklist.md` specifies the reporting rule, and the Platform documents make no unsupported claims. No release-specific test matrix is available in the feature artifacts or through authenticated GitHub access on the runner.
 
+### OD10: Staff consumer acceptance evidence
+
+- **Quality word**: container credential handoff and real SDK interaction.
+- **Requirement**: US5/AC4, US7/AC2; Constitution VII.
+- **Open question**: Do the Platform-side live claim and job-credential tests close this feature's acceptance checks, with the real container handoff and SDK evidence deferred to Staff implementation?
+- **Evidence**: `StaffManagerContractTests.cs`, `JobCredentialIsolationTests.cs` and `AppHostSmokeTests.cs` exercise the Platform-side boundaries. The Manager and SDK are scaffolds in this checkout; the feature explicitly excludes their internal behavior, so this runner cannot demonstrate actual handoff or make the real SDK call.
+
 ## Round log
 
 - 2026-12-26 · Phase 88 · gaps 2 · settled 0 · new open decisions 0
@@ -514,3 +529,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-27 · Phase 143 · gaps 1 · settled 2 · new open decisions 1
 - 2026-12-27 · Phase 144 · gaps 5 · settled 2 · new open decisions 0
 - 2026-12-27 · Phase 145 · gaps 6 · settled 6 · new open decisions 3
+- 2026-12-28 · Phase 146 · gaps 2 · settled 5 · new open decisions 1
