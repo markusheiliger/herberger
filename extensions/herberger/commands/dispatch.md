@@ -53,7 +53,10 @@ lets `/speckit-implement` continue in this session, and skip the rest of that mo
   - If `status` is `skipped`, report `message` as a warning.
   - Report outcome `local`.
 - **`github`**: run `{SCRIPT} github <feature directory>` and parse the JSON. It sets
-  `speckit:implement:github` (removing `speckit:implement:local`). The Spec Kit orchestrate
+  `speckit:implement:github` (removing `speckit:implement:local`). When the issue still has
+  `speckit:status:implementing` or `speckit:status:failed` but its latest spec pull request was
+  closed without merging, it first resets the status to `speckit:status:ready`, so the request
+  survives orchestrate's cancellation cleanup. The Spec Kit orchestrate
   workflow then starts implementation on GitHub right away, once the issue is
   `speckit:status:ready` and every Blocked by issue is closed as completed.
   - Link `url` and say where to follow progress: the issue and, once created, its draft pull
