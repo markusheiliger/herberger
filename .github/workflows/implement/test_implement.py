@@ -134,19 +134,20 @@ class DecideTests(unittest.TestCase):
         self.assertIn("plain `/retry`", noted[noted.index("<details>"):])
         self.assertNotIn("placeholder", implement.stop_comment("x", url, branch, "T480: quarantine it"))
 
-    def test_stop_comment_recommends_issue_then_retry_when_the_note_needs_an_issue(self):
+    def test_stop_comment_recommends_issue_with_its_content_then_retry(self):
         retry = "T480: quarantine the test, tracked in #<issue>"
-        issue = {"title": "Flaky -- tests", "body": "## Spec input\n\n### Problem\nTests & more."}
+        body = "## Spec input\n\n```bash\nnpm test\n```\n/retry is not a command here\n  /issue nor this"
+        issue = {"title": "Flaky tests", "body": body}
         text = implement.stop_comment("Stopped.", "https://run", "specs/x", retry, issue)
-        self.assertIn("```\n/issue\n/retry T480: quarantine the test, tracked in #<issue>\n```", text)
-        self.assertNotIn("issues/new", text)
-        self.assertLess(text.index("/issue\n/retry"), text.index("Tracking issue preview"))
-        commands_issue = load("commands_issue", ROOT.parent / "commands" / "issue.py")
-        match = commands_issue.PREVIEW.search(text)
-        self.assertEqual(("Flaky - - tests", retry, issue["body"]), match.groups())
+        block = re.search(r"^(`{4,})\n(.*?)\n\1$", text, re.MULTILINE | re.DOTALL).group(2)
+        commands = load("commands_parser", ROOT.parent / "commands" / "commands.py")
+        (_, issue_text), (_, retry_text) = commands.parse(block)
+        self.assertEqual(issue_text.split("\n", 1)[0], "Flaky tests")
+        self.assertIn("```bash\nnpm test\n```\n\\/retry is not a command here\n  \\/issue nor this", issue_text)
+        self.assertEqual(retry, retry_text)
+        self.assertIn("nor this\n\n/retry T480", block)
         plain = implement.stop_comment("Stopped.", "https://run", "specs/x", "T480: quarantine it", issue)
         self.assertNotIn("/issue", plain)
-
     def test_a_stop_warns_and_links_its_comment_in_the_summary(self):
         class FakeGitHub:
             repository = "o/r"

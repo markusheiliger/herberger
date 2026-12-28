@@ -62,8 +62,9 @@ issue they create. Leave `retry` out when only a fix outside this session (a sec
 change) can unblock it.
 
 When your `retry` tracks deferred work in `#<issue>` (for example a quarantined test), also add
-`"issue": {"title": "...", "body": "..."}`. The stop comment previews it, the maintainer creates it
-by posting `/issue`, and later starts a new spec from it with `/speckit-specify #<number>`, which uses the issue's
+`"issue": {"title": "...", "body": "..."}`. The stop comment turns it into a ready-to-paste
+`/issue <title>` command with the body on the lines below, which the maintainer reviews and posts;
+later they start a new spec from it with `/speckit-specify #<number>`, which uses the issue's
 `## Spec input` section as the feature description. Write it so that spec needs no clarification
 round:
 
