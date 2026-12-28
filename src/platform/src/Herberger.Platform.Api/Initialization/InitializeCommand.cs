@@ -41,7 +41,7 @@ public static partial class InitializeCommand
         }
         catch (Exception ex) when (ex is PlatformStartupException or OptionsValidationException)
         {
-            await Console.Error.WriteLineAsync($"Initialization failed at step '{ConfigurationStep}': {ex.Message}").ConfigureAwait(false);
+            await Console.Error.WriteLineAsync($"{InitializationSupervisor.FailurePrefix}{ConfigurationStep}': {ex.Message}").ConfigureAwait(false);
             return 1;
         }
 
@@ -50,7 +50,7 @@ public static partial class InitializeCommand
             var result = await RunStepsAsync(app.Services, CancellationToken.None).ConfigureAwait(false);
             if (result.ExitCode != 0)
             {
-                await Console.Error.WriteLineAsync($"Initialization failed at step '{result.FailedStep}': {result.Message}").ConfigureAwait(false);
+                await Console.Error.WriteLineAsync($"{InitializationSupervisor.FailurePrefix}{result.FailedStep}': {result.Message}").ConfigureAwait(false);
             }
 
             return result.ExitCode;

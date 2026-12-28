@@ -3,6 +3,7 @@ using Herberger.Platform.Api.Authorization;
 using Herberger.Platform.Api.Client;
 using Herberger.Platform.Api.Configuration;
 using Herberger.Platform.Api.Hosting;
+using Herberger.Platform.Api.Initialization;
 using Herberger.Platform.Api.Management;
 using Herberger.Platform.Api.Media;
 using Herberger.Platform.Api.Problems;
@@ -25,9 +26,14 @@ using Microsoft.Extensions.Logging.Console;
 using OpenTelemetry.Logs;
 using OpenTelemetry.Trace;
 
+if (args is ["supervise-initialization"])
+{
+    return await InitializationSupervisor.RunAsync().ConfigureAwait(false);
+}
+
 if (args is ["initialize", ..])
 {
-    return await Herberger.Platform.Api.Initialization.InitializeCommand.RunAsync(args[1..]).ConfigureAwait(false);
+    return await InitializeCommand.RunAsync(args[1..]).ConfigureAwait(false);
 }
 
 try
@@ -36,7 +42,7 @@ try
     await app.RunAsync().ConfigureAwait(false);
     return 0;
 }
-catch (PlatformStartupException ex)
+catch (Exception ex) when (ex is PlatformStartupException or Microsoft.Extensions.Options.OptionsValidationException)
 {
     await Console.Error.WriteLineAsync($"Startup failed: {ex.Message}").ConfigureAwait(false);
     return 1;
@@ -55,12 +61,32 @@ internal static class PlatformHost
         ConfigureServices(builder);
         builder.AddServiceDefaults();
         var herberger = builder.Configuration.GetSection(HerbergerOptions.Section).Get<HerbergerOptions>() ?? new HerbergerOptions();
+        string? bootstrapDirectory = null;
+        string? startupId = null;
         if (!forInitialize)
         {
             builder.ConfigurePlatformTransport(herberger);
+            if (!builder.Environment.IsDevelopment() && !builder.Environment.IsEnvironment("Testing"))
+            {
+                bootstrapDirectory = builder.Configuration[BootstrapFiles.DirectoryKey];
+                startupId = Guid.NewGuid().ToString("N");
+                builder.Configuration[BootstrapFiles.StartupIdKey] = startupId;
+            }
         }
 
         var app = builder.Build();
+        if (startupId is not null)
+        {
+            _ = app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<HerbergerOptions>>().Value;
+            _ = app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<SmtpOptions>>().Value;
+            if (string.IsNullOrWhiteSpace(bootstrapDirectory))
+            {
+                throw new PlatformStartupException("Herberger__Bootstrap__Directory is required on deployed stamps.");
+            }
+
+            BootstrapFiles.Write(bootstrapDirectory, BootstrapFiles.Request, new StartupRequest(startupId));
+        }
+
         Configure(app, herberger);
         return app;
     }
