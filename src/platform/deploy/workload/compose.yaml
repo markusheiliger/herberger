@@ -11,7 +11,10 @@ x-platform: &platform
     context: ../../../..
     dockerfile: src/platform/src/Herberger.Platform.Api/Dockerfile
   networks: [internal]
+  volumes:
+    - bootstrap:/var/lib/herberger/bootstrap
   environment: &platform-environment
+    Herberger__Bootstrap__Directory: /var/lib/herberger/bootstrap
     Herberger__Club__Name: ${HERBERGER_CLUB_NAME:-}
     Herberger__Club__FirstAdministratorEmail: ${HERBERGER_FIRST_ADMINISTRATOR_EMAIL:-}
     Herberger__PublicBaseUrl: ${HERBERGER_PUBLIC_BASE_URL:?Set HERBERGER_PUBLIC_BASE_URL in operator.env}
@@ -26,13 +29,16 @@ x-platform: &platform
     Herberger__Smtp__UserName: ${HERBERGER_SMTP_USERNAME:-}
     Herberger__Smtp__From: ${HERBERGER_SMTP_FROM:?Set HERBERGER_SMTP_FROM in operator.env}
     Herberger__Smtp__UseStartTls: ${HERBERGER_SMTP_USE_STARTTLS:-true}
-    Herberger__ReverseProxy__Trusted: ${HERBERGER_REVERSE_PROXY_TRUSTED:-false}
 
 services:
   init:
     <<: *platform
-    command: ["initialize"]
-    restart: "no"
+    command: ["supervise-initialization"]
+    restart: unless-stopped
+    environment:
+      <<: *platform-environment
+      # Initialization only queues mail; the Platform authenticates to the relay.
+      Herberger__Smtp__UserName: ""
     secrets: [postgres_password, s3_access_key, s3_secret_key]
     depends_on:
       postgres:
@@ -47,23 +53,21 @@ services:
     networks: [internal, egress]
     ports:
       - "${HERBERGER_HTTPS_PORT:-443}:8443"
-    secrets: [postgres_password, s3_access_key, s3_secret_key, smtp_password, tls_certificate, tls_certificate_password]
+    secrets: [postgres_password, s3_access_key, s3_secret_key, tls_certificate, tls_certificate_password]
     healthcheck:
-      test: ["CMD-SHELL", "curl --fail --silent --insecure https://localhost:8443/health/ready || curl --fail --silent http://localhost:8080/health/ready"]
-      interval: 15s
+      test: ["CMD", "curl", "--fail", "--silent", "--insecure", "https://localhost:8443/health/ready"]
+      interval: 5s
       timeout: 5s
       retries: 5
       start_period: 30s
     depends_on:
-      init:
-        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       rustfs:
         condition: service_healthy
 
   postgres:
-    image: postgres:17-alpine
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     restart: unless-stopped
     networks: [internal]
     environment:
@@ -80,7 +84,7 @@ services:
       retries: 12
 
   rustfs:
-    image: ${HERBERGER_RUSTFS_IMAGE:-rustfs/rustfs:latest}
+    image: ${HERBERGER_RUSTFS_IMAGE:-rustfs/rustfs@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620}
     restart: unless-stopped
     networks: [internal]
     environment:
@@ -89,6 +93,7 @@ services:
       RUSTFS_SECRET_KEY_FILE: /run/secrets/s3_secret_key
     secrets: [s3_access_key, s3_secret_key]
     volumes:
+      bootstrap:
       - rustfs-data:/data
     healthcheck:
       test: ["CMD-SHELL", "curl --fail --silent http://localhost:9000/health || exit 1"]
@@ -105,8 +110,7 @@ volumes:
   postgres-data:
   rustfs-data:
 
-# Secret files live in ./secrets and are never committed. smtp_password may be an empty file
-# when the relay needs no authentication.
+# Secret files live in ./secrets and are never committed.
 secrets:
   postgres_password:
     file: ./secrets/postgres_password
@@ -114,8 +118,6 @@ secrets:
     file: ./secrets/s3_access_key
   s3_secret_key:
     file: ./secrets/s3_secret_key
-  smtp_password:
-    file: ./secrets/smtp_password
   tls_certificate:
     file: ./secrets/tls_certificate
   tls_certificate_password:
