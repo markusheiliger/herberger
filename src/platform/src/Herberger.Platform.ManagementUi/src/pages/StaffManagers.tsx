@@ -80,7 +80,9 @@ export function StaffManagers() {
       <PageTitle title="Staff Managers" />
       <p>
         Trusted contributors run a Staff Manager program to claim jobs for the club. Staff Containers do the processing.
-        Staff Managers see only the jobs they claim, never members, teams or other club data.
+        Before claiming work, Staff Managers see only limited details about available jobs: the job ID, kind, resource
+        needs and next attempt number. A Staff Container can access only the inputs for its claimed job. Staff cannot
+        browse members, teams or unrelated club data.
       </p>
       <RegisterForm onRegistered={(registered) => list.prepend(registered)} onSecret={setSecret} />
       <h2>All registrations</h2>

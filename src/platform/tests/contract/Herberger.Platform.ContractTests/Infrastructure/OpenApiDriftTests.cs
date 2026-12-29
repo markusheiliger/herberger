@@ -15,6 +15,20 @@ public sealed class OpenApiDriftTests(ContractTestFactory factory) : IClassFixtu
         { "management", nameof(RepositoryPaths.ManagementDocument) },
     };
 
+    [Fact]
+    public async Task Staff_overview_distinguishes_discovery_metadata_from_claimed_job_inputs()
+    {
+        using var client = factory.CreateClient();
+        var json = await client.GetStringAsync("/openapi/staff.json", TestContext.Current.CancellationToken);
+        var description = JsonNode.Parse(json)!["info"]!["description"]!.GetValue<string>();
+
+        Assert.Contains("Before a claim, discovery exposes only the job ID, kind, resource needs and next attempt number.",
+            description, StringComparison.Ordinal);
+        Assert.Contains("Staff Containers (Detector and Render) use the Staff SDK and a job credential to access only their claimed job's inputs",
+            description, StringComparison.Ordinal);
+        Assert.Contains("Staff cannot browse members, teams or unrelated club data.", description, StringComparison.Ordinal);
+    }
+
     [Theory]
     [MemberData(nameof(Documents))]
     public async Task Generated_document_matches_committed_contract(string documentName, string committedPathProperty)

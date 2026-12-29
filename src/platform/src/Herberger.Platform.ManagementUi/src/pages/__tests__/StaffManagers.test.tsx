@@ -34,11 +34,6 @@ test('registering shows the secret once with a copy button', async () => {
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
   renderApp('/staff-managers');
 
-  expect(
-    await screen.findByText(
-      /Trusted contributors run a Staff Manager program to claim jobs for the club\. Staff Containers do the processing\./,
-    ),
-  ).toBeVisible();
   await user.type(await screen.findByLabelText(/^Name/), 'Attic rig');
   await user.type(screen.getByLabelText(/^Contact email/), 'attic@example.net');
   await user.click(screen.getByRole('button', { name: 'Register Staff Manager' }));
@@ -50,6 +45,22 @@ test('registering shows the secret once with a copy button', async () => {
     displayName: 'Attic rig',
     contactEmail: 'attic@example.net',
     registrationId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+  });
+
+  test('the introduction separates available work details from claimed-job inputs', async () => {
+    fakeApi([
+      { path: '/me', body: administrator },
+      { path: '/staff-managers', body: page([]) },
+    ]);
+    renderApp('/staff-managers');
+    const introduction = await screen.findByText(
+      /Trusted contributors run a Staff Manager program to claim jobs for the club\. Staff Containers do the processing\./,
+    );
+    expect(introduction).toHaveTextContent(
+      'Before claiming work, Staff Managers see only limited details about available jobs: the job ID, kind, resource needs and next attempt number.',
+    );
+    expect(introduction).toHaveTextContent('A Staff Container can access only the inputs for its claimed job.');
+    expect(introduction).toHaveTextContent('Staff cannot browse members, teams or unrelated club data.');
   });
 
   await user.click(within(dialog).getByRole('button', { name: 'Copy secret', hidden: true }));

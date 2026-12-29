@@ -28,7 +28,7 @@ public static class OpenApiSetup
             "The club stamp's Client API (HTTPS only).",
             new Credential(PlatformClaims.ClientScheme, "memberBearer", "A one-hour access token from POST /auth/token or POST /auth/refresh."));
         AddDocument(services, ApiRoutes.StaffDocument, ApiRoutes.Staff, "Staff", StaffApiContract.Document,
-            "Trusted contributors run Staff Manager programs to discover and claim jobs. Staff Containers (Detector and Render) do the work and use the Staff SDK for a job's inputs, progress, artifacts and outcome. The Platform coordinates jobs; it never runs detection or rendering itself (FR-032).",
+            "Trusted contributors run Staff Manager programs to discover and claim jobs. Before a claim, discovery exposes only the job ID, kind, resource needs and next attempt number. Staff Containers (Detector and Render) use the Staff SDK and a job credential to access only their claimed job's inputs and report progress, artifacts and outcome. Staff cannot browse members, teams or unrelated club data. The Platform coordinates jobs; it never runs detection or rendering itself (FR-032).",
             "The club stamp's Staff API (HTTPS only).",
             new Credential(PlatformClaims.StaffManagerScheme, "managerSecret", "A Staff Manager secret (`hm_\u2026`), valid only under /manager."),
             new Credential(PlatformClaims.JobScheme, "jobCredential", "A job credential (`hj_\u2026`) for one job attempt, valid only under /job."));
