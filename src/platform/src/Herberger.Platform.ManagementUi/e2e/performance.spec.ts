@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { deferred } from '../src/test/deferred';
 import { administrator, coach } from './environment';
 
 type Timing = { acknowledgement: number | null; result: number };
@@ -181,7 +182,7 @@ test('club administration acknowledges in 100 ms and completes p95 in one second
     ),
   );
 
-  const heldPage = Promise.withResolvers<void>();
+  const heldPage = deferred();
   const queuedRecipient = 'held-queued@e2e.example.org';
   const queuedUrl = '**/email-deliveries?status=queued&limit=50';
   let queuedHeld = false;
