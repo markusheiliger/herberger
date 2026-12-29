@@ -12,6 +12,8 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Sources**: Constitution VIII, Constitution IX, FR-016, US2/AC5, SC-006, T068 and plan: R18 asynchronous feedback.
 - **Occurrences**: The shared pager discards a superseded first-page completion and can announce old Load more failures over a new list; the Staff Manager clipboard has no pending state; Members shares one busy flag across overlapping row actions. (src/platform/src/Herberger.Platform.ManagementUi/src/components/usePagedList.ts, src/platform/src/Herberger.Platform.ManagementUi/src/components/DataTable.tsx, src/platform/src/Herberger.Platform.ManagementUi/src/components/useAction.ts, src/platform/src/Herberger.Platform.ManagementUi/src/pages/Members.tsx, src/platform/src/Herberger.Platform.ManagementUi/src/pages/Teams.tsx, src/platform/src/Herberger.Platform.ManagementUi/src/pages/StaffManagers.tsx, src/platform/src/Herberger.Platform.ManagementUi/e2e/performance.spec.ts).
 - **Tasks**: T132
+- **Further occurrences (Phase 12)**: `Notices.tsx` holds one success and one error slot and clears the other slot on each completion. Member row actions and superseded list requests share this sink, so a co-settling action can lose its final result. `StaffManagers.tsx` shows every settlement check as busy when one is submitted.
+- **Follow-up task**: T140
 
 
 ### User-facing failures must say what to do next
@@ -47,6 +49,8 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Sources**: FR-015, T068 and plan: R18 focus after status checks.
 - **Occurrences**: StaffManagers.tsx removes Check settlement on completed without moving focus to the displayed settlement result; creation recovery and email receipts have explicit result focus. (src/platform/src/Herberger.Platform.ManagementUi/src/pages/StaffManagers.tsx, src/platform/src/Herberger.Platform.ManagementUi/src/components/CreationRecovery.tsx, src/platform/src/Herberger.Platform.ManagementUi/src/pages/EmailDeliveries.tsx, src/platform/src/Herberger.Platform.ManagementUi/e2e/administration.spec.ts).
 - **Tasks**: T137
+- **Further occurrences (Phase 12)**: `DataTable.tsx` and the Teams coach picker remove the focused next-page or retry control on the last successful page without transferring focus to the result; `useListRetryFocus.ts` covers first-page retries only.
+- **Follow-up task**: T141
 
 
 ### Restart qualification includes analyses at every stage
@@ -61,6 +65,15 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Sources**: FR-015 and contracts/management-api.md UI behavior requirements.
 - **Occurrences**: The introduction in StaffManagers.tsx calls Staff Managers computers that run jobs, whereas the canonical glossary defines the Staff Manager as the contributor's program that claims jobs. (src/platform/src/Herberger.Platform.ManagementUi/src/pages/StaffManagers.tsx, src/platform/src/Herberger.Platform.ManagementUi/src/pages/__tests__/StaffManagers.test.tsx, docs/ux-conventions.md, src/shared/platform-api/staff.v1.openapi.yaml).
 - **Tasks**: T139
+- **Further occurrences (Phase 12)**: The `StaffManagers.tsx` introduction says Managers see only work they have claimed. `ManagerEndpoints.cs` exposes limited metadata for available jobs before a claim; scoped input access belongs to the Staff Container.
+- **Follow-up task**: T143
+
+
+### The default timing gate must be deterministic and enforce its budgets
+- **Rule**: Control overlapping request order in the Playwright regression and keep the real acknowledgment and completion budgets enforced without retries or quarantine.
+- **Sources**: Constitution VII, SC-006, T060 and T131.
+- **Occurrences**: `e2e/performance.spec.ts` does not wait for the intercepted queued request to arrive before switching filters. In the default suite, the sent reload showed a network error and the superseded queued operation did not produce a recorded final timing.
+- **Tasks**: T142
 
 ## Open spec decisions
 
@@ -74,3 +87,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 ## Round log
 
 - 2026-12-28 · Phase 11 · gaps 8 · settled 0 · new open decisions 1
+- 2026-12-29 · Phase 12 · gaps 4 · settled 5 · new open decisions 0
