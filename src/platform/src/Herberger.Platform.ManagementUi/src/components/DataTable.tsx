@@ -1,5 +1,5 @@
 import { useRef, type ReactNode } from 'react';
-import { useListRetryFocus } from './useListRetryFocus';
+import { useListResultFocus } from './useListResultFocus';
 import type { PagedList } from './usePagedList';
 
 export interface Column<T> {
@@ -18,14 +18,14 @@ interface DataTableProps<T> {
 /** An accessible table of one paged list, with "Load more" and an empty state that says what to do. */
 export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTableProps<T>) {
   const resultRef = useRef<HTMLParagraphElement>(null);
-  const retry = useListRetryFocus(list, resultRef);
+  const controls = useListResultFocus(list, resultRef);
   if (list.error !== null && list.items.length === 0) {
     return (
       <div className="list-error">
         <p ref={resultRef} tabIndex={-1} role="alert">
           {list.error.message}
         </p>
-        <button type="button" onClick={retry}>
+        <button type="button" onClick={controls.retry}>
           Try again
         </button>
       </div>
@@ -72,14 +72,14 @@ export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTabl
             {list.error.message}
           </p>
           {!list.hasMore && (
-            <button type="button" onClick={retry}>
+            <button type="button" onClick={controls.retry}>
               Try again
             </button>
           )}
         </div>
       ) : null}
       {list.hasMore ? (
-        <button type="button" onClick={list.loadMore} aria-busy={list.loading} aria-disabled={list.loading}>
+        <button type="button" onClick={controls.loadMore} aria-busy={list.loading} aria-disabled={list.loading}>
           {list.loading ? 'Loading…' : list.error === null ? 'Load more' : 'Try loading more again'}
         </button>
       ) : null}

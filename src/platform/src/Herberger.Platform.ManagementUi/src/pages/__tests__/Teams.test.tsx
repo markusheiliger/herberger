@@ -73,6 +73,47 @@ test('retrying the coach picker by keyboard focuses the result inside the dialog
   expect(await dialog.findByText('1 eligible members loaded.')).toHaveFocus();
 });
 
+test.each(['load more', 'retry', 'move away'])('final coach page respects keyboard focus: %s', async (scenario) => {
+  const held = deferred();
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team]) },
+    { path: /eligibleForCoaching=true/, body: page([coach], 'next') },
+  ];
+  fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await user.click(await screen.findByRole('button', { name: 'Edit coaches of U17' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Coaches of U17', hidden: true }));
+  let button = await dialog.findByRole('button', { name: 'Load more eligible members', hidden: true });
+  for (let i = 0; i < 20 && document.activeElement !== button; i++) {
+    await user.tab();
+  }
+  if (scenario === 'retry') {
+    routes.push({ path: /cursor=next/, status: 503, body: { title: 'Next page unavailable' } });
+    await user.keyboard('{Enter}');
+    button = await dialog.findByRole('button', { name: 'Try loading more eligible members again', hidden: true });
+  }
+  routes.push({
+    path: /cursor=next/,
+    body: page([{ ...coach, id: 'later', displayName: 'Another Coach' }]),
+    delay: held.promise,
+  });
+  expect(button).toHaveFocus();
+  await user.keyboard('{Enter}');
+  if (scenario === 'move away') {
+    await user.tab({ shift: true });
+    expect(dialog.getByLabelText('Cole Coach')).toHaveFocus();
+  }
+  held.resolve();
+  const result = await dialog.findByText('2 eligible members loaded.');
+  if (scenario === 'move away') {
+    expect(dialog.getByLabelText('Cole Coach')).toHaveFocus();
+  } else {
+    expect(result).toHaveFocus();
+  }
+});
+
 test('creating a team with a taken name shows the conflict at the field', async () => {
   fakeApi([
     { path: '/me', body: administrator },

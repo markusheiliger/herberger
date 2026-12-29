@@ -175,6 +175,44 @@ test('retrying a list by keyboard focuses the resulting list status', async () =
   expect(await screen.findByText('1 entries loaded.')).toHaveFocus();
 });
 
+test.each(['load more', 'retry', 'move away'])('final table page respects keyboard focus: %s', async (scenario) => {
+  const held = deferred();
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/email-deliveries', body: page([failed], 'next') },
+  ];
+  fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/email-deliveries');
+  let button = await screen.findByRole('button', { name: 'Load more' });
+  for (let i = 0; i < 20 && document.activeElement !== button; i++) {
+    await user.tab();
+  }
+  if (scenario === 'retry') {
+    routes.push({ path: /cursor=next/, status: 503, body: { title: 'Next page unavailable' } });
+    await user.keyboard('{Enter}');
+    button = await screen.findByRole('button', { name: 'Try loading more again' });
+  }
+  routes.push({
+    path: /cursor=next/,
+    body: page([{ ...failed, id: 'later', recipient: 'later@example.org' }]),
+    delay: held.promise,
+  });
+  expect(button).toHaveFocus();
+  await user.keyboard('{Enter}');
+  if (scenario === 'move away') {
+    await user.tab({ shift: true });
+    expect(screen.getByRole('button', { name: 'Retry email to new@example.org' })).toHaveFocus();
+  }
+  held.resolve();
+  const result = await screen.findByText('2 entries loaded.');
+  if (scenario === 'move away') {
+    expect(screen.getByRole('button', { name: 'Retry email to new@example.org' })).toHaveFocus();
+  } else {
+    expect(result).toHaveFocus();
+  }
+});
+
 test('no failed deliveries means nothing to do', async () => {
   fakeApi([
     { path: '/me', body: administrator },

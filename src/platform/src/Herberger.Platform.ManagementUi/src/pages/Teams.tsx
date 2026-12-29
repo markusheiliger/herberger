@@ -8,7 +8,7 @@ import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
 import { TextField } from '../components/TextField';
 import { useAction } from '../components/useAction';
-import { useListRetryFocus } from '../components/useListRetryFocus';
+import { useListResultFocus } from '../components/useListResultFocus';
 import { usePagedList } from '../components/usePagedList';
 import { reconcileMutation } from '../operations/reconcileMutation';
 import { useCreation } from '../operations/useCreation';
@@ -231,7 +231,7 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
   const action = useAction();
   const members = usePagedList<Member>('/members?eligibleForCoaching=true', `eligible coaches for ${team.name}`);
   const resultRef = useRef<HTMLParagraphElement>(null);
-  const retry = useListRetryFocus(members, resultRef);
+  const controls = useListResultFocus(members, resultRef);
   const [selected, setSelected] = useState(new Set(team.coachIds));
 
   const toggle = (id: string, checked: boolean) =>
@@ -319,12 +319,12 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
               type="button"
               pending={members.loading}
               pendingLabel="Loading eligible members…"
-              onClick={members.loadMore}
+              onClick={controls.loadMore}
             >
               {members.error === null ? 'Load more eligible members' : 'Try loading more eligible members again'}
             </PendingButton>
           ) : members.error !== null ? (
-            <button type="button" onClick={retry}>
+            <button type="button" onClick={controls.retry}>
               Try again
             </button>
           ) : null}
