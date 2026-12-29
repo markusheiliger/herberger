@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError } from './api/client';
 import type { Me } from './api/types';
 import { isAmbiguous } from './operations/reconcileMutation';
@@ -39,13 +39,25 @@ async function loadSession(signal?: AbortSignal): Promise<SessionState> {
 /** Who is signed in: an administrator, a member without administrator access, or nobody. */
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<SessionState>({ kind: 'loading' });
+  const revision = useRef(0);
 
-  const refresh = useCallback(async () => {
-    setState({ kind: 'loading' });
+  const invalidateReads = useCallback(() => {
+    revision.current++;
+  }, []);
+
+  const read = useCallback(async () => {
+    const requested = ++revision.current;
     const next = await loadSession(AbortSignal.timeout(5000));
-    setState(next);
+    if (revision.current === requested) {
+      setState(next);
+    }
     return next;
   }, []);
+
+  const refresh = useCallback(() => {
+    setState({ kind: 'loading' });
+    return read();
+  }, [read]);
 
   const signOut = useCallback(async () => {
     try {
@@ -67,22 +79,22 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         });
       }
     }
+    invalidateReads();
     setState({ kind: 'signed-out' });
-  }, []);
+  }, [invalidateReads]);
 
-  const update = useCallback((me: Me) => setState({ kind: 'signed-in', me }), []);
+  const update = useCallback(
+    (me: Me) => {
+      invalidateReads();
+      setState({ kind: 'signed-in', me });
+    },
+    [invalidateReads],
+  );
 
   useEffect(() => {
-    let cancelled = false;
-    void loadSession().then((loaded) => {
-      if (!cancelled) {
-        setState(loaded);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+    void read();
+    return invalidateReads;
+  }, [invalidateReads, read]);
 
   const value = useMemo(() => ({ state, refresh, signOut, update }), [state, refresh, signOut, update]);
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

@@ -1,7 +1,7 @@
-import { screen } from '@testing-library/react';
+import { act, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
-import { administrator, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
+import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -57,6 +57,32 @@ test('a wrong password is announced as an error', async () => {
   await user.type(screen.getByLabelText('Password'), 'wrong password here');
   await user.click(screen.getByRole('button', { name: 'Sign in' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('The email address or password is wrong');
+});
+
+test('a late anonymous session check does not undo a coach sign-in', async () => {
+  const initialCheck = deferred();
+  const routes: FakeRoute[] = [
+    { path: '/me', status: 401, body: { title: 'Sign in' }, delay: initialCheck.promise },
+    {
+      method: 'POST',
+      path: '/auth/sign-in',
+      status: 204,
+      reply: () => {
+        routes.push({ path: '/me', status: 403, body: { title: 'No permission', contact: 'Ada Admin' } });
+      },
+    },
+  ];
+  fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/sign-in');
+  await user.type(screen.getByLabelText('Email address'), 'coach@example.org');
+  await user.type(screen.getByLabelText('Password'), 'correct horse battery');
+  await user.click(screen.getByRole('button', { name: 'Sign in' }));
+  expect(await screen.findByRole('heading', { name: 'No permission' })).toBeVisible();
+
+  await act(async () => initialCheck.resolve());
+  expect(screen.getByRole('heading', { name: 'No permission' })).toBeVisible();
+  expect(screen.getByText(/Ask Ada Admin/)).toBeVisible();
 });
 
 test.each([true, false])('a lost sign-in response checks the current session (available: %s)', async (available) => {
