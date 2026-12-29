@@ -71,8 +71,8 @@ export function StaffManagers() {
     <>
       <PageTitle title="Staff Managers" />
       <p>
-        Staff Managers are computers of trusted contributors that run processing jobs for the club. They see only the
-        jobs they claim, never members, teams or other club data.
+        Trusted contributors run a Staff Manager program to claim jobs for the club. Staff Containers do the processing.
+        Staff Managers see only the jobs they claim, never members, teams or other club data.
       </p>
       <RegisterForm onRegistered={(registered) => list.prepend(registered)} onSecret={setSecret} />
       <h2>All registrations</h2>

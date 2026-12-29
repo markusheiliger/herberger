@@ -34,6 +34,11 @@ test('registering shows the secret once with a copy button', async () => {
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
   renderApp('/staff-managers');
 
+  expect(
+    await screen.findByText(
+      /Trusted contributors run a Staff Manager program to claim jobs for the club\. Staff Containers do the processing\./,
+    ),
+  ).toBeVisible();
   await user.type(await screen.findByLabelText(/^Name/), 'Attic rig');
   await user.type(screen.getByLabelText(/^Contact email/), 'attic@example.net');
   await user.click(screen.getByRole('button', { name: 'Register Staff Manager' }));

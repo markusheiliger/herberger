@@ -3,7 +3,7 @@ info:
   title: Herberger Platform Staff API
   version: 1.0.0
   description: >-
-    The interface for trusted Staff Managers (job discovery and claims) and for the Staff SDK inside Detector and Render Containers (one job's inputs, progress, artifacts and outcome). The Platform coordinates jobs; it never runs detection or rendering itself (FR-032).
+    Trusted contributors run Staff Manager programs to discover and claim jobs. Staff Containers (Detector and Render) do the work and use the Staff SDK for a job's inputs, progress, artifacts and outcome. The Platform coordinates jobs; it never runs detection or rendering itself (FR-032).
     All rules in contracts/http-conventions.md apply. Within v1, changes only add things;
     consumers must tolerate unknown fields and enum values.
 servers:
