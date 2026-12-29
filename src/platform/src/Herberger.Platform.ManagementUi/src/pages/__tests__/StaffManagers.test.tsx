@@ -47,22 +47,6 @@ test('registering shows the secret once with a copy button', async () => {
     registrationId: expect.stringMatching(/^[0-9a-f-]{36}$/),
   });
 
-  test('the introduction separates available work details from claimed-job inputs', async () => {
-    fakeApi([
-      { path: '/me', body: administrator },
-      { path: '/staff-managers', body: page([]) },
-    ]);
-    renderApp('/staff-managers');
-    const introduction = await screen.findByText(
-      /Trusted contributors run a Staff Manager program to claim jobs for the club\. Staff Containers do the processing\./,
-    );
-    expect(introduction).toHaveTextContent(
-      'Before claiming work, Staff Managers see only limited details about available jobs: the job ID, kind, resource needs and next attempt number.',
-    );
-    expect(introduction).toHaveTextContent('A Staff Container can access only the inputs for its claimed job.');
-    expect(introduction).toHaveTextContent('Staff cannot browse members, teams or unrelated club data.');
-  });
-
   await user.click(within(dialog).getByRole('button', { name: 'Copy secret', hidden: true }));
   expect(writeText).toHaveBeenCalledWith('hm_secret-value');
   expect(within(dialog).getByRole('button', { name: 'Copying…', hidden: true })).toHaveAttribute('aria-busy', 'true');
@@ -72,6 +56,22 @@ test('registering shows the secret once with a copy button', async () => {
   clipboard.resolve();
   expect(await screen.findByText('Copied the secret for Attic rig.')).toBeVisible();
   expect(await screen.findByRole('cell', { name: 'Attic rig' })).toBeInTheDocument();
+});
+
+test('the introduction separates available work details from claimed-job inputs', async () => {
+  fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/staff-managers', body: page([]) },
+  ]);
+  renderApp('/staff-managers');
+  const introduction = await screen.findByText(
+    /Trusted contributors run a Staff Manager program to claim jobs for the club\. Staff Containers do the processing\./,
+  );
+  expect(introduction).toHaveTextContent(
+    'Before claiming work, Staff Managers see only limited details about available jobs: the job ID, kind, resource needs and next attempt number.',
+  );
+  expect(introduction).toHaveTextContent('A Staff Container can access only the inputs for its claimed job.');
+  expect(introduction).toHaveTextContent('Staff cannot browse members, teams or unrelated club data.');
 });
 
 test('field errors appear next to their fields', async () => {
