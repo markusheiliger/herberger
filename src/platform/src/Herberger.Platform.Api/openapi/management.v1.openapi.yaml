@@ -667,6 +667,25 @@ paths:
           $ref: "#/components/responses/PreconditionRequired"
         "503":
           $ref: "#/components/responses/DependencyUnavailable"
+  /videos/{id}/deletion:
+    get:
+      operationId: getVideoDeletion
+      summary: Find the exact cleanup receipt for a video deletion.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MediaDeletionProgress"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /media-deletions/{id}:
     get:
       operationId: getMediaDeletion
@@ -823,6 +842,25 @@ paths:
           $ref: "#/components/responses/PreconditionRequired"
         "503":
           $ref: "#/components/responses/DependencyUnavailable"
+  /artifacts/{id}/deletion:
+    get:
+      operationId: getArtifactDeletion
+      summary: Find the exact cleanup receipt for an artifact deletion.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MediaDeletionProgress"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /analyses:
     get:
       operationId: listAnalyses

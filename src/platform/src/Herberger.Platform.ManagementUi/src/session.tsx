@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, ApiError } from './api/client';
 import type { Me } from './api/types';
+import { isAmbiguous } from './operations/reconcileMutation';
 
 export type SessionState =
   | { kind: 'loading' }
@@ -11,16 +12,16 @@ export type SessionState =
 
 interface Session {
   state: SessionState;
-  refresh: () => Promise<void>;
+  refresh: () => Promise<SessionState>;
   signOut: () => Promise<void>;
   update: (me: Me) => void;
 }
 
 const SessionContext = createContext<Session | null>(null);
 
-async function loadSession(): Promise<SessionState> {
+async function loadSession(signal?: AbortSignal): Promise<SessionState> {
   try {
-    const { data } = await api<Me>('/me');
+    const { data } = await api<Me>('/me', signal === undefined ? {} : { signal });
     return { kind: 'signed-in', me: data };
   } catch (caught) {
     if (caught instanceof ApiError) {
@@ -41,11 +42,31 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     setState({ kind: 'loading' });
-    setState(await loadSession());
+    const next = await loadSession(AbortSignal.timeout(5000));
+    setState(next);
+    return next;
   }, []);
 
   const signOut = useCallback(async () => {
-    await api('/auth/sign-out', { method: 'POST' });
+    try {
+      await api('/auth/sign-out', { method: 'POST' });
+    } catch (error) {
+      if (!isAmbiguous(error)) {
+        throw error;
+      }
+      const current = await loadSession(AbortSignal.timeout(5000));
+      if (current.kind !== 'signed-out') {
+        throw new ApiError({
+          type: 'about:blank',
+          status: 0,
+          title: 'Sign-out could not be confirmed.',
+          detail:
+            current.kind === 'error'
+              ? 'Sign-out could not be confirmed because the session could not be checked. Reload to check your session.'
+              : 'Your session is still signed in. Sign out again to end it.',
+        });
+      }
+    }
     setState({ kind: 'signed-out' });
   }, []);
 

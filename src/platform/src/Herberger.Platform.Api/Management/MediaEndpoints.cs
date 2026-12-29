@@ -31,8 +31,10 @@ public static class MediaEndpoints
         ArgumentNullException.ThrowIfNull(group);
         group.MapGet("/videos", ListAsync).Produces<PageResponse<ManagedVideoResponse>>();
         group.MapDelete("/videos/{id:guid}", DeleteAsync).Produces<MediaDeletionProgress>(StatusCodes.Status202Accepted);
+        group.MapGet("/videos/{id:guid}/deletion", GetVideoDeletionAsync).Produces<MediaDeletionProgress>();
         group.MapGet("/media-deletions/{id:guid}", GetDeletionAsync).Produces<MediaDeletionProgress>();
         group.MapDelete("/artifacts/{id:guid}", DeleteArtifactAsync).Produces<MediaDeletionProgress>(StatusCodes.Status202Accepted);
+        group.MapGet("/artifacts/{id:guid}/deletion", GetArtifactDeletionAsync).Produces<MediaDeletionProgress>();
         return group;
     }
 
@@ -95,9 +97,18 @@ public static class MediaEndpoints
         return CleanupAccepted(deletionId);
     }
 
-    private static async Task<IResult> GetDeletionAsync(Guid id, PlatformDatabase database, CancellationToken cancellationToken)
+    private static Task<IResult> GetDeletionAsync(Guid id, PlatformDatabase database, CancellationToken cancellationToken) =>
+        FindDeletionAsync(new GetMediaDeletionQuery(Id: id), database, cancellationToken);
+
+    private static Task<IResult> GetVideoDeletionAsync(Guid id, PlatformDatabase database, CancellationToken cancellationToken) =>
+        FindDeletionAsync(new GetMediaDeletionQuery(VideoId: id), database, cancellationToken);
+
+    private static Task<IResult> GetArtifactDeletionAsync(Guid id, PlatformDatabase database, CancellationToken cancellationToken) =>
+        FindDeletionAsync(new GetMediaDeletionQuery(ArtifactId: id), database, cancellationToken);
+
+    private static async Task<IResult> FindDeletionAsync(GetMediaDeletionQuery query, PlatformDatabase database, CancellationToken cancellationToken)
     {
-        var deletion = await database.ReadAsync(s => new GetMediaDeletionQuery(id).ExecuteAsync(s, cancellationToken), cancellationToken)
+        var deletion = await database.ReadAsync(s => query.ExecuteAsync(s, cancellationToken), cancellationToken)
             .ConfigureAwait(false);
         return deletion is null
             ? ProblemMapping.Problem(ProblemTypes.NotFound, "This media cleanup doesn't exist. Reload Media to see the current list.")

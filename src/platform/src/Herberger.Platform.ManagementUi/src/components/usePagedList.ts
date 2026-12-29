@@ -11,6 +11,7 @@ export interface PagedList<T> {
   reload: () => void;
   retry: () => void;
   replace: (item: T, key: (item: T) => string) => void;
+  update: (predicate: (item: T) => boolean, change: (item: T) => T) => void;
   prepend: (item: T) => void;
   remove: (predicate: (item: T) => boolean) => void;
 }
@@ -151,6 +152,11 @@ export function usePagedList<T>(path: string, label: string): PagedList<T> {
       setState((current) => ({
         ...current,
         items: current.items.map((existing) => (key(existing) === key(item) ? item : existing)),
+      })),
+    update: (predicate, change) =>
+      setState((current) => ({
+        ...current,
+        items: current.items.map((item) => (predicate(item) ? change(item) : item)),
       })),
     prepend: (item) => setState((current) => ({ ...current, items: [item, ...current.items] })),
     remove: (predicate) =>

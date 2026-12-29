@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api, ApiError } from '../api/client';
 import { useAction } from '../components/useAction';
+import { isAmbiguous } from './reconcileMutation';
 
 type Attempt<T> = { creationId: string; values: T };
 type Unconfirmed<T> = { attempt: Attempt<T>; missing: boolean };
@@ -46,7 +47,7 @@ export function useCreation<T, TRecord>(
           body: { ...attempt.values, [idField]: attempt.creationId },
         }));
       } catch (error) {
-        if (error instanceof ApiError && (error.status === 0 || (retry && error.status === 409))) {
+        if (isAmbiguous(error) || (retry && error instanceof ApiError && error.status === 409)) {
           return await check(attempt);
         }
         throw error;

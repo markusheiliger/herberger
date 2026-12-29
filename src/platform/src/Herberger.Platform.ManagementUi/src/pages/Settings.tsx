@@ -4,6 +4,7 @@ import type { Me } from '../api/types';
 import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
 import { useAction } from '../components/useAction';
+import { reconcileMutation } from '../operations/reconcileMutation';
 import { useSession } from '../session';
 
 /** The administrator's own notification setting (FR-038b). */
@@ -23,7 +24,11 @@ export function Settings() {
       return;
     }
     void action.run(async () => {
-      const { data } = await api<Me>('/me/notification-settings', { method: 'PATCH', body: { enabled } });
+      const data = await reconcileMutation(
+        async () => (await api<Me>('/me/notification-settings', { method: 'PATCH', body: { enabled } })).data,
+        '/me',
+        (current) => current.id === me.id && current.notificationEmailsEnabled === enabled,
+      );
       update(data);
       return data.notificationEmailsEnabled
         ? 'You will receive notification emails.'

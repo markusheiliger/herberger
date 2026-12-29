@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { api, ApiError } from '../api/client';
+import { api } from '../api/client';
 import type { EmailDelivery } from '../api/types';
 import { DataTable } from '../components/DataTable';
 import { useNotify } from '../components/Notices';
@@ -8,6 +8,7 @@ import { PendingButton } from '../components/PendingButton';
 import { useAction } from '../components/useAction';
 import { usePagedList } from '../components/usePagedList';
 import { deliveryStatusLabel, formatDateTime, templateLabel } from '../format';
+import { isAmbiguous, readMutationRecord } from '../operations/reconcileMutation';
 
 type ReceiptStatus = 'queued' | 'sent' | 'failed';
 type Retry = { delivery: EmailDelivery; operationId: string; receiptPath: string };
@@ -32,11 +33,11 @@ export function EmailDeliveries() {
       try {
         await api(`/email-deliveries/${delivery.id}/retry?operationId=${operationId}`, { method: 'POST' });
       } catch (caught) {
-        if (!(caught instanceof ApiError) || caught.status !== 0) {
+        if (!isAmbiguous(caught)) {
           throw caught;
         }
         setReceipts((current) => [...current, { delivery, operationId, receiptPath }]);
-        const { data } = await api<{ status: ReceiptStatus }>(receiptPath, { signal: AbortSignal.timeout(5000) });
+        const data = await readMutationRecord<{ status: ReceiptStatus }>(receiptPath);
         list.reload();
         return `The email retry for ${delivery.recipient} is ${data.status}.`;
       }

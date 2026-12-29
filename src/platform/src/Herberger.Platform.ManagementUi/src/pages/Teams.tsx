@@ -9,6 +9,7 @@ import { PendingButton } from '../components/PendingButton';
 import { TextField } from '../components/TextField';
 import { useAction } from '../components/useAction';
 import { usePagedList } from '../components/usePagedList';
+import { reconcileMutation } from '../operations/reconcileMutation';
 import { useCreation } from '../operations/useCreation';
 
 export function Teams() {
@@ -24,11 +25,16 @@ export function Teams() {
       return;
     }
     await archive.run(async () => {
-      const { data } = await api<Team>(`/teams/${team.id}/archive`, { method: 'POST', ifMatch: team.version });
+      const path = `/teams/${team.id}`;
+      const data = await reconcileMutation(
+        async () => (await api<Team>(`${path}/archive`, { method: 'POST', ifMatch: team.version })).data,
+        path,
+        (current) => current.id === team.id && current.version > team.version && current.archived,
+      );
       list.replace(data, (t) => t.id);
       list.reload();
       return `${team.name} is archived.`;
-    });
+    }, `Archive ${team.name}`);
     setArchiving(null);
   };
 
@@ -179,7 +185,12 @@ function RenameDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => v
     event.preventDefault();
     let renamed: Team | undefined;
     const ok = await action.run(async () => {
-      renamed = (await api<Team>(`/teams/${team.id}`, { method: 'PATCH', body: { name }, ifMatch: team.version })).data;
+      const path = `/teams/${team.id}`;
+      renamed = await reconcileMutation(
+        async () => (await api<Team>(path, { method: 'PATCH', body: { name }, ifMatch: team.version })).data,
+        path,
+        (current) => current.id === team.id && current.version > team.version && current.name === name.trim(),
+      );
       return `The team is now called ${renamed.name}.`;
     }, `Rename ${team.name} to ${name}`);
     if (ok) {
@@ -199,6 +210,9 @@ function RenameDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => v
           error={action.error?.fieldError('name') ?? (action.error?.status === 409 ? action.error.message : undefined)}
           required
         />
+        {action.error && action.error.status !== 409 && action.error.fieldError('name') === undefined && (
+          <p role="alert">{action.error.message}</p>
+        )}
         <div className="dialog-actions">
           <button type="button" disabled={action.pending} onClick={() => onDone()}>
             Cancel
@@ -243,13 +257,16 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
           errors: { memberIds: [detail] },
         });
       }
-      updated = (
-        await api<Team>(`/teams/${team.id}/coaches`, {
-          method: 'PUT',
-          body,
-          ifMatch: team.version,
-        })
-      ).data;
+      const path = `/teams/${team.id}`;
+      updated = await reconcileMutation(
+        async () => (await api<Team>(`${path}/coaches`, { method: 'PUT', body, ifMatch: team.version })).data,
+        path,
+        (current) =>
+          current.id === team.id &&
+          current.version > team.version &&
+          current.coachIds.length === selected.size &&
+          current.coachIds.every((id) => selected.has(id)),
+      );
       return `The coaches of ${team.name} are saved.`;
     }, `Save coaches of ${team.name}`);
     if (ok) {
@@ -301,8 +318,10 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
             </button>
           ) : null}
         </fieldset>
-        {action.error?.fieldError('memberIds') === undefined ? null : (
-          <p className="field-error">{action.error.fieldError('memberIds')}</p>
+        {action.error === null ? null : (
+          <p role="alert" className="field-error">
+            {action.error.fieldError('memberIds') ?? action.error.message}
+          </p>
         )}
         <div className="dialog-actions">
           <button type="button" disabled={action.pending} onClick={() => onDone()}>

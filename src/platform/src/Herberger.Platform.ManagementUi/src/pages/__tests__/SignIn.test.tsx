@@ -1,7 +1,7 @@
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
-import { administrator, fakeApi, page } from '../../test/fakeApi';
+import { administrator, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -57,4 +57,65 @@ test('a wrong password is announced as an error', async () => {
   await user.type(screen.getByLabelText('Password'), 'wrong password here');
   await user.click(screen.getByRole('button', { name: 'Sign in' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('The email address or password is wrong');
+});
+
+test.each([true, false])('a lost sign-in response checks the current session (available: %s)', async (available) => {
+  const routes: FakeRoute[] = [
+    { path: '/me', status: 401, body: { title: 'Sign in', status: 401 } },
+    {
+      method: 'POST',
+      path: '/auth/sign-in',
+      reply: () => {
+        routes.push(
+          available
+            ? { path: '/me', body: administrator }
+            : { path: '/me', status: 503, body: { title: 'Unavailable' } },
+        );
+        throw new TypeError('Response lost');
+      },
+    },
+    { path: '/members', body: page([]) },
+  ];
+  const calls = fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/sign-in');
+  await user.type(await screen.findByLabelText('Email address'), administrator.email);
+  await user.type(screen.getByLabelText('Password'), 'correct horse battery');
+  await user.click(screen.getByRole('button', { name: 'Sign in' }));
+  if (available) {
+    expect(await screen.findByRole('heading', { name: 'Members', level: 1 })).toBeVisible();
+  } else {
+    expect(await screen.findByText(/Sign-in could not be confirmed/)).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Sign in', level: 1 })).toBeVisible();
+  }
+  expect(calls.slice(0, 3).map(({ method, path }) => [method, path])).toEqual([
+    ['GET', '/me'],
+    ['POST', '/auth/sign-in'],
+    ['GET', '/me'],
+  ]);
+  expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
+});
+
+test('a lost recovery request preserves account privacy and does not replay or look up the address', async () => {
+  const calls = fakeApi([
+    { path: '/me', status: 401, body: { title: 'Sign in', status: 401 } },
+    {
+      method: 'POST',
+      path: '/auth/recovery',
+      reply: () => {
+        throw new TypeError('Response lost');
+      },
+    },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/recovery');
+  await user.type(await screen.findByLabelText('Email address'), administrator.email);
+  await user.click(screen.getByRole('button', { name: 'Send reset link' }));
+  expect(
+    await screen.findByText(/If an account uses this address, check its email before requesting another link/),
+  ).toBeVisible();
+  expect(calls.map(({ method, path }) => [method, path])).toEqual([
+    ['GET', '/me'],
+    ['POST', '/auth/recovery'],
+  ]);
 });

@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router';
 import { api } from '../api/client';
 import { PageTitle } from '../components/PageTitle';
 import { useAction } from '../components/useAction';
+import { submitPrivateAccountAction } from '../operations/reconcileMutation';
 import { PasswordForm } from './PasswordForm';
 
 export function ActivateInvitation() {
@@ -13,7 +14,10 @@ export function ActivateInvitation() {
   const activate = (password: string) =>
     void action
       .run(async () => {
-        await api(`/auth/invitations/${encodeURIComponent(token)}/activate`, { method: 'POST', body: { password } });
+        await submitPrivateAccountAction(
+          () => api(`/auth/invitations/${encodeURIComponent(token)}/activate`, { method: 'POST', body: { password } }),
+          'Try signing in with the new password. If that does not work, ask a club administrator for a new invitation.',
+        );
         return 'Your account is active.';
       })
       .then(setDone);

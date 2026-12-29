@@ -10,6 +10,7 @@ import { TextField } from '../components/TextField';
 import { useAction } from '../components/useAction';
 import { usePagedList } from '../components/usePagedList';
 import { attemptResultLabel, formatDateTime, jobKindLabel, managerStatusLabel } from '../format';
+import { reconcileMutation } from '../operations/reconcileMutation';
 import { useCreation } from '../operations/useCreation';
 
 const settlementLabels = {
@@ -42,15 +43,17 @@ export function StaffManagers() {
     if (manager === null) {
       return;
     }
-    const ok = await revoke.run(async () => {
-      const { data } = await api<StaffManager>(`/staff-managers/${manager.id}/revoke`, { method: 'POST' });
+    await revoke.run(async () => {
+      const path = `/staff-managers/${manager.id}`;
+      const data = await reconcileMutation(
+        async () => (await api<StaffManager>(`${path}/revoke`, { method: 'POST' })).data,
+        path,
+        (current) => current.id === manager.id && current.status === 'revoked',
+      );
       list.replace(data, (m) => m.id);
       return `${manager.displayName} is revoked. Closing its open attempts and emailing its contact were queued.`;
-    });
+    }, `Revoke ${manager.displayName}`);
     setRevoking(null);
-    if (!ok) {
-      list.reload();
-    }
   };
 
   return (

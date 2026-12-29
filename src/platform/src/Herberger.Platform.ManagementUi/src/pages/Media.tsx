@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api } from '../api/client';
+import { api, ApiError } from '../api/client';
 import type { ManagedAnalysis, ManagedArtifact, ManagedVideo } from '../api/types';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog } from '../components/Dialog';
@@ -7,6 +7,7 @@ import { PageTitle } from '../components/PageTitle';
 import { useAction } from '../components/useAction';
 import { usePagedList } from '../components/usePagedList';
 import { artifactKindLabel, formatBytes, formatDateTime, inspectionStateLabel } from '../format';
+import { reconcileMutation } from '../operations/reconcileMutation';
 
 interface DeletionProgress {
   id: string;
@@ -20,12 +21,12 @@ export function ArtifactDeletionDialog({
   target,
   onClose,
   onDeleted,
-  onFailure,
+  onConflict,
 }: {
   target: { analysis: ManagedAnalysis; artifact: ManagedArtifact } | null;
   onClose: () => void;
   onDeleted: (analysis: ManagedAnalysis, artifact: ManagedArtifact) => void;
-  onFailure: () => void;
+  onConflict: () => void;
 }) {
   const [cleanups, setCleanups] = useState<{ file: string; progress: DeletionProgress }[]>([]);
   const remove = useAction();
@@ -35,19 +36,14 @@ export function ArtifactDeletionDialog({
     }
     const { analysis, artifact } = target;
     const label = `${artifactKindLabel(artifact.kind)} of ${analysis.videoFileName}`;
-    const ok = await remove.run(async () => {
-      const { data } = await api<DeletionProgress>(`/artifacts/${artifact.id}`, {
-        method: 'DELETE',
-        ifMatch: artifact.version,
-      });
+    await remove.run(async () => {
+      const path = `/artifacts/${artifact.id}`;
+      const data = await deleteMedia(path, artifact.version, onConflict);
       setCleanups((current) => [...current, { file: label, progress: data }]);
       onDeleted(analysis, artifact);
       return `${label} is hidden from coaches. Storage cleanup has started.`;
-    });
+    }, `Delete ${label}`);
     onClose();
-    if (!ok) {
-      onFailure();
-    }
   };
 
   return (
@@ -86,17 +82,13 @@ export function Media() {
     if (video === null) {
       return;
     }
-    const ok = await remove.run(async () => {
-      const { data } = await api<DeletionProgress>(`/videos/${video.id}`, { method: 'DELETE', ifMatch: video.version });
+    await remove.run(async () => {
+      const data = await deleteMedia(`/videos/${video.id}`, video.version, list.reload);
       setCleanups((current) => [...current, { file: video.originalFileName, progress: data }]);
       list.remove((v) => v.id === video.id);
       return `${video.originalFileName} is hidden from coaches. Storage cleanup has started.`;
-    });
+    }, `Delete ${video.originalFileName}`);
     setDeleting(null);
-    if (!ok) {
-      // The video may have changed or been deleted meanwhile; show the current list next to the error notice.
-      list.reload();
-    }
   };
 
   return (
@@ -153,6 +145,19 @@ export function Media() {
       />
     </>
   );
+}
+
+function deleteMedia(path: string, version: number, onConflict: () => void): Promise<DeletionProgress> {
+  return reconcileMutation(async () => {
+    try {
+      return (await api<DeletionProgress>(path, { method: 'DELETE', ifMatch: version })).data;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        onConflict();
+      }
+      throw error;
+    }
+  }, `${path}/deletion`);
 }
 
 function CleanupStatus({ file, initial }: { file: string; initial: DeletionProgress }) {

@@ -10,6 +10,7 @@ import { TextField } from '../components/TextField';
 import { useAction } from '../components/useAction';
 import { usePagedList } from '../components/usePagedList';
 import { formatDateTime, memberStatusLabel } from '../format';
+import { reconcileMutation } from '../operations/reconcileMutation';
 import { useCreation } from '../operations/useCreation';
 
 export function Members() {
@@ -19,14 +20,27 @@ export function Members() {
   const [revoking, setRevoking] = useState<Member | null>(null);
   const [demoting, setDemoting] = useState<Member | null>(null);
 
-  const change = async (member: Member, path: string, body: unknown, message: string) => {
+  const change = async (
+    member: Member,
+    path: string,
+    body: { isAdministrator: boolean } | undefined,
+    confirms: (current: Member) => boolean,
+    message: string,
+  ) => {
     setBusyIds((ids) => new Set(ids).add(member.id));
     await rowAction.run(async () => {
-      const { data } = await api<Member>(path, {
-        method: body === undefined ? 'POST' : 'PATCH',
-        body,
-        ifMatch: member.version,
-      });
+      const data = await reconcileMutation(
+        async () =>
+          (
+            await api<Member>(path, {
+              method: body === undefined ? 'POST' : 'PATCH',
+              body,
+              ifMatch: member.version,
+            })
+          ).data,
+        `/members/${member.id}`,
+        (current) => current.id === member.id && current.version > member.version && confirms(current),
+      );
       list.replace(data, (m) => m.id);
       list.reload();
       return message;
@@ -44,6 +58,7 @@ export function Members() {
         revoking,
         `/members/${revoking.id}/revoke`,
         undefined,
+        (current) => current.status === 'revoked',
         `${revoking.displayName}’s access is revoked.`,
       );
       setRevoking(null);
@@ -87,6 +102,7 @@ export function Members() {
                         m,
                         `/members/${m.id}/reinvite`,
                         undefined,
+                        (current) => current.status === 'invited' || current.status === 'active',
                         `A new invitation to ${m.displayName} is on its way.`,
                       )
                     }
@@ -110,6 +126,7 @@ export function Members() {
                             m,
                             `/members/${m.id}`,
                             { isAdministrator: true },
+                            (current) => current.isAdministrator,
                             `${m.displayName} now has administrator access.`,
                           )
                     }
@@ -154,6 +171,7 @@ export function Members() {
               demoting,
               `/members/${demoting.id}`,
               { isAdministrator: false },
+              (current) => !current.isAdministrator,
               `${demoting.displayName} no longer has administrator access.`,
             ).then(() => setDemoting(null));
           }

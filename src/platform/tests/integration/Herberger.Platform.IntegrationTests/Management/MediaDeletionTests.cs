@@ -28,6 +28,10 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal("Home game", listed.GetProperty("matchTitle").GetString());
         Assert.Equal("Under 12", listed.GetProperty("teamName").GetString());
         var version = listed.GetProperty("version").GetInt32();
+        var receiptPath = $"/videos/{video.Id}/deletion";
+        var before = await administrator.GetAsync(receiptPath);
+        Assert.Equal(HttpStatusCode.NotFound, before.StatusCode);
+        await _contract.AssertMatchesAsync(before);
 
         var missing = await administrator.SendAsync(HttpMethod.Delete, $"/videos/{video.Id}");
         var stale = await administrator.SendAsync(HttpMethod.Delete, $"/videos/{video.Id}", ifMatch: version + 1);
@@ -40,6 +44,11 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal(HttpStatusCode.Accepted, deleted.StatusCode);
         await _contract.AssertMatchesAsync(deleted);
         Assert.NotNull(deleted.Headers.Location);
+        var receipt = await administrator.GetAsync(receiptPath);
+        Assert.Equal(HttpStatusCode.OK, receipt.StatusCode);
+        await _contract.AssertMatchesAsync(receipt);
+        Assert.Equal((await ManagementSession.JsonAsync(deleted)).GetProperty("id").GetGuid(),
+            (await ManagementSession.JsonAsync(receipt)).GetProperty("id").GetGuid());
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/videos/{video.Id}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/videos/{video.Id}/playback")).StatusCode);
         Assert.Empty((await ManagementSession.JsonAsync(await client.GetAsync($"/matches/{matchId}/videos"))).GetProperty("items").EnumerateArray());

@@ -92,9 +92,15 @@ export function Analyses() {
         target={deleting}
         onClose={() => setDeleting(null)}
         onDeleted={(analysis, artifact) =>
-          list.replace({ ...analysis, artifacts: analysis.artifacts.filter((a) => a.id !== artifact.id) }, (a) => a.id)
+          list.update(
+            (a) => a.id === analysis.id,
+            (current) => ({
+              ...current,
+              artifacts: current.artifacts.filter((a) => a.id !== artifact.id),
+            }),
+          )
         }
-        onFailure={list.reload}
+        onConflict={list.reload}
       />
     </>
   );

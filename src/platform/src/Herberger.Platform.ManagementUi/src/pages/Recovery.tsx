@@ -5,6 +5,7 @@ import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
 import { TextField } from '../components/TextField';
 import { useAction } from '../components/useAction';
+import { submitPrivateAccountAction } from '../operations/reconcileMutation';
 import { PasswordForm } from './PasswordForm';
 
 /** Account recovery: request a link by email, or set a new password with the link's token. */
@@ -22,7 +23,10 @@ function RequestRecovery() {
     event.preventDefault();
     void action
       .run(async () => {
-        await api('/auth/recovery', { method: 'POST', body: { email } });
+        await submitPrivateAccountAction(
+          () => api('/auth/recovery', { method: 'POST', body: { email } }),
+          'If an account uses this address, check its email before requesting another link.',
+        );
         return 'Check your email.';
       })
       .then(setSent);
@@ -63,7 +67,10 @@ function ResetPassword({ token }: { token: string }) {
   const reset = (password: string) =>
     void action
       .run(async () => {
-        await api(`/auth/recovery/${encodeURIComponent(token)}`, { method: 'POST', body: { password } });
+        await submitPrivateAccountAction(
+          () => api(`/auth/recovery/${encodeURIComponent(token)}`, { method: 'POST', body: { password } }),
+          'Try signing in with the new password before requesting another reset link.',
+        );
         return 'Your password is changed.';
       })
       .then(setDone);

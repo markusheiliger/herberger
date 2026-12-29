@@ -70,6 +70,9 @@ public sealed class AnalysisMediaDeletionTests(PostgresFixture postgres, RustFsF
             overlay.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
 
         var path = $"/artifacts/{overlayId}";
+        var before = await administrator.GetAsync($"{path}/deletion");
+        Assert.Equal(HttpStatusCode.NotFound, before.StatusCode);
+        await _contract.AssertMatchesAsync(before);
         var version = overlay.GetProperty("version").GetInt32();
         var missing = await administrator.SendAsync(HttpMethod.Delete, path);
         Assert.Equal(HttpStatusCode.PreconditionRequired, missing.StatusCode);
@@ -82,6 +85,11 @@ public sealed class AnalysisMediaDeletionTests(PostgresFixture postgres, RustFsF
         Assert.Equal(HttpStatusCode.Accepted, deleted.StatusCode);
         Assert.NotNull(deleted.Headers.Location);
         await _contract.AssertMatchesAsync(deleted);
+        var receipt = await administrator.GetAsync($"{path}/deletion");
+        Assert.Equal(HttpStatusCode.OK, receipt.StatusCode);
+        await _contract.AssertMatchesAsync(receipt);
+        Assert.Equal((await ManagementSession.JsonAsync(deleted)).GetProperty("id").GetGuid(),
+            (await ManagementSession.JsonAsync(receipt)).GetProperty("id").GetGuid());
         Assert.Equal(HttpStatusCode.NotFound, (await club.Coach.GetAsync(path)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await club.Coach.GetAsync($"/artifacts/{detectionId}")).StatusCode);
         await MediaDeletionTests.AssertCleanupAsync(administrator, factory, deleted.Headers.Location, 1);
