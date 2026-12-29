@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import { administrator, deferred, fakeApi, page } from '../../test/fakeApi';
@@ -175,4 +175,37 @@ test('a registration lists the jobs it claimed', async () => {
   expect(await within(dialog).findByRole('cell', { name: 'Detection, attempt 2', hidden: true })).toBeInTheDocument();
   expect(within(dialog).getByRole('cell', { name: 'Expired', hidden: true })).toBeInTheDocument();
   expect(within(dialog).getByRole('cell', { name: 'no progress for 5 minutes', hidden: true })).toBeInTheDocument();
+});
+
+test('only submitted settlement checks are busy and overlapping results identify their managers', async () => {
+  const held = deferred();
+  const first = { ...rig, status: 'revoked', settlementStatus: 'pending' };
+  const second = { ...first, id: 'attic', displayName: 'Attic rig' };
+  const third = { ...first, id: 'shed', displayName: 'Shed rig' };
+  fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/staff-managers', body: page([first, second, third]) },
+    { path: `/staff-managers/${first.id}`, body: { ...first, settlementStatus: 'completed' }, delay: held.promise },
+    {
+      path: `/staff-managers/${second.id}`,
+      status: 503,
+      body: { title: 'Try checking settlement again.' },
+      delay: held.promise,
+    },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/staff-managers');
+  const row = (name: string) => within(screen.getByRole('row', { name: new RegExp(name) }));
+  const check = (name: string) => row(name).getByRole('button', { name: 'Check settlement' });
+  await screen.findByRole('cell', { name: first.displayName });
+  await user.click(check(first.displayName));
+  expect(check(second.displayName)).toHaveAttribute('aria-busy', 'false');
+  await user.click(check(second.displayName));
+  for (const { displayName } of [first, second]) {
+    expect(row(displayName).getByRole('button', { name: 'Checking…' })).toHaveAttribute('aria-busy', 'true');
+  }
+  expect(check(third.displayName)).toHaveAttribute('aria-busy', 'false');
+  await act(async () => held.resolve());
+  expect(screen.getByRole('status')).toHaveTextContent('Garage rig: Settlement complete.');
+  expect(screen.getByRole('alert')).toHaveTextContent('Check settlement for Attic rig: Try checking settlement again.');
 });

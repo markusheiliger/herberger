@@ -17,20 +17,13 @@ export function CreationRecovery({ unconfirmed, canRetry, pending, checkAgain, r
     }
   }, [unconfirmed, canRetry]);
 
-  const run = async (operation: () => Promise<boolean>) => {
-    const success = await operation();
-    if (success) {
-      requestAnimationFrame(() => document.querySelector<HTMLElement>('.notice-success')?.focus());
-    }
-  };
-
   return unconfirmed ? (
     <div ref={result} tabIndex={-1} aria-label="Creation status" className="row-actions">
-      <PendingButton type="button" pending={pending} pendingLabel="Checking…" onClick={() => void run(checkAgain)}>
+      <PendingButton type="button" pending={pending} pendingLabel="Checking…" onClick={() => void checkAgain()}>
         Check creation status again
       </PendingButton>
       {canRetry ? (
-        <button type="button" disabled={pending} onClick={() => void run(retryOriginal)}>
+        <button type="button" disabled={pending} onClick={() => void retryOriginal()}>
           Retry original submission
         </button>
       ) : null}

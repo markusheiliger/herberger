@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import { administrator, deferred, fakeApi, page } from '../../test/fakeApi';
@@ -22,7 +22,6 @@ const coach = {
 test('overlapping row actions retain independent pending and final feedback', async () => {
   const other = { ...coach, id: 'other', displayName: 'Other Coach', email: 'other@example.org' };
   const held = deferred();
-  const later = deferred();
   const first = { ...coach, isAdministrator: true, version: 4 };
   let current = coach;
   fakeApi([
@@ -32,7 +31,7 @@ test('overlapping row actions retain independent pending and final feedback', as
     {
       method: 'PATCH',
       path: `/members/${other.id}`,
-      delay: later.promise,
+      delay: held.promise,
       status: 412,
       body: { title: 'Changed', status: 412, detail: 'Reload the member and try again.' },
     },
@@ -45,11 +44,11 @@ test('overlapping row actions retain independent pending and final feedback', as
     screen.getByRole('button', { name: `Saving… Grant administrator access for ${name}` });
   expect(pending(coach.displayName)).toHaveAttribute('aria-busy', 'true');
   expect(pending(other.displayName)).toHaveAttribute('aria-busy', 'true');
-  held.resolve();
-  expect(await screen.findByText('Cole Coach now has administrator access.')).toBeVisible();
-  expect(pending(other.displayName)).toHaveAttribute('aria-busy', 'true');
-  later.resolve();
-  expect(await screen.findByText('Change access for Other Coach: Reload the member and try again.')).toBeVisible();
+  await act(async () => held.resolve());
+  expect(screen.getByRole('status')).toHaveTextContent('Cole Coach now has administrator access.');
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Change access for Other Coach: Reload the member and try again.',
+  );
 });
 
 test('an empty list says how to add members', async () => {

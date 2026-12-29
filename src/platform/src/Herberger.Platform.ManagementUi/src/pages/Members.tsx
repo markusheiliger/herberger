@@ -16,7 +16,7 @@ import { useCreation } from '../operations/useCreation';
 export function Members() {
   const list = usePagedList<Member>('/members', 'members');
   const rowAction = useAction();
-  const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
+  const [busyIds, setBusyIds] = useState<ReadonlyMap<string, 'row' | 'dialog'>>(new Map());
   const [revoking, setRevoking] = useState<Member | null>(null);
   const [demoting, setDemoting] = useState<Member | null>(null);
 
@@ -26,8 +26,9 @@ export function Members() {
     body: { isAdministrator: boolean } | undefined,
     confirms: (current: Member) => boolean,
     message: string,
+    control: 'row' | 'dialog' = 'row',
   ) => {
-    setBusyIds((ids) => new Set(ids).add(member.id));
+    setBusyIds((ids) => new Map(ids).set(member.id, control));
     await rowAction.run(async () => {
       const data = await reconcileMutation(
         async () =>
@@ -46,7 +47,7 @@ export function Members() {
       return message;
     }, `Change access for ${member.displayName}`);
     setBusyIds((ids) => {
-      const next = new Set(ids);
+      const next = new Map(ids);
       next.delete(member.id);
       return next;
     });
@@ -60,6 +61,7 @@ export function Members() {
         undefined,
         (current) => current.status === 'revoked',
         `${revoking.displayName}’s access is revoked.`,
+        'dialog',
       );
       setRevoking(null);
     }
@@ -89,12 +91,13 @@ export function Members() {
           {
             header: 'Actions',
             cell: (m) => {
-              const busy = busyIds.has(m.id);
+              const busy = busyIds.get(m.id);
               if (m.status === 'revoked') {
                 return (
                   <PendingButton
                     type="button"
-                    pending={busy}
+                    pending={busy === 'row'}
+                    disabled={busy !== undefined}
                     pendingLabel="Sending…"
                     aria-label={`Invite again ${m.displayName}`}
                     onClick={() =>
@@ -116,7 +119,8 @@ export function Members() {
                 <div className="row-actions">
                   <PendingButton
                     type="button"
-                    pending={busy}
+                    pending={busy === 'row'}
+                    disabled={busy !== undefined}
                     pendingLabel="Saving…"
                     aria-label={`${accessLabel} for ${m.displayName}`}
                     onClick={() =>
@@ -136,7 +140,7 @@ export function Members() {
                   <button
                     type="button"
                     className="danger"
-                    disabled={busy}
+                    disabled={busy !== undefined}
                     aria-label={`Revoke access for ${m.displayName}`}
                     onClick={() => setRevoking(m)}
                   >
@@ -173,6 +177,7 @@ export function Members() {
               { isAdministrator: false },
               (current) => !current.isAdministrator,
               `${demoting.displayName} no longer has administrator access.`,
+              'dialog',
             ).then(() => setDemoting(null));
           }
         }}

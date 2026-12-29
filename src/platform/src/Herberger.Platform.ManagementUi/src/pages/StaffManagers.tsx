@@ -30,6 +30,7 @@ export function StaffManagers() {
   const [inspecting, setInspecting] = useState<StaffManager | null>(null);
   const revoke = useAction();
   const check = useAction();
+  const [checking, setChecking] = useState<ReadonlySet<string>>(new Set());
   const settlementResult = useId();
   const [focusSettlement, setFocusSettlement] = useState<string | null>(null);
 
@@ -39,15 +40,22 @@ export function StaffManagers() {
     }
   }, [focusSettlement]);
 
-  const checkSettlement = (manager: StaffManager, button: HTMLButtonElement) =>
-    check.run(async () => {
+  const checkSettlement = async (manager: StaffManager, button: HTMLButtonElement) => {
+    setChecking((ids) => new Set(ids).add(manager.id));
+    await check.run(async () => {
       const { data } = await api<StaffManager>(`/staff-managers/${manager.id}`);
       list.replace(data, (m) => m.id);
       if (data.settlementStatus === 'completed' && button === document.activeElement) {
         setFocusSettlement(`${settlementResult}-${manager.id}`);
       }
-      return data.settlementStatus ? `${manager.displayName}: ${settlementLabels[data.settlementStatus]}.` : undefined;
+      return `${manager.displayName}: ${data.settlementStatus ? settlementLabels[data.settlementStatus] : 'No settlement in progress'}.`;
+    }, `Check settlement for ${manager.displayName}`);
+    setChecking((ids) => {
+      const next = new Set(ids);
+      next.delete(manager.id);
+      return next;
     });
+  };
 
   const confirmRevoke = async () => {
     const manager = revoking;
@@ -114,7 +122,7 @@ export function StaffManagers() {
                 ) : m.settlementStatus !== 'completed' ? (
                   <PendingButton
                     type="button"
-                    pending={check.pending}
+                    pending={checking.has(m.id)}
                     pendingLabel="Checking…"
                     onClick={(event) => void checkSettlement(m, event.currentTarget)}
                   >

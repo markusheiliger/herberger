@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { act, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
@@ -97,6 +97,37 @@ test('failed deliveries are listed by default and can be retried', async () => {
   const operationId = submitted?.path.split('operationId=')[1];
   expect(operationId).toMatch(/^[0-9a-f-]{36}$/);
   expect(calls.some(({ path }) => path === `/email-deliveries/${failed.id}/retries/${operationId}`)).toBe(true);
+});
+
+test('co-settling superseded pages report each result without replacing the sent list', async () => {
+  const held = deferred();
+  const sent = { ...failed, recipient: 'sent@example.org', status: 'sent' };
+  const queued = { ...failed, recipient: 'queued@example.org', status: 'queued' };
+  fakeApi([
+    { path: '/me', body: administrator },
+    { path: /status=failed/, body: page([failed], 'next') },
+    { path: /cursor=next/, status: 503, body: { title: 'Try the next page again.' }, delay: held.promise },
+    { path: /status=queued/, body: page([queued]), delay: held.promise },
+    { path: /^\/email-deliveries\?limit=/, body: page([failed, queued]), delay: held.promise },
+    { path: /status=sent/, body: page([sent]) },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/email-deliveries');
+  await user.click(await screen.findByRole('button', { name: 'Load more' }));
+  const filter = screen.getByLabelText('Show');
+  await user.selectOptions(filter, 'queued');
+  await user.selectOptions(filter, '');
+  await user.selectOptions(filter, 'sent');
+  await screen.findByText(sent.recipient);
+
+  await act(async () => held.resolve());
+  const status = screen.getByRole('status');
+  expect(status).toHaveTextContent('Load queued email deliveries: 1 entries loaded.');
+  expect(status).toHaveTextContent('Load all email deliveries: 2 entries loaded.');
+  expect(screen.getByRole('alert')).toHaveTextContent('Load more failed email deliveries: Try the next page again.');
+  expect(screen.getByRole('table')).toHaveTextContent(sent.recipient);
+  expect(screen.getByRole('table')).not.toHaveTextContent(failed.recipient);
+  expect(screen.getByRole('table')).not.toHaveTextContent(queued.recipient);
 });
 
 test('a retried first page reports its result when a live reload overtakes it', async () => {

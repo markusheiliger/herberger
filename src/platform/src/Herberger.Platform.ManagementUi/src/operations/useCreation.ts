@@ -38,23 +38,27 @@ export function useCreation<T, TRecord>(
   };
 
   const submit = (attempt: Attempt<T>, retry: boolean) =>
-    action.run(async () => {
-      setSubmittedValues(attempt.values);
-      let data: TRecord;
-      try {
-        ({ data } = await api<TRecord>(createPath, {
-          method: 'POST',
-          body: { ...attempt.values, [idField]: attempt.creationId },
-        }));
-      } catch (error) {
-        if (isAmbiguous(error) || (retry && error instanceof ApiError && error.status === 409)) {
-          return await check(attempt);
+    action.run(
+      async () => {
+        setSubmittedValues(attempt.values);
+        let data: TRecord;
+        try {
+          ({ data } = await api<TRecord>(createPath, {
+            method: 'POST',
+            body: { ...attempt.values, [idField]: attempt.creationId },
+          }));
+        } catch (error) {
+          if (isAmbiguous(error) || (retry && error instanceof ApiError && error.status === 409)) {
+            return await check(attempt);
+          }
+          throw error;
         }
-        throw error;
-      }
-      setUnconfirmed(null);
-      return onCreated(data);
-    }, describe(attempt.values));
+        setUnconfirmed(null);
+        return onCreated(data);
+      },
+      describe(attempt.values),
+      retry,
+    );
 
   return {
     ...action,
@@ -65,7 +69,7 @@ export function useCreation<T, TRecord>(
     checkAgain: () =>
       unconfirmed === null
         ? Promise.resolve(false)
-        : action.run(() => check(unconfirmed.attempt), describe(unconfirmed.attempt.values)),
+        : action.run(() => check(unconfirmed.attempt), describe(unconfirmed.attempt.values), true),
     retryOriginal: () => (unconfirmed?.missing === true ? submit(unconfirmed.attempt, true) : Promise.resolve(false)),
   };
 }

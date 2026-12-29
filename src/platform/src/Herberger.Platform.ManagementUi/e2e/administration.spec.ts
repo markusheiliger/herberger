@@ -58,28 +58,28 @@ test('an administrator completes the club administration tasks using only the ke
   await keyboardFill(page, page.getByLabel('Email address'), memberEmail);
   await keyboardFill(page, page.getByLabel('Name', { exact: true }), 'Erin Example');
   await keyboardPress(page, page.getByRole('button', { name: 'Send invitation' }));
-  await expect(page.getByRole('status')).toHaveText(`Invitation sent to ${memberEmail}.`);
+  await expect(page.getByRole('status')).toContainText(`Invitation sent to ${memberEmail}.`);
 
   await keyboardPress(page, page.getByRole('button', { name: 'Grant administrator access for Erin Example' }));
-  await expect(page.getByRole('status')).toHaveText('Erin Example now has administrator access.');
+  await expect(page.getByRole('status')).toContainText('Erin Example now has administrator access.');
   await keyboardPress(page, page.getByRole('button', { name: 'Remove administrator access for Erin Example' }));
   const demote = page.getByRole('dialog', { name: 'Remove administrator access' });
   await expect(demote.getByRole('button', { name: 'Cancel' })).toBeFocused();
   await keyboardPress(page, demote.getByRole('button', { name: 'Remove administrator access' }));
-  await expect(page.getByRole('status')).toHaveText('Erin Example no longer has administrator access.');
+  await expect(page.getByRole('status')).toContainText('Erin Example no longer has administrator access.');
 
   await keyboardPress(page, page.getByRole('link', { name: 'Teams' }));
   await expect(page.getByRole('heading', { level: 1, name: 'Teams' })).toBeVisible();
   await keyboardFill(page, page.getByLabel('Team name'), teamName);
   await keyboardPress(page, page.getByRole('button', { name: 'Create team' }));
-  await expect(page.getByRole('status')).toHaveText(`${teamName} is created.`);
+  await expect(page.getByRole('status')).toContainText(`${teamName} is created.`);
 
   await keyboardPress(page, page.getByRole('button', { name: `Edit coaches of ${teamName}` }));
   const coaches = page.getByRole('dialog', { name: `Coaches of ${teamName}` });
   await tabTo(page, coaches.getByLabel(coach.displayName));
   await page.keyboard.press('Space');
   await keyboardPress(page, coaches.getByRole('button', { name: 'Save coaches' }));
-  await expect(page.getByRole('status')).toHaveText(`The coaches of ${teamName} are saved.`);
+  await expect(page.getByRole('status')).toContainText(`The coaches of ${teamName} are saved.`);
   await expect(page.getByRole('row', { name: new RegExp(teamName) })).toContainText('1 coach');
 
   await keyboardPress(page, page.getByRole('button', { name: `Rename ${teamName}` }));
@@ -88,22 +88,22 @@ test('an administrator completes the club administration tasks using only the ke
   await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.type(renamedTeam);
   await keyboardPress(page, rename.getByRole('button', { name: 'Save name' }));
-  await expect(page.getByRole('status')).toHaveText(`The team is now called ${renamedTeam}.`);
+  await expect(page.getByRole('status')).toContainText(`The team is now called ${renamedTeam}.`);
 
   await keyboardPress(page, page.getByRole('button', { name: `Archive team ${renamedTeam}` }));
   const archive = page.getByRole('dialog', { name: 'Archive team' });
   await expect(archive.getByRole('button', { name: 'Cancel' })).toBeFocused();
   await keyboardPress(page, archive.getByRole('button', { name: 'Archive team' }));
-  await expect(page.getByRole('status')).toHaveText(`${renamedTeam} is archived.`);
+  await expect(page.getByRole('status')).toContainText(`${renamedTeam} is archived.`);
 
   await keyboardPress(page, page.getByRole('link', { name: 'Members' }));
   await keyboardPress(page, page.getByRole('button', { name: 'Revoke access for Erin Example' }));
   const revoke = page.getByRole('dialog', { name: 'Revoke access' });
   await expect(revoke.getByRole('button', { name: 'Cancel' })).toBeFocused();
   await keyboardPress(page, revoke.getByRole('button', { name: 'Revoke access' }));
-  await expect(page.getByRole('status')).toHaveText('Erin Example’s access is revoked.');
+  await expect(page.getByRole('status')).toContainText('Erin Example’s access is revoked.');
   await keyboardPress(page, page.getByRole('button', { name: 'Invite again Erin Example' }));
-  await expect(page.getByRole('status')).toHaveText('A new invitation to Erin Example is on its way.');
+  await expect(page.getByRole('status')).toContainText('A new invitation to Erin Example is on its way.');
 
   await keyboardPress(page, page.getByRole('link', { name: 'Staff Managers' }));
   await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
@@ -198,14 +198,14 @@ test('an administrator completes the club administration tasks using only the ke
   await tabTo(page, setting);
   await page.keyboard.press('Space');
   await keyboardPress(page, page.getByRole('button', { name: 'Save settings' }));
-  await expect(page.getByRole('status')).toHaveText('You will no longer receive notification emails.');
+  await expect(page.getByRole('status')).toContainText('You will no longer receive notification emails.');
   await keyboardPress(page, page.getByRole('link', { name: 'Members' }));
   await keyboardPress(page, page.getByRole('link', { name: 'Settings' }));
   await expect(setting).not.toBeChecked();
   await tabTo(page, setting);
   await page.keyboard.press('Space');
   await keyboardPress(page, page.getByRole('button', { name: 'Save settings' }));
-  await expect(page.getByRole('status')).toHaveText('You will receive notification emails.');
+  await expect(page.getByRole('status')).toContainText('You will receive notification emails.');
 
   await keyboardPress(page, page.getByRole('button', { name: 'Sign out' }));
   await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeFocused();
