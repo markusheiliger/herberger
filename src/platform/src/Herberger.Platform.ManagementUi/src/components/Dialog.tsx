@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 
 interface DialogProps {
   title: string;
@@ -13,25 +13,30 @@ export function Dialog({ title, open, onClose, children, pending = false }: Dial
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current;
-    if (dialog === null) {
+    if (!open || dialog === null) {
       return;
     }
-    if (open && !dialog.open) {
-      dialog.showModal();
-      dialog.querySelector<HTMLElement>('[data-initial-focus]')?.focus();
-    } else if (!open && dialog.open) {
+
+    dialog.showModal();
+    dialog.querySelector<HTMLElement>('[data-initial-focus]')?.focus();
+    return () => {
+      // Closing before React removes the dialog lets the browser restore its opener's focus.
       dialog.close();
-    }
+    };
   }, [open]);
 
   return (
     <dialog
       ref={ref}
       aria-labelledby={titleId}
-      onClose={onClose}
-      onCancel={pending ? (event) => event.preventDefault() : onClose}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!pending) {
+          onClose();
+        }
+      }}
     >
       {open ? (
         <>
