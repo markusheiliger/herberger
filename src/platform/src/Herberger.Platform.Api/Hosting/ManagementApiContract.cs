@@ -242,6 +242,15 @@ internal static class ManagementApiContract
                 },
                 Problems = [401, 403, 404, 409, 428, 503],
             },
+            ["GET /videos/{id}/deletion"] = new("getVideoDeletion", "Find the exact cleanup receipt for a video deletion.")
+            {
+                Parameters = [P.Ref("Id")],
+                Responses =
+                {
+                    [200] = R.Code("OK"),
+                },
+                Problems = [401, 403, 404],
+            },
             ["GET /media-deletions/{id}"] = new("getMediaDeletion", "Track discovery and removal of stored media objects.")
             {
                 Parameters = [P.Ref("Id")],
@@ -303,6 +312,15 @@ internal static class ManagementApiContract
                     [202] = new(ResponseSource.Code, "Cleanup accepted") { Headers = { ["Location"] = null } },
                 },
                 Problems = [401, 403, 404, 409, 428, 503],
+            },
+            ["GET /artifacts/{id}/deletion"] = new("getArtifactDeletion", "Find the exact cleanup receipt for an artifact deletion.")
+            {
+                Parameters = [P.Ref("Id")],
+                Responses =
+                {
+                    [200] = R.Code("OK"),
+                },
+                Problems = [401, 403, 404],
             },
             ["GET /analyses"] = new("listAnalyses", "The club's analyses and where each stands, oldest first (FR-011, FR-033).")
             {
