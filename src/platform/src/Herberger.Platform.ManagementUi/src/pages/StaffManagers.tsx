@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError } from '../api/client';
 import type { ManagerAttempt, StaffManager, StaffManagerRegistered } from '../api/types';
 import { CreationRecovery } from '../components/CreationRecovery';
@@ -30,11 +30,22 @@ export function StaffManagers() {
   const [inspecting, setInspecting] = useState<StaffManager | null>(null);
   const revoke = useAction();
   const check = useAction();
+  const settlementResult = useId();
+  const [focusSettlement, setFocusSettlement] = useState<string | null>(null);
 
-  const checkSettlement = (manager: StaffManager) =>
+  useEffect(() => {
+    if (focusSettlement !== null) {
+      document.getElementById(focusSettlement)?.focus();
+    }
+  }, [focusSettlement]);
+
+  const checkSettlement = (manager: StaffManager, button: HTMLButtonElement) =>
     check.run(async () => {
       const { data } = await api<StaffManager>(`/staff-managers/${manager.id}`);
       list.replace(data, (m) => m.id);
+      if (data.settlementStatus === 'completed' && button === document.activeElement) {
+        setFocusSettlement(`${settlementResult}-${manager.id}`);
+      }
       return data.settlementStatus ? `${manager.displayName}: ${settlementLabels[data.settlementStatus]}.` : undefined;
     });
 
@@ -76,7 +87,11 @@ export function StaffManagers() {
           { header: 'Status', cell: (m) => managerStatusLabel(m.status) },
           {
             header: 'Attempt settlement',
-            cell: (m) => (m.settlementStatus ? settlementLabels[m.settlementStatus] : '—'),
+            cell: (m) => (
+              <span id={`${settlementResult}-${m.id}`} tabIndex={-1}>
+                {m.settlementStatus ? settlementLabels[m.settlementStatus] : '—'}
+              </span>
+            ),
           },
           { header: 'Last seen', cell: (m) => (m.lastSeenAt ? formatDateTime(m.lastSeenAt) : 'Not yet') },
           { header: 'Registered', cell: (m) => formatDateTime(m.registeredAt) },
@@ -101,7 +116,7 @@ export function StaffManagers() {
                     type="button"
                     pending={check.pending}
                     pendingLabel="Checking…"
-                    onClick={() => void checkSettlement(m)}
+                    onClick={(event) => void checkSettlement(m, event.currentTarget)}
                   >
                     Check settlement
                   </PendingButton>

@@ -10,6 +10,7 @@ export interface PagedList<T> {
   loadMore: () => void;
   reload: () => void;
   retry: () => void;
+  isRetry: boolean;
   replace: (item: T, key: (item: T) => string) => void;
   update: (predicate: (item: T) => boolean, change: (item: T) => T) => void;
   prepend: (item: T) => void;
@@ -21,6 +22,7 @@ interface ListState<T> {
   epoch: number;
   path: string;
   submitted: boolean;
+  isRetry: boolean;
   items: T[];
   cursor: string | null;
   loading: boolean;
@@ -69,6 +71,7 @@ export function usePagedList<T>(path: string, label: string): PagedList<T> {
     epoch: 0,
     path,
     submitted: true,
+    isRetry: false,
     items: [],
     cursor: null,
     loading: true,
@@ -85,6 +88,7 @@ export function usePagedList<T>(path: string, label: string): PagedList<T> {
       epoch: state.epoch + 1,
       path,
       submitted: state.path !== path || refresh.retry,
+      isRetry: state.path === path && refresh.retry,
       items: state.path === path ? state.items : [],
       cursor: null,
       loading: true,
@@ -120,9 +124,9 @@ export function usePagedList<T>(path: string, label: string): PagedList<T> {
       return;
     }
     firstPageStarted.current = epoch;
-    const operation = refresh.retry ? `Retry loading ${label}` : `Load ${label}`;
+    const operation = state.isRetry ? `Retry loading ${label}` : `Load ${label}`;
     void load<T>(path, null).then((loaded) => finish(loaded, epoch, operation, false, state.submitted));
-  }, [epoch, finish, label, path, refresh.retry, state.submitted]);
+  }, [epoch, finish, label, path, state.isRetry, state.submitted]);
 
   const loadMore = useCallback(() => {
     if (state.cursor === null || state.loading || pageInFlight.current === state.epoch) {
@@ -148,6 +152,7 @@ export function usePagedList<T>(path: string, label: string): PagedList<T> {
     loadMore,
     reload,
     retry: () => setRefresh((r) => ({ generation: r.generation + 1, retry: true })),
+    isRetry: state.isRetry,
     replace: (item, key) =>
       setState((current) => ({
         ...current,

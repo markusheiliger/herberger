@@ -128,11 +128,25 @@ test('an administrator completes the club administration tasks using only the ke
   await keyboardPress(page, page.getByRole('button', { name: 'Revoke Keyboard registration' }));
   const revokeManager = page.getByRole('dialog', { name: 'Revoke Staff Manager' });
   await expect(revokeManager.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  const revocation = page.waitForResponse(
+    (response) => response.request().method() === 'POST' && /\/staff-managers\/[^/]+\/revoke$/.test(response.url()),
+  );
   await keyboardPress(page, revokeManager.getByRole('button', { name: 'Revoke' }));
   const managerRow = page.getByRole('row', { name: /Keyboard registration/ });
   await expect(managerRow).toContainText('Revoked');
+  const revoked = (await (await revocation).json()) as { id: string };
+  await expect
+    .poll(
+      async () => {
+        const read = await page.request.get(`/api/management/v1/staff-managers/${revoked.id}`);
+        expect(read.ok()).toBe(true);
+        return ((await read.json()) as { settlementStatus: string }).settlementStatus;
+      },
+      { timeout: 8000 },
+    )
+    .toBe('completed');
   await keyboardPress(page, managerRow.getByRole('button', { name: 'Check settlement' }));
-  await expect(page.getByRole('status')).toContainText('Keyboard registration:');
+  await expect(managerRow.getByText('Settlement complete')).toBeFocused();
 
   await keyboardPress(page, page.getByRole('link', { name: 'Processing', exact: true }));
   await expect(page.getByRole('heading', { level: 1 })).toBeFocused();

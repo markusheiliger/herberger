@@ -133,8 +133,13 @@ test('revoking needs confirmation that names the consequences', async () => {
   expect(screen.getByRole('cell', { name: 'Revoked' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Revoke Garage rig' })).not.toBeInTheDocument();
   expect(screen.getByRole('cell', { name: 'Closing open attempts' })).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: 'Check settlement' }));
-  expect(await screen.findByRole('cell', { name: 'Settlement complete' })).toBeInTheDocument();
+  const check = screen.getByRole('button', { name: 'Check settlement' });
+  for (let i = 0; i < 20 && document.activeElement !== check; i++) {
+    await user.tab();
+  }
+  expect(check).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(await screen.findByText('Settlement complete')).toHaveFocus();
 });
 
 test('a registration lists the jobs it claimed', async () => {

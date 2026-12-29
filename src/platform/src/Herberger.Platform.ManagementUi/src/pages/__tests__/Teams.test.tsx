@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
-import { administrator, deferred, fakeApi, page } from '../../test/fakeApi';
+import { administrator, deferred, fakeApi, page, type FakeRoute } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -50,6 +50,27 @@ test('closing a coach picker during a page load keeps the result out of the next
   held.resolve();
   expect(await screen.findByText('Load more eligible coaches for U17: 1 entries loaded.')).toBeInTheDocument();
   expect(replacement.queryByLabelText('Cole Coach')).not.toBeInTheDocument();
+});
+
+test('retrying the coach picker by keyboard focuses the result inside the dialog', async () => {
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/teams', body: page([team]) },
+    { path: /eligibleForCoaching=true/, status: 503, body: { title: 'Unavailable' } },
+  ];
+  fakeApi(routes);
+  const user = userEvent.setup();
+  renderApp('/teams');
+  await user.click(await screen.findByRole('button', { name: 'Edit coaches of U17' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Coaches of U17', hidden: true }));
+  const retry = await dialog.findByRole('button', { name: 'Try again', hidden: true });
+  routes.push({ path: /eligibleForCoaching=true/, body: page([coach]) });
+  for (let i = 0; i < 20 && document.activeElement !== retry; i++) {
+    await user.tab();
+  }
+  expect(retry).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(await dialog.findByText('1 eligible members loaded.')).toHaveFocus();
 });
 
 test('creating a team with a taken name shows the conflict at the field', async () => {

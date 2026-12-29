@@ -126,6 +126,24 @@ test('a retried first page reports its result when a live reload overtakes it', 
   expect(screen.getByRole('table')).not.toHaveTextContent(failed.recipient);
 });
 
+test('retrying a list by keyboard focuses the resulting list status', async () => {
+  const routes: FakeRoute[] = [
+    { path: '/me', body: administrator },
+    { path: '/email-deliveries', status: 503, body: { title: 'Unavailable' } },
+  ];
+  const user = userEvent.setup();
+  fakeApi(routes);
+  renderApp('/email-deliveries');
+  const retry = await screen.findByRole('button', { name: 'Try again' });
+  routes.push({ path: '/email-deliveries', body: page([failed]) });
+  for (let i = 0; i < 20 && document.activeElement !== retry; i++) {
+    await user.tab();
+  }
+  expect(retry).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(await screen.findByText('1 entries loaded.')).toHaveFocus();
+});
+
 test('no failed deliveries means nothing to do', async () => {
   fakeApi([
     { path: '/me', body: administrator },

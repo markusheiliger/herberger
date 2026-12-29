@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { useListRetryFocus } from './useListRetryFocus';
 import type { PagedList } from './usePagedList';
 
 export interface Column<T> {
@@ -16,11 +17,14 @@ interface DataTableProps<T> {
 
 /** An accessible table of one paged list, with "Load more" and an empty state that says what to do. */
 export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTableProps<T>) {
+  const retry = useListRetryFocus(list);
   if (list.error !== null && list.items.length === 0) {
     return (
       <div className="list-error">
-        <p role="alert">{list.error.message}</p>
-        <button type="button" onClick={list.retry}>
+        <p ref={retry.result} tabIndex={-1} role="alert">
+          {list.error.message}
+        </p>
+        <button type="button" onClick={retry.retry}>
           Try again
         </button>
       </div>
@@ -28,7 +32,11 @@ export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTabl
   }
 
   if (!list.loading && list.items.length === 0) {
-    return <p className="empty">{empty}</p>;
+    return (
+      <p ref={retry.result} tabIndex={-1} className="empty">
+        {empty}
+      </p>
+    );
   }
 
   return (
@@ -54,14 +62,16 @@ export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTabl
           ))}
         </tbody>
       </table>
-      <p aria-live="polite" className="list-status">
+      <p ref={list.error === null ? retry.result : undefined} tabIndex={-1} aria-live="polite" className="list-status">
         {list.loading ? 'Loading…' : list.error === null ? `${list.items.length} entries loaded.` : ''}
       </p>
       {list.error !== null ? (
         <div className="list-error">
-          <p role="alert">{list.error.message}</p>
+          <p ref={retry.result} tabIndex={-1} role="alert">
+            {list.error.message}
+          </p>
           {!list.hasMore && (
-            <button type="button" onClick={list.retry}>
+            <button type="button" onClick={retry.retry}>
               Try again
             </button>
           )}

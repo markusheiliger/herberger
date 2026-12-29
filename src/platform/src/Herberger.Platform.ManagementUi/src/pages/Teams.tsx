@@ -8,6 +8,7 @@ import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
 import { TextField } from '../components/TextField';
 import { useAction } from '../components/useAction';
+import { useListRetryFocus } from '../components/useListRetryFocus';
 import { usePagedList } from '../components/usePagedList';
 import { reconcileMutation } from '../operations/reconcileMutation';
 import { useCreation } from '../operations/useCreation';
@@ -229,6 +230,7 @@ function RenameDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => v
 function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => void }) {
   const action = useAction();
   const members = usePagedList<Member>('/members?eligibleForCoaching=true', `eligible coaches for ${team.name}`);
+  const retry = useListRetryFocus(members);
   const [selected, setSelected] = useState(new Set(team.coachIds));
 
   const toggle = (id: string, checked: boolean) =>
@@ -281,12 +283,20 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
           <legend>Choose the members who coach this team. Administrators can coach too.</legend>
           <p>Up to 500 coaches and 32 KiB per roster. {selected.size} selected.</p>
           {members.loading && <p aria-live="polite">Loading eligible members…</p>}
-          {members.error !== null && <p role="alert">{members.error.message}</p>}
+          {members.error !== null && (
+            <p ref={retry.result} tabIndex={-1} role="alert">
+              {members.error.message}
+            </p>
+          )}
           {!members.loading && members.items.length === 0 && members.error === null ? (
-            <p>There are no members to choose from. Invite members on the Members page first.</p>
+            <p ref={retry.result} tabIndex={-1}>
+              There are no members to choose from. Invite members on the Members page first.
+            </p>
           ) : null}
           {!members.loading && members.items.length > 0 && members.error === null && (
-            <p aria-live="polite">{members.items.length} eligible members loaded.</p>
+            <p ref={retry.result} tabIndex={-1} aria-live="polite">
+              {members.items.length} eligible members loaded.
+            </p>
           )}
           {members.items.map((m) => (
             <div className="checkbox" key={m.id}>
@@ -313,7 +323,7 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
               {members.error === null ? 'Load more eligible members' : 'Try loading more eligible members again'}
             </PendingButton>
           ) : members.error !== null ? (
-            <button type="button" onClick={members.retry}>
+            <button type="button" onClick={retry.retry}>
               Try again
             </button>
           ) : null}
