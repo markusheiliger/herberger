@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { useListRetryFocus } from './useListRetryFocus';
 import type { PagedList } from './usePagedList';
 
@@ -17,14 +17,15 @@ interface DataTableProps<T> {
 
 /** An accessible table of one paged list, with "Load more" and an empty state that says what to do. */
 export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTableProps<T>) {
-  const retry = useListRetryFocus(list);
+  const resultRef = useRef<HTMLParagraphElement>(null);
+  const retry = useListRetryFocus(list, resultRef);
   if (list.error !== null && list.items.length === 0) {
     return (
       <div className="list-error">
-        <p ref={retry.result} tabIndex={-1} role="alert">
+        <p ref={resultRef} tabIndex={-1} role="alert">
           {list.error.message}
         </p>
-        <button type="button" onClick={retry.retry}>
+        <button type="button" onClick={retry}>
           Try again
         </button>
       </div>
@@ -33,7 +34,7 @@ export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTabl
 
   if (!list.loading && list.items.length === 0) {
     return (
-      <p ref={retry.result} tabIndex={-1} className="empty">
+      <p ref={resultRef} tabIndex={-1} className="empty">
         {empty}
       </p>
     );
@@ -62,16 +63,16 @@ export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTabl
           ))}
         </tbody>
       </table>
-      <p ref={list.error === null ? retry.result : undefined} tabIndex={-1} aria-live="polite" className="list-status">
+      <p ref={list.error === null ? resultRef : undefined} tabIndex={-1} aria-live="polite" className="list-status">
         {list.loading ? 'Loading…' : list.error === null ? `${list.items.length} entries loaded.` : ''}
       </p>
       {list.error !== null ? (
         <div className="list-error">
-          <p ref={retry.result} tabIndex={-1} role="alert">
+          <p ref={resultRef} tabIndex={-1} role="alert">
             {list.error.message}
           </p>
           {!list.hasMore && (
-            <button type="button" onClick={retry.retry}>
+            <button type="button" onClick={retry}>
               Try again
             </button>
           )}

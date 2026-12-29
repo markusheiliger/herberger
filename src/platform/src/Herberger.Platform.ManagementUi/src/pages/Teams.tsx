@@ -230,7 +230,8 @@ function RenameDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => v
 function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => void }) {
   const action = useAction();
   const members = usePagedList<Member>('/members?eligibleForCoaching=true', `eligible coaches for ${team.name}`);
-  const retry = useListRetryFocus(members);
+  const resultRef = useRef<HTMLParagraphElement>(null);
+  const retry = useListRetryFocus(members, resultRef);
   const [selected, setSelected] = useState(new Set(team.coachIds));
 
   const toggle = (id: string, checked: boolean) =>
@@ -284,17 +285,17 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
           <p>Up to 500 coaches and 32 KiB per roster. {selected.size} selected.</p>
           {members.loading && <p aria-live="polite">Loading eligible members…</p>}
           {members.error !== null && (
-            <p ref={retry.result} tabIndex={-1} role="alert">
+            <p ref={resultRef} tabIndex={-1} role="alert">
               {members.error.message}
             </p>
           )}
           {!members.loading && members.items.length === 0 && members.error === null ? (
-            <p ref={retry.result} tabIndex={-1}>
+            <p ref={resultRef} tabIndex={-1}>
               There are no members to choose from. Invite members on the Members page first.
             </p>
           ) : null}
           {!members.loading && members.items.length > 0 && members.error === null && (
-            <p ref={retry.result} tabIndex={-1} aria-live="polite">
+            <p ref={resultRef} tabIndex={-1} aria-live="polite">
               {members.items.length} eligible members loaded.
             </p>
           )}
@@ -323,7 +324,7 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
               {members.error === null ? 'Load more eligible members' : 'Try loading more eligible members again'}
             </PendingButton>
           ) : members.error !== null ? (
-            <button type="button" onClick={retry.retry}>
+            <button type="button" onClick={retry}>
               Try again
             </button>
           ) : null}
