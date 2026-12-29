@@ -33,29 +33,6 @@ export function AppShell({ children }: { children: ReactNode }) {
     } finally {
       setSigningOut(false);
     }
-
-    /** Public pages stay open after sign-out, so they need a result in place of the sign-in page. */
-    export function SignOutResult() {
-      const { state } = useSession();
-      const signedOut = state.kind === 'signed-out' && state.explicit;
-      const result = useRef<HTMLParagraphElement>(null);
-
-      useEffect(() => {
-        if (signedOut && document.activeElement === document.body) {
-          result.current?.focus();
-        }
-      }, [signedOut]);
-
-      return (
-        <div className="notices" role="status">
-          {signedOut && (
-            <p ref={result} tabIndex={-1} className="notice notice-success">
-              You are signed out.
-            </p>
-          )}
-        </div>
-      );
-    }
   };
   return (
     <>
@@ -94,5 +71,28 @@ export function AppShell({ children }: { children: ReactNode }) {
         {children}
       </main>
     </>
+  );
+}
+
+/** Public pages stay open after sign-out, so they need a result in place of the sign-in page. */
+export function SignOutResult() {
+  const { state } = useSession();
+  const signedOut = state.kind === 'signed-out' && state.explicit;
+  const result = useRef<HTMLParagraphElement>(null);
+
+  useEffect(() => {
+    if (signedOut && document.activeElement === document.body) {
+      result.current?.focus();
+    }
+  }, [signedOut]);
+
+  return (
+    <div className="notices" role="status">
+      {signedOut && (
+        <p ref={result} tabIndex={-1} className="notice notice-success">
+          You are signed out.
+        </p>
+      )}
+    </div>
   );
 }
