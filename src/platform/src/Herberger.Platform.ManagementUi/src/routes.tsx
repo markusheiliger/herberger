@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { Link, Navigate, Route, Routes, useLocation } from 'react-router';
+import { Link, Navigate, Outlet, Route, Routes, useLocation } from 'react-router';
+import { SignOutResult } from './AppShell';
 import { PageTitle } from './components/PageTitle';
 import { AccessDenials } from './pages/AccessDenials';
 import { Analyses } from './pages/Analyses';
@@ -23,9 +24,12 @@ export function AppRoutes() {
   return (
     <Routes>
       <Route path="/sign-in" element={<SignIn />} />
-      <Route path="/invitations/:token" element={<ActivateInvitation />} />
-      <Route path="/recovery" element={<Recovery />} />
-      <Route path="/recovery/:token" element={<Recovery />} />
+      <Route element={<PublicPage />}>
+        <Route path="/invitations/:token" element={<ActivateInvitation />} />
+        <Route path="/recovery" element={<Recovery />} />
+        <Route path="/recovery/:token" element={<Recovery />} />
+        <Route path="*" element={<NotFound />} />
+      </Route>
       <Route path="/" element={<Navigate to="/members" replace />} />
       <Route
         path="/members"
@@ -91,8 +95,16 @@ export function AppRoutes() {
           </RequireAdministrator>
         }
       />
-      <Route path="*" element={<NotFound />} />
     </Routes>
+  );
+}
+
+function PublicPage() {
+  return (
+    <>
+      <SignOutResult />
+      <Outlet />
+    </>
   );
 }
 

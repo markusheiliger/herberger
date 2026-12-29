@@ -6,7 +6,7 @@ import { isAmbiguous } from './operations/reconcileMutation';
 export type SessionState =
   | { kind: 'loading' }
   | { kind: 'error'; message: string }
-  | { kind: 'signed-out' }
+  | { kind: 'signed-out'; explicit?: true }
   | { kind: 'no-permission'; contact: string | undefined }
   | { kind: 'signed-in'; me: Me };
 
@@ -80,7 +80,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
     }
     invalidateReads();
-    setState({ kind: 'signed-out' });
+    setState({ kind: 'signed-out', explicit: true });
   }, [invalidateReads]);
 
   const update = useCallback(
