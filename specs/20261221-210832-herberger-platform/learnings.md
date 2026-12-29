@@ -14,6 +14,8 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T132
 - **Further occurrences (Phase 12)**: `Notices.tsx` holds one success and one error slot and clears the other slot on each completion. Member row actions and superseded list requests share this sink, so a co-settling action can lose its final result. `StaffManagers.tsx` shows every settlement check as busy when one is submitted.
 - **Follow-up task**: T140
+- **Further occurrences (Phase 13)**: `AppShell.tsx` clears the active session, but only protected routes in `routes.tsx` supply a visible signed-out destination. The unknown-route fallback and public recovery/invitation routes stay put without final feedback or replacement focus when the sign-out control disappears. The existing unknown-route case in `e2e/administration.spec.ts` asserts only that navigation disappears.
+- **Follow-up task**: T144
 
 
 ### User-facing failures must say what to do next
@@ -88,3 +90,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 
 - 2026-12-28 · Phase 11 · gaps 8 · settled 0 · new open decisions 1
 - 2026-12-29 · Phase 12 · gaps 4 · settled 5 · new open decisions 0
+- 2026-12-29 · Phase 13 · gaps 1 · settled 4 · new open decisions 0
