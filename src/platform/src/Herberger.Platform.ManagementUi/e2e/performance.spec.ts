@@ -181,32 +181,55 @@ test('club administration acknowledges in 100 ms and completes p95 in one second
     ),
   );
 
-  let releasePage: () => void = () => {};
-  const heldPage = new Promise<void>((resolve) => {
-    releasePage = resolve;
+  const heldPage = Promise.withResolvers<void>();
+  const queuedRecipient = 'held-queued@e2e.example.org';
+  const queuedUrl = '**/email-deliveries?status=queued&limit=50';
+  let queuedHeld = false;
+  // Keep interception enabled until the overlapping requests finish. An expiring last route
+  // can disable interception while Chromium is starting the sent request.
+  await page.route(queuedUrl, async (route) => {
+    queuedHeld = true;
+    await heldPage.promise;
+    await route.fulfill({
+      json: {
+        items: [
+          {
+            id: '00000000-0000-0000-0000-000000000001',
+            recipient: queuedRecipient,
+            status: 'queued',
+            template: 'invitation',
+            attemptCount: 0,
+            createdAt: '2026-12-21T09:00:00Z',
+          },
+        ],
+        nextCursor: null,
+      },
+    });
   });
-  await page.route(
-    '**/email-deliveries?status=queued&limit=50',
-    async (route) => {
-      await heldPage;
-      await route.fulfill({ json: { items: [], nextCursor: null } });
-    },
-    { times: 1 },
-  );
-  const superseded = measure(
-    page,
-    page.getByLabel('Show'),
-    notice('Load queued email deliveries: 0 entries loaded.'),
-    'queued',
-  );
-  try {
-    await expect(page.locator('.table-wrap')).toHaveAttribute('aria-busy', 'true');
-    await page.getByLabel('Show').selectOption('sent');
-    await expect(page.getByText(coach.email).first()).toBeVisible();
-  } finally {
-    releasePage();
-  }
-  measurements.set('superseded list filter', await superseded);
+  const filter = page.getByLabel('Show');
+  const deliveries = page.getByRole('table', { name: 'Email deliveries' });
+  const [superseded] = await Promise.all([
+    measure(page, filter, notice('Load queued email deliveries: 1 entries loaded.'), 'queued'),
+    (async () => {
+      try {
+        await expect.poll(() => queuedHeld, { intervals: [0, 10, 25] }).toBe(true);
+        await expect(page.locator('.table-wrap')).toHaveAttribute('aria-busy', 'true');
+        const [sent] = await Promise.all([
+          page.waitForResponse('**/email-deliveries?status=sent&limit=50'),
+          filter.selectOption('sent'),
+        ]);
+        expect(sent.ok()).toBe(true);
+        await expect(deliveries.getByRole('cell', { name: coach.email, exact: true }).first()).toBeVisible();
+      } finally {
+        heldPage.resolve();
+      }
+    })(),
+  ]);
+  await expect(deliveries.getByRole('cell', { name: coach.email, exact: true }).first()).toBeVisible();
+  await expect(page.getByText(queuedRecipient)).toHaveCount(0);
+  await expect(page.getByRole('alert')).toBeEmpty();
+  await page.unroute(queuedUrl);
+  measurements.set('superseded list filter', superseded);
 
   for (const [action, measured] of measurements) {
     expect(measured.acknowledgement, `${action}: visible pending feedback`).not.toBeNull();
