@@ -1,17 +1,7 @@
 import { execFileSync } from 'node:child_process';
 
-// Seed only for the walkthrough; other browser tests must still see an empty failed-delivery list.
 export function seedKeyboardFixtures(): void {
-  const container = process.env.HERBERGER_E2E_POSTGRES_CONTAINER;
-  if (container === undefined) {
-    // An externally provisioned stamp supplies its own matching fixtures.
-    return;
-  }
-  execFileSync(
-    'docker',
-    ['exec', '-i', container, 'psql', '-v', 'ON_ERROR_STOP=1', '-U', 'herberger', '-d', 'herberger'],
-    {
-      input: `
+  runFixtureSql(`
     BEGIN;
     DO $$
     DECLARE
@@ -47,14 +37,44 @@ export function seedKeyboardFixtures(): void {
         VALUES (attempt_id, job_id, 1, manager_id, decode(md5(attempt_id::text), 'hex'), seeded_at, seeded_at, 'succeeded');
         INSERT INTO app.artifact (id, analysis_id, job_attempt_id, kind, object_key, content_type, size_bytes, created_at)
         VALUES (gen_random_uuid(), analysis_id, attempt_id, 'overlay-video', 'keyboard/overlay.mp4', 'video/mp4', 512, seeded_at);
-        INSERT INTO app.email_delivery (id, template, recipient, model, status, attempt_count, last_error, created_at)
-        VALUES (gen_random_uuid(), 'invitation', 'keyboard-delivery@e2e.example.org',
-                '{"clubName":"E2E Club","displayName":"Keyboard Delivery","link":"https://localhost/invitations/unused"}',
-                'failed', 4, 'Delivery uncertain', seeded_at);
     END;
     $$;
     COMMIT;
-    `,
-    },
+  `);
+}
+
+// Keep the failed delivery out of other tests, even if the keyboard walkthrough stops early.
+export async function withFailedKeyboardDelivery(run: (recipient: string) => Promise<void>): Promise<void> {
+  const recipient = 'keyboard-delivery@e2e.example.org';
+  runFixtureSql(`
+    INSERT INTO app.email_delivery (id, template, recipient, model, status, attempt_count, last_error, created_at)
+    VALUES (gen_random_uuid(), 'invitation', '${recipient}',
+            '{"clubName":"E2E Club","displayName":"Keyboard Delivery","link":"https://localhost/invitations/unused"}',
+            'failed', 3, 'Delivery uncertain', '2026-12-21T09:00:00Z');
+  `);
+  try {
+    await run(recipient);
+  } finally {
+    runFixtureSql(`
+      BEGIN;
+      SELECT id FROM app.email_delivery WHERE recipient = '${recipient}' FOR UPDATE;
+      DELETE FROM app.email_retry_receipt
+      WHERE email_delivery_id IN (SELECT id FROM app.email_delivery WHERE recipient = '${recipient}');
+      DELETE FROM app.email_delivery WHERE recipient = '${recipient}';
+      COMMIT;
+    `);
+  }
+}
+
+function runFixtureSql(input: string): void {
+  const container = process.env.HERBERGER_E2E_POSTGRES_CONTAINER;
+  if (container === undefined) {
+    // An externally provisioned stamp supplies its own matching fixtures.
+    return;
+  }
+  execFileSync(
+    'docker',
+    ['exec', '-i', container, 'psql', '-v', 'ON_ERROR_STOP=1', '-U', 'herberger', '-d', 'herberger'],
+    { input },
   );
 }

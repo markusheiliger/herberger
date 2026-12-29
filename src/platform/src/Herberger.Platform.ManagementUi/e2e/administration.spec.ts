@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { administrator, coach } from './environment';
-import { seedKeyboardFixtures } from './keyboard-fixtures';
+import { seedKeyboardFixtures, withFailedKeyboardDelivery } from './keyboard-fixtures';
 
 /** Presses Tab until the target has focus, proving it is reachable with the keyboard alone. */
 async function tabTo(page: Page, target: Locator): Promise<void> {
@@ -175,19 +175,21 @@ test('an administrator completes the club administration tasks using only the ke
   await expect(media).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Storage cleanup' })).toBeVisible();
 
-  await keyboardPress(page, page.getByRole('link', { name: 'Email deliveries' }));
-  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
-  const delivery = 'keyboard-delivery@e2e.example.org';
-  await keyboardPress(page, page.getByRole('button', { name: `Retry email to ${delivery}` }));
-  await expect(page.getByRole('status')).toContainText(`The email to ${delivery} is queued again.`);
-  await keyboardPress(page, page.getByRole('button', { name: 'Check retry status' }));
-  await expect(page.getByText(new RegExp(`${delivery}: (Queued|Sent)`))).toBeFocused();
+  await withFailedKeyboardDelivery(async (delivery) => {
+    await keyboardPress(page, page.getByRole('link', { name: 'Email deliveries' }));
+    await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+    await keyboardPress(page, page.getByRole('button', { name: `Retry email to ${delivery}` }));
+    await expect(page.getByRole('status')).toContainText(`The email to ${delivery} is queued again.`);
+    await keyboardPress(page, page.getByRole('button', { name: 'Check retry status' }));
+    await expect(page.getByText(new RegExp(`${delivery}: (Queued|Sent)`))).toBeFocused();
+  });
 
   const denied = await page.request.get('/api/staff/v1/manager/me');
   expect(denied.status()).toBe(401);
   await keyboardPress(page, page.getByRole('link', { name: 'Access denials' }));
   await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
-  await expect(page.getByRole('row', { name: /GET \/api\/staff\/v1\/manager\/me/ })).toContainText(/unauthenticated/i);
+  const denial = page.getByRole('row', { name: /GET \/api\/staff\/v1\/manager\/me/ });
+  await expect(denial.getByRole('cell', { name: 'Not signed in' })).toBeVisible();
 
   await keyboardPress(page, page.getByRole('link', { name: 'Settings' }));
   await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
