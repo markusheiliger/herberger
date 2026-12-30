@@ -347,3 +347,15 @@ requirements.
 | T142 | met | src/platform/src/Herberger.Platform.ManagementUi/e2e/performance.spec.ts, src/platform/src/Herberger.Platform.ManagementUi/src/test/deferred.ts, src/platform/src/Herberger.Platform.ManagementUi/playwright.config.ts | 3daac612efb14f267af3f4861d89a7f0c58b390f |
 | T143 | met | src/platform/src/Herberger.Platform.ManagementUi/src/pages/StaffManagers.tsx, src/platform/src/Herberger.Platform.ManagementUi/src/pages/__tests__/StaffManagers.test.tsx, src/platform/src/Herberger.Platform.Api/Hosting/OpenApiSetup.cs, src/platform/src/Herberger.Platform.Api/Staff/ManagerEndpoints.cs, src/shared/platform-api/staff.v1.openapi.yaml, src/platform/tests/contract/Herberger.Platform.ContractTests/Infrastructure/OpenApiDriftTests.cs | 3daac612efb14f267af3f4861d89a7f0c58b390f |
 | T144 | met | src/platform/src/Herberger.Platform.ManagementUi/src/AppShell.tsx, src/platform/src/Herberger.Platform.ManagementUi/src/routes.tsx, src/platform/src/Herberger.Platform.ManagementUi/src/session.tsx, src/platform/src/Herberger.Platform.ManagementUi/src/App.test.tsx | 0c6c27926e95f2ae25d10ff93f29675f9f3cd91e |
+
+## Human verification
+
+- **US2/AC6**: `/confirm Quickstart §7.2 keyboard-only walkthrough of every administration journey with <assistive technology> on <date>: <result>`
+- **SC-002**: `/confirm Quickstart §7.1 timed fresh deployment by an unaided operator on <date>: <duration>`
+- **SC-005**: `/defer Needs the club network and playback device; measured per deployment (quickstart §8)`
+- **SC-007: manual review**: `/confirm Quickstart §7.2 review of focus order, wording and screen-reader operation on <date>: <result>`
+- **SC-008**: `/confirm Quickstart §7.3 timed run by a first-time administrator, unassisted, on <date>: <duration>`
+- **Constitution IV: release qualification**: `/defer Release qualification run per docs/platform-release-checklist.md`
+- **Constitution V**: `/confirm Spec scope, plan checks and quickstart evidence reviewed in pull request #11`
+- **Constitution VI: independent review**: `/confirm Reviewed by <reviewer other than the author> in pull request #11`
+- **Constitution VII: manual acceptance**: `/confirm Quickstart §7 manual checks carried out and recorded in <where> on <date>`

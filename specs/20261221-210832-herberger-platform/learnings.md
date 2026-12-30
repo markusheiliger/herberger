@@ -85,6 +85,7 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Relates to**: FR-002, FR-003 and the Management account-flow contract
 - **Question**: Should the introductory session rule explicitly name the deliberately settled sign-out exception? Recommended: correct the document by requesting changes in the pull request review, so it becomes a Review fixes task; keep the code unchanged.
 - **Evidence**: The introductory session rule omits sign-out from its exceptions. The Account flows table and the deliberately settled R17/T065 behavior exempt `POST /auth/sign-out` from both session and antiforgery; `Management/AuthEndpoints.cs` and `MembersEndpointsTests.cs` implement and verify the unconditional `204`.
+- **Recommended**: `/answer Sign-out is deliberately exempt from session and antiforgery (R17/T065); the Account flows table states it, and the introduction's omission is accepted.`
 
 ## Round log
 
