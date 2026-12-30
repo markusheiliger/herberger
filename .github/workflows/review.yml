@@ -3,8 +3,8 @@ run-name: "Review - ${{ github.event.pull_request.head.ref }} - ${{ github.event
 
 # Reviews of a spec pull request that is ready for review. A Copilot review requests the issue's
 # assignees; Request changes turns every unresolved review thread into a phase of tasks and continues
-# implementation. Request changes and Approve also record the resolved threads of open spec decisions
-# and human checks in learnings.md and ledger.md. review.py has the details.
+# implementation. Any submitted review also applies the command of each resolved thread of an open spec
+# decision or human check (/answer, /task, /issue, /confirm, /defer). review.py has the details.
 on:
   pull_request_review:
     types: [submitted]

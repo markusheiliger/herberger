@@ -54,9 +54,11 @@ scripts:
      appends no task. In the coverage table a requirement the code meets stays `met`; an inventory
      item taken from the drifting document itself is `needs spec decision`. Record it as one open
      spec decision per document, `Design drift: <document>`, listing each section and what the
-     code does instead, with the recommended answer: correct the document by requesting changes on
-     it in the pull request review, which becomes a `Review fixes` task, or name the code change
-     when the document is right. A known drift decision is not recorded again.
+     code does instead. Its recommended command never edits the document, which would make the
+     spec stale: `/answer <why the code is right and the document's wording can stand>` when the
+     difference is harmless, `/issue <title>` for a follow-up spec that corrects the document
+     when readers would be misled, or `/task <code change>` when the document is right after all.
+     A known drift decision is not recorded again.
 8. **Converged (step 7).** In addition to any other condition for the converged outcome in this
    command, it requires that no coverage row is `not assessed`. A round without actionable
    findings that still has `not assessed` rows leaves `tasks.md` unchanged and reports
@@ -104,9 +106,10 @@ name. Keep one row per inventory item, in the inventory's order:
 - **ID**: the item's stable reference, as in the coverage table (for example `FR-003`, `US1/AC2`,
   `SC-002`, `Constitution VII`, `plan: storage decision`).
 - **Result**: `met`, `gap`, `needs spec decision`, `needs human verification` or `not assessed`.
-  A row whose result is `verified by reviewer` records a person's verification from a pull request
-  review: carry it forward unchanged unless the source it traces to changed, count it as `met`,
-  and never set that result yourself.
+  A row whose result is `confirmed by reviewer` or `deferred by reviewer` records a reviewer's
+  `/confirm` or `/defer` from a pull request review: carry it forward unchanged unless the source
+  it traces to changed, count `confirmed by reviewer` as `met` and `deferred by reviewer` as
+  `needs human verification`, and never set either result yourself.
 - **Evidence**: for `met` and `gap`, every file and test the result rests on, separated by `, `;
   otherwise the reason. Never a `|` inside a cell.
 - **Checked at**: for a re-checked row, the assessed commit noted before step 4, not the commit
@@ -116,6 +119,13 @@ name. Keep one row per inventory item, in the inventory's order:
   trigger no re-check.
 
 Drop rows of items no longer in the inventory.
+
+After the table, keep a `## Human verification` section with one line per
+`needs human verification` row, `- **<ID>**: `<command>``: the command the pull request review
+recommends to the reviewer, ready to paste. Use `/confirm <what to check, how, and where to record
+the result>` when a person can check it before merging, or `/defer <why and when it is checked>`
+when it needs a later run (for example a release qualification run or a measurement in a
+deployment). Keep an existing line while its row stays `needs human verification`.
 
 
 ## Spec learnings
@@ -183,7 +193,15 @@ Only when this round has at least one Gap or one new Open decision:
    List each theme's known **Occurrences** (file or call path) so later rounds can tell a new
    occurrence from a regression.
 3. Add each new Open decision as `### OD<n>: <title>` with its quality word, the requirement it
-   relates to, the open question and the evidence. Never remove or rewrite existing entries.
+   relates to, the open question, the evidence and one recommended reviewer command,
+   `- **Recommended**: `<command>``, which the pull request review shows ready to paste:
+   - `/answer <answer>` when the code may stay as it is: the answer you recommend, in full;
+   - `/task <change>` when code or tests must change to follow a source of intent; never a change
+     to `spec.md` or another feature document;
+   - `/issue <title>` when the answer changes what `spec.md` or a design document states: that
+     belongs in a follow-up spec, because editing them now would make the spec stale.
+   Never remove or rewrite existing entries; you may add a missing `- **Recommended**` line to an
+   entry that has no `- **Answer**` yet.
 4. Add one line to the Round log: date, the phase appended (or "no tasks"), and the counts of
    gaps, settled findings and new open decisions.
 

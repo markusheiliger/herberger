@@ -43,9 +43,10 @@ name. Keep one row per inventory item, in the inventory's order:
 - **ID**: the item's stable reference, as in the coverage table (for example `FR-003`, `US1/AC2`,
   `SC-002`, `Constitution VII`, `plan: storage decision`).
 - **Result**: `met`, `gap`, `needs spec decision`, `needs human verification` or `not assessed`.
-  A row whose result is `verified by reviewer` records a person's verification from a pull request
-  review: carry it forward unchanged unless the source it traces to changed, count it as `met`,
-  and never set that result yourself.
+  A row whose result is `confirmed by reviewer` or `deferred by reviewer` records a reviewer's
+  `/confirm` or `/defer` from a pull request review: carry it forward unchanged unless the source
+  it traces to changed, count `confirmed by reviewer` as `met` and `deferred by reviewer` as
+  `needs human verification`, and never set either result yourself.
 - **Evidence**: for `met` and `gap`, every file and test the result rests on, separated by `, `;
   otherwise the reason. Never a `|` inside a cell.
 - **Checked at**: for a re-checked row, the assessed commit noted before step 4, not the commit
@@ -55,5 +56,12 @@ name. Keep one row per inventory item, in the inventory's order:
   trigger no re-check.
 
 Drop rows of items no longer in the inventory.
+
+After the table, keep a `## Human verification` section with one line per
+`needs human verification` row, `- **<ID>**: `<command>``: the command the pull request review
+recommends to the reviewer, ready to paste. Use `/confirm <what to check, how, and where to record
+the result>` when a person can check it before merging, or `/defer <why and when it is checked>`
+when it needs a later run (for example a release qualification run or a measurement in a
+deployment). Keep an existing line while its row stays `needs human verification`.
 
 {CORE_TEMPLATE}

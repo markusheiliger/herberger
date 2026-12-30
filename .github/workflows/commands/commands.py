@@ -14,7 +14,9 @@ the events it accepts:
 `/issue` followed by `/retry` in one comment creates the tracking issue a stop comment suggests and
 continues with its number in place of the note's `#<issue>` placeholder.
 
-Review findings need no command: the Review workflow turns unresolved review threads into tasks.
+Review findings need no command here: the Review workflow turns unresolved review threads into tasks, and
+applies the item commands (`/answer`, `/task`, `/issue`, `/confirm`, `/defer`) of resolved threads of open spec
+decisions and human checks when a review is submitted.
 
 Comments are handled only on open pull requests from a `specs/<spec-id>` branch of this repository,
 and only from authors with write access. A comment with a command gets an 👀 reaction and a reply

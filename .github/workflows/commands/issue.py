@@ -21,21 +21,11 @@ def handle(context, text):
         context.reply(f"The title is {len(title)} characters long; keep it under {MAX_TITLE} and try again.")
         return
     github = context.github
-    existing = next((i for i in github.paginate("issues?state=open&per_page=100")
-                     if not i.get("pull_request") and i.get("title", "").strip() == title
-                     and normalized(i.get("body")) == normalized(body)), None)
-    if existing:
-        context.issue_number = existing["number"]
-        context.reply(f"The tracking issue already exists: #{existing['number']}." + hint(context))
+    context.issue_number, created = github.open_issue(title, body)
+    if not created:
+        context.reply(f"The tracking issue already exists: #{context.issue_number}." + hint(context))
         return
-    created = github.request("POST", "issues", {"title": title, "body": body})[0] or {}
-    context.issue_number = created.get("number")
     context.reply(f"Created the tracking issue #{context.issue_number}." + hint(context))
-
-
-def normalized(body):
-    """A body as GitHub may return it (CRLF line ends, trailing blanks) compares equal to the posted one."""
-    return "\n".join(line.rstrip() for line in (body or "").replace("\r\n", "\n").split("\n")).strip("\n")
 
 
 def hint(context):

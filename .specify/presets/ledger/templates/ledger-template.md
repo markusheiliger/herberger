@@ -7,3 +7,9 @@ requirements.
 
 | ID | Result | Evidence | Checked at |
 |----|--------|----------|------------|
+
+## Human verification
+
+<!-- One line per `needs human verification` row: the command the pull request review recommends.
+- **SC-005**: `/defer Measured per deployment on the club network (quickstart §8)`
+-->

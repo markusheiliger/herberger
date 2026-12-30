@@ -19,15 +19,16 @@ work unless the code no longer follows it; another occurrence of the same rule e
 ## Open spec decisions
 
 <!-- One entry per question no source document answers. Converge appends no task for these and
-they do not keep converge going; each gets its own review thread on the pull request. An answer that
-refines the spec becomes a review task, one that changes it needs a follow-up spec, and one that
-needs no change is recorded under the entry as `- **Answer**: …`.
+they do not keep converge going; each gets its own review thread on the pull request, which shows
+its recommended command. The reviewer's command settles it: `/answer` is recorded under the entry
+as `- **Answer**: …`, `/task` becomes a review task, `/issue` a follow-up spec issue.
 
 ### OD1: Recovery after a lost save response
 - **Quality word**: recoverable
 - **Relates to**: FR-016
 - **Question**: After a save whose response was lost, does the UI confirm it by re-reading, or ask the user?
 - **Evidence**: src/client/…/BackgroundOperations.tsx (first seen in Phase 14)
+- **Recommended**: `/answer The UI re-reads the record and confirms the save; it never asks the user.`
 -->
 
 ## Round log

@@ -12,16 +12,17 @@ tasks = review.tasks
 
 def thread(id_, body, resolved=False, path="src/a.cs", line=12, replies=()):
     comments = [{"body": body, "url": f"https://x/c/{id_}"}]
-    comments += [{"body": text, "url": f"https://x/c/{id_}r", "author": {"login": login, "__typename": kind}}
-                 for login, kind, text in replies]
+    comments += [{"body": text, "url": f"https://x/c/{id_}r{n}", "author": {"login": login, "__typename": kind}}
+                 for n, (login, kind, text) in enumerate(replies)]
     return {"id": id_, "isResolved": resolved, "path": path, "line": line, "originalLine": None,
             "comments": {"nodes": comments}}
 
 
-def item(id_, kind, item_id, resolved=False, replies=()):
-    body = f"<!-- speckit-item: {kind} {item_id} -->\n**{item_id}** text of {item_id}"
+def item(id_, kind, item_id, resolved=False, replies=(), bot=()):
+    body = f"<!-- speckit-item: {kind} {item_id} -->\n**{item_id}** text of {item_id}\n\n```\n/answer x\n```"
     path = "specs/x/learnings.md" if kind == "decision" else "specs/x/ledger.md"
-    return thread(id_, body, resolved, path, 5, [("alice", "User", r) for r in replies])
+    return thread(id_, body, resolved, path, 5, [("alice", "User", r) for r in replies]
+                  + [("github-actions", "Bot", r) for r in bot])
 
 
 class FakeGitHub:
@@ -30,6 +31,11 @@ class FakeGitHub:
     def __init__(self, threads=(), labels=("speckit:status:implementing",), permission="write"):
         self.threads, self.labels, self.permission = list(threads), list(labels), permission
         self.comments, self.requested, self.mutations, self.dispatched, self.drafts = [], [], [], [], []
+        self.issues = []
+
+    def open_issue(self, title, body):
+        self.issues.append((title, body))
+        return 40 + len(self.issues), True
 
     def spec_issues(self):
         return {"x": {"number": 7, "assignees": [{"login": "alice", "type": "User"}],
@@ -78,7 +84,7 @@ class ReviewTests(unittest.TestCase):
     def commit(self, branch, spec, author, descriptions, answers=()):
         if descriptions:
             self.committed.append((branch, spec, author, descriptions))
-        self.answers += [(kind, item_id, answer, task) for kind, item_id, answer, _, task in answers]
+        self.answers += [(a["id"], a["command"], a["argument"], a["task"]) for a in answers]
         return [f"T{100 + i}" for i in range(len(descriptions))], False
 
     def test_copilot_review_requests_the_assignees(self):
@@ -123,40 +129,54 @@ class ReviewTests(unittest.TestCase):
         review.handle(github, human(), lambda message: None, self.commit)
         self.assertEqual(([], []), (github.comments, self.committed))
 
-    def test_request_changes_applies_each_item_thread_by_its_state(self):
-        bot = ("github-actions", "Bot", "Recorded in `specs/x/learnings.md`.")
-        github = FakeGitHub([
-            item("D1", "decision", "OD1"),
-            item("D2", "decision", "OD2", replies=["Use three retries."]),
-            item("D3", "decision", "OD3", resolved=True, replies=["Keep it as built."]),
-            item("C1", "check", "SC-002"),
-            item("C2", "check", "SC-005", replies=["Add a latency probe."]),
-            item("C3", "check", "SC-007", resolved=True, replies=["Checked with NVDA."]),
-            item("C4", "check", "SC-008", resolved=True),
-            {**item("C5", "check", "SC-009", resolved=True, replies=["Old"]),
-             "comments": {"nodes": item("C5", "check", "SC-009")["comments"]["nodes"]
-                          + [{"body": bot[2], "url": "u", "author": {"login": bot[0], "__typename": bot[1]}}]}},
-        ])
-        review.handle(github, human(), print, self.commit)
-        descriptions = self.committed[0][3]
-        self.assertEqual(3, len(descriptions))
-        self.assertTrue(descriptions[0].startswith("**OD1** text of OD1 (review comment on `specs/x/learnings.md`"))
-        self.assertTrue(descriptions[1].startswith("OD2: Use three retries. (review comment"))
-        self.assertTrue(descriptions[2].startswith("SC-005: Add a latency probe. (review comment"))
-        self.assertEqual([("decision", "OD3", "Keep it as built.", None), ("check", "SC-007", "Checked with NVDA.", None),
-                          ("check", "SC-008", "", None), ("decision", "OD1", "", 0),
-                          ("decision", "OD2", "Use three retries.", 1)], self.answers)
-        replied = [v["thread"] for q, v in github.mutations if q == "addPullRequestReviewThreadReply"]
-        self.assertEqual(["D3", "C3", "C4", "D1", "D2", "C2"], replied)
+    def replies(self, github, mutation="addPullRequestReviewThreadReply"):
+        return [(v["thread"], v.get("body", "")) for q, v in github.mutations if q == mutation]
 
-    def test_approval_records_only_resolved_item_threads(self):
-        github = FakeGitHub([item("D1", "decision", "OD1"), item("C3", "check", "SC-007", True, ["Checked."]),
-                             thread("A", "Fix it.")])
-        review.handle(github, human(state="approved"), print, self.commit)
-        self.assertEqual([], self.committed)
-        self.assertEqual([("check", "SC-007", "Checked.", None)], self.answers)
-        self.assertEqual(([], []), (github.drafts, github.dispatched))
-        self.assertIn("SC-007", github.comments[0])
+    def test_resolved_item_threads_apply_their_command_whatever_the_verdict(self):
+        for state in ("approved", "commented", "changes_requested"):
+            self.committed, self.answers = [], []
+            github = FakeGitHub([
+                item("D1", "decision", "OD1", True, ["/answer Keep it as built."]),
+                item("D2", "decision", "OD2", True, ["first thought", "/task Retry three times."]),
+                item("D3", "decision", "OD3", True, ["/issue Correct the contract\n## Spec input\n\nWhy."]),
+                item("C1", "check", "SC-007", True, ["```\n/confirm Checked with NVDA.\n```"]),
+                item("C2", "check", "SC-005", True, ["/defer Release qualification."]),
+                item("C3", "check", "SC-008", True, ["/answer wrong command"]),
+                item("C4", "check", "SC-009", True),
+                item("C5", "check", "SC-010", False, ["/confirm Later."]),
+                item("C6", "check", "SC-011", True, ["/confirm Old"], bot=["<!-- speckit-applied -->done"]),
+                item("C7", "check", "SC-012"),
+                thread("A", "Fix it."),
+            ])
+            review.handle(github, human(state=state), print, self.commit)
+            tasks_ = ["OD2: Retry three times. (review comment on `specs/x/learnings.md` line 5: https://x/c/D2)"]
+            if state == "changes_requested":
+                tasks_.append("Fix it. (review comment on `src/a.cs` line 12: https://x/c/A)")
+            self.assertEqual([("specs/x", "x", "alice", tasks_)], self.committed)
+            self.assertEqual([("OD1", "/answer", "Keep it as built.", None), ("OD2", "/task", "Retry three times.", 0),
+                              ("OD3", "/issue", "Correct the contract\n## Spec input\n\nWhy.", None),
+                              ("SC-007", "/confirm", "Checked with NVDA.", None),
+                              ("SC-005", "/defer", "Release qualification.", None)], self.answers)
+            self.assertEqual([("Correct the contract", "## Spec input\n\nWhy.\n\nFollow-up of OD3 in `specs/x`: "
+                               "https://x/c/D3")], github.issues)
+            self.assertEqual(["C3", "C4"], [t for t, _ in self.replies(github, "unresolveReviewThread")])
+            replies = dict(self.replies(github))
+            self.assertIn("`/answer` does not settle a check", replies["C3"])
+            self.assertIn("without a command", replies["C4"])
+            self.assertIn("not applied yet", replies["C5"])
+            self.assertIn("<!-- speckit-pending: https://x/c/C5r0 -->", replies["C5"])
+            self.assertTrue(replies["D3"].startswith("<!-- speckit-applied -->Created #41"))
+            self.assertIn("Added as T100", replies["D2"])
+            self.assertIn("confirmed by reviewer", replies["C1"])
+            self.assertNotIn("C6", replies)
+            self.assertNotIn("C7", replies)
+            self.assertEqual([True], github.drafts)
+
+    def test_a_waiting_command_is_announced_once(self):
+        github = FakeGitHub([item("C5", "check", "SC-010", False, ["/confirm Later."],
+                                  bot=["<!-- speckit-pending: https://x/c/C5r0 -->waits"])])
+        review.handle(github, human(state="commented"), print, self.commit)
+        self.assertEqual(([], [], []), (github.mutations, github.comments, self.committed))
 
     def test_answers_are_recorded_under_the_decision_and_in_the_ledger_row(self):
         learnings = "## Open spec decisions\n\n### OD1: Retry\n- **Question**: How often?\n\n### OD2: Other\n- x\n"
@@ -165,8 +185,8 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(recorded, review.record_decision(recorded, "OD1", "Again"))
         self.assertTrue(review.record_decision(learnings, "OD2", "Y").endswith("- x\n- **Answer**: Y\n"))
         ledger = "| ID | Result | Evidence | Checked at |\n| SC-2 | needs human verification | why | abc |\n"
-        self.assertIn("| SC-2 | verified by reviewer | a / b | abc |",
-                      review.record_check(ledger, "SC-2", "a | b"))
+        self.assertIn("| SC-2 | deferred by reviewer | a / b | abc |",
+                      review.record_check(ledger, "SC-2", "deferred by reviewer", "a | b"))
 
     def test_each_review_round_appends_a_new_phase(self):
         text = "## Phase 1: Review fixes\n\n- [X] T001 Old\n"
@@ -210,7 +230,8 @@ class ReviewTests(unittest.TestCase):
             git(work, "push", "-q", "origin", "HEAD:specs/x")
             os.chdir(work)
             try:
-                answer = ("decision", "OD1", "Three", {"comments": {"nodes": [{"url": "https://x/c/D"}]}}, None)
+                answer = {"kind": "decision", "id": "OD1", "command": "/answer", "argument": "Three", "task": None,
+                          "thread": {"comments": {"nodes": [{"url": "https://x/c/D"}]}}}
                 self.assertEqual(([], False), review.commit_review("specs/x", "x", "alice", [], [answer]))
             finally:
                 os.chdir(cwd)

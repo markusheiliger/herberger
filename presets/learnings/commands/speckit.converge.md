@@ -68,7 +68,15 @@ Only when this round has at least one Gap or one new Open decision:
    List each theme's known **Occurrences** (file or call path) so later rounds can tell a new
    occurrence from a regression.
 3. Add each new Open decision as `### OD<n>: <title>` with its quality word, the requirement it
-   relates to, the open question and the evidence. Never remove or rewrite existing entries.
+   relates to, the open question, the evidence and one recommended reviewer command,
+   `- **Recommended**: `<command>``, which the pull request review shows ready to paste:
+   - `/answer <answer>` when the code may stay as it is: the answer you recommend, in full;
+   - `/task <change>` when code or tests must change to follow a source of intent; never a change
+     to `spec.md` or another feature document;
+   - `/issue <title>` when the answer changes what `spec.md` or a design document states: that
+     belongs in a follow-up spec, because editing them now would make the spec stale.
+   Never remove or rewrite existing entries; you may add a missing `- **Recommended**` line to an
+   entry that has no `- **Answer**` yet.
 4. Add one line to the Round log: date, the phase appended (or "no tasks"), and the counts of
    gaps, settled findings and new open decisions.
 

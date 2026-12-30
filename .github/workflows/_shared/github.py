@@ -60,6 +60,11 @@ def comment_text(body):
     return " ".join(FENCE.sub(" ", body or "").split())
 
 
+def normalized(body):
+    """A body as GitHub may return it (CRLF line ends, trailing blanks) compares equal to the posted one."""
+    return "\n".join(line.rstrip() for line in (body or "").replace("\r\n", "\n").split("\n")).strip("\n")
+
+
 def command_block(command):
     """A fenced block for a comment, so GitHub shows a copy button for the command. The fence is
     longer than any backtick run inside, so a command carrying Markdown code stays in one block."""
@@ -149,6 +154,16 @@ class GitHub:
     def comment(self, number, body):
         """Post a comment; returns its URL (empty in a dry run)."""
         return self.request("POST", f"issues/{number}/comments", {"body": body})[0].get("html_url", "")
+
+    def open_issue(self, title, body):
+        """(number, created): the open issue with this exact title and body, or a new one."""
+        existing = next((i for i in self.paginate("issues?state=open&per_page=100")
+                         if not i.get("pull_request") and i.get("title", "").strip() == title
+                         and normalized(i.get("body")) == normalized(body)), None)
+        if existing:
+            return existing["number"], False
+        created = self.request("POST", "issues", {"title": title, "body": body})[0] or {}
+        return created.get("number"), True
 
     def upsert_comment(self, number, marker, body):
         """Edit the comment that starts with the hidden `marker`, or post it."""

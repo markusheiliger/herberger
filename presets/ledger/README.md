@@ -47,6 +47,7 @@ when its source changes, so reinstall it by hand.
 
 On GitHub, the implement workflow's converge step commits `ledger.md` together with `tasks.md` and
 `learnings.md`, and the review step opens one review thread per `needs human verification` row on
-the pull request. A reviewer who resolves that thread has the Review workflow set the row to
-`verified by reviewer`, with the reply as its evidence; converge carries such a row forward and
-never sets that result itself.
+the pull request, recommending the command converge wrote under `## Human verification`. A
+reviewer who replies `/confirm <evidence>` or `/defer <reason>` and resolves the thread has the
+Review workflow set the row to `confirmed by reviewer` or `deferred by reviewer`, with that text as
+its evidence; converge carries such a row forward and never sets those results itself.

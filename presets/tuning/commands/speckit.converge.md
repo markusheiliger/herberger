@@ -48,9 +48,11 @@ strategy: wrap
      appends no task. In the coverage table a requirement the code meets stays `met`; an inventory
      item taken from the drifting document itself is `needs spec decision`. Record it as one open
      spec decision per document, `Design drift: <document>`, listing each section and what the
-     code does instead, with the recommended answer: correct the document by requesting changes on
-     it in the pull request review, which becomes a `Review fixes` task, or name the code change
-     when the document is right. A known drift decision is not recorded again.
+     code does instead. Its recommended command never edits the document, which would make the
+     spec stale: `/answer <why the code is right and the document's wording can stand>` when the
+     difference is harmless, `/issue <title>` for a follow-up spec that corrects the document
+     when readers would be misled, or `/task <code change>` when the document is right after all.
+     A known drift decision is not recorded again.
 8. **Converged (step 7).** In addition to any other condition for the converged outcome in this
    command, it requires that no coverage row is `not assessed`. A round without actionable
    findings that still has `not assessed` rows leaves `tasks.md` unchanged and reports

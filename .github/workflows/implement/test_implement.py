@@ -263,9 +263,13 @@ class DecideTests(unittest.TestCase):
     def test_handoff_lists_unanswered_decisions_and_human_checks(self):
         learnings = ("# Learnings\n\n## Settled themes\n\n### OD9: not a decision\n\n## Open spec decisions\n\n"
                      "<!-- ### OD0: Template example -->\n\n### OD1: Retry limit\n\n- **Answer**: three in total.\n\n"
-                     "### OD2: Sign-out policy\n\n- **Question**: …\n\n## Round log\n")
+                     "### OD2: Sign-out policy\n\n- **Question**: …\n- **Recommended**: `/issue Name the sign-out "
+                     "exception`\n\n### OD3: Paging\n\n- **Question**: Which size?\n\n## Round log\n")
         ledger = ("| ID | Result | Evidence | Checked at |\n|---|---|---|---|\n"
-                  "| FR-001 | met | src/a.cs | abc |\n| SC-005 | needs human verification | club network latency | abc |\n")
+                  "| FR-001 | met | src/a.cs | abc |\n| SC-005 | needs human verification | club network latency | abc |\n"
+                  "| SC-006 | needs human verification | needs a release qualification run | abc |\n"
+                  "| SC-007 | needs human verification | a screen reader | abc |\n\n## Human verification\n\n"
+                  "- **SC-005**: `/confirm Quickstart §8 latency on the club network: <result>`\n")
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {}, clear=True):
             spec_dir = Path(folder) / "specs" / "s"
             spec_dir.mkdir(parents=True)
@@ -278,18 +282,28 @@ class DecideTests(unittest.TestCase):
                 comment = implement.handoff_comment("o/r", "specs/s", "s")
                 threads = implement.item_threads("s")
                 posted, fake = [], type("G", (), {
-                    "paginate": lambda self, path: [{"body": "<!-- speckit-item: check SC-005 -->\nold"}],
-                    "request": lambda self, method, path, data: posted.append(data)})()
-                self.assertEqual(2, implement.post_item_review(fake, 9, "s", lambda message: None))
+                    "paginate": lambda self, path: [{"id": 3, "body": "<!-- speckit-item: check SC-005 -->\nold"},
+                                                    {"id": 4, "body": threads[3]["body"]}],
+                    "request": lambda self, method, path, data: posted.append((method, path, data))})()
+                self.assertEqual(5, implement.post_item_review(fake, 9, "s", lambda message: None))
             finally:
                 os.chdir(cwd)
-        self.assertEqual([("specs/s/learnings.md", 15), ("specs/s/ledger.md", 4)],
+        self.assertEqual([("specs/s/learnings.md", 15), ("specs/s/learnings.md", 20), ("specs/s/ledger.md", 4),
+                          ("specs/s/ledger.md", 5), ("specs/s/ledger.md", 6)],
                          [(t["path"], t["line"]) for t in threads])
         self.assertTrue(threads[0]["body"].startswith(
-            "<!-- speckit-item: decision OD2 -->\n**OD2: Sign-out policy**\n\n- **Question**: …"))
-        self.assertEqual("<!-- speckit-item: check SC-005 -->\n**SC-005** needs human verification: club network "
-                         "latency", threads[1]["body"])
-        self.assertEqual([[threads[0]]], [data["comments"] for data in posted])
+            "<!-- speckit-item: decision OD2 -->\n**OD2: Sign-out policy**\n\n- **Question**: …\n\n**Recommended:**"))
+        self.assertNotIn("- **Recommended**", threads[0]["body"])
+        recommended = [re.search(r"```\n(.*?)\n```", t["body"], re.DOTALL).group(1) for t in threads]
+        self.assertEqual(["/issue Name the sign-out exception\n## Spec input\n\n<what the follow-up spec must state "
+                          "instead, and why>", "/answer <your answer>",
+                          "/confirm Quickstart §8 latency on the club network: <result>",
+                          "/defer <why and when it is checked>", "/confirm <what you checked, how and the result>"],
+                         recommended)
+        self.assertIn("`/task <the code or test change>`", threads[0]["body"])
+        self.assertNotIn("`/issue <title", threads[0]["body"])
+        self.assertEqual([("PATCH", "pulls/comments/3", {"body": threads[2]["body"]})], posted[:1])
+        self.assertEqual([threads[0], threads[1], threads[4]], posted[1][2]["comments"])
         self.assertIn("- OD2: Sign-out policy", comment)
         self.assertNotIn("OD1", comment)
         self.assertNotIn("OD0", comment)
