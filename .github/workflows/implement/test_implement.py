@@ -276,8 +276,20 @@ class DecideTests(unittest.TestCase):
                 (spec_dir / "learnings.md").write_text(learnings, encoding="utf-8")
                 (spec_dir / "ledger.md").write_text(ledger, encoding="utf-8")
                 comment = implement.handoff_comment("o/r", "specs/s", "s")
+                threads = implement.item_threads("s")
+                posted, fake = [], type("G", (), {
+                    "paginate": lambda self, path: [{"body": "<!-- speckit-item: check SC-005 -->\nold"}],
+                    "request": lambda self, method, path, data: posted.append(data)})()
+                self.assertEqual(2, implement.post_item_review(fake, 9, "s", lambda message: None))
             finally:
                 os.chdir(cwd)
+        self.assertEqual([("specs/s/learnings.md", 15), ("specs/s/ledger.md", 4)],
+                         [(t["path"], t["line"]) for t in threads])
+        self.assertTrue(threads[0]["body"].startswith(
+            "<!-- speckit-item: decision OD2 -->\n**OD2: Sign-out policy**\n\n- **Question**: …"))
+        self.assertEqual("<!-- speckit-item: check SC-005 -->\n**SC-005** needs human verification: club network "
+                         "latency", threads[1]["body"])
+        self.assertEqual([[threads[0]]], [data["comments"] for data in posted])
         self.assertIn("- OD2: Sign-out policy", comment)
         self.assertNotIn("OD1", comment)
         self.assertNotIn("OD0", comment)

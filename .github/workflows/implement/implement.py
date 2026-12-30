@@ -13,10 +13,10 @@ review tasks (a review that requests changes) or `/retry` turn it back into a dr
                         `test` step builds or a `review` step marks ready) and `reason` to
                         GITHUB_OUTPUT. For `task` it posts the phase's comment on the pull request.
   implement.py review   Mark the spec Implemented, the pull request ready for review and request
-                        Copilot, and list on the pull request what the reviewer must still decide
+                        Copilot, and open one review thread per item the reviewer must still decide
                         (open spec decisions in learnings.md) or check (`needs human verification`
-                        rows in ledger.md). Fails when the branch moved since the tested commit
-                        (TESTED_SHA).
+                        rows in ledger.md), also listed in one comment. Fails when the branch moved
+                        since the tested commit (TESTED_SHA).
   implement.py finish   Act on the step's result: dispatch the next run or stop with
                         `speckit:status:failed`. After a failed test it acts on the analysis: a phase
                         of fix tasks is implemented and converged again before the next test, and an
@@ -58,8 +58,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 import tasks  # noqa: E402
 from gitops import commit_and_push  # noqa: E402
-from github import (COPILOT_REVIEWER, MARKER, STATUS_PREFIX, cancelled, command_block,  # noqa: E402
-                    from_env, label_names, summary)
+from github import (COPILOT_REVIEWER, ITEM, MARKER, STATUS_PREFIX, cancelled, command_block,  # noqa: E402
+                    from_env, item_marker, label_names, summary)
 
 WORKFLOW = "implement.yml"
 WORKFLOW_SOURCE = Path(__file__).resolve().parents[3]
@@ -364,7 +364,8 @@ class Run:
                    "after Copilot's review. To add tasks, leave review comments and submit **Request "
                    "changes**: every unresolved review thread becomes a task.")
         self.github.comment(self.issue, message)
-        handoff = handoff_comment(self.github.repository, self.branch, self.spec)
+        threads = post_item_review(self.github, self.pull, self.spec, self.log)
+        handoff = handoff_comment(self.github.repository, self.branch, self.spec, threads)
         if handoff:
             self.github.upsert_comment(self.pull, f"<!-- speckit-handoff: {self.spec} -->", handoff)
         self.log("Marked the spec Implemented and the pull request ready for review.")
@@ -434,8 +435,76 @@ def human_checks(text):
     return rows
 
 
-def handoff_comment(repository, branch, spec):
-    """What the reviewer must decide or check before merging, or "" when nothing is left."""
+ITEM_REVIEW = """One thread per item to settle before merging. Judge each in its thread; nothing is applied until you \
+submit your review, and then all your judgments are applied together in one commit.
+
+- **Resolve** a thread to accept the item. A decision records your reply as its answer under the decision in \
+`learnings.md` (without a reply: accepted as implemented). A check is recorded as verified in `ledger.md`, with \
+your reply as the evidence.
+- **Leave a thread unresolved** to change something. **Request changes** turns an unresolved decision into a task \
+that follows your reply (or the decision's recommendation, without one), and an unresolved check with a reply into \
+a task that follows it. A check without a reply stays open.
+- **Approve** applies the resolved threads only.
+
+When your answer changes what the spec states, write a follow-up spec with a `## Supersedes` section and resolve \
+the thread with a reply naming it."""
+
+
+def item_threads(spec):
+    """One inline review comment ({path, line, side, body}) per open spec decision and per
+    `needs human verification` ledger row, on its heading or row."""
+    folder = Path("specs") / spec
+    read = lambda name: (folder / name).read_text(encoding="utf-8") if (folder / name).exists() else ""
+    comments, learnings = [], read("learnings.md")
+    open_ids = {heading for heading, _ in open_decisions(learnings)}
+    lines, inside = learnings.splitlines(), False
+    for number, line in enumerate(lines, 1):
+        if line.startswith("## "):
+            inside = line.strip() == "## Open spec decisions"
+        match = re.match(r"### (OD\d+):\s*(.+)", line) if inside else None
+        if match and match.group(1) in open_ids:
+            open_ids.discard(match.group(1))
+            entry = []
+            for following in lines[number:]:
+                if following.startswith("#"):
+                    break
+                entry.append(following)
+            body = "\n".join(entry).strip()
+            comments.append({"path": f"{folder.as_posix()}/learnings.md", "line": number, "side": "RIGHT",
+                             "body": f"{item_marker('decision', match.group(1))}\n**{match.group(1)}: "
+                                     f"{match.group(2).strip()}**" + (f"\n\n{body}" if body else "")})
+    for number, line in enumerate(read("ledger.md").splitlines(), 1):
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if line.lstrip().startswith("|") and len(cells) >= 3 and cells[1] == "needs human verification":
+            comments.append({"path": f"{folder.as_posix()}/ledger.md", "line": number, "side": "RIGHT",
+                             "body": f"{item_marker('check', cells[0])}\n**{cells[0]}** needs human "
+                                     f"verification: {cells[2]}"})
+    return comments
+
+
+def post_item_review(github, pull, spec, log=print):
+    """Open one review thread per item that has none yet, all in one review. Returns how many items
+    have a thread; 0 when there are none or the review could not be posted."""
+    comments = item_threads(spec)
+    if not comments:
+        return 0
+    posted = {match.group(0) for item in github.paginate(f"pulls/{pull}/comments?per_page=100")
+              if (match := ITEM.search(item.get("body") or ""))}
+    new = [c for c in comments if ITEM.search(c["body"]).group(0) not in posted]
+    if new:
+        try:
+            github.request("POST", f"pulls/{pull}/reviews", {"event": "COMMENT", "body": ITEM_REVIEW,
+                                                              "comments": new})
+        except RuntimeError as error:
+            log(f"Could not open review threads for the items to settle: {error}")
+            return 0
+        log(f"Opened {len(new)} review thread(s) for the items to settle before merging.")
+    return len(comments)
+
+
+def handoff_comment(repository, branch, spec, threads=0):
+    """What the reviewer must decide or check before merging, or "" when nothing is left. `threads`
+    is how many of the items have their own review thread."""
     folder = Path("specs") / spec
     read = lambda name: (folder / name).read_text(encoding="utf-8") if (folder / name).exists() else ""
     decisions, checks = open_decisions(read("learnings.md")), human_checks(read("ledger.md"))
@@ -443,14 +512,22 @@ def handoff_comment(repository, branch, spec):
         return ""
     base = f"{env('GITHUB_SERVER_URL', 'https://github.com')}/{repository}/blob/{branch}/specs/{spec}"
     lines = ["### Before merging", ""]
+    if threads:
+        lines += ["Each item below has its own review thread on its line in `learnings.md` or `ledger.md`. "
+                  "Resolve a thread to accept the item, with a reply as your answer or evidence; leave it "
+                  "unresolved to change something. Then submit one review: **Request changes** applies every "
+                  "judgment, **Approve** only the resolved ones. The review that opened the threads explains "
+                  "each case.", ""]
     if decisions:
         lines += [f"**Open spec decisions** ({len(decisions)}): the spec does not settle these, and the "
                   f"implementation follows one reading. Details in [learnings.md]({base}/learnings.md).", ""]
         lines += [f"- {heading}: {title}" for heading, title in decisions]
-        lines += ["", "Answer each in a review comment. An answer that refines the spec becomes a task when you "
-                  "submit **Request changes**; one that changes what the spec states needs a follow-up spec "
-                  "with a `## Supersedes` section; one that needs no change is recorded under the decision as "
-                  "`- **Answer**: …`.", ""]
+        if not threads:
+            lines += ["", "Answer each in a review comment. An answer that refines the spec becomes a task when "
+                      "you submit **Request changes**; one that changes what the spec states needs a follow-up "
+                      "spec with a `## Supersedes` section; one that needs no change is recorded under the "
+                      "decision as `- **Answer**: …`."]
+        lines += [""]
     if checks:
         lines += [f"**Needs human verification** ({len(checks)}): converge could not check these on the runner. "
                   f"Details in [ledger.md]({base}/ledger.md).", ""]

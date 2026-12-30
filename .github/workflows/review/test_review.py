@@ -10,9 +10,18 @@ spec.loader.exec_module(review)
 tasks = review.tasks
 
 
-def thread(id_, body, resolved=False, path="src/a.cs", line=12):
+def thread(id_, body, resolved=False, path="src/a.cs", line=12, replies=()):
+    comments = [{"body": body, "url": f"https://x/c/{id_}"}]
+    comments += [{"body": text, "url": f"https://x/c/{id_}r", "author": {"login": login, "__typename": kind}}
+                 for login, kind, text in replies]
     return {"id": id_, "isResolved": resolved, "path": path, "line": line, "originalLine": None,
-            "comments": {"nodes": [{"body": body, "url": f"https://x/c/{id_}"}]}}
+            "comments": {"nodes": comments}}
+
+
+def item(id_, kind, item_id, resolved=False, replies=()):
+    body = f"<!-- speckit-item: {kind} {item_id} -->\n**{item_id}** text of {item_id}"
+    path = "specs/x/learnings.md" if kind == "decision" else "specs/x/ledger.md"
+    return thread(id_, body, resolved, path, 5, [("alice", "User", r) for r in replies])
 
 
 class FakeGitHub:
@@ -64,10 +73,12 @@ def human(state="changes_requested", body=""):
 
 class ReviewTests(unittest.TestCase):
     def setUp(self):
-        self.committed = []
+        self.committed, self.answers = [], []
 
-    def commit(self, branch, spec, author, descriptions):
-        self.committed.append((branch, spec, author, descriptions))
+    def commit(self, branch, spec, author, descriptions, answers=()):
+        if descriptions:
+            self.committed.append((branch, spec, author, descriptions))
+        self.answers += [(kind, item_id, answer, task) for kind, item_id, answer, _, task in answers]
         return [f"T{100 + i}" for i in range(len(descriptions))], False
 
     def test_copilot_review_requests_the_assignees(self):
@@ -112,6 +123,51 @@ class ReviewTests(unittest.TestCase):
         review.handle(github, human(), lambda message: None, self.commit)
         self.assertEqual(([], []), (github.comments, self.committed))
 
+    def test_request_changes_applies_each_item_thread_by_its_state(self):
+        bot = ("github-actions", "Bot", "Recorded in `specs/x/learnings.md`.")
+        github = FakeGitHub([
+            item("D1", "decision", "OD1"),
+            item("D2", "decision", "OD2", replies=["Use three retries."]),
+            item("D3", "decision", "OD3", resolved=True, replies=["Keep it as built."]),
+            item("C1", "check", "SC-002"),
+            item("C2", "check", "SC-005", replies=["Add a latency probe."]),
+            item("C3", "check", "SC-007", resolved=True, replies=["Checked with NVDA."]),
+            item("C4", "check", "SC-008", resolved=True),
+            {**item("C5", "check", "SC-009", resolved=True, replies=["Old"]),
+             "comments": {"nodes": item("C5", "check", "SC-009")["comments"]["nodes"]
+                          + [{"body": bot[2], "url": "u", "author": {"login": bot[0], "__typename": bot[1]}}]}},
+        ])
+        review.handle(github, human(), print, self.commit)
+        descriptions = self.committed[0][3]
+        self.assertEqual(3, len(descriptions))
+        self.assertTrue(descriptions[0].startswith("**OD1** text of OD1 (review comment on `specs/x/learnings.md`"))
+        self.assertTrue(descriptions[1].startswith("OD2: Use three retries. (review comment"))
+        self.assertTrue(descriptions[2].startswith("SC-005: Add a latency probe. (review comment"))
+        self.assertEqual([("decision", "OD3", "Keep it as built.", None), ("check", "SC-007", "Checked with NVDA.", None),
+                          ("check", "SC-008", "", None), ("decision", "OD1", "", 0),
+                          ("decision", "OD2", "Use three retries.", 1)], self.answers)
+        replied = [v["thread"] for q, v in github.mutations if q == "addPullRequestReviewThreadReply"]
+        self.assertEqual(["D3", "C3", "C4", "D1", "D2", "C2"], replied)
+
+    def test_approval_records_only_resolved_item_threads(self):
+        github = FakeGitHub([item("D1", "decision", "OD1"), item("C3", "check", "SC-007", True, ["Checked."]),
+                             thread("A", "Fix it.")])
+        review.handle(github, human(state="approved"), print, self.commit)
+        self.assertEqual([], self.committed)
+        self.assertEqual([("check", "SC-007", "Checked.", None)], self.answers)
+        self.assertEqual(([], []), (github.drafts, github.dispatched))
+        self.assertIn("SC-007", github.comments[0])
+
+    def test_answers_are_recorded_under_the_decision_and_in_the_ledger_row(self):
+        learnings = "## Open spec decisions\n\n### OD1: Retry\n- **Question**: How often?\n\n### OD2: Other\n- x\n"
+        recorded = review.record_decision(learnings, "OD1", "Three. (@alice: u)")
+        self.assertIn("- **Question**: How often?\n- **Answer**: Three. (@alice: u)\n\n### OD2", recorded)
+        self.assertEqual(recorded, review.record_decision(recorded, "OD1", "Again"))
+        self.assertTrue(review.record_decision(learnings, "OD2", "Y").endswith("- x\n- **Answer**: Y\n"))
+        ledger = "| ID | Result | Evidence | Checked at |\n| SC-2 | needs human verification | why | abc |\n"
+        self.assertIn("| SC-2 | verified by reviewer | a / b | abc |",
+                      review.record_check(ledger, "SC-2", "a | b"))
+
     def test_each_review_round_appends_a_new_phase(self):
         text = "## Phase 1: Review fixes\n\n- [X] T001 Old\n"
         content, ids = tasks.append(text, "Review fixes", ["New"], reuse=False)
@@ -148,6 +204,20 @@ class ReviewTests(unittest.TestCase):
             message = git(work, "log", "-1", "--format=%B", "origin/specs/x")
             self.assertTrue(message.startswith("Review fixes: append T002 to T003 from @alice"))
             self.assertTrue(message.endswith("Spec: x"))
+            (work / "specs" / "x" / "learnings.md").write_text("### OD1: Retry\n- q\n", encoding="utf-8")
+            git(work, "add", ".")
+            git(work, "commit", "-qm", "learnings")
+            git(work, "push", "-q", "origin", "HEAD:specs/x")
+            os.chdir(work)
+            try:
+                answer = ("decision", "OD1", "Three", {"comments": {"nodes": [{"url": "https://x/c/D"}]}}, None)
+                self.assertEqual(([], False), review.commit_review("specs/x", "x", "alice", [], [answer]))
+            finally:
+                os.chdir(cwd)
+            self.assertEqual("### OD1: Retry\n- q\n- **Answer**: Three. (@alice: https://x/c/D)",
+                             git(work, "show", "origin/specs/x:specs/x/learnings.md"))
+            self.assertTrue(git(work, "log", "-1", "--format=%s", "origin/specs/x")
+                            .startswith("Review answers: record 1 from @alice"))
 
 
 if __name__ == "__main__":

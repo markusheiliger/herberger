@@ -46,5 +46,7 @@ Commit `presets/ledger/`, `.specify/presets/` and the generated skill
 when its source changes, so reinstall it by hand.
 
 On GitHub, the implement workflow's converge step commits `ledger.md` together with `tasks.md` and
-`learnings.md`, and the review step lists the ledger's `needs human verification` rows on the pull
-request.
+`learnings.md`, and the review step opens one review thread per `needs human verification` row on
+the pull request. A reviewer who resolves that thread has the Review workflow set the row to
+`verified by reviewer`, with the reply as its evidence; converge carries such a row forward and
+never sets that result itself.

@@ -19,7 +19,7 @@ work unless the code no longer follows it; another occurrence of the same rule e
 ## Open spec decisions
 
 <!-- One entry per question no source document answers. Converge appends no task for these and
-they do not keep converge going; they are listed on the pull request for review. An answer that
+they do not keep converge going; each gets its own review thread on the pull request. An answer that
 refines the spec becomes a review task, one that changes it needs a follow-up spec, and one that
 needs no change is recorded under the entry as `- **Answer**: …`.
 

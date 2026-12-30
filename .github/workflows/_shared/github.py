@@ -32,6 +32,13 @@ MARKER = re.compile(r"<!-- speckit-spec: (\S+) -->")
 COPILOT_REVIEWER = "copilot-pull-request-reviewer[bot]"
 COPILOT_LOGINS = (COPILOT_REVIEWER, "copilot-pull-request-reviewer", "Copilot")
 FENCE = re.compile(r"^\s*```.*?^\s*```[^\n]*$", re.MULTILINE | re.DOTALL)
+# Starts the review thread the implement workflow opens for each item a reviewer must judge before
+# merging: an open spec decision (`decision OD1`) or a `needs human verification` check (`check SC-002`).
+ITEM = re.compile(r"<!-- speckit-item: (decision|check) (.+?) -->")
+
+
+def item_marker(kind, item_id):
+    return f"<!-- speckit-item: {kind} {item_id} -->"
 
 
 def label_names(issue):

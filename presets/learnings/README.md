@@ -35,11 +35,13 @@ Three sections, from `templates/learnings-template.md`:
 
 - **Settled themes**: the rule each appended task adopted, with its sources and task IDs.
 - **Open spec decisions**: questions no source document answers, with the quality word, the
-  requirement and the evidence. On GitHub, the implement workflow lists the unanswered ones on the
-  pull request when it marks it ready for review. The spec is not edited after handover: an
-  answer that refines it becomes a review task, an answer that changes what it states needs a
-  follow-up spec with a `## Supersedes` section, and an answer that needs no change is recorded
-  under the decision as `- **Answer**: …`.
+  requirement and the evidence. On GitHub, the implement workflow opens one review thread per
+  unanswered decision when it marks the pull request ready for review, and the Review workflow
+  records the reviewer's judgments when the review is submitted. The spec is not edited after
+  handover: an answer that refines it becomes a review task (an unresolved thread on **Request
+  changes**), an answer that changes what it states needs a follow-up spec with a `## Supersedes`
+  section, and an answer that needs no change (a resolved thread, its reply as the answer) is
+  recorded under the decision as `- **Answer**: …`.
 - **Round log**: one line per round that changed the file.
 
 ## Project learnings

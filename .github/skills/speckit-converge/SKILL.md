@@ -107,6 +107,9 @@ name. Keep one row per inventory item, in the inventory's order:
 - **ID**: the item's stable reference, as in the coverage table (for example `FR-003`, `US1/AC2`,
   `SC-002`, `Constitution VII`, `plan: storage decision`).
 - **Result**: `met`, `gap`, `needs spec decision`, `needs human verification` or `not assessed`.
+  A row whose result is `verified by reviewer` records a person's verification from a pull request
+  review: carry it forward unchanged unless the source it traces to changed, count it as `met`,
+  and never set that result yourself.
 - **Evidence**: for `met` and `gap`, every file and test the result rests on, separated by `, `;
   otherwise the reason. Never a `|` inside a cell.
 - **Checked at**: for a re-checked row, the assessed commit noted before step 4, not the commit
