@@ -3,6 +3,8 @@ using System.Net;
 using System.Text;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.Processing.Recovery;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Herberger.Platform.IntegrationTests.Processing;
 
@@ -15,6 +17,19 @@ namespace Herberger.Platform.IntegrationTests.Processing;
 public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixture objectStore)
 {
     private static readonly byte[] _detections = Encoding.UTF8.GetBytes("""{"players":[]}""");
+
+    [Fact]
+    public async Task The_workflow_engine_shuts_down_cleanly_after_repeated_stop_requests()
+    {
+        await using var factory = await AnalysisWorkflowTests.CreateAsync(postgres, objectStore);
+        using var club = await AnalysisDriver.ClubAsync(factory);
+        var analysisId = await club.RequestAsync();
+        await club.WaitForJobAsync(analysisId, "detection");
+
+        var reconciler = factory.Services.GetRequiredService<StartupReconciler>();
+        await reconciler.StopAsync(TestContext.Current.CancellationToken);
+        // Factory disposal asks the hosted service to stop again.
+    }
 
     [Fact]
     public async Task Analyses_keep_their_stage_and_results_and_continue_after_a_restart()

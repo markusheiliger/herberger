@@ -26,8 +26,6 @@ public sealed partial class StartupReconciler(
     IConfiguration configuration,
     ILogger<StartupReconciler> logger) : BackgroundService
 {
-    private bool _started;
-
     private bool Enabled => !string.Equals(configuration["Herberger:Workflows:Enabled"], "false", StringComparison.OrdinalIgnoreCase);
 
     public override Task StartAsync(CancellationToken cancellationToken)
@@ -40,9 +38,22 @@ public sealed partial class StartupReconciler(
     {
         await readiness.WhenReadyAsync(stoppingToken).ConfigureAwait(false);
         await host.StartAsync(stoppingToken).ConfigureAwait(false);
-        _started = true;
-        LogStarted(logger);
 
+        try
+        {
+            LogStarted(logger);
+            await ReconcileOnStartupAsync(stoppingToken).ConfigureAwait(false);
+            await Task.Delay(Timeout.InfiniteTimeSpan, stoppingToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+        finally
+        {
+            // All shutdown requests await this same execution; Workflow Core cannot stop twice.
+            await host.StopAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+    }
+
+    private async Task ReconcileOnStartupAsync(CancellationToken stoppingToken)
+    {
         try
         {
             var (started, announced) = await ReconcileAsync(stoppingToken).ConfigureAwait(false);
@@ -78,25 +89,6 @@ public sealed partial class StartupReconciler(
         }
 
         return (unstarted.Count, ended.Count);
-    }
-
-    public override async Task StopAsync(CancellationToken cancellationToken)
-    {
-        await base.StopAsync(cancellationToken).ConfigureAwait(false);
-        if (!_started)
-        {
-            return;
-        }
-
-        try
-        {
-            await host.StopAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (ObjectDisposedException)
-        {
-            // Workflow Core's lifecycle publisher is also a transient background task and may already be disposed
-            // at shutdown; the workers have stopped by then and persisted state is unaffected.
-        }
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "The workflow engine started")]
