@@ -2,12 +2,12 @@ import { useId, useState } from 'react';
 import { api } from '../api/client';
 import type { ManagedAnalysis, ManagedArtifact } from '../api/types';
 import { DataTable } from '../components/DataTable';
-import { ConfirmDialog } from '../components/Dialog';
 import { MediaCleanup, useMediaCleanup } from '../components/MediaCleanup';
 import { PageTitle } from '../components/PageTitle';
 import { useAction } from '../components/useAction';
 import { usePagedList } from '../components/usePagedList';
 import { artifactKindLabel, formatBytes, formatDateTime, stageLabel } from '../format';
+import { DeleteArtifactConfirmation } from './Media';
 
 interface Deleting {
   analysis: ManagedAnalysis;
@@ -106,13 +106,9 @@ export function Analyses() {
         ]}
       />
       <MediaCleanup receipts={cleanup.receipts} />
-      <ConfirmDialog
-        open={deleting !== null}
-        title="Delete results"
-        message={`Delete the ${artifactKindLabel(deleting?.artifact.kind ?? '').toLowerCase()} of ${deleting?.analysis.videoFileName ?? ''} (${deleting?.analysis.matchTitle ?? ''})? They are removed from storage and coaches can no longer open them. Processing that is still running for this video is stopped. This can't be undone.`}
-        confirmLabel="Delete results"
+      <DeleteArtifactConfirmation
+        target={deleting}
         pending={remove.pending}
-        pendingLabel="Deleting…"
         onConfirm={() => void confirmDelete()}
         onCancel={() => setDeleting(null)}
       />

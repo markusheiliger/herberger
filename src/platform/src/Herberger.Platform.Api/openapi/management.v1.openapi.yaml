@@ -818,6 +818,7 @@ paths:
     delete:
       operationId: deleteArtifact
       summary: Delete an artifact and its stored object; an analysis still running is withdrawn (FR-026).
+      description: Requires the artifact's current version in If-Match. The artifact is hidden immediately; follow Location to track storage cleanup.
       parameters:
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"
