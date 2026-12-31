@@ -119,7 +119,7 @@ export default async function globalSetup(): Promise<void> {
     Herberger__Smtp__Port: String(smtp.port),
     Herberger__Smtp__UseStartTls: 'false',
     Herberger__Smtp__From: 'platform@e2e.example.org',
-    Herberger__Smtp__PollInterval: '00:00:01',
+    Herberger__Email__PollInterval: '00:00:01',
   };
 
   const init = spawn('dotnet', [apiDll, 'supervise-initialize'], {

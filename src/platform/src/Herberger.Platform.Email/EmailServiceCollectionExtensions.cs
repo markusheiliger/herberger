@@ -29,8 +29,12 @@ public static class EmailServiceCollectionExtensions
                 }
 
                 o.ClubName = configuration["Herberger:Club:Name"] ?? o.ClubName;
+                o.PollInterval = configuration.GetValue("Herberger:Email:PollInterval", o.PollInterval);
                 o.DispatcherEnabled = !string.Equals(configuration["Herberger:Email:DispatcherEnabled"], "false", StringComparison.OrdinalIgnoreCase);
-            });
+            })
+            .Validate(o => o.PollInterval.TotalMilliseconds is >= 1 and <= uint.MaxValue - 1,
+                "Herberger:Email:PollInterval must be a positive interval supported by the dispatcher timer.")
+            .ValidateOnStart();
         services.AddSingleton<EmailOutbox>();
         services.AddSingleton<JobFailureRecipientsEnqueuer>();
         services.AddHostedService(sp => sp.GetRequiredService<JobFailureRecipientsEnqueuer>());
