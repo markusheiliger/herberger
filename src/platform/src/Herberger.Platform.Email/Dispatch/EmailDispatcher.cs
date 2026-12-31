@@ -12,9 +12,8 @@ using Microsoft.Extensions.Options;
 namespace Herberger.Platform.Email.Dispatch;
 
 /// <summary>
-/// Sends queued email. A failed send is retried automatically after 1, 5 and 15 minutes; after that the email
-/// is <c>failed</c> and shown to administrators, who can retry it. No email is sent about a failed delivery
-/// (research R11, FR-038a).
+/// Sends queued email, with attempts at minutes 0, 1 and 5. If the relay may already have accepted the
+/// message, only an administrator can retry it (research R17, FR-038a).
 /// </summary>
 public sealed partial class EmailDispatcher(
     PlatformDatabase database,
@@ -27,7 +26,7 @@ public sealed partial class EmailDispatcher(
 {
     /// <summary>Delays before each automatic retry; the email fails after the last one.</summary>
     public static readonly IReadOnlyList<TimeSpan> RetryDelays =
-        [TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(15)];
+        [TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(4)];
 
     private const int BatchSize = 20;
     private static readonly TimeSpan _sendLease = TimeSpan.FromMinutes(2);
@@ -35,16 +34,31 @@ public sealed partial class EmailDispatcher(
     /// <summary>Sends every email that is due now. Returns the number of emails attempted.</summary>
     public async Task<int> DispatchDueAsync(CancellationToken cancellationToken)
     {
-        var due = await database.WriteAsync(
-            session => new ClaimDueEmailsQuery(time.GetUtcNow(), BatchSize, _sendLease).ExecuteAsync(session, cancellationToken),
+        await database.WriteAsync(
+            session => new FailUncertainEmailsCommand(time.GetUtcNow()).ExecuteAsync(session, cancellationToken),
             cancellationToken).ConfigureAwait(false);
 
-        foreach (var email in due)
+        var attempted = 0;
+        while (attempted < BatchSize)
         {
+            var now = time.GetUtcNow();
+            var email = await database.WriteAsync(async session =>
+            {
+                var id = await new ClaimDueEmailsQuery(now).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+                return id is { } due
+                    ? await new MarkEmailSendingCommand(due, now + _sendLease).ExecuteAsync(session, cancellationToken).ConfigureAwait(false)
+                    : null;
+            }, cancellationToken).ConfigureAwait(false);
+            if (email is null)
+            {
+                break;
+            }
+
             await SendOneAsync(email, cancellationToken).ConfigureAwait(false);
+            attempted++;
         }
 
-        return due.Count;
+        return attempted;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -83,18 +97,25 @@ public sealed partial class EmailDispatcher(
             var rendered = renderer.Render(EnumText.Parse<EmailTemplate>(email.Template), model);
             await sender.SendAsync(email.Recipient, rendered, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException
+            or MailKit.Security.AuthenticationException or MailKit.Security.SslHandshakeException or MailKit.ProtocolException
+            or MailKit.CommandException or TimeoutException)
         {
-            var next = email.AttemptCount < RetryDelays.Count ? time.GetUtcNow() + RetryDelays[email.AttemptCount] : (DateTimeOffset?)null;
-            LogSendFailed(logger, email.Id, email.AttemptCount + 1, ex.GetType().Name);
+            var uncertain = ex is SmtpDeliveryUncertainException;
+            var next = !uncertain && email.AttemptCount <= RetryDelays.Count
+                ? time.GetUtcNow() + RetryDelays[email.AttemptCount - 1]
+                : (DateTimeOffset?)null;
+            LogSendFailed(logger, email.Id, email.AttemptCount, ex.GetType().Name);
             await database.WriteAsync(
-                session => new MarkEmailAttemptFailedCommand(email.Id, DescribeFailure(ex), next).ExecuteAsync(session, cancellationToken),
+                session => new MarkEmailAttemptFailedCommand(email.Id, email.SendingUntil,
+                    uncertain ? FailUncertainEmailsCommand.Error : DescribeFailure(ex), next).ExecuteAsync(session, cancellationToken),
                 cancellationToken).ConfigureAwait(false);
             return;
         }
 
         await database.WriteAsync(
-            session => new MarkEmailSentCommand(email.Id, time.GetUtcNow(), EmailOutbox.SecretModelKeys).ExecuteAsync(session, cancellationToken),
+            session => new MarkEmailSentCommand(email.Id, email.SendingUntil, time.GetUtcNow(), EmailOutbox.SecretModelKeys)
+                .ExecuteAsync(session, cancellationToken),
             cancellationToken).ConfigureAwait(false);
     }
 

@@ -1,14 +1,15 @@
 WITH presented AS (
-    SELECT id, member_id, revoked_at, expires_at
-    FROM app.member_refresh_token
-    WHERE token_hash = @TokenHash
-    FOR UPDATE
+    SELECT t.id, t.member_id, t.revoked_at, t.replaced_by, t.expires_at
+    FROM app.member_refresh_token t
+    JOIN app.member m ON m.id = t.member_id AND m.status = 'active'
+    WHERE t.token_hash = @TokenHash
+    FOR UPDATE OF t
 ),
 reused AS (
     UPDATE app.member_refresh_token t
     SET revoked_at = @Now
     FROM presented p
-    WHERE p.revoked_at IS NOT NULL AND t.member_id = p.member_id AND t.revoked_at IS NULL
+    WHERE p.replaced_by IS NOT NULL AND t.member_id = p.member_id AND t.revoked_at IS NULL
     RETURNING 1
 ),
 issued AS (

@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using Herberger.Platform.Api.Authentication;
 using Herberger.Platform.Api.Configuration;
 using Herberger.Platform.Domain.Common;
@@ -10,6 +12,8 @@ using Herberger.Platform.Persistence.Migrations;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Storage;
 using Microsoft.Extensions.Options;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Trace;
 
 namespace Herberger.Platform.Api.Initialization;
 
@@ -30,6 +34,9 @@ public static partial class InitializeCommand
     public const string MigrationsStep = "migrations";
     public const string ObjectStoreStep = "object-store";
     public const string ClubStep = "club";
+    internal const string MeterName = "Herberger.Platform.Initialization";
+    private static readonly Meter _meter = new(MeterName);
+    private static readonly Counter<long> _attempts = _meter.CreateCounter<long>("herberger.initialize.attempts");
 
     /// <summary>Runs initialization as a process: builds the host, runs every step and returns the exit code.</summary>
     public static async Task<int> RunAsync(string[] args)
@@ -41,20 +48,39 @@ public static partial class InitializeCommand
         }
         catch (Exception ex) when (ex is PlatformStartupException or OptionsValidationException)
         {
-            await Console.Error.WriteLineAsync($"Initialization failed at step '{ConfigurationStep}': {ex.Message}").ConfigureAwait(false);
-            return 1;
+            return await ReportFailureAsync(new InitializeResult(1, ConfigurationStep, ex.Message)).ConfigureAwait(false);
         }
 
         await using (app.ConfigureAwait(false))
         {
+            _ = app.Services.GetRequiredService<TracerProvider>();
+            _ = app.Services.GetRequiredService<MeterProvider>();
+            using var source = new ActivitySource(app.Environment.ApplicationName);
+            using var activity = source.StartActivity("initialize");
             var result = await RunStepsAsync(app.Services, CancellationToken.None).ConfigureAwait(false);
+            _attempts.Add(1, new KeyValuePair<string, object?>("outcome", result.ExitCode == 0 ? "succeeded" : "failed"));
             if (result.ExitCode != 0)
             {
-                await Console.Error.WriteLineAsync($"Initialization failed at step '{result.FailedStep}': {result.Message}").ConfigureAwait(false);
+                activity?.SetStatus(ActivityStatusCode.Error, result.FailedStep);
+                var redactor = app.Services.GetRequiredService<SecretRedactor>();
+                return await ReportFailureAsync(result with { Message = redactor.Redact(result.Message!) }).ConfigureAwait(false);
             }
 
             return result.ExitCode;
         }
+    }
+
+    internal static bool IsStep(string? step) => step is ConfigurationStep or MigrationsStep or ObjectStoreStep or ClubStep;
+
+    private static async Task<int> ReportFailureAsync(InitializeResult result)
+    {
+        await Console.Error.WriteLineAsync($"Initialization failed at step '{result.FailedStep}': {result.Message}").ConfigureAwait(false);
+        if (Environment.GetEnvironmentVariable(StartupMarker.FailureFileVariable) is { Length: > 0 } path)
+        {
+            StartupMarker.WriteAtomically(path, result.FailedStep!);
+        }
+
+        return result.ExitCode;
     }
 
     public static async Task<InitializeResult> RunStepsAsync(IServiceProvider services, CancellationToken cancellationToken)
@@ -101,11 +127,7 @@ public static partial class InitializeCommand
 
         try
         {
-            var error = await EnsureClubAsync(services, options.Club, cancellationToken).ConfigureAwait(false);
-            if (error is not null)
-            {
-                return Fail(logger, ClubStep, error);
-            }
+            await EnsureClubAsync(services, options.Club, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -116,30 +138,33 @@ public static partial class InitializeCommand
         return InitializeResult.Success;
     }
 
-    private static async Task<string?> EnsureClubAsync(IServiceProvider services, ClubOptions club, CancellationToken cancellationToken)
+    private static Task EnsureClubAsync(IServiceProvider services, ClubOptions club, CancellationToken cancellationToken)
     {
         var time = services.GetRequiredService<TimeProvider>();
         var tokens = services.GetRequiredService<MemberTokenService>();
         var outbox = services.GetRequiredService<EmailOutbox>();
-        return await services.GetRequiredService<PlatformDatabase>().WriteAsync(
+        return services.GetRequiredService<PlatformDatabase>().WriteAsync(
             async session =>
             {
                 if (!await new EnsureClubCommand(Ids.New(time), string.IsNullOrWhiteSpace(club.Name) ? null : club.Name.Trim(), time.GetUtcNow()).ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
                 {
-                    return "Herberger__Club__Name is required on first initialization.";
+                    throw new PlatformStartupException("Herberger__Club__Name is required on first initialization.");
+                }
+
+                if (await AdministratorExistsAsync(session, cancellationToken).ConfigureAwait(false))
+                {
+                    return;
                 }
 
                 if (string.IsNullOrWhiteSpace(club.FirstAdministratorEmail))
                 {
-                    return await AdministratorExistsAsync(session, cancellationToken).ConfigureAwait(false)
-                        ? null
-                        : "Herberger__Club__FirstAdministratorEmail is required on first initialization.";
+                    throw new PlatformStartupException("Herberger__Club__FirstAdministratorEmail is required on first initialization.");
                 }
 
                 var invited = Member.Invite(club.FirstAdministratorEmail, "Club administrator", isAdministrator: true, invitedBy: null, time);
                 if (!invited.IsSuccess)
                 {
-                    return $"Herberger__Club__FirstAdministratorEmail is not valid: {invited.Error!.Message}";
+                    throw new PlatformStartupException($"Herberger__Club__FirstAdministratorEmail is not valid: {invited.Error!.Message}");
                 }
 
                 var token = tokens.Create(MemberTokenPurpose.Invitation);
@@ -154,10 +179,8 @@ public static partial class InitializeCommand
                         new Dictionary<string, string?> { ["displayName"] = member.DisplayName, ["token"] = token.Token },
                         cancellationToken).ConfigureAwait(false);
                 }
-
-                return null;
             },
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken);
     }
 
     private static async Task<bool> AdministratorExistsAsync(DbSession session, CancellationToken cancellationToken) =>

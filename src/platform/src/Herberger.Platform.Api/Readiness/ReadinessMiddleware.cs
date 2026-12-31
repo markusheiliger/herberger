@@ -11,7 +11,7 @@ public sealed class ReadinessMiddleware(RequestDelegate next, ReadinessGate gate
     public async Task InvokeAsync(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        if (context.Request.Path.StartsWithSegments("/health"))
+        if (IsHealthProbe(context.Request.Path))
         {
             await next(context).ConfigureAwait(false);
             return;
@@ -29,6 +29,8 @@ public sealed class ReadinessMiddleware(RequestDelegate next, ReadinessGate gate
             "The club's Platform is starting or its initialization has not succeeded. Try again shortly; if it persists, tell the operator.")
             .ExecuteAsync(context).ConfigureAwait(false);
     }
+
+    internal static bool IsHealthProbe(PathString path) => path.Equals("/health/live") || path.Equals("/health/ready");
 }
 
 public static class ReadinessEndpoints

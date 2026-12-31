@@ -1,9 +1,10 @@
 import { PageTitle } from '../components/PageTitle';
+import { PendingButton } from '../components/PendingButton';
 import { useSession } from '../session';
 
 /** Shown to a signed-in member without administrator access (User Story 2, scenario 4). */
 export function NoPermission({ contact }: { contact: string | undefined }) {
-  const { signOut } = useSession();
+  const { signOut, signingOut } = useSession();
   return (
     <>
       <PageTitle title="No permission" />
@@ -14,9 +15,9 @@ export function NoPermission({ contact }: { contact: string | undefined }) {
           : `Ask ${contact}, one of the club’s administrators, if you need access.`}
       </p>
       <p>To work with your teams, matches and videos, use the Herberger desktop app.</p>
-      <button type="button" onClick={() => void signOut()}>
+      <PendingButton type="button" pending={signingOut} pendingLabel="Signing out…" onClick={() => void signOut()}>
         Sign out
-      </button>
+      </PendingButton>
     </>
   );
 }

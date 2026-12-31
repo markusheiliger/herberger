@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using Herberger.Platform.Api.Problems;
 using Herberger.Platform.Storage;
@@ -44,6 +45,18 @@ public sealed class MediaReadForwarder(IHttpForwarder forwarder, ObjectStore obj
             return ProblemMapping.Problem(ProblemTypes.DependencyUnavailable, "The media store is unavailable. Try again in a moment.");
         }
 
+        if (!context.Response.HasStarted && transformer.ConditionalProblem is { } problem)
+        {
+            context.Response.ContentLength = null;
+            if (problem == ProblemTypes.RangeNotSatisfiable && !context.Response.Headers.ContainsKey("Content-Range")
+                && await objectStore.GetInfoAsync(key, context.RequestAborted).ConfigureAwait(false) is { } info)
+            {
+                context.Response.Headers.ContentRange = "bytes */" + info.SizeBytes.ToString(CultureInfo.InvariantCulture);
+            }
+
+            return ProblemMapping.Problem(problem);
+        }
+
         return Results.Empty;
     }
 
@@ -53,6 +66,7 @@ public sealed class MediaReadForwarder(IHttpForwarder forwarder, ObjectStore obj
     {
         /// <summary>The store answered with an error other than a failed precondition or an unsatisfiable range.</summary>
         public bool UpstreamFailed { get; private set; }
+        public ProblemType? ConditionalProblem { get; private set; }
         public override ValueTask TransformRequestAsync(
             HttpContext httpContext, HttpRequestMessage proxyRequest, string destinationPrefix, CancellationToken cancellationToken)
         {
@@ -80,12 +94,20 @@ public sealed class MediaReadForwarder(IHttpForwarder forwarder, ObjectStore obj
             }
 
             headers.XContentTypeOptions = "nosniff";
+            headers.Remove("Location");
+            headers.Remove("Content-Location");
             if (proxyResponse is { StatusCode: >= HttpStatusCode.BadRequest })
             {
                 // Store error bodies name the bucket and key, so they never reach the caller.
-                headers.ContentLength = 0;
+                headers.ContentLength = null;
                 headers.Remove("Content-Type");
-                UpstreamFailed = proxyResponse.StatusCode is not (HttpStatusCode.PreconditionFailed or HttpStatusCode.RequestedRangeNotSatisfiable);
+                ConditionalProblem = proxyResponse.StatusCode switch
+                {
+                    HttpStatusCode.PreconditionFailed => ProblemTypes.PreconditionFailed,
+                    HttpStatusCode.RequestedRangeNotSatisfiable => ProblemTypes.RangeNotSatisfiable,
+                    _ => null,
+                };
+                UpstreamFailed = ConditionalProblem is null;
                 return false;
             }
 

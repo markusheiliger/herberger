@@ -118,6 +118,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /job:
     get:
       operationId: getJob
@@ -133,6 +135,8 @@ paths:
                 $ref: "#/components/schemas/JobDescriptor"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
   /job/inputs/{inputId}:
     get:
       operationId: readJobInput
@@ -198,10 +202,18 @@ paths:
           description: The whole input's headers
         "206":
           description: The requested range's headers
+        "304":
+          description: Not modified
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "404":
           $ref: "#/components/responses/NotFound"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "416":
+          $ref: "#/components/responses/RangeNotSatisfiable"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
   /job/progress:
     post:
       operationId: reportProgress
@@ -228,7 +240,7 @@ paths:
   /job/artifacts/uploads:
     post:
       operationId: createArtifactUpload
-      summary: Start an artifact upload; kind must match the job.
+      summary: Start an artifact upload matching the job, or upload one private job log per attempt before its outcome.
       security:
         - jobCredential: []
       requestBody:
@@ -248,6 +260,8 @@ paths:
           $ref: "#/components/responses/ValidationFailed"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "413":
           $ref: "#/components/responses/TooLarge"
         "503":
@@ -326,7 +340,7 @@ paths:
   /job/artifacts/uploads/{uploadId}/complete:
     post:
       operationId: completeArtifactUpload
-      summary: Complete the upload. Completing it again returns the same result.
+      summary: Complete the upload without publishing an artifact. Completing it again returns the same receipt.
       security:
         - jobCredential: []
       parameters:
@@ -349,7 +363,7 @@ paths:
   /job/outcome:
     post:
       operationId: reportOutcome
-      summary: Report the final outcome. Idempotent; a repeated report returns the stored outcome (FR-031).
+      summary: Report the final outcome. Success requires exactly one completed upload of the expected kind owned by the attempt. A repeated report returns the stored outcome (FR-031).
       security:
         - jobCredential: []
       requestBody:
@@ -431,7 +445,7 @@ components:
                 $ref: "#/components/schemas/AvailableJob"
     Claim:
       type: object
-      required: [attemptId, jobCredential, claimExpiresAt, platformBaseUrl]
+      required: [attemptId, jobCredential, claimExpiresAt, platformBaseUrl, traceId]
       properties:
         attemptId:
           type: string
@@ -445,6 +459,12 @@ components:
           format: date-time
         platformBaseUrl:
           type: string
+        traceId:
+          $ref: "#/components/schemas/AttemptTraceId"
+    AttemptTraceId:
+      type: string
+      pattern: "^[0-9a-f]{32}$"
+      description: The W3C trace ID for this attempt; send it in traceparent on calls about the attempt.
     JobInput:
       type: object
       required: [inputId, kind, contentType, sizeBytes]
@@ -472,7 +492,7 @@ components:
           type: boolean
     JobDescriptor:
       type: object
-      required: [jobId, kind, attemptNumber, claimExpiresAt, inputs, resourceNeeds]
+      required: [jobId, kind, attemptNumber, claimExpiresAt, traceId, inputs, resourceNeeds]
       properties:
         jobId:
           type: string
@@ -485,6 +505,8 @@ components:
         claimExpiresAt:
           type: string
           format: date-time
+        traceId:
+          $ref: "#/components/schemas/AttemptTraceId"
         inputs:
           type: array
           items:
@@ -493,13 +515,12 @@ components:
           $ref: "#/components/schemas/ResourceNeeds"
     ProgressReport:
       type: object
+      additionalProperties: false
       properties:
         percent:
           type: [integer, "null"]
           minimum: 0
           maximum: 100
-        message:
-          type: [string, "null"]
     Progress:
       type: object
       required: [claimExpiresAt]
@@ -521,14 +542,15 @@ components:
           minimum: 1
         contentType:
           type: string
-          enum: [application/json, video/mp4]
-          description: application/json for detection-results, video/mp4 for overlay-video.
+          enum: [application/json, video/mp4, text/plain, "text/plain; charset=utf-8"]
+          description: application/json for detection-results, video/mp4 for overlay-video, and UTF-8 text/plain for the private job log.
         kind:
           type: string
-          enum: [detection-results, overlay-video]
-          description: Must match the job; detection jobs produce detection-results and render jobs overlay-video.
+          enum: [detection-results, overlay-video, job-log]
+          description: Detection jobs produce detection-results and render jobs overlay-video. Either may upload one job-log of at most 10 MiB.
     OutcomeReport:
       type: object
+      additionalProperties: false
       required: [result]
       properties:
         result:
@@ -539,8 +561,6 @@ components:
           items:
             type: string
             format: uuid
-        failureReason:
-          type: [string, "null"]
         resourceNeedsUnmet:
           type: [boolean, "null"]
           description: True when the Manager couldn't provide the declared resources; recorded as a failure (FR-028a).
@@ -566,7 +586,7 @@ components:
     Problem:
       description: An RFC 9457 problem document (contracts/http-conventions.md § Errors). It never contains stack traces, SQL, object-store keys or other members' data.
       type: object
-      required: [type, title, status]
+      required: [type, title, status, detail, traceId]
       properties:
         type:
           type: string
@@ -577,7 +597,7 @@ components:
         status:
           type: integer
         detail:
-          type: [string, "null"]
+          type: string
           description: What happened and what the caller can do next.
         traceId:
           type: string
@@ -736,6 +756,12 @@ components:
       description: The requested range is outside the content
     DependencyUnavailable:
       description: "dependency-unavailable: a backing service is unavailable; retry after the Retry-After interval"
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+            minimum: 1
+          description: Seconds to wait before retrying.
       content:
         application/problem+json:
           schema:

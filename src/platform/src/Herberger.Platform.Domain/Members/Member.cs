@@ -46,7 +46,7 @@ public sealed class Member
 
     /// <summary>Creates an invited member (FR-008).</summary>
     public static Result<Member> Invite(
-        string email, string displayName, bool isAdministrator, Guid? invitedBy, TimeProvider time)
+        string email, string displayName, bool isAdministrator, Guid? invitedBy, TimeProvider time, Guid? creationId = null)
     {
         ArgumentNullException.ThrowIfNull(time);
         var error = ValidateEmail(email) ?? ValidateDisplayName(displayName);
@@ -57,7 +57,7 @@ public sealed class Member
 
         return Result.Success<Member>(new Member
         {
-            Id = Ids.New(time),
+            Id = creationId ?? Ids.New(time),
             Email = email.Trim(),
             DisplayName = displayName.Trim(),
             IsAdministrator = isAdministrator,
@@ -117,8 +117,11 @@ public sealed class Member
         Status = MemberStatus.Invited;
         InvitedBy = invitedBy;
         InvitedAt = now;
+        ActivatedAt = null;
         RevokedAt = null;
         PasswordHash = null;
+        AccessFailedCount = 0;
+        LockoutEnd = null;
         SecurityStamp = NewSecurityStamp();
         return Result.Success();
     }
@@ -138,6 +141,22 @@ public sealed class Member
 
         IsAdministrator = isAdministrator;
         SecurityStamp = NewSecurityStamp();
+        return Result.Success();
+    }
+
+    /// <summary>Replaces an active member's password and invalidates their sessions.</summary>
+    public Result ChangePassword(string passwordHash)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(passwordHash);
+        if (Status != MemberStatus.Active)
+        {
+            return Result.Failure(DomainError.Conflict("Only active members can change their password."));
+        }
+
+        PasswordHash = passwordHash;
+        SecurityStamp = NewSecurityStamp();
+        AccessFailedCount = 0;
+        LockoutEnd = null;
         return Result.Success();
     }
 

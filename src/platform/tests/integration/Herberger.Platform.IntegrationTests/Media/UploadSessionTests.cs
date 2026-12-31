@@ -47,13 +47,78 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal(HttpStatusCode.Accepted, again.StatusCode);
         var videoId = (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid();
         Assert.Equal(videoId, (await ManagementSession.JsonAsync(again)).GetProperty("videoId").GetGuid());
+        Assert.Equal(completed.Headers.Location, again.Headers.Location);
+        Assert.Equal("pending", (await ManagementSession.JsonAsync(again)).GetProperty("inspectionState").GetString());
         Assert.Equal(1, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.video"));
         Assert.Equal("pending", await Seed.QueryAsync<string>(factory, "SELECT inspection_state FROM app.video WHERE id = @videoId", new { videoId }));
-        Assert.Equal(HttpStatusCode.Conflict, (await client.PutPartAsync(matchId, uploadId, 2, second)).StatusCode);
+        var closed = await client.PutPartAsync(matchId, uploadId, 2, second);
+        Assert.Equal(HttpStatusCode.Conflict, closed.StatusCode);
+        Assert.Contains("Nothing more needs to be sent", (await ManagementSession.JsonAsync(closed)).GetProperty("detail").GetString(), StringComparison.Ordinal);
+        var missing = await client.GetAsync($"/matches/{matchId}/videos/uploads/{Guid.NewGuid()}");
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.Contains("Start a new upload", (await ManagementSession.JsonAsync(missing)).GetProperty("detail").GetString(), StringComparison.Ordinal);
 
         var sourceKey = await Seed.QueryAsync<string>(factory, "SELECT source_key FROM app.video WHERE id = @videoId", new { videoId });
         var stored = await ReadObjectAsync(factory, sourceKey);
         Assert.Equal(first.Concat(second), stored);
+    }
+
+    [Fact]
+    public async Task Out_of_sync_parts_can_be_resent_without_publishing_a_video()
+    {
+        await using var factory = await CreateAsync();
+        var (client, matchId) = await CoachWithMatchAsync(factory);
+        using var _ = client;
+        var uploadId = (await ManagementSession.JsonAsync(await client.SendAsync(
+            HttpMethod.Post, $"/matches/{matchId}/videos/uploads", new { fileName = "game.mkv", sizeBytes = 10L, contentType = "video/x-matroska" })))
+            .GetProperty("uploadId").GetGuid();
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PutPartAsync(matchId, uploadId, 1, Bytes(10, 1))).StatusCode);
+        var storedUpload = await factory.Services.GetRequiredService<UploadSessionService>().GetAsync(uploadId, TestContext.Current.CancellationToken);
+        Assert.NotNull(storedUpload);
+        var session = storedUpload.Value.Session;
+        var store = await MediaSeed.StoreAsync(factory);
+        using var replacement = new MemoryStream(Bytes(10, 2));
+        await store.UploadPartAsync(session.TargetKey, session.S3UploadId, 1, replacement, 10, TestContext.Current.CancellationToken);
+
+        var path = $"/matches/{matchId}/videos/uploads/{uploadId}/complete";
+        var incomplete = await client.SendAsync(HttpMethod.Post, path);
+        Assert.Equal(HttpStatusCode.Conflict, incomplete.StatusCode);
+        Assert.Equal([1], (await ManagementSession.JsonAsync(incomplete)).GetProperty("partsToResend").EnumerateArray().Select(p => p.GetInt32()));
+        Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.video"));
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PutPartAsync(matchId, uploadId, 1, Bytes(10, 2))).StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, (await client.SendAsync(HttpMethod.Post, path)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Large_uploads_keep_managed_memory_bounded_as_parts_stream()
+    {
+        await using var factory = await CreateAsync();
+        var (client, matchId) = await CoachWithMatchAsync(factory);
+        using var _ = client;
+        const int partCount = 24;
+        var uploads = $"/matches/{matchId}/videos/uploads";
+        var created = await client.SendAsync(HttpMethod.Post, uploads, new
+        {
+            fileName = "game.mkv",
+            sizeBytes = partCount * PartSize,
+            contentType = "video/x-matroska",
+        });
+        var uploadId = (await ManagementSession.JsonAsync(created)).GetProperty("uploadId").GetGuid();
+        var baseline = GC.GetTotalMemory(forceFullCollection: true);
+        var peak = baseline;
+        for (var part = 1; part <= partCount; part++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Put, $"{ClientSession.Prefix}{uploads}/{uploadId}/parts/{part}")
+            {
+                Content = new StreamContent(new MediaReadTests.PatternStream(PartSize, () => peak = Math.Max(peak, GC.GetTotalMemory(false)))),
+            };
+            request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+            using var response = await client.Client.SendAsync(request, TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        }
+
+        Assert.True(peak - baseline < 96L * 1024 * 1024, $"Managed memory grew by {(peak - baseline) / (1024 * 1024):N0} MiB during upload.");
+        Assert.Equal(HttpStatusCode.Accepted, (await client.SendAsync(HttpMethod.Post, $"{uploads}/{uploadId}/complete")).StatusCode);
     }
 
     [Fact]

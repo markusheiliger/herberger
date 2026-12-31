@@ -1,5 +1,5 @@
 name: Test Platform
-description: Run the Platform unit, integration and contract tests and the Management Web UI tests. Run Build Platform first.
+description: Run the Platform suites, Management Web UI tests and Compose performance checks. Run Build Platform first.
 
 runs:
   using: composite
@@ -9,10 +9,10 @@ runs:
       working-directory: src/platform
       run: dotnet test --project tests/unit/Herberger.Platform.UnitTests --no-build
 
-    - name: Integration tests
+    - name: Integration tests (30-minute limit)
       shell: bash
       working-directory: src/platform
-      run: dotnet test --project tests/integration/Herberger.Platform.IntegrationTests --no-build
+      run: bash "$GITHUB_ACTION_PATH/integration.sh"
 
     - name: Contract tests
       shell: bash
@@ -27,4 +27,8 @@ runs:
     - name: Management Web UI end-to-end tests
       shell: bash
       working-directory: src/platform/src/Herberger.Platform.ManagementUi
-      run: npx playwright install --with-deps chromium && npm run e2e
+      run: npm run e2e
+
+    - name: Compose stamp performance budgets
+      shell: bash
+      run: python3 src/platform/actions/test/performance.py

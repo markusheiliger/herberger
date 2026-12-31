@@ -14,9 +14,11 @@ public static class EmailServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(configuration);
         services.AddOptions<SmtpOptions>()
             .Bind(configuration.GetSection("Herberger:Smtp"))
-            .Configure(o => o.Password ??= configuration["smtp_password"])
+            .Configure(o => o.Password = configuration["smtp_password"])
             .Validate(o => !string.IsNullOrWhiteSpace(o.Host), "Herberger:Smtp:Host is required.")
             .Validate(o => !string.IsNullOrWhiteSpace(o.From), "Herberger:Smtp:From is required.")
+            .Validate(o => string.IsNullOrWhiteSpace(o.UserName) || !string.IsNullOrWhiteSpace(o.Password),
+                "The secret 'smtp_password' is missing or empty. Mount it to authenticate the configured SMTP username.")
             .ValidateOnStart();
         services.AddOptions<EmailOptions>()
             .Configure(o =>
@@ -27,9 +29,15 @@ public static class EmailServiceCollectionExtensions
                 }
 
                 o.ClubName = configuration["Herberger:Club:Name"] ?? o.ClubName;
+                o.PollInterval = configuration.GetValue("Herberger:Email:PollInterval", o.PollInterval);
                 o.DispatcherEnabled = !string.Equals(configuration["Herberger:Email:DispatcherEnabled"], "false", StringComparison.OrdinalIgnoreCase);
-            });
+            })
+            .Validate(o => o.PollInterval.TotalMilliseconds is >= 1 and <= uint.MaxValue - 1,
+                "Herberger:Email:PollInterval must be a positive interval supported by the dispatcher timer.")
+            .ValidateOnStart();
         services.AddSingleton<EmailOutbox>();
+        services.AddSingleton<JobFailureRecipientsEnqueuer>();
+        services.AddHostedService(sp => sp.GetRequiredService<JobFailureRecipientsEnqueuer>());
         services.AddSingleton<TemplateRenderer>();
         services.AddSingleton<ISmtpSender, MailKitSmtpSender>();
         services.AddSingleton<EmailDispatcher>();

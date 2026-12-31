@@ -60,21 +60,21 @@ public sealed class ResponseSchemaValidator
         var response = Resolve(responses[status.ToString(System.Globalization.CultureInfo.InvariantCulture)] ?? responses["default"]);
         if (response is null)
         {
-            return [$"{method} {template} does not _document status {status}."];
+            return [$"{method} {template} does not document status {status}."];
         }
 
         var media = (contentType ?? string.Empty).Split(';')[0].Trim();
         var content = response["content"] as JsonObject;
         if (content is null || content.Count == 0)
         {
-            return string.IsNullOrEmpty(body) || media.Length == 0 ? [] : [$"{method} {template} {status} documents no body."];
+            return string.IsNullOrEmpty(body) ? [] : [$"{method} {template} {status} documents no body."];
         }
 
         var matched = content.ContainsKey(media) ? media : content.ContainsKey(media.Split('/')[0] + "/*") ? media.Split('/')[0] + "/*" : "*/*";
         var schemaNode = content[matched]?["schema"];
         if (schemaNode is null)
         {
-            return [$"{method} {template} {status} does not _document content type '{media}'."];
+            return [$"{method} {template} {status} does not document content type '{media}'."];
         }
 
         if (!matched.EndsWith("json", StringComparison.Ordinal))

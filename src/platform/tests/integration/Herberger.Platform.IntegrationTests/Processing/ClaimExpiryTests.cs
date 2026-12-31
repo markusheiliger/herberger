@@ -1,5 +1,6 @@
 using System.Net;
 using Herberger.Platform.ContractTests.Infrastructure;
+using Herberger.Platform.Email.Outbox;
 using Herberger.Platform.IntegrationTests.Infrastructure;
 using Herberger.Platform.Processing.Jobs;
 using Microsoft.Extensions.DependencyInjection;
@@ -43,7 +44,12 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
         using var job = StaffSession.For(factory, credential);
 
         factory.Time.Advance(TimeSpan.FromMinutes(4));
-        var progress = await job.SendAsync(HttpMethod.Post, "/job/progress", new { percent = 10 });
+        using var request = new HttpRequestMessage(HttpMethod.Post, StaffSession.Prefix + "/job/progress")
+        {
+            Content = System.Net.Http.Json.JsonContent.Create(new { percent = 10 }),
+        };
+        request.Headers.Date = PlatformFactory.Start.AddYears(1);
+        using var progress = await job.Client.SendAsync(request, TestContext.Current.CancellationToken);
         Assert.Equal(PlatformFactory.Start.AddMinutes(9), (await ManagementSession.JsonAsync(progress)).GetProperty("claimExpiresAt").GetDateTimeOffset());
         factory.Time.Advance(TimeSpan.FromMinutes(4));
         Assert.Equal(0, await ExpireAsync(factory));
@@ -71,7 +77,7 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
         var (_, second) = await manager.ClaimAsync(jobId);
         using (var job = StaffSession.For(factory, second))
         {
-            Assert.Equal(HttpStatusCode.OK, (await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "failed", failureReason = "model crashed" })).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "failed" })).StatusCode);
         }
 
         Assert.Equal("available", await StateAsync(factory, jobId));
@@ -90,9 +96,22 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
             await Seed.QueryAsync<string>(factory, "SELECT failure_reason FROM app.job WHERE id = @jobId", new { jobId }));
         Assert.Equal(HttpStatusCode.Conflict, (await manager.SendAsync(HttpMethod.Post, $"/manager/jobs/{jobId}/claims")).StatusCode);
 
-        var recipients = await Seed.QueryAsync<string[]>(
-            factory, "SELECT array_agg(recipient::text) FROM app.email_delivery WHERE template = 'job-failed'");
         var administrator = await Seed.QueryAsync<string>(factory, "SELECT email::text FROM app.member WHERE display_name = 'Ada Admin'");
+        Assert.Equal(0L, await EmailsAsync(factory));
+        Assert.Equal(2L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.job_failure_recipient WHERE job_id = @jobId AND enqueued_at IS NULL AND captured_at = @now",
+            new { jobId, now = factory.Time.GetUtcNow() }));
+        await Seed.ExecuteAsync(factory, "UPDATE app.member SET notification_emails_enabled = (id = @mutedId)", new { mutedId = muted.Id });
+
+        var enqueuer = factory.Services.GetRequiredService<JobFailureRecipientsEnqueuer>();
+        Assert.Equal(1, await enqueuer.EnqueuePageAsync(1, TestContext.Current.CancellationToken));
+        Assert.Equal(1L, await EmailsAsync(factory));
+        await using var restarted = new PlatformFactory(factory.Dependencies, _manualWorkers);
+        var afterRestart = restarted.Services.GetRequiredService<JobFailureRecipientsEnqueuer>();
+        Assert.Equal(1, await afterRestart.EnqueuePageAsync(1, TestContext.Current.CancellationToken));
+        Assert.Equal(0, await afterRestart.EnqueuePageAsync(1, TestContext.Current.CancellationToken));
+
+        var recipients = await Seed.QueryAsync<string[]>(
+            restarted, "SELECT array_agg(recipient::text) FROM app.email_delivery WHERE template = 'job-failed'");
         Assert.Equal(
             new[] { administrator, notified.Email }.Order(StringComparer.OrdinalIgnoreCase),
             recipients.Order(StringComparer.OrdinalIgnoreCase),
@@ -132,5 +151,11 @@ public sealed class ClaimExpiryTests(PostgresFixture postgres, RustFsFixture obj
             postgres,
             objectStore,
             SmtpCaptureServer.UnreachablePort(),
-            sweep ? null : new Dictionary<string, string?> { ["Herberger:Jobs:ExpirySweepEnabled"] = "false" });
+            sweep ? null : _manualWorkers);
+
+    private static readonly Dictionary<string, string?> _manualWorkers = new()
+    {
+        ["Herberger:Jobs:ExpirySweepEnabled"] = "false",
+        ["Herberger:Jobs:FailureRecipientsSweepEnabled"] = "false",
+    };
 }

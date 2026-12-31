@@ -45,9 +45,8 @@ public static class AnalysesEndpoints
         group.MapGet("/matches/{matchId:guid}/analyses", ListAsync).Produces<PageResponse<AnalysisResponse>>();
         group.MapGet("/analyses/{analysisId:guid}", GetAsync).Produces<AnalysisResponse>();
         group.MapMethods("/artifacts/{artifactId:guid}", [HttpMethods.Get, HttpMethods.Head], StreamArtifactAsync)
-            .Produces(StatusCodes.Status200OK, contentType: "application/json")
-            .Produces(StatusCodes.Status200OK, contentType: "video/mp4")
-            .Produces(StatusCodes.Status206PartialContent, contentType: "video/mp4");
+            .Produces(StatusCodes.Status200OK, responseType: null, "application/json", "video/mp4")
+            .Produces(StatusCodes.Status206PartialContent, responseType: null, "application/json", "video/mp4");
         return group;
     }
 
@@ -82,7 +81,7 @@ public static class AnalysesEndpoints
         var (result, artifacts) = await database.ReadAsync(
             async s =>
             {
-                var analyses = await new ListMatchAnalysesQuery(matchId, page).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+                var analyses = await new ListMatchAnalysesQuery(matchId, http.GetCurrentMember().Id, page).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
                 var artifacts = await new ListAnalysisArtifactsQuery([.. analyses.Items.Select(a => a.Id)]).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
                 return (analyses, artifacts);
             },

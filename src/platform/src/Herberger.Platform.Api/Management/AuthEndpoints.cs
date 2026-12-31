@@ -1,5 +1,7 @@
 using Herberger.Platform.Api.Authentication;
+using Herberger.Platform.Api.Authorization;
 using Herberger.Platform.Api.Problems;
+using Herberger.Platform.Domain.Authorization;
 using Herberger.Platform.Domain.Members;
 using Herberger.Platform.Email;
 using Herberger.Platform.Email.Outbox;
@@ -36,7 +38,18 @@ public static class AuthEndpoints
     {
         if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrEmpty(request.Password))
         {
-            return FieldErrors.ForField(string.IsNullOrWhiteSpace(request.Email) ? "email" : "password", "Enter your email address and password.");
+            var errors = new Dictionary<string, string[]>();
+            if (string.IsNullOrWhiteSpace(request.Email))
+            {
+                errors["email"] = ["Enter your email address."];
+            }
+
+            if (string.IsNullOrEmpty(request.Password))
+            {
+                errors["password"] = ["Enter your password."];
+            }
+
+            return ProblemMapping.Validation(errors);
         }
 
         var member = await users.FindByEmailAsync(request.Email.Trim()).ConfigureAwait(false);
@@ -70,7 +83,7 @@ public static class AuthEndpoints
 
     private static async Task<IResult> ActivateAsync(
         string token, PasswordRequest request, UserManager<Member> users, PlatformDatabase database, MemberTokenService tokens,
-        TimeProvider time, CancellationToken cancellationToken)
+        TimeProvider time, HttpContext http, AccessDenialRecorder denials, CancellationToken cancellationToken)
     {
         var invalid = await ValidatePasswordAsync(users, request.Password).ConfigureAwait(false);
         if (invalid is not null)
@@ -95,7 +108,7 @@ public static class AuthEndpoints
             cancellationToken).ConfigureAwait(false);
         return activated
             ? TypedResults.NoContent()
-            : ProblemMapping.Problem(ProblemTypes.NotFound, LinkInvalid);
+            : await RejectedLinkAsync(http, denials).ConfigureAwait(false);
     }
 
     /// <summary>Always 202, so the response never reveals whether an address belongs to a member.</summary>
@@ -127,7 +140,7 @@ public static class AuthEndpoints
 
     private static async Task<IResult> ResetPasswordAsync(
         string token, PasswordRequest request, UserManager<Member> users, PlatformDatabase database, MemberTokenService tokens,
-        TimeProvider time, CancellationToken cancellationToken)
+        TimeProvider time, HttpContext http, AccessDenialRecorder denials, CancellationToken cancellationToken)
     {
         var invalid = await ValidatePasswordAsync(users, request.Password).ConfigureAwait(false);
         if (invalid is not null)
@@ -142,16 +155,12 @@ public static class AuthEndpoints
                 var member = memberId is null
                     ? null
                     : await GetMemberForAuthQuery.ById(memberId.Value).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-                if (member is not { Status: MemberStatus.Active })
+                if (member is null || !member.ChangePassword(users.PasswordHasher.HashPassword(member, request.Password!)).IsSuccess)
                 {
                     return false;
                 }
 
-                member.PasswordHash = users.PasswordHasher.HashPassword(member, request.Password!);
-                member.SecurityStamp = Member.NewSecurityStamp();
-                member.AccessFailedCount = 0;
-                member.LockoutEnd = null;
-                if (!await new SaveMemberAuthCommand(member).ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
+                if (!await new SaveMemberAuthCommand(member, member.Version).ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
                 {
                     return false;
                 }
@@ -163,7 +172,13 @@ public static class AuthEndpoints
             cancellationToken).ConfigureAwait(false);
         return reset
             ? TypedResults.NoContent()
-            : ProblemMapping.Problem(ProblemTypes.NotFound, LinkInvalid);
+            : await RejectedLinkAsync(http, denials).ConfigureAwait(false);
+    }
+
+    private static async Task<IResult> RejectedLinkAsync(HttpContext http, AccessDenialRecorder denials)
+    {
+        await denials.RecordAsync(http, DenialReason.Expired).ConfigureAwait(false);
+        return ProblemMapping.Problem(ProblemTypes.NotFound, LinkInvalid);
     }
 
     private static async Task<IResult?> ValidatePasswordAsync(UserManager<Member> users, string? password)

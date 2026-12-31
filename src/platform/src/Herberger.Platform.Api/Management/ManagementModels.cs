@@ -68,17 +68,22 @@ public sealed record AccessDenialResponse(Guid Id, DateTimeOffset OccurredAt, st
     }
 }
 
+/// <summary>The recorded delivery status of one retry.</summary>
+public sealed record EmailRetryReceiptResponse(string Status);
+
 public sealed record SignInRequest(string? Email, string? Password);
 
 public sealed record PasswordRequest(string? Password);
 
 public sealed record RecoveryRequest(string? Email);
 
-public sealed record InviteMemberRequest(string? Email, string? DisplayName, bool IsAdministrator);
+public sealed record InviteMemberRequest(string? Email, string? DisplayName, bool IsAdministrator, Guid? CreationId);
 
 public sealed record UpdateMemberRequest(bool IsAdministrator);
 
 public sealed record TeamNameRequest(string? Name);
+
+public sealed record CreateTeamRequest(string? Name, Guid? CreationId);
 
 public sealed record SetCoachesRequest(IReadOnlyList<Guid>? MemberIds);
 

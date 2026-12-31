@@ -1,6 +1,5 @@
 using Herberger.Platform.Persistence.Hosting;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -13,7 +12,7 @@ namespace Herberger.Platform.Processing.Jobs;
 /// themselves.
 /// </summary>
 public sealed partial class ClaimExpiryService(
-    IServiceProvider services, PlatformReadiness readiness, TimeProvider time, IConfiguration configuration, ILogger<ClaimExpiryService> logger)
+    JobCoordinator coordinator, PlatformReadiness readiness, TimeProvider time, IConfiguration configuration, ILogger<ClaimExpiryService> logger)
     : BackgroundService
 {
     public static readonly TimeSpan Interval = TimeSpan.FromSeconds(30);
@@ -31,11 +30,16 @@ public sealed partial class ClaimExpiryService(
         {
             try
             {
-                var expired = await services.GetRequiredService<JobCoordinator>().ExpireStaleClaimsAsync(stoppingToken).ConfigureAwait(false);
-                if (expired > 0)
+                int expired;
+                do
                 {
-                    LogExpired(logger, expired);
+                    expired = await coordinator.ExpireStaleClaimsAsync(stoppingToken).ConfigureAwait(false);
+                    if (expired > 0)
+                    {
+                        LogExpired(logger, expired);
+                    }
                 }
+                while (expired == 100);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

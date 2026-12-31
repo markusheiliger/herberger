@@ -55,25 +55,32 @@ public sealed class StaffCredentialHandler(
         var attempt = await database.ReadAsync(
             s => new GetAttemptByCredentialQuery(hash).ExecuteAsync(s, Context.RequestAborted),
             Context.RequestAborted).ConfigureAwait(false);
-        if (attempt is null || !IsUsable(attempt, now))
+        if (attempt is null)
         {
             return AuthenticateResult.Fail("The job credential is unknown or no longer valid.");
         }
 
         Context.Items[AttemptKey] = attempt;
-        return Success(attempt.Id, "job");
+        return IsUsable(attempt, now)
+            ? Success(attempt.Id, "job")
+            : AuthenticateResult.Fail("The job credential is unknown or no longer valid.");
     }
 
     private bool IsUsable(JobAttemptRow attempt, DateTimeOffset now)
     {
-        if (attempt.EndedAt is null)
+        if (!attempt.ManagerActive)
         {
-            return !JobAttempt.IsExpired(attempt.ClaimedAt, attempt.LastProgressAt, now);
+            return false;
         }
 
-        return attempt.OutcomePayload is not null
-            && HttpMethods.IsPost(Request.Method)
-            && Request.Path.Equals(Routing.ApiRoutes.StaffJob + "/outcome", StringComparison.Ordinal);
+        if (attempt.OutcomePayload is not null && Context.GetEndpoint()?.Metadata.GetMetadata<ReplayJobOutcome>() is not null)
+        {
+            return true;
+        }
+
+        return attempt.EndedAt is null
+            && !attempt.AnalysisWithdrawn
+            && !JobAttempt.IsExpired(attempt.ClaimedAt, attempt.LastProgressAt, now);
     }
 
     private AuthenticateResult Success(Guid id, string kind)
@@ -86,6 +93,9 @@ public sealed class StaffCredentialHandler(
         return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name));
     }
 }
+
+/// <summary>Marks the only route that can authenticate a job credential to replay a stored outcome.</summary>
+internal sealed class ReplayJobOutcome;
 
 public static class StaffCredentialExtensions
 {

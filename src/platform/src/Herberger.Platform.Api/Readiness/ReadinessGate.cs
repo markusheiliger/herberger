@@ -1,3 +1,5 @@
+using System.Text.Json;
+using Herberger.Platform.Api.Initialization;
 using Herberger.Platform.Persistence.Migrations;
 using Herberger.Platform.Storage;
 using Npgsql;
@@ -34,23 +36,40 @@ public sealed class DependencyReadinessProbe(NpgsqlDataSource dataSource, Object
 }
 
 /// <summary>
-/// Decides whether the Platform may serve requests: the database must be at exactly the migration version this
-/// build ships, and PostgreSQL and the object store must be reachable (FR-035, FR-039).
+/// Opens the gate only after the current startup succeeds and both dependencies pass their probes.
+/// After opening, dependency outages are handled by affected operations, but bootstrap is still checked.
 /// </summary>
-public sealed class ReadinessGate(IReadinessProbe probe) : IDisposable
+public sealed class ReadinessGate(IReadinessProbe probe, IConfiguration configuration, IHostEnvironment environment) : IDisposable
 {
-    private static readonly TimeSpan _recheckInterval = TimeSpan.FromSeconds(1);
     private readonly SemaphoreSlim _checking = new(1, 1);
-    private volatile bool _schemaConfirmed;
+    private readonly string? _directory = StartupMarker.GetDirectory(configuration, environment);
+    private readonly string? _startupId = configuration["Herberger:Bootstrap:StartupId"];
+    private volatile bool _opened;
     private long _lastCheckTicks;
-    private ReadinessReport _last = new(ReadinessReport.Initializing, null);
 
-    /// <summary>Whether the schema has been confirmed once; it cannot go back, so later requests skip the check.</summary>
-    public bool SchemaConfirmed => _schemaConfirmed;
-
-    /// <summary>Runs every check now.</summary>
+    /// <summary>Checks bootstrap first, then the schema and dependencies for the readiness report.</summary>
     public async Task<ReadinessReport> CheckAsync(CancellationToken cancellationToken)
     {
+        await _checking.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await CheckCoreAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _checking.Release();
+        }
+    }
+
+    private async Task<ReadinessReport> CheckCoreAsync(CancellationToken cancellationToken)
+    {
+        if (await CheckBootstrapAsync(cancellationToken).ConfigureAwait(false) is { } bootstrap)
+        {
+            _opened = false;
+            return bootstrap;
+        }
+
+        Interlocked.Exchange(ref _lastCheckTicks, Environment.TickCount64);
         long? version;
         try
         {
@@ -58,37 +77,45 @@ public sealed class ReadinessGate(IReadinessProbe probe) : IDisposable
         }
         catch (Exception ex) when (ex is NpgsqlException or TimeoutException or System.Net.Sockets.SocketException)
         {
-            return Remember(new ReadinessReport(ReadinessReport.DependencyUnavailable, "postgres"));
+            return new ReadinessReport(ReadinessReport.DependencyUnavailable, "postgres");
         }
 
         if (version is null)
         {
-            return Remember(new ReadinessReport(ReadinessReport.Initializing, "migrations"));
+            _opened = false;
+            return new ReadinessReport(ReadinessReport.Initializing, "migrations");
         }
 
         if (version != MigrationRunner.LatestVersion)
         {
-            return Remember(new ReadinessReport(ReadinessReport.InitializationFailed, "migrations"));
+            _opened = false;
+            return new ReadinessReport(ReadinessReport.InitializationFailed, "migrations");
         }
 
-        _schemaConfirmed = true;
         if (!await probe.IsObjectStoreAvailableAsync(cancellationToken).ConfigureAwait(false))
         {
-            return Remember(new ReadinessReport(ReadinessReport.DependencyUnavailable, "object-store"));
+            return new ReadinessReport(ReadinessReport.DependencyUnavailable, "object-store");
         }
 
-        return Remember(new ReadinessReport(ReadinessReport.Ready, null));
+        _opened = true;
+        return new ReadinessReport(ReadinessReport.Ready, null);
     }
 
-    /// <summary>For ordinary requests: true once the schema is confirmed; otherwise re-checks at most once a second.</summary>
+    /// <summary>Rechecks the startup marker for ordinary requests, even after the gate has opened.</summary>
     public async Task<bool> AllowsRequestsAsync(CancellationToken cancellationToken)
     {
-        if (_schemaConfirmed)
+        if (await CheckBootstrapAsync(cancellationToken).ConfigureAwait(false) is not null)
+        {
+            _opened = false;
+            return false;
+        }
+
+        if (_opened)
         {
             return true;
         }
 
-        if (Environment.TickCount64 - Interlocked.Read(ref _lastCheckTicks) < _recheckInterval.TotalMilliseconds)
+        if (Environment.TickCount64 - Interlocked.Read(ref _lastCheckTicks) < 1_000)
         {
             return false;
         }
@@ -96,9 +123,9 @@ public sealed class ReadinessGate(IReadinessProbe probe) : IDisposable
         await _checking.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (!_schemaConfirmed && Environment.TickCount64 - Interlocked.Read(ref _lastCheckTicks) >= _recheckInterval.TotalMilliseconds)
+            if (!_opened && Environment.TickCount64 - Interlocked.Read(ref _lastCheckTicks) >= 1_000)
             {
-                await CheckAsync(cancellationToken).ConfigureAwait(false);
+                await CheckCoreAsync(cancellationToken).ConfigureAwait(false);
             }
         }
         finally
@@ -106,17 +133,38 @@ public sealed class ReadinessGate(IReadinessProbe probe) : IDisposable
             _checking.Release();
         }
 
-        return _schemaConfirmed;
+        return _opened;
     }
-
-    public ReadinessReport Last => _last;
 
     public void Dispose() => _checking.Dispose();
 
-    private ReadinessReport Remember(ReadinessReport report)
+    private async Task<ReadinessReport?> CheckBootstrapAsync(CancellationToken cancellationToken)
     {
-        _last = report;
-        Interlocked.Exchange(ref _lastCheckTicks, Environment.TickCount64);
-        return report;
+        if (_directory is null)
+        {
+            // Aspire waits for its separate initialization process before starting the Platform.
+            return null;
+        }
+
+        try
+        {
+            var marker = await StartupMarker.ReadAsync(Path.Combine(_directory, StartupMarker.ResultFile), cancellationToken).ConfigureAwait(false);
+            if (marker.StartupId != _startupId || marker.State == StartupMarker.Running)
+            {
+                return new ReadinessReport(ReadinessReport.Initializing, "bootstrap");
+            }
+
+            return marker.State == StartupMarker.Succeeded
+                ? null
+                : new ReadinessReport(ReadinessReport.InitializationFailed, marker.FailedStep ?? "bootstrap");
+        }
+        catch (FileNotFoundException)
+        {
+            return new ReadinessReport(ReadinessReport.Initializing, "bootstrap");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return new ReadinessReport(ReadinessReport.DependencyUnavailable, "bootstrap");
+        }
     }
 }

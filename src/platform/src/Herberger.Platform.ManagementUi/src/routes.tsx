@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Navigate, Route, Routes, useLocation } from 'react-router';
+import { Link, Navigate, Route, Routes, useLocation } from 'react-router';
 import { PageTitle } from './components/PageTitle';
 import { AccessDenials } from './pages/AccessDenials';
 import { Analyses } from './pages/Analyses';
@@ -97,11 +97,21 @@ export function AppRoutes() {
 }
 
 function RequireAdministrator({ children }: { children: ReactNode }) {
-  const { state } = useSession();
+  const { state, refresh } = useSession();
   const location = useLocation();
   switch (state.kind) {
     case 'loading':
       return <p aria-live="polite">Loading…</p>;
+    case 'unavailable':
+      return (
+        <>
+          <PageTitle title="Session unavailable" />
+          <p role="alert">{state.error}</p>
+          <button type="button" onClick={() => void refresh()}>
+            Check session again
+          </button>
+        </>
+      );
     case 'signed-out':
       return <Navigate to="/sign-in" replace state={{ returnTo: location.pathname }} />;
     case 'no-permission':
@@ -115,7 +125,8 @@ function NotFound() {
   return (
     <>
       <PageTitle title="Page not found" />
-      <p>There is no page at this address. Use the menu to go to a section of club administration.</p>
+      <p>There is no page at this address.</p>
+      <Link to="/">Back to club administration</Link>
     </>
   );
 }

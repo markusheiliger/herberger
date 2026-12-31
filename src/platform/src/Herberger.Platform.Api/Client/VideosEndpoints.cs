@@ -1,6 +1,7 @@
 using Herberger.Platform.Api.Authentication;
 using Herberger.Platform.Api.Authorization;
 using Herberger.Platform.Api.Configuration;
+using Herberger.Platform.Api.Hosting;
 using Herberger.Platform.Api.Http;
 using Herberger.Platform.Api.Media;
 using Herberger.Platform.Api.Problems;
@@ -23,6 +24,7 @@ namespace Herberger.Platform.Api.Client;
 /// </summary>
 public static class VideosEndpoints
 {
+    private const string UploadNotFound = "This upload doesn't exist or you don't have access to it. Start a new upload if you still have access to the match.";
     private const string Uploads = "/matches/{matchId:guid}/videos/uploads";
 
     public static RouteGroupBuilder MapClientVideos(this RouteGroupBuilder group)
@@ -30,6 +32,7 @@ public static class VideosEndpoints
         ArgumentNullException.ThrowIfNull(group);
         group.MapPost(Uploads, CreateUploadAsync).Produces<UploadCreatedResponse>(StatusCodes.Status201Created);
         group.MapPut(Uploads + "/{uploadId:guid}/parts/{partNumber:int}", PutPartAsync)
+            .WithBinaryRequestBody()
             .Produces(StatusCodes.Status204NoContent)
             .WithMetadata(new RequestSizeLimitAttribute(UploadSessionService.MaxPartSize));
         group.MapGet(Uploads + "/{uploadId:guid}", GetUploadAsync).Produces<UploadProgressResponse>();
@@ -71,7 +74,7 @@ public static class VideosEndpoints
         var owned = await OwnedUploadAsync(matchId, uploadId, http, database, uploads, cancellationToken).ConfigureAwait(false);
         if (owned is null)
         {
-            return await Denials.NotFoundAsync(http).ConfigureAwait(false);
+            return await Denials.NotFoundAsync(http, UploadNotFound).ConfigureAwait(false);
         }
 
         return await uploads.PutPartAsync(owned.Value.Session, partNumber, http.Request, cancellationToken).ConfigureAwait(false)
@@ -84,7 +87,7 @@ public static class VideosEndpoints
         var owned = await OwnedUploadAsync(matchId, uploadId, http, database, uploads, cancellationToken).ConfigureAwait(false);
         return owned is { } found
             ? TypedResults.Ok(UploadProgressResponse.From(found.Session, found.Parts))
-            : await Denials.NotFoundAsync(http).ConfigureAwait(false);
+            : await Denials.NotFoundAsync(http, UploadNotFound).ConfigureAwait(false);
     }
 
     private static async Task<IResult> CompleteUploadAsync(
@@ -93,7 +96,7 @@ public static class VideosEndpoints
     {
         if (await OwnedUploadAsync(matchId, uploadId, http, database, uploads, cancellationToken).ConfigureAwait(false) is null)
         {
-            return await Denials.NotFoundAsync(http).ConfigureAwait(false);
+            return await Denials.NotFoundAsync(http, UploadNotFound).ConfigureAwait(false);
         }
 
         var memberId = http.GetCurrentMember().Id;
@@ -127,10 +130,9 @@ public static class VideosEndpoints
             await intake.StartAsync(videoId).ConfigureAwait(false);
         }
 
-        var row = await database.ReadAsync(s => new GetVideoQuery(videoId, null).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
         return TypedResults.Accepted(
             $"{Routing.ApiRoutes.Client}/videos/{videoId}",
-            new VideoUploadCompletedResponse(videoId, row?.InspectionState ?? EnumText.ToText(InspectionState.Pending)));
+            new VideoUploadCompletedResponse(videoId, EnumText.ToText(InspectionState.Pending)));
     }
 
     private static async Task<IResult> CancelUploadAsync(
@@ -139,7 +141,7 @@ public static class VideosEndpoints
         var owned = await OwnedUploadAsync(matchId, uploadId, http, database, uploads, cancellationToken).ConfigureAwait(false);
         if (owned is null)
         {
-            return await Denials.NotFoundAsync(http).ConfigureAwait(false);
+            return await Denials.NotFoundAsync(http, UploadNotFound).ConfigureAwait(false);
         }
 
         return await uploads.AbortAsync(owned.Value.Session, cancellationToken).ConfigureAwait(false) ?? TypedResults.NoContent();

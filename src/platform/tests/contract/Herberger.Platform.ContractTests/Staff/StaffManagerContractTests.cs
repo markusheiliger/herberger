@@ -35,7 +35,10 @@ public sealed class StaffManagerContractTests(PostgresFixture postgres, RustFsFi
         using var manager = StaffSession.For(factory, secret);
         var me = await manager.GetAsync("/manager/me");
         await _contract.AssertMatchesAsync(me);
-        Assert.Equal("Garage rig", (await ManagementSession.JsonAsync(me)).GetProperty("displayName").GetString());
+        var ownRegistration = await ManagementSession.JsonAsync(me);
+        Assert.Equal(managerId, ownRegistration.GetProperty("id").GetGuid());
+        Assert.Equal("Garage rig", ownRegistration.GetProperty("displayName").GetString());
+        Assert.Equal("active", ownRegistration.GetProperty("status").GetString());
 
         var available = await manager.GetAsync("/manager/jobs/available");
         await _contract.AssertMatchesAsync(available);
@@ -57,6 +60,7 @@ public sealed class StaffManagerContractTests(PostgresFixture postgres, RustFsFi
         Assert.Equal(HttpStatusCode.Created, claimed.StatusCode);
         var claim = await ManagementSession.JsonAsync(claimed);
         Assert.StartsWith("hj_", claim.GetProperty("jobCredential").GetString(), StringComparison.Ordinal);
+        Assert.Matches("^[0-9a-f]{32}$", claim.GetProperty("traceId").GetString()!);
         Assert.Equal("https://club.example.org", claim.GetProperty("platformBaseUrl").GetString());
         Assert.Equal(PlatformFactory.Start.AddMinutes(5), claim.GetProperty("claimExpiresAt").GetDateTimeOffset());
 
@@ -79,6 +83,36 @@ public sealed class StaffManagerContractTests(PostgresFixture postgres, RustFsFi
         var attempt = Assert.Single((await ManagementSession.JsonAsync(attempts)).GetProperty("items").EnumerateArray());
         Assert.Equal("failed", attempt.GetProperty("result").GetString());
         Assert.Equal("released by Manager", attempt.GetProperty("failureReason").GetString());
+    }
+
+    [Fact]
+    public async Task An_exact_registration_lookup_does_not_replay_the_secret()
+    {
+        await using var factory = await CreateAsync();
+        var club = await StaffSeed.ClubAsync(factory, [1]);
+        using var admin = await ManagementSession.SignInAsync(factory, club.Administrator);
+        var registrationId = Guid.NewGuid();
+        var request = new { registrationId, displayName = "Garage rig", contactEmail = "rig@example.net" };
+        using var create = await admin.SendAsync(HttpMethod.Post, "/staff-managers", request);
+        await _management.AssertMatchesAsync(create);
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        var registered = await ManagementSession.JsonAsync(create);
+        Assert.Equal(registrationId, registered.GetProperty("id").GetGuid());
+        var secret = registered.GetProperty("secret").GetString()!;
+
+        using var duplicate = await admin.SendAsync(HttpMethod.Post, "/staff-managers", request with { displayName = "Replacement" });
+        await _management.AssertMatchesAsync(duplicate);
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+        Assert.DoesNotContain(secret, await duplicate.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
+
+        using var response = await admin.GetAsync($"/staff-managers/{registrationId}");
+        await _management.AssertMatchesAsync(response);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var recovered = await ManagementSession.JsonAsync(response);
+        Assert.Equal(request.displayName, recovered.GetProperty("displayName").GetString());
+        Assert.False(recovered.TryGetProperty("secret", out _));
+        using var manager = StaffSession.For(factory, secret);
+        Assert.Equal(HttpStatusCode.OK, (await manager.GetAsync("/manager/me")).StatusCode);
     }
 
     [Fact]

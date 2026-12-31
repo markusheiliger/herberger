@@ -15,8 +15,7 @@ public sealed class AnalysisNotificationTests(PostgresFixture postgres, RustFsFi
     {
         await using var factory = await AnalysisWorkflowTests.CreateAsync(postgres, objectStore);
         using var club = await AnalysisDriver.ClubAsync(factory);
-        var otherCoach = await Seed.MemberAsync(factory, "Olga Other", false);
-        await Seed.ExecuteAsync(factory, "INSERT INTO app.team_assignment (team_id, member_id, assigned_at) VALUES (@TeamId, @Id, now())", new { club.TeamId, otherCoach.Id });
+        await AssignOtherCoachAsync(factory, club.TeamId);
         var analysisId = await club.RequestAsync();
 
         var detection = await club.WaitForJobAsync(analysisId, "detection");
@@ -39,6 +38,7 @@ public sealed class AnalysisNotificationTests(PostgresFixture postgres, RustFsFi
     {
         await using var factory = await AnalysisWorkflowTests.CreateAsync(postgres, objectStore);
         using var club = await AnalysisDriver.ClubAsync(factory);
+        await AssignOtherCoachAsync(factory, club.TeamId);
         var analysisId = await club.RequestAsync();
         var jobId = await club.WaitForJobAsync(analysisId, "detection");
 
@@ -74,4 +74,13 @@ public sealed class AnalysisNotificationTests(PostgresFixture postgres, RustFsFi
     private static async Task<string[]> RecipientsAsync(PlatformFactory factory, string template) =>
         await Seed.QueryAsync<string[]?>(
             factory, "SELECT array_agg(recipient::text) FROM app.email_delivery WHERE template = @template", new { template }) ?? [];
+
+    private static async Task AssignOtherCoachAsync(PlatformFactory factory, Guid teamId)
+    {
+        var otherCoach = await Seed.MemberAsync(factory, "Olga Other", false);
+        await Seed.ExecuteAsync(
+            factory,
+            "INSERT INTO app.team_assignment (team_id, member_id, assigned_at) VALUES (@teamId, @Id, now())",
+            new { teamId, otherCoach.Id });
+    }
 }

@@ -17,7 +17,4 @@ public static class AccessPolicy
     /// <summary>A member reaches a team on Client endpoints only when assigned to it and it isn't archived.</summary>
     public static bool MayAccessTeam(bool isAssigned, bool teamArchived) => isAssigned && !teamArchived;
 
-    /// <summary>Matches, videos, analyses and artifacts follow their team, and are hidden when archived or deleted.</summary>
-    public static bool MayAccessTeamContent(bool isAssigned, bool teamArchived, bool contentHidden) =>
-        MayAccessTeam(isAssigned, teamArchived) && !contentHidden;
 }

@@ -12,23 +12,36 @@ const failed = {
   recipient: 'new@example.org',
   status: 'failed',
   attemptCount: 4,
-  lastError: 'Relay refused the connection.',
+  lastError: 'Delivery uncertain',
   createdAt: '2026-01-01T10:00:00Z',
 };
 
-test('failed deliveries are listed by default and can be retried', async () => {
+test('an uncertain delivery can be retried and its exact receipt followed', async () => {
   const calls = fakeApi([
     { path: '/me', body: administrator },
-    { path: '/email-deliveries', body: page([failed]) },
+    { path: '/email-deliveries', body: () => page(calls.some((call) => call.method === 'POST') ? [] : [failed]) },
     { method: 'POST', path: `/email-deliveries/${failed.id}/retry`, status: 202 },
+    {
+      path: /\/retries\//,
+      body: () => ({
+        status: calls.filter((call) => call.path.includes('/retries/')).length === 1 ? 'queued' : 'sent',
+      }),
+    },
   ]);
   const user = userEvent.setup();
   renderApp('/email-deliveries');
-  expect(await screen.findByRole('cell', { name: 'Relay refused the connection.' })).toBeInTheDocument();
+  expect(await screen.findByRole('cell', { name: 'Delivery uncertain' })).toBeInTheDocument();
   expect(calls[1]?.path).toContain('status=failed');
   await user.click(screen.getByRole('button', { name: 'Retry email to new@example.org' }));
   expect(await screen.findByRole('status')).toHaveTextContent('The email to new@example.org is queued again.');
-  expect(screen.getByRole('cell', { name: 'Queued' })).toBeInTheDocument();
+  const operationId = new URLSearchParams(calls.find((call) => call.method === 'POST')?.path.split('?')[1]).get(
+    'operationId',
+  );
+  expect(operationId).toMatch(/^[0-9a-f-]{36}$/);
+  const path = `/email-deliveries/${failed.id}/retries/${operationId}`;
+  expect(calls.filter((call) => call.path.includes('/retries/')).map((call) => call.path)).toEqual([path]);
+  await user.click(screen.getByRole('button', { name: /Check retry status/ }));
+  expect(await screen.findByText('new@example.org: Sent')).toHaveFocus();
 });
 
 test('no failed deliveries means nothing to do', async () => {
@@ -38,6 +51,22 @@ test('no failed deliveries means nothing to do', async () => {
   ]);
   renderApp('/email-deliveries');
   expect(await screen.findByText('No email has failed. Nothing needs your attention.')).toBeInTheDocument();
+});
+
+test('an empty email delivery filter updates the existing live status without moving focus', async () => {
+  fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/email-deliveries', body: page([failed]) },
+    { path: /^\/email-deliveries\?status=sent&/, body: page([]) },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/email-deliveries');
+  const status = await screen.findByText('1 shown');
+  const filter = screen.getByLabelText('Show');
+  await user.selectOptions(filter, 'sent');
+  expect(await screen.findByText('There are no email deliveries to show.')).toBe(status);
+  expect(status).toHaveAttribute('aria-live', 'polite');
+  expect(filter).toHaveFocus();
 });
 
 test('access denials are listed with readable reasons', async () => {

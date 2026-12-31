@@ -95,6 +95,39 @@ public sealed class AccessDenialRecordingTests(PostgresFixture postgres, RustFsF
         Assert.Single(await DenialsAsync(factory));
     }
 
+    [Fact]
+    public async Task Denial_is_retried_after_a_transient_database_failure_and_survives_restart()
+    {
+        PlatformDependencies dependencies;
+        await using (var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort()))
+        {
+            dependencies = factory.Dependencies;
+            await using var connection = await factory.Services.GetRequiredService<PlatformDatabase>().DataSource
+                .OpenConnectionAsync(TestContext.Current.CancellationToken);
+            await connection.ExecuteAsync("""
+                CREATE SEQUENCE app.test_denial_attempt;
+                CREATE FUNCTION app.fail_first_denial() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF nextval('app.test_denial_attempt') = 1 THEN
+                        RAISE EXCEPTION 'Simulated transient failure' USING ERRCODE = '40001';
+                    END IF;
+                    RETURN NEW;
+                END;
+                $$;
+                CREATE TRIGGER test_denial_attempt BEFORE INSERT ON app.access_denial
+                FOR EACH ROW EXECUTE FUNCTION app.fail_first_denial();
+                """);
+            var context = NewContext(factory, new ClaimsPrincipal(new ClaimsIdentity()));
+            await Handle(factory, context, PolicyAuthorizationResult.Challenge());
+            Assert.Equal(401, context.Response.StatusCode);
+            Assert.Equal(2L, await connection.ExecuteScalarAsync<long>("SELECT last_value FROM app.test_denial_attempt"));
+        }
+
+        await using var restarted = new PlatformFactory(dependencies);
+        Assert.Equal(("anonymous", (Guid?)null, $"GET /{Template}", "unauthenticated"),
+            Assert.Single(await DenialsAsync(restarted)));
+    }
+
     private static DefaultHttpContext NewContext(PlatformFactory factory, ClaimsPrincipal user)
     {
         var context = new DefaultHttpContext { RequestServices = factory.Services.CreateScope().ServiceProvider, User = user };

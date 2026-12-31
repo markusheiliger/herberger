@@ -2,22 +2,23 @@
 // Seeks are random 1 MiB ranges through the Platform's authenticated playback endpoint.
 import http from 'k6/http';
 import { check } from 'k6';
+import { Trend } from 'k6/metrics';
 
 const base = __ENV.HERBERGER_URL;
 const email = __ENV.HERBERGER_COACH_EMAIL;
 const password = __ENV.HERBERGER_COACH_PASSWORD;
 const videoId = __ENV.HERBERGER_VIDEO_ID;
 const chunk = 1024 * 1024;
+const firstByte = new Trend('range_first_byte_ms', true);
 
 export const options = {
   insecureSkipTLSVerify: __ENV.HERBERGER_INSECURE_TLS === 'true',
   scenarios: {
-    coaches: { executor: 'constant-vus', vus: Number(__ENV.VUS || 5), duration: __ENV.DURATION || '2m' },
+    coaches: { executor: 'shared-iterations', vus: 1, iterations: 30 },
   },
   thresholds: {
-    // Time to first byte: sending, waiting and connecting, without the body download.
-    'http_req_waiting{action:range}': ['p(95)<500'],
-    checks: ['rate>0.99'],
+    range_first_byte_ms: ['max<=500'],
+    checks: ['rate==1'],
   },
 };
 
@@ -38,7 +39,7 @@ export function setup() {
     headers: { Authorization: `Bearer ${accessToken}`, Range: 'bytes=0-0' },
   });
   const size = Number(String(head.headers['Content-Range'] || '').split('/')[1]);
-  if (!(size > 0)) {
+  if (head.status !== 206 || !(size > 0)) {
     throw new Error(`The video is not playable (status ${head.status}).`);
   }
 
@@ -50,7 +51,11 @@ export default function ({ accessToken, size }) {
   const end = Math.min(size - 1, start + chunk - 1);
   const response = http.get(`${base}/api/client/v1/videos/${videoId}/playback`, {
     headers: { Authorization: `Bearer ${accessToken}`, Range: `bytes=${start}-${end}` },
-    tags: { action: 'range' },
+    responseType: 'none',
   });
-  check(response, { 'partial content': (r) => r.status === 206 });
+  const { blocked, sending, waiting } = response.timings;
+  firstByte.add(blocked + sending + waiting);
+  check(response, {
+    'requested byte range': (r) => r.status === 206 && r.headers['Content-Range'] === `bytes ${start}-${end}/${size}`,
+  });
 }

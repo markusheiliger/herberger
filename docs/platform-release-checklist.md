@@ -1,9 +1,8 @@
 # Platform release checklist
 
-Every Platform release publishes exactly what it tested, and claims nothing else
+Every Platform release publishes the exact combinations it tested and claims nothing else
 (constitution Principle IV, FR-045). Copy this checklist into the release notes and fill it in.
-A combination that isn't listed under **Tested combinations** is not supported by that release,
-however similar it is to one that is.
+List failed combinations as failed; neither those nor untested combinations qualify as supported.
 
 ## Before the release
 
@@ -16,6 +15,8 @@ however similar it is to one that is.
       measured numbers and the hardware are recorded below.
 - [ ] The Management Web UI was reviewed against [UX conventions](ux-conventions.md) and
       WCAG 2.2 AA.
+- [ ] The release acceptance checks below have recorded results. A club-network result applies
+      only to the club and playback setup tested.
 - [ ] The release notes, READMEs and operator documentation describe only what this release
       built and tested. No document calls an untested combination "supported".
 
@@ -23,17 +24,59 @@ however similar it is to one that is.
 
 List one row per combination you actually ran. Leave out anything you didn't run.
 
-| Host OS and version | CPU architecture | Container engine and version | Compose version | Object store | SMTP relay | Result |
-|---------------------|------------------|------------------------------|-----------------|--------------|------------|--------|
-| | | | | | | |
+| Host OS and version | CPU architecture | Container engine and version | Compose version | Object store and version | SMTP relay and TLS mode | Platform image digest | Result |
+|---------------------|------------------|------------------------------|-----------------|--------------------------|-------------------------|-----------------------|--------|
+| | | | | | | | |
 
 ## Measured performance
 
-| Combination (row above) | Hardware | Management actions p95 | Range read first byte p95 | Platform memory peak |
-|-------------------------|----------|------------------------|---------------------------|----------------------|
-| | | | | |
+| Combination (row above) | Hardware | Management actions p95 | Network profile | Slowest range first byte | Slowest playback start | Slowest seek start | Platform memory peak |
+|-------------------------|----------|------------------------|-----------------|--------------------------|------------------------|--------------------|----------------------|
+| | | | | | | | |
 
 These are measurements on the listed hardware, not guarantees for other hardware.
+
+## Release acceptance
+
+Record these checks at the Release level, not as merge gates. See the
+[Platform quickstart](../specs/20261221-210832-herberger-platform/quickstart.md#7-release-acceptance-checks)
+for the procedures.
+
+### Operator time to readiness (SC-002)
+
+An operator follows the deployment runbook without help on a clean setup. Pass when the stamp
+reports ready in under 30 minutes.
+
+| Date | Checked by | Machine and Docker version | Time to ready | Result |
+|------|------------|----------------------------|---------------|--------|
+| | | | | |
+
+### Assistive-technology review (SC-007)
+
+Review every UI page with a screen reader, including focus order, labels and error text. Record
+findings; pass when no WCAG 2.2 AA failure remains.
+
+| Date | Checked by | Browser and assistive technology | Findings | Result |
+|------|------------|----------------------------------|----------|--------|
+| | | | | |
+
+### Unassisted member management (SC-008)
+
+A first-time administrator invites a member, assigns them to an existing team and later
+revokes access. Pass when the combined active time is under three minutes without help.
+
+| Date | Checked by | Administrator | Combined active time | Result |
+|------|------------|---------------|----------------------|--------|
+| | | | | |
+
+### Media latency on the club network (SC-005)
+
+On the club network, a coach starts playback in the Client and seeks to three different
+positions. Pass when playback and every seek begin within two seconds.
+
+| Date | Club | Network and playback device | Slowest start | Result |
+|------|------|-----------------------------|---------------|--------|
+| | | | | |
 
 ## Not qualified by this release
 

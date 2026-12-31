@@ -6,9 +6,10 @@ Management Web UI, PostgreSQL persistence, private object storage, embedded Work
 processing coordination and email delivery. It runs as one Docker Compose stamp per club; Aspire
 orchestrates it for local development only.
 
-What is built is covered by the unit, contract, integration and Management Web UI suites under
-[tests](tests/README.md). Building and testing it doesn't qualify any host, CPU architecture or
-container engine: each release lists the combinations it tested
+The [test suites](tests/README.md) cover domain rules, live HTTP contracts, real PostgreSQL and
+RustFS, initialization and restart recovery, and the Management Web UI. The test action also
+checks timing and resource budgets on a disposable Compose stamp. These checks don't qualify
+any host, CPU architecture or container engine: each release lists the combinations it tested
 ([release checklist](../../docs/platform-release-checklist.md)).
 
 Back to the [source overview](../README.md).
@@ -35,3 +36,17 @@ separate service or container.
 
 Contracts the Platform publishes to other blocks live in
 [`src/shared/platform-api`](../shared/platform-api/README.md), not in this folder.
+
+## Reproduce the Platform CI checks locally
+
+Start from a clean checkout on Linux with Docker running. From the repository root, run the
+local commands in these block-action guides in order:
+
+1. [Prepare](actions/prepare/README.md): install the prerequisites, restore packages and install
+   Playwright Chromium.
+2. [Build](actions/build/README.md): check .NET formatting and warnings, lint and typecheck the
+   UI, build both, then build and check the local `herberger-platform:ci` image.
+3. [Test](actions/test/README.md): trust the local HTTPS development certificate first, then run
+   the unit, integration, contract, UI and end-to-end suites and the Compose performance gate.
+
+The image publishing step on `main` is not a local check and requires registry credentials.

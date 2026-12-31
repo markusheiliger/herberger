@@ -34,6 +34,8 @@ paths:
           $ref: "#/components/responses/ValidationFailed"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /auth/refresh:
     post:
       operationId: refreshToken
@@ -56,10 +58,12 @@ paths:
           $ref: "#/components/responses/ValidationFailed"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /auth/logout:
     post:
       operationId: logout
-      summary: Revoke a refresh token.
+      summary: Revoke a refresh token without an access token; unknown or expired refresh tokens also return 204.
       security: []
       requestBody:
         required: true
@@ -72,6 +76,8 @@ paths:
           description: Signed out
         "400":
           $ref: "#/components/responses/ValidationFailed"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /me:
     get:
       operationId: getMe
@@ -110,6 +116,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /teams:
     get:
       operationId: listTeams
@@ -178,6 +186,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /matches/{matchId}:
     parameters:
       - $ref: "#/components/parameters/MatchId"
@@ -223,6 +233,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "428":
           $ref: "#/components/responses/PreconditionRequired"
   /matches/{matchId}/archive:
@@ -230,16 +242,28 @@ paths:
       - $ref: "#/components/parameters/MatchId"
     post:
       operationId: archiveMatch
-      summary: Archive a match; archiving an archived match also returns 204.
+      summary: Archive a match using its current version; an already archived match also returns 204.
+      parameters:
+        - name: If-Match
+          in: header
+          description: The match ETag. Required unless the match is already archived.
+          schema:
+            type: string
       responses:
         "204":
           description: Archived
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
   /matches/{matchId}/videos:
     parameters:
       - $ref: "#/components/parameters/MatchId"
@@ -292,6 +316,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "413":
           $ref: "#/components/responses/TooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "503":
           $ref: "#/components/responses/DependencyUnavailable"
   /matches/{matchId}/videos/uploads/{uploadId}:
@@ -425,9 +451,21 @@ paths:
         "304":
           description: Not modified (If-None-Match or If-Modified-Since)
         "412":
-          description: A conditional header didn't match; no body
+          description: A conditional header didn't match.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
         "416":
-          description: The range is outside the video; Content-Range gives its size and there is no body
+          description: The range is outside the video.
+          headers:
+            Content-Range:
+              schema:
+                type: string
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -558,13 +596,14 @@ paths:
           $ref: "#/components/responses/DependencyUnavailable"
     head:
       operationId: probeArtifact
+      summary: Return the same media headers as GET, including for a range, without a body.
       parameters:
         - $ref: "#/components/parameters/Range"
       responses:
         "200":
-          description: The headers of the full stream
+          $ref: "#/components/responses/ArtifactHeaders"
         "206":
-          description: The headers of the requested range
+          $ref: "#/components/responses/ArtifactHeaders"
         "304":
           description: Not modified (If-None-Match or If-Modified-Since)
         "412":
@@ -589,7 +628,7 @@ components:
     Problem:
       description: An RFC 9457 problem document (contracts/http-conventions.md § Errors). It never contains stack traces, SQL, object-store keys or other members' data.
       type: object
-      required: [type, title, status]
+      required: [type, title, status, detail, traceId]
       properties:
         type:
           type: string
@@ -600,7 +639,7 @@ components:
         status:
           type: integer
         detail:
-          type: [string, "null"]
+          type: string
           description: What happened and what the caller can do next.
         traceId:
           type: string
@@ -616,6 +655,12 @@ components:
           description: For unsupported-version, the versions the Platform supports.
           items:
             type: string
+        partsToResend:
+          type: array
+          description: For multipart completion conflicts, the part numbers to resend before completing the upload.
+          items:
+            type: integer
+            minimum: 1
     PageInfo:
       description: The cursor part of every collection response; each list adds its own `items`.
       type: object
@@ -1012,6 +1057,12 @@ components:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
+    UnsupportedMediaType:
+      description: "unsupported-media-type: send the request as application/json"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
     PreconditionRequired:
       description: "precondition-required: If-Match is missing"
       content:
@@ -1060,6 +1111,26 @@ components:
           schema:
             type: string
             format: binary
+    ArtifactHeaders:
+      description: Headers of the full artifact or requested range, without a response body.
+      headers:
+        Content-Type:
+          schema:
+            type: string
+            enum: [application/json, video/mp4]
+        Content-Length:
+          schema:
+            type: integer
+            format: int64
+        Accept-Ranges:
+          schema:
+            type: string
+        Content-Range:
+          schema:
+            type: string
+        ETag:
+          schema:
+            type: string
     DependencyUnavailable:
       description: "dependency-unavailable: the database or object store can't be reached; retry later"
       content:

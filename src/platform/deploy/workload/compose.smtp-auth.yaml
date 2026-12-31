@@ -1,0 +1,10 @@
+# Apply after compose.yaml and any HTTPS proxy override when the relay requires authentication.
+services:
+  init:
+    secrets: [smtp_password]
+  platform:
+    secrets: [smtp_password]
+
+secrets:
+  smtp_password:
+    file: ./secrets/smtp_password

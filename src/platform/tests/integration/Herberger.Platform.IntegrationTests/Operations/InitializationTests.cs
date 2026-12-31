@@ -43,6 +43,21 @@ public sealed class InitializationTests(PostgresFixture postgres, RustFsFixture 
     }
 
     [Fact]
+    public async Task Missing_first_administrator_does_not_leave_a_partially_bootstrapped_club()
+    {
+        await using var factory = await PlatformFactory.CreateAsync(
+            postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
+            new Dictionary<string, string?> { ["Herberger:Club:FirstAdministratorEmail"] = "" }, migrate: false);
+
+        var result = await factory.InitializeAsync();
+
+        Assert.Equal(InitializeCommand.ClubStep, result.FailedStep);
+        Assert.Contains("Herberger__Club__FirstAdministratorEmail", result.Message, StringComparison.Ordinal);
+        var state = await ReadStateAsync(factory);
+        Assert.Equal((null, 0L, 0L, 0L), (state.ClubName, state.Administrators, state.Tokens, state.QueuedInvitations));
+    }
+
+    [Fact]
     public async Task Missing_club_name_on_first_initialization_fails_naming_the_step()
     {
         await using var factory = await PlatformFactory.CreateAsync(

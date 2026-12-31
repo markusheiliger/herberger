@@ -70,6 +70,7 @@ export interface StaffManager {
   registeredAt: string;
   revokedAt?: string | null;
   lastSeenAt?: string | null;
+  settlementStatus: string | null;
 }
 
 export interface StaffManagerRegistered {
@@ -82,9 +83,9 @@ export interface StaffManagerRegistered {
 }
 
 export interface ManagerAttempt {
-  id: string;
+  attemptId: string;
   jobId: string;
-  jobKind: string;
+  kind: string;
   attemptNumber: number;
   claimedAt: string;
   lastProgressAt?: string | null;
@@ -92,6 +93,20 @@ export interface ManagerAttempt {
   endedAt?: string | null;
   result?: string | null;
   failureReason?: string | null;
+  traceId: string;
+  hasLog: boolean;
+}
+
+export interface AttemptHistory {
+  traceId: string;
+  progress: { count: number; firstAt?: string; lastAt?: string; lastPercent?: number };
+  events: {
+    kind: string;
+    occurredAt: string;
+    detail: { kind?: string; sizeBytes?: number; result?: string; failureReason?: string } | null;
+  }[];
+  rejections: { errorType: string; count: number; firstAt: string; lastAt: string }[];
+  nextCursor: string | null;
 }
 
 export interface ManagedArtifact {

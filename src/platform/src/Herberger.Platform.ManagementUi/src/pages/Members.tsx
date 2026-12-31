@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { api } from '../api/client';
 import type { Member } from '../api/types';
+import { CreationStatus } from '../components/CreationStatus';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog } from '../components/Dialog';
 import { PageTitle } from '../components/PageTitle';
@@ -9,35 +10,48 @@ import { TextField } from '../components/TextField';
 import { useAction } from '../components/useAction';
 import { usePagedList } from '../components/usePagedList';
 import { formatDateTime, memberStatusLabel } from '../format';
+import { useCreation } from '../operations/useCreation';
+
+type MemberAction = 'access' | 'reinvite' | 'revoke';
 
 export function Members() {
-  const list = usePagedList<Member>('/members');
+  const list = usePagedList<Member>('/members', { keepRowsOnReload: true });
   const rowAction = useAction();
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busy, setBusy] = useState<{ memberId: string; action: MemberAction } | null>(null);
   const [revoking, setRevoking] = useState<Member | null>(null);
+  const [demoting, setDemoting] = useState<Member | null>(null);
+  const rowsBusy = rowAction.pending || list.loading;
 
-  const change = async (member: Member, path: string, body: unknown, message: string) => {
-    setBusyId(member.id);
+  const change = async (member: Member, action: MemberAction, body: unknown, message: string) => {
+    setBusy({ memberId: member.id, action });
+    const path = `/members/${member.id}${action === 'access' ? '' : `/${action}`}`;
     await rowAction.run(async () => {
-      const { data } = await api<Member>(path, {
+      await api<Member>(path, {
         method: body === undefined ? 'POST' : 'PATCH',
         body,
         ifMatch: member.version,
       });
-      list.replace(data, (m) => m.id);
+      list.reload();
       return message;
     });
-    setBusyId(null);
+    setBusy(null);
+  };
+
+  const demote = async () => {
+    if (demoting !== null) {
+      await change(
+        demoting,
+        'access',
+        { isAdministrator: false },
+        `${demoting.displayName} no longer has administrator access.`,
+      );
+      setDemoting(null);
+    }
   };
 
   const revoke = async () => {
     if (revoking !== null) {
-      await change(
-        revoking,
-        `/members/${revoking.id}/revoke`,
-        undefined,
-        `${revoking.displayName}’s access is revoked.`,
-      );
+      await change(revoking, 'revoke', undefined, `${revoking.displayName}’s access is revoked.`);
       setRevoking(null);
     }
   };
@@ -45,7 +59,7 @@ export function Members() {
   return (
     <>
       <PageTitle title="Members" />
-      <InviteForm onInvited={list.prepend} />
+      <InviteForm onInvited={list.reload} />
       <h2>All members</h2>
       <DataTable
         caption="Members of the club"
@@ -61,21 +75,16 @@ export function Members() {
           {
             header: 'Actions',
             cell: (m) => {
-              const busy = busyId === m.id && rowAction.pending;
+              const memberAction = busy?.memberId === m.id && rowAction.pending ? busy.action : null;
               if (m.status === 'revoked') {
                 return (
                   <PendingButton
                     type="button"
-                    pending={busy}
-                    pendingLabel="Sending…"
+                    pending={rowsBusy}
+                    pendingLabel={memberAction === 'reinvite' ? 'Sending…' : 'Please wait…'}
                     aria-label={`Invite again ${m.displayName}`}
                     onClick={() =>
-                      void change(
-                        m,
-                        `/members/${m.id}/reinvite`,
-                        undefined,
-                        `A new invitation to ${m.displayName} is on its way.`,
-                      )
+                      void change(m, 'reinvite', undefined, `A new invitation to ${m.displayName} is on its way.`)
                     }
                   >
                     Invite again
@@ -87,30 +96,34 @@ export function Members() {
                 <div className="row-actions">
                   <PendingButton
                     type="button"
-                    pending={busy}
-                    pendingLabel="Saving…"
+                    pending={rowsBusy}
+                    pendingLabel={memberAction === 'access' ? 'Saving…' : 'Please wait…'}
                     aria-label={`${accessLabel} for ${m.displayName}`}
-                    onClick={() =>
-                      void change(
-                        m,
-                        `/members/${m.id}`,
-                        { isAdministrator: !m.isAdministrator },
-                        m.isAdministrator
-                          ? `${m.displayName} no longer has administrator access.`
-                          : `${m.displayName} now has administrator access.`,
-                      )
-                    }
+                    onClick={() => {
+                      if (m.isAdministrator) {
+                        setDemoting(m);
+                      } else {
+                        void change(
+                          m,
+                          'access',
+                          { isAdministrator: true },
+                          `${m.displayName} now has administrator access.`,
+                        );
+                      }
+                    }}
                   >
                     {accessLabel}
                   </PendingButton>
-                  <button
+                  <PendingButton
                     type="button"
                     className="danger"
+                    pending={rowsBusy}
+                    pendingLabel={memberAction === 'revoke' ? 'Revoking…' : 'Please wait…'}
                     aria-label={`Revoke access for ${m.displayName}`}
                     onClick={() => setRevoking(m)}
                   >
                     Revoke access
-                  </button>
+                  </PendingButton>
                 </div>
               );
             },
@@ -127,30 +140,38 @@ export function Members() {
         onConfirm={() => void revoke()}
         onCancel={() => setRevoking(null)}
       />
+      <ConfirmDialog
+        open={demoting !== null}
+        title="Remove administrator access"
+        message={`Remove administrator access for ${demoting?.displayName ?? ''}? They keep their coaching access.`}
+        confirmLabel="Remove administrator access"
+        pending={rowAction.pending}
+        pendingLabel="Removing administrator access…"
+        onConfirm={() => void demote()}
+        onCancel={() => setDemoting(null)}
+      />
     </>
   );
 }
 
-function InviteForm({ onInvited }: { onInvited: (member: Member) => void }) {
-  const action = useAction();
-  const [email, setEmail] = useState('');
-  const [displayName, setDisplayName] = useState('');
-  const [isAdministrator, setIsAdministrator] = useState(false);
+const emptyInvitation = { email: '', displayName: '', isAdministrator: false };
 
-  const submit = async (event: FormEvent) => {
+function InviteForm({ onInvited }: { onInvited: () => void }) {
+  const [draft, setDraft] = useState(emptyInvitation);
+  const action = useCreation<Member, typeof emptyInvitation>(
+    '/members/invitations',
+    '/members',
+    (member, submitted) => {
+      onInvited();
+      setDraft((current) => (current === submitted ? emptyInvitation : current));
+      return `Invitation sent to ${member.email}.`;
+    },
+  );
+
+  const submit = (event: FormEvent) => {
     event.preventDefault();
-    const invited = await action.run(async () => {
-      const { data } = await api<Member>('/members/invitations', {
-        method: 'POST',
-        body: { email, displayName, isAdministrator },
-      });
-      onInvited(data);
-      return `Invitation sent to ${data.email}.`;
-    });
-    if (invited) {
-      setEmail('');
-      setDisplayName('');
-      setIsAdministrator(false);
+    if (action.recovery === undefined) {
+      void action.create(draft);
     }
   };
 
@@ -161,16 +182,16 @@ function InviteForm({ onInvited }: { onInvited: (member: Member) => void }) {
         <TextField
           label="Email address"
           type="email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          value={draft.email}
+          onChange={(e) => setDraft({ ...draft, email: e.target.value })}
           error={action.error?.fieldError('email')}
           required
         />
         <TextField
           label="Name"
-          value={displayName}
+          value={draft.displayName}
           maxLength={120}
-          onChange={(e) => setDisplayName(e.target.value)}
+          onChange={(e) => setDraft({ ...draft, displayName: e.target.value })}
           error={action.error?.fieldError('displayName')}
           required
         />
@@ -178,15 +199,27 @@ function InviteForm({ onInvited }: { onInvited: (member: Member) => void }) {
           <input
             id="invite-administrator"
             type="checkbox"
-            checked={isAdministrator}
-            onChange={(e) => setIsAdministrator(e.target.checked)}
+            checked={draft.isAdministrator}
+            onChange={(e) => setDraft({ ...draft, isAdministrator: e.target.checked })}
           />
           <label htmlFor="invite-administrator">Administrator access</label>
         </div>
-        <PendingButton type="submit" pending={action.pending} pendingLabel="Sending…">
+        <PendingButton
+          type="submit"
+          disabled={action.recovery !== undefined}
+          pending={action.pending}
+          pendingLabel="Sending…"
+        >
           Send invitation
         </PendingButton>
       </form>
+      <CreationStatus
+        checked={action.checked}
+        recovery={action.recovery}
+        pending={action.pending}
+        onCheck={() => void action.check()}
+        onRetry={() => void action.retry()}
+      />
     </section>
   );
 }

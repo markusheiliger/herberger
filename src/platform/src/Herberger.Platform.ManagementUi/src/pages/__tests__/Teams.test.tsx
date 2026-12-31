@@ -48,8 +48,15 @@ test('creating a team with a taken name shows the conflict at the field', async 
 test('assigning a coach sends the selection with If-Match', async () => {
   const calls = fakeApi([
     { path: '/me', body: administrator },
-    { path: '/teams', body: page([team]) },
-    { path: '/members', body: page([coach]) },
+    {
+      path: '/teams',
+      body: () => page([calls.some((call) => call.method === 'PUT') ? { ...team, coachIds: [coach.id] } : team]),
+    },
+    {
+      path: /\/members\?eligibleForCoaching=true&limit=50$/,
+      body: page([{ ...administrator, status: 'active' }], 'coach-page'),
+    },
+    { path: /\/members\?eligibleForCoaching=true&limit=50&cursor=coach-page$/, body: page([coach]) },
     { method: 'PUT', path: `/teams/${team.id}/coaches`, body: { ...team, coachIds: [coach.id], version: 3 } },
   ]);
   const user = userEvent.setup();
@@ -57,19 +64,21 @@ test('assigning a coach sends the selection with If-Match', async () => {
   expect(await screen.findByRole('cell', { name: 'No coaches yet' })).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Edit coaches of U17' }));
   const dialog = await screen.findByRole('dialog', { name: 'Coaches of U17', hidden: true });
+  expect(within(dialog).getByText(/at most 500 coaches \(32 KiB/)).toBeInTheDocument();
+  await user.click(await within(dialog).findByRole('button', { name: 'Load more', hidden: true }));
   await user.click(await within(dialog).findByLabelText('Cole Coach'));
   await user.click(within(dialog).getByRole('button', { name: 'Save coaches', hidden: true }));
 
-  expect(await screen.findByRole('cell', { name: 'Cole Coach' })).toBeInTheDocument();
+  expect(await screen.findByRole('cell', { name: '1 assigned' })).toBeInTheDocument();
   const put = calls.find((c) => c.method === 'PUT');
   expect(put?.body).toEqual({ memberIds: [coach.id] });
   expect(put?.headers['If-Match']).toBe('"2"');
 });
 
 test('archiving needs confirmation', async () => {
-  fakeApi([
+  const calls = fakeApi([
     { path: '/me', body: administrator },
-    { path: '/teams', body: page([team]) },
+    { path: '/teams', body: () => page([{ ...team, archived: calls.some((call) => call.method === 'POST') }]) },
     { path: '/members', body: page([]) },
     { method: 'POST', path: `/teams/${team.id}/archive`, body: { ...team, archived: true, version: 3 } },
   ]);
@@ -79,5 +88,5 @@ test('archiving needs confirmation', async () => {
   const dialog = await screen.findByRole('dialog', { name: 'Archive team', hidden: true });
   await user.click(within(dialog).getByRole('button', { name: 'Archive team', hidden: true }));
   expect(await screen.findByRole('status')).toHaveTextContent('U17 is archived.');
-  expect(screen.getByRole('cell', { name: 'Archived' })).toBeInTheDocument();
+  expect(await screen.findByRole('cell', { name: 'Archived' })).toBeInTheDocument();
 });

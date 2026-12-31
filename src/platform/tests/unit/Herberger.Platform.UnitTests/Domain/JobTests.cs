@@ -32,6 +32,7 @@ public sealed class JobTests
         Assert.Equal(JobState.Succeeded, job.State);
         Assert.True(job.IsFinal);
         Assert.False(job.Claim().IsSuccess);
+        Assert.Equal(JobSettlement.Unchanged, job.EndAttempt(AttemptResult.Expired, "late"));
         Assert.False(job.Withdraw().IsSuccess);
     }
 
@@ -54,6 +55,8 @@ public sealed class JobTests
         Assert.Equal(JobState.Failed, job.State);
         Assert.Equal("boom", job.FailureReason);
         Assert.False(job.Claim().IsSuccess);
+        Assert.False(job.Withdraw().IsSuccess);
+        Assert.Equal(JobSettlement.Unchanged, job.EndAttempt(AttemptResult.Succeeded, null));
     }
 
     [Fact]
@@ -62,12 +65,19 @@ public sealed class JobTests
         var available = NewJob();
         Assert.True(available.Withdraw().IsSuccess);
         Assert.Equal(JobState.Withdrawn, available.State);
+        Assert.False(available.Claim().IsSuccess);
+        Assert.False(available.Withdraw().IsSuccess);
 
         var claimed = NewJob();
         claimed.Claim();
         Assert.Equal(JobSettlement.Withdrawn, claimed.EndAttempt(AttemptResult.Withdrawn, null));
         Assert.Equal(JobState.Withdrawn, claimed.State);
         Assert.Equal(JobSettlement.Unchanged, claimed.EndAttempt(AttemptResult.Failed, "late"));
+
+        var withdrawnWhileClaimed = NewJob();
+        Assert.True(withdrawnWhileClaimed.Claim().IsSuccess);
+        Assert.True(withdrawnWhileClaimed.Withdraw().IsSuccess);
+        Assert.Equal(JobState.Withdrawn, withdrawnWhileClaimed.State);
     }
 
     [Fact]
@@ -95,15 +105,14 @@ public sealed class JobTests
         Assert.Equal(expected, JobAttempt.ResultOf(reportedSuccess, resourceNeedsUnmet));
         if (resourceNeedsUnmet)
         {
-            Assert.Equal(JobAttempt.ResourceNeedsUnmetReason, JobAttempt.FailureReasonOf(true, "whatever"));
+            Assert.Equal(JobAttempt.ResourceNeedsUnmetReason, JobAttempt.FailureReasonOf(true));
         }
     }
 
     [Fact]
-    public void Failure_reason_defaults_and_is_bounded()
+    public void Failure_reason_is_platform_authored()
     {
-        Assert.Equal(JobAttempt.DefaultFailureReason, JobAttempt.FailureReasonOf(false, "  "));
-        Assert.Equal(500, JobAttempt.FailureReasonOf(false, new string('x', 600)).Length);
+        Assert.Equal(JobAttempt.DefaultFailureReason, JobAttempt.FailureReasonOf(false));
     }
 
     [Fact]

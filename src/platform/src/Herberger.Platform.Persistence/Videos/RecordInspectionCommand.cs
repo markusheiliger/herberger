@@ -29,6 +29,7 @@ public sealed record RecordInspectionCommand(Guid Id, InspectionState State, str
                 Properties?.Width,
                 Properties?.Height,
                 Properties?.FrameRate,
+                Properties?.SizeBytes,
             },
             session.Transaction,
             cancellationToken: cancellationToken)).ConfigureAwait(false);

@@ -50,6 +50,17 @@ public sealed class MediaReadTests(PostgresFixture postgres, RustFsFixture objec
         Assert.Equal(HttpStatusCode.PartialContent, current.StatusCode);
         Assert.Equal(content[..100], await current.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
 
+        var partialHead = await PlaybackAsync(client, videoId, r =>
+        {
+            r.Method = HttpMethod.Head;
+            r.Headers.Range = new RangeHeaderValue(0, 99);
+            r.Headers.IfRange = new RangeConditionHeaderValue(etag);
+        });
+        Assert.Equal(current.StatusCode, partialHead.StatusCode);
+        Assert.Equal(current.Content.Headers.ContentRange, partialHead.Content.Headers.ContentRange);
+        Assert.Equal(current.Content.Headers.ContentLength, partialHead.Content.Headers.ContentLength);
+        Assert.Empty(await partialHead.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+
         var changed = await PlaybackAsync(client, videoId, r =>
         {
             r.Headers.Range = new RangeHeaderValue(0, 99);
@@ -60,12 +71,18 @@ public sealed class MediaReadTests(PostgresFixture postgres, RustFsFixture objec
 
         var notModified = await PlaybackAsync(client, videoId, r => r.Headers.IfNoneMatch.Add(etag));
         Assert.Equal(HttpStatusCode.NotModified, notModified.StatusCode);
+        Assert.Empty(await notModified.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+
+        var preconditionFailed = await PlaybackAsync(client, videoId, r => r.Headers.IfMatch.Add(new EntityTagHeaderValue("\"stale\"")));
+        Assert.Equal(HttpStatusCode.PreconditionFailed, preconditionFailed.StatusCode);
+        Assert.Equal("https://herberger.app/problems/precondition-failed", await ManagementSession.ProblemTypeAsync(preconditionFailed));
 
         var unsatisfiable = await PlaybackAsync(client, videoId, r => r.Headers.Range = new RangeHeaderValue(Size + 10, null));
         Assert.Equal(HttpStatusCode.RequestedRangeNotSatisfiable, unsatisfiable.StatusCode);
-        Assert.Empty(await unsatisfiable.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+        Assert.Equal($"bytes */{Size}", unsatisfiable.Content.Headers.ContentRange?.ToString());
+        Assert.Equal("https://herberger.app/problems/range-not-satisfiable", await ManagementSession.ProblemTypeAsync(unsatisfiable));
 
-        foreach (var response in new[] { head, current, changed, notModified, unsatisfiable })
+        foreach (var response in new[] { head, current, partialHead, changed, notModified, preconditionFailed, unsatisfiable })
         {
             AssertNoStoreDetails(factory, response);
         }
@@ -202,7 +219,7 @@ public sealed class MediaReadTests(PostgresFixture postgres, RustFsFixture objec
     }
 
     /// <summary>A seekable stream of a repeating byte pattern, so large objects need no memory or disk.</summary>
-    private sealed class PatternStream(long length) : Stream
+    internal sealed class PatternStream(long length, Action? onRead = null) : Stream
     {
         public override bool CanRead => true;
 
@@ -216,6 +233,7 @@ public sealed class MediaReadTests(PostgresFixture postgres, RustFsFixture objec
 
         public override int Read(byte[] buffer, int offset, int count)
         {
+            onRead?.Invoke();
             var n = (int)Math.Min(count, length - Position);
             for (var i = 0; i < n; i++)
             {

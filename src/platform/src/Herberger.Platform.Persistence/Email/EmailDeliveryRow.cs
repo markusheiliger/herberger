@@ -17,6 +17,8 @@ public sealed record EmailDeliveryRow
 
     public DateTimeOffset? NextAttemptAt { get; init; }
 
+    public DateTimeOffset? SendingUntil { get; init; }
+
     public string? LastError { get; init; }
 
     public DateTimeOffset CreatedAt { get; init; }

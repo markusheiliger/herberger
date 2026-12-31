@@ -4,8 +4,8 @@ namespace Herberger.Platform.ContractTests.Infrastructure;
 
 /// <summary>
 /// The OpenAPI document the Platform generates for each interface must match its committed, contract-first
-/// file (FR-041). The comparison covers every operation (path and method) and its success status codes;
-/// response bodies are checked against the committed schemas by <see cref="ResponseSchemaValidator"/>.
+/// file (FR-041). Compare the wire metadata the runtime generates: paths, methods, request media types and
+/// success statuses. Prose and schemas that aren't inferred from endpoints are verified on real responses.
 /// </summary>
 public sealed class OpenApiDriftTests(ContractTestFactory factory) : IClassFixture<ContractTestFactory>
 {
@@ -42,7 +42,6 @@ public sealed class OpenApiDriftTests(ContractTestFactory factory) : IClassFixtu
             """);
     }
 
-    /// <summary>"METHOD /path STATUS" for every 2xx response, with the server prefix removed.</summary>
     private static HashSet<string> Operations(JsonNode document, string prefixToStrip)
     {
         var result = new HashSet<string>(StringComparer.Ordinal);
@@ -58,11 +57,18 @@ public sealed class OpenApiDriftTests(ContractTestFactory factory) : IClassFixtu
                     continue;
                 }
 
+                var operationKey = $"{method.ToUpperInvariant()} {relative}";
+                result.Add(operationKey);
+                foreach (var (media, _) in operation?["requestBody"]?["content"] as JsonObject ?? [])
+                {
+                    result.Add($"{operationKey} accepts {media}");
+                }
+
                 foreach (var (status, _) in operation?["responses"] as JsonObject ?? [])
                 {
                     if (status.StartsWith('2'))
                     {
-                        result.Add($"{method.ToUpperInvariant()} {relative} {status}");
+                        result.Add($"{operationKey} returns {status}");
                     }
                 }
             }

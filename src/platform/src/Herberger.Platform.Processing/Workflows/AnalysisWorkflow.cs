@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Herberger.Platform.Domain.Common;
 using Herberger.Platform.Domain.Notifications;
 using Herberger.Platform.Domain.Processing;
@@ -7,7 +6,6 @@ using Herberger.Platform.Email.Outbox;
 using Herberger.Platform.Persistence.Analyses;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Staff;
-using Herberger.Platform.Persistence.Uploads;
 using Herberger.Platform.Processing.Jobs;
 using Microsoft.Extensions.Options;
 using WorkflowCore.Interface;
@@ -75,20 +73,11 @@ public sealed class CreateDetectionJobStep(PlatformDatabase database, IOptions<J
         ArgumentNullException.ThrowIfNull(context);
         var cancellationToken = context.CancellationToken;
         Data.WaitFrom = DateTime.UtcNow;
-        await database.WriteAsync(
-            async s =>
-            {
-                var analysis = await new GetAnalysisQuery(Data.AnalysisId, null).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
-                if (analysis is null || Analysis.IsFinalStage(EnumText.Parse<AnalysisStage>(analysis.Stage)))
-                {
-                    Data.Finished = true;
-                    return 0;
-                }
-
-                Data.JobId = await JobFactory.CreateAsync(s, Data.AnalysisId, JobKind.Detection, resources.Value, time, cancellationToken).ConfigureAwait(false);
-                return 0;
-            },
+        var jobId = await database.WriteAsync(
+            s => JobFactory.CreateAsync(s, Data.AnalysisId, JobKind.Detection, resources.Value, time, cancellationToken),
             cancellationToken).ConfigureAwait(false);
+        Data.Finished = jobId is null;
+        Data.JobId = jobId.GetValueOrDefault();
         return ExecutionResult.Next();
     }
 }
@@ -97,8 +86,6 @@ public sealed class CreateDetectionJobStep(PlatformDatabase database, IOptions<J
 public sealed class SettleJobStep(PlatformDatabase database, EmailOutbox outbox, IOptions<JobResourceDefaults> resources, TimeProvider time)
     : StepBodyAsync
 {
-    private static readonly JsonSerializerOptions _payloadJson = new(JsonSerializerDefaults.Web);
-
     public AnalysisData Data { get; set; } = new();
 
     public override async Task<ExecutionResult> RunAsync(IStepExecutionContext context)
@@ -126,13 +113,18 @@ public sealed class SettleJobStep(PlatformDatabase database, EmailOutbox outbox,
         switch (EnumText.Parse<JobState>(job.State))
         {
             case JobState.Succeeded:
-                await CreateArtifactsAsync(session, job.AnalysisId, kind, cancellationToken).ConfigureAwait(false);
+                // The Staff outcome transaction already published the artifact with the successful attempt.
                 if (kind == JobKind.Detection)
                 {
-                    if (await AdvanceAsync(session, AnalysisStage.Rendering, null, now, cancellationToken).ConfigureAwait(false))
+                    var render = await JobFactory.CreateAsync(session, job.AnalysisId, JobKind.Render, resources.Value, time, cancellationToken)
+                        .ConfigureAwait(false);
+                    if (render is { } renderId)
                     {
-                        Data.JobId = await JobFactory.CreateAsync(session, job.AnalysisId, JobKind.Render, resources.Value, time, cancellationToken)
+                        // Replaying detection settlement must not hide a render retry's waiting stage.
+                        await new AdvanceAnalysisStageCommand(Data.AnalysisId, ["detecting"], "rendering", null, now)
+                            .ExecuteAsync(session, cancellationToken)
                             .ConfigureAwait(false);
+                        Data.JobId = renderId;
                     }
                     else
                     {
@@ -152,7 +144,7 @@ public sealed class SettleJobStep(PlatformDatabase database, EmailOutbox outbox,
                 break;
 
             case JobState.Failed:
-                var reason = Analysis.FailureReasonFor(kind);
+                var reason = Analysis.FailureReasonFor(kind, job.FailureReason);
                 if (await AdvanceAsync(session, AnalysisStage.Failed, reason, now, cancellationToken).ConfigureAwait(false))
                 {
                     await NotifyAsync(session, EmailTemplate.AnalysisFailed, reason, cancellationToken).ConfigureAwait(false);
@@ -177,30 +169,6 @@ public sealed class SettleJobStep(PlatformDatabase database, EmailOutbox outbox,
         new AdvanceAnalysisStageCommand(Data.AnalysisId, [.. Analysis.SourcesOf(stage).Select(EnumText.ToText)], EnumText.ToText(stage), reason, now)
             .ExecuteAsync(session, cancellationToken);
 
-    /// <summary>Stores the succeeded attempt's reported uploads as the analysis's artifacts (FR-031).</summary>
-    private async Task CreateArtifactsAsync(DbSession session, Guid analysisId, JobKind kind, CancellationToken cancellationToken)
-    {
-        var attempt = await new GetSucceededAttemptQuery(Data.JobId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-        if (attempt?.OutcomePayload is null)
-        {
-            return;
-        }
-
-        var outcome = JsonSerializer.Deserialize<StoredOutcome>(attempt.OutcomePayload, _payloadJson);
-        foreach (var uploadId in outcome?.ArtifactUploadIds ?? [])
-        {
-            var upload = await new GetUploadSessionQuery(uploadId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-            if (upload is not { Session: { Status: "completed", ResultId: { } artifactId } found } || found.OwnerJobAttemptId != attempt.Id)
-            {
-                continue;
-            }
-
-            await new CreateArtifactCommand(
-                artifactId, analysisId, attempt.Id, Job.ArtifactKindOf(kind), found.TargetKey, found.ContentType, found.DeclaredSize, time.GetUtcNow())
-                .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-        }
-    }
-
     private async Task NotifyAsync(DbSession session, EmailTemplate template, string? reason, CancellationToken cancellationToken)
     {
         var context = await new GetAnalysisNotificationQuery(Data.AnalysisId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
@@ -223,14 +191,12 @@ public sealed class SettleJobStep(PlatformDatabase database, EmailOutbox outbox,
             },
             cancellationToken).ConfigureAwait(false);
     }
-
-    private sealed record StoredOutcome(IReadOnlyList<Guid>? ArtifactUploadIds);
 }
 
 internal static class JobFactory
 {
-    /// <summary>Creates the analysis's job of this kind with the configured resource needs, or returns the existing one.</summary>
-    public static Task<Guid> CreateAsync(
+    /// <summary>Creates or reuses the job of this kind, unless the analysis has finished.</summary>
+    public static Task<Guid?> CreateAsync(
         DbSession session, Guid analysisId, JobKind kind, JobResourceDefaults resources, TimeProvider time, CancellationToken cancellationToken)
     {
         var needs = resources.For(kind);

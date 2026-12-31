@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using Amazon.Runtime;
 using Amazon.S3;
@@ -22,6 +23,7 @@ public sealed class ObjectStore : IDisposable
     public static readonly TimeSpan PresignedReadLifetime = TimeSpan.FromSeconds(60);
 
     private readonly AmazonS3Client _client;
+    private readonly AmazonS3Client _streamingClient;
     private readonly ObjectStoreOptions _options;
     private readonly TimeProvider _time;
 
@@ -44,7 +46,18 @@ public sealed class ObjectStore : IDisposable
             ResponseChecksumValidation = ResponseChecksumValidation.WHEN_REQUIRED,
         };
         _unsignedPayloads = endpoint.Scheme == Uri.UriSchemeHttps;
-        _client = new AmazonS3Client(new BasicAWSCredentials(_options.AccessKey, _options.SecretKey), config);
+        var credentials = new BasicAWSCredentials(_options.AccessKey, _options.SecretKey);
+        _client = new AmazonS3Client(credentials, config);
+        _streamingClient = new AmazonS3Client(credentials, new AmazonS3Config
+        {
+            ServiceURL = config.ServiceURL,
+            ForcePathStyle = config.ForcePathStyle,
+            AuthenticationRegion = config.AuthenticationRegion,
+            UseHttp = config.UseHttp,
+            RequestChecksumCalculation = config.RequestChecksumCalculation,
+            ResponseChecksumValidation = config.ResponseChecksumValidation,
+            MaxErrorRetry = 0,
+        });
     }
 
     public string Bucket => _options.Bucket;
@@ -92,47 +105,26 @@ public sealed class ObjectStore : IDisposable
     }
 
     /// <summary>
-    /// Stores one part without buffering it in memory (research R5). The SDK needs a seekable stream to size and
-    /// sign the part, so a non-seekable request body is first spooled to a temporary file of at most one part.
+    /// Streams one part using the SDK's signed chunk encoding. A live request body is not replayable;
+    /// the upload client, rather than the SDK, retries interrupted parts.
     /// </summary>
     public async Task<UploadedPart> UploadPartAsync(
         string key, string uploadId, int partNumber, Stream content, long length, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(content);
-        if (content.CanSeek)
-        {
-            return await UploadSeekablePartAsync(key, uploadId, partNumber, content, length, cancellationToken).ConfigureAwait(false);
-        }
-
-        var spool = new FileStream(
-            Path.GetTempFileName(), FileMode.Create, FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
-        await using (spool.ConfigureAwait(false))
-        {
-            await content.CopyToAsync(spool, cancellationToken).ConfigureAwait(false);
-            if (spool.Length != length)
-            {
-                throw new InvalidDataException($"Part {partNumber} has {spool.Length} bytes instead of {length}.");
-            }
-
-            spool.Position = 0;
-            return await UploadSeekablePartAsync(key, uploadId, partNumber, spool, length, cancellationToken).ConfigureAwait(false);
-        }
-    }
-
-    private async Task<UploadedPart> UploadSeekablePartAsync(
-        string key, string uploadId, int partNumber, Stream content, long length, CancellationToken cancellationToken)
-    {
-        var response = await _client.UploadPartAsync(
+        var singlePass = !content.CanSeek;
+        using var streamingBody = singlePass ? new SinglePassUploadStream(content, length) : null;
+        var response = await (singlePass ? _streamingClient : _client).UploadPartAsync(
             new UploadPartRequest
             {
                 BucketName = Bucket,
                 Key = key,
                 UploadId = uploadId,
                 PartNumber = partNumber,
-                InputStream = content,
+                InputStream = streamingBody ?? content,
                 PartSize = length,
-                DisablePayloadSigning = _unsignedPayloads,
-                UseChunkEncoding = false,
+                DisablePayloadSigning = !singlePass && _unsignedPayloads,
+                UseChunkEncoding = singlePass,
             },
             cancellationToken).ConfigureAwait(false);
         return new UploadedPart(partNumber, response.ETag);
@@ -149,6 +141,36 @@ public sealed class ObjectStore : IDisposable
                 PartETags = parts.OrderBy(p => p.PartNumber).Select(p => new PartETag(p.PartNumber, p.ETag)).ToList(),
             },
             cancellationToken);
+
+    /// <summary>Reads the current stored parts so completion can identify interrupted replacements.</summary>
+    public async Task<IReadOnlyDictionary<int, string>> ListMultipartPartsAsync(string key, string uploadId, CancellationToken cancellationToken)
+    {
+        var parts = new Dictionary<int, string>();
+        var request = new ListPartsRequest { BucketName = Bucket, Key = key, UploadId = uploadId };
+        ListPartsResponse page;
+        do
+        {
+            page = await _client.ListPartsAsync(request, cancellationToken).ConfigureAwait(false);
+            foreach (var part in page.Parts ?? [])
+            {
+                if (part.PartNumber is not { } number || string.IsNullOrEmpty(part.ETag))
+                {
+                    throw new AmazonS3Exception("Object storage returned invalid multipart metadata.") { StatusCode = HttpStatusCode.BadGateway };
+                }
+
+                parts.Add(number, part.ETag);
+            }
+
+            request.PartNumberMarker = page.NextPartNumberMarker?.ToString(CultureInfo.InvariantCulture);
+            if (page.IsTruncated == true && request.PartNumberMarker is null)
+            {
+                throw new AmazonS3Exception("Object storage omitted the multipart continuation marker.") { StatusCode = HttpStatusCode.BadGateway };
+            }
+        }
+        while (page.IsTruncated == true);
+
+        return parts;
+    }
 
     public async Task AbortMultipartUploadAsync(string key, string uploadId, CancellationToken cancellationToken)
     {
@@ -211,5 +233,9 @@ public sealed class ObjectStore : IDisposable
     public Task DeleteAsync(string key, CancellationToken cancellationToken) =>
         _client.DeleteObjectAsync(new DeleteObjectRequest { BucketName = Bucket, Key = key }, cancellationToken);
 
-    public void Dispose() => _client.Dispose();
+    public void Dispose()
+    {
+        _streamingClient.Dispose();
+        _client.Dispose();
+    }
 }

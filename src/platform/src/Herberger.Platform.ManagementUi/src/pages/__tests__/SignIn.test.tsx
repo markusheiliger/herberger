@@ -58,3 +58,18 @@ test('a wrong password is announced as an error', async () => {
   await user.click(screen.getByRole('button', { name: 'Sign in' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('The email address or password is wrong');
 });
+
+test('an unavailable session can be checked again without appearing signed out', async () => {
+  fakeApi([{ path: '/me', status: 503 }]);
+  const user = userEvent.setup();
+  renderApp('/members');
+  const heading = await screen.findByRole('heading', { name: 'Session unavailable' });
+  expect(heading).toHaveFocus();
+  expect(screen.queryByRole('heading', { name: 'Sign in' })).not.toBeInTheDocument();
+  fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/members', body: page([]) },
+  ]);
+  await user.click(screen.getByRole('button', { name: 'Check session again' }));
+  expect(await screen.findByRole('heading', { name: 'Members' })).toHaveFocus();
+});

@@ -1,8 +1,10 @@
 using Herberger.Platform.Persistence.Migrations;
+using Herberger.Platform.Storage;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 
 namespace Herberger.Platform.ContractTests.Infrastructure;
@@ -22,8 +24,8 @@ public sealed class PlatformFactory(PlatformDependencies dependencies, IReadOnly
     public FakeTimeProvider Time { get; } = new(Start);
 
     /// <summary>
-    /// Creates a fresh database and a factory that uses it. By default the database is fully migrated; pass
-    /// <paramref name="migrate"/> = false to start from an empty database.
+    /// Creates an isolated database and bucket. By default these are prepared as a ready stamp; pass
+    /// <paramref name="migrate"/> = false to exercise initialization against an empty stamp.
     /// </summary>
     public static async Task<PlatformFactory> CreateAsync(
         PostgresFixture postgres,
@@ -35,14 +37,23 @@ public sealed class PlatformFactory(PlatformDependencies dependencies, IReadOnly
         ArgumentNullException.ThrowIfNull(postgres);
         ArgumentNullException.ThrowIfNull(objectStore);
         var connectionString = await postgres.CreateDatabaseAsync();
+        var bucket = RustFsFixture.NewBucketName();
         if (migrate)
         {
             new MigrationRunner(connectionString).MigrateUp();
             global::Herberger.Platform.Processing.WorkflowStore.EnsureCreated(connectionString);
+            using var store = new ObjectStore(Options.Create(new ObjectStoreOptions
+            {
+                Endpoint = objectStore.Endpoint,
+                Bucket = bucket,
+                AccessKey = RustFsFixture.AccessKey,
+                SecretKey = RustFsFixture.SecretKey,
+            }), TimeProvider.System);
+            await store.EnsurePrivateBucketAsync(TestContext.Current.CancellationToken);
         }
 
         return new PlatformFactory(
-            new PlatformDependencies(connectionString, objectStore.Endpoint, RustFsFixture.NewBucketName(), smtpPort),
+            new PlatformDependencies(connectionString, objectStore.Endpoint, bucket, smtpPort),
             settings);
     }
 

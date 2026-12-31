@@ -6,7 +6,7 @@ using Herberger.Platform.Persistence.Sql;
 namespace Herberger.Platform.Persistence.Members;
 
 /// <summary>Writes the fields Identity changes: password, security stamp, lockout and email.</summary>
-public sealed record SaveMemberAuthCommand(Member Member)
+public sealed record SaveMemberAuthCommand(Member Member, int? ExpectedVersion = null)
 {
     public async Task<bool> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
     {
@@ -23,6 +23,7 @@ public sealed record SaveMemberAuthCommand(Member Member)
                 Member.LockoutEnd,
                 Status = EnumText.ToText(Member.Status),
                 Member.ActivatedAt,
+                ExpectedVersion,
             },
             session.Transaction,
             cancellationToken: cancellationToken)).ConfigureAwait(false);

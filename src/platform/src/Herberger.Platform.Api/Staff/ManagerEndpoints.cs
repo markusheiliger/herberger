@@ -22,7 +22,7 @@ public sealed record AvailableJobResponse(Guid JobId, string Kind, decimal Requi
     }
 }
 
-public sealed record ClaimResponse(Guid AttemptId, string JobCredential, DateTimeOffset ClaimExpiresAt, string PlatformBaseUrl);
+public sealed record ClaimResponse(Guid AttemptId, string JobCredential, DateTimeOffset ClaimExpiresAt, string PlatformBaseUrl, string TraceId);
 
 /// <summary>
 /// The Staff Manager's endpoints (contracts/staff-api.md § Manager endpoints): discovery shows only a job's kind,
@@ -68,25 +68,37 @@ public static class ManagerEndpoints
     }
 
     private static async Task<IResult> ClaimAsync(
-        Guid jobId, HttpContext http, JobCoordinator coordinator, IOptions<HerbergerOptions> options, CancellationToken cancellationToken)
+        Guid jobId, HttpContext http, JobCoordinator coordinator, IOptions<HerbergerOptions> options,
+        ILogger<ClaimResponse> logger, CancellationToken cancellationToken)
     {
         var (credential, hash) = StaffCredentials.NewJobCredential();
         var claim = await coordinator.ClaimAsync(jobId, http.GetCurrentManager().Id, hash, cancellationToken).ConfigureAwait(false);
-        return claim.Status switch
+        if (claim.TraceId is { } traceId)
         {
-            ClaimStatus.NotFound => ProblemMapping.Problem(ProblemTypes.NotFound, "This job doesn't exist."),
-            ClaimStatus.Conflict => ProblemMapping.Problem(ProblemTypes.Conflict, "This job was already claimed or is no longer available. Look for another job."),
-            _ => TypedResults.Created(
+            using var activity = StaffAttemptRequests.StartTrace(traceId);
+            StaffAttemptRequests.LogResponse(logger, HttpMethods.Post, StatusCodes.Status201Created, claim.AttemptId, traceId);
+            return TypedResults.Created(
                 new Uri($"{ApiRoutes.StaffManager}/claims/{claim.AttemptId}", UriKind.Relative),
-                new ClaimResponse(claim.AttemptId, credential, claim.ClaimExpiresAt, PlatformBaseUrl(http, options.Value))),
-        };
+                new ClaimResponse(claim.AttemptId, credential, claim.ClaimExpiresAt, PlatformBaseUrl(http, options.Value), traceId));
+        }
+
+        return claim.Status == ClaimStatus.NotFound
+            ? ProblemMapping.Problem(ProblemTypes.NotFound, "This job doesn't exist.")
+            : ProblemMapping.Problem(ProblemTypes.Conflict, "This job was already claimed or is no longer available. Look for another job.");
     }
 
-    private static async Task<IResult> ReleaseAsync(Guid attemptId, HttpContext http, JobCoordinator coordinator, CancellationToken cancellationToken) =>
-        await coordinator.ReleaseAsync(attemptId, http.GetCurrentManager().Id, cancellationToken).ConfigureAwait(false)
+    private static async Task<IResult> ReleaseAsync(Guid attemptId, HttpContext http, JobCoordinator coordinator, CancellationToken cancellationToken)
+    {
+        if (http.Items[StaffAttemptRequests.AssociatedAttemptKey] is not JobAttemptRow)
+        {
+            return await Denials.NotFoundAsync(http, "This Manager has no claim with this ID. Check the attempt ID.").ConfigureAwait(false);
+        }
+
+        return await coordinator.ReleaseAsync(attemptId, http.GetCurrentManager().Id, cancellationToken).ConfigureAwait(false)
             ? TypedResults.NoContent()
-            : ProblemMapping.Problem(ProblemTypes.NotFound, "This Manager has no open claim with this ID.");
+            : ProblemMapping.Problem(ProblemTypes.Conflict, "This claim is no longer open. Look for another job.");
+    }
 
     private static string PlatformBaseUrl(HttpContext http, HerbergerOptions options) =>
-        options.PublicBaseUrl?.ToString().TrimEnd('/') ?? $"{http.Request.Scheme}://{http.Request.Host}";
+        options.PublicBaseUrl?.TrimEnd('/') ?? $"{http.Request.Scheme}://{http.Request.Host}";
 }

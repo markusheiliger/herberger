@@ -24,10 +24,10 @@ export function SignIn() {
     event.preventDefault();
     const signedIn = await action.run(async () => {
       await api('/auth/sign-in', { method: 'POST', body: { email, password } });
+      await refresh();
       return undefined;
     });
     if (signedIn) {
-      await refresh();
       void navigate(returnTo, { replace: true });
     }
   };
@@ -41,6 +41,7 @@ export function SignIn() {
           type="email"
           autoComplete="username"
           value={email}
+          error={action.error?.fieldError('email')}
           onChange={(e) => setEmail(e.target.value)}
           required
         />
@@ -49,6 +50,7 @@ export function SignIn() {
           type="password"
           autoComplete="current-password"
           value={password}
+          error={action.error?.fieldError('password')}
           onChange={(e) => setPassword(e.target.value)}
           required
         />

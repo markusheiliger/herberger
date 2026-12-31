@@ -40,6 +40,7 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         Assert.Equal(240, video.GetProperty("height").GetInt32());
         Assert.InRange(video.GetProperty("durationMs").GetInt64(), 1900, 2100);
         Assert.Equal(25, video.GetProperty("frameRate").GetDouble(), 0.01);
+        Assert.Equal(clip.LongLength, video.GetProperty("sizeBytes").GetInt64());
 
         var playbackKey = await Seed.QueryAsync<string>(factory, "SELECT playback_key FROM app.video WHERE id = @videoId", new { videoId });
         Assert.Equal($"media/{videoId:N}/playback.mp4", playbackKey);
@@ -72,6 +73,22 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
         Assert.Equal("mpeg4", video.GetProperty("videoCodec").GetString());
         Assert.Null(await Seed.QueryAsync<string?>(factory, "SELECT playback_key FROM app.video WHERE id = @videoId", new { videoId }));
         Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync($"/videos/{videoId}/playback")).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_clip_over_the_duration_limit_is_rejected_with_a_next_step()
+    {
+        await using var factory = await PlatformFactory.CreateAsync(
+            postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
+            new Dictionary<string, string?> { ["Herberger:Media:MaxDurationSeconds"] = "1" });
+        var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
+        using var _ = client;
+        var clip = await GenerateClipAsync("mkv", "-c:v", "libx264", "-pix_fmt", "yuv420p");
+        var completed = await client.UploadVideoAsync(matchId, "long.mkv", clip);
+        var video = await WaitForInspectionAsync(client, (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid());
+
+        Assert.Equal("rejected", video.GetProperty("inspectionState").GetString());
+        Assert.Contains("Split it into shorter parts", video.GetProperty("rejectionReason").GetString(), StringComparison.Ordinal);
     }
 
     [Fact]

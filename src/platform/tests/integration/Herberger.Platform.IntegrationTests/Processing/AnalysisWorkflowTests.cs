@@ -16,17 +16,29 @@ namespace Herberger.Platform.IntegrationTests.Processing;
 [Collection(DependenciesCollection.Name)]
 public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixture objectStore)
 {
-    [Fact]
-    public async Task A_request_runs_detection_then_render_and_completes_with_both_artifacts()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_request_runs_detection_then_render_and_completes_with_both_artifacts(bool resourceOverrides)
     {
-        await using var factory = await CreateAsync(postgres, objectStore);
+        var overrides = new Dictionary<string, string?> { ["Herberger:Jobs:ExpirySweepEnabled"] = "false" };
+        if (resourceOverrides)
+        {
+            overrides["Herberger:Jobs:Detection:CpuCores"] = "6";
+            overrides["Herberger:Jobs:Detection:MemoryMib"] = "6144";
+            overrides["Herberger:Jobs:Render:CpuCores"] = "3";
+            overrides["Herberger:Jobs:Render:MemoryMib"] = "3072";
+            overrides["Herberger:Jobs:Render:RequiresGpu"] = "true";
+        }
+
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(), overrides);
         using var club = await AnalysisDriver.ClubAsync(factory);
         var analysisId = await club.RequestAsync();
 
         var detectionJob = await club.WaitForJobAsync(analysisId, "detection");
         var needs = await Seed.QueryAsync<(decimal Cpu, int Memory, bool Gpu)>(
             factory, "SELECT required_cpu_cores, required_memory_mib, requires_gpu FROM app.job WHERE id = @detectionJob", new { detectionJob });
-        Assert.Equal((4m, 8192, false), needs);
+        Assert.Equal(resourceOverrides ? (6m, 6144, false) : (4m, 8192, false), needs);
         Assert.Equal("waiting", await club.StageAsync(analysisId));
 
         var (_, detection) = await club.Manager.ClaimAsync(detectionJob);
@@ -34,7 +46,14 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
         await AnalysisDriver.SucceedAsync(factory, detection, "detection-results", Encoding.UTF8.GetBytes("""{"players":[]}"""));
 
         var renderJob = await club.WaitForJobAsync(analysisId, "render");
+        var renderNeeds = await Seed.QueryAsync<(decimal Cpu, int Memory, bool Gpu)>(
+            factory, "SELECT required_cpu_cores, required_memory_mib, requires_gpu FROM app.job WHERE id = @renderJob", new { renderJob });
+        Assert.Equal(resourceOverrides ? (3m, 3072, true) : (2m, 4096, false), renderNeeds);
         Assert.Equal("rendering", await club.StageAsync(analysisId));
+        await club.FailAsync(renderJob, 1);
+        var retry = await ManagementSession.JsonAsync(await club.Coach.GetAsync($"/analyses/{analysisId}"));
+        Assert.Equal("waiting", retry.GetProperty("stage").GetString());
+        Assert.False(retry.TryGetProperty("failureReason", out _));
         var (_, render) = await club.Manager.ClaimAsync(renderJob);
         await AnalysisDriver.SucceedAsync(factory, render, "overlay-video", [0, 0, 0, 24, 102, 116, 121, 112]);
 
@@ -43,7 +62,7 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
         Assert.False(analysis.TryGetProperty("failureReason", out _));
         var kinds = analysis.GetProperty("artifacts").EnumerateArray().Select(a => a.GetProperty("kind").GetString()).Order(StringComparer.Ordinal);
         Assert.Equal(["detection-results", "overlay-video"], kinds);
-        Assert.Equal(WorkflowStatus.Complete, await AnalysisDriver.WorkflowStatusAsync(factory, analysisId));
+        await AnalysisDriver.WaitForAsync(async () => await AnalysisDriver.WorkflowStatusAsync(factory, analysisId) == WorkflowStatus.Complete);
     }
 
     [Fact]
@@ -55,7 +74,10 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
         var jobId = await club.WaitForJobAsync(analysisId, "detection");
 
         await club.FailAsync(jobId, 2);
-        Assert.Equal("waiting", await club.StageAsync(analysisId));
+        var retry = await ManagementSession.JsonAsync(await club.Coach.GetAsync($"/analyses/{analysisId}"));
+        Assert.Equal("waiting", retry.GetProperty("stage").GetString());
+        Assert.False(retry.TryGetProperty("failureReason", out _));
+        Assert.Equal(0L, await Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.email_delivery WHERE template = 'analysis-failed'"));
         await club.FailAsync(jobId, 1);
 
         await club.WaitForStageAsync(analysisId, "failed");
@@ -80,7 +102,7 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
         using var administrator = await ManagementSession.SignInAsync(factory, club.Administrator);
         var response = action switch
         {
-            "archive-match" => await club.Coach.SendAsync(HttpMethod.Post, $"/matches/{club.MatchId}/archive"),
+            "archive-match" => await club.Coach.SendAsync(HttpMethod.Post, $"/matches/{club.MatchId}/archive", ifMatch: 1),
             "archive-team" => await administrator.SendAsync(
                 HttpMethod.Post,
                 $"/teams/{club.TeamId}/archive",
@@ -176,7 +198,7 @@ internal sealed class AnalysisDriver : IDisposable
         {
             var (_, credential) = await Manager.ClaimAsync(jobId);
             using var job = StaffSession.For(Factory, credential);
-            Assert.Equal(HttpStatusCode.OK, (await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "failed", failureReason = "model crashed" })).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await job.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "failed" })).StatusCode);
         }
     }
 
