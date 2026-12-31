@@ -1,4 +1,6 @@
+using System.Net.Mime;
 using Herberger.Platform.Api.Routing;
+using Microsoft.OpenApi;
 
 namespace Herberger.Platform.Api.Hosting;
 
@@ -17,4 +19,22 @@ public static class OpenApiSetup
 
         return services;
     }
+
+    // Describe the raw stream without using Accepts, which matches Content-Type before authorization.
+    internal static RouteHandlerBuilder WithBinaryRequestBody(this RouteHandlerBuilder endpoint) =>
+        endpoint.AddOpenApiOperationTransformer((operation, _, _) =>
+        {
+            operation.RequestBody = new OpenApiRequestBody
+            {
+                Required = true,
+                Content = new Dictionary<string, OpenApiMediaType>
+                {
+                    [MediaTypeNames.Application.Octet] = new()
+                    {
+                        Schema = new OpenApiSchema { Type = JsonSchemaType.String, Format = "binary" },
+                    },
+                },
+            };
+            return Task.CompletedTask;
+        });
 }
