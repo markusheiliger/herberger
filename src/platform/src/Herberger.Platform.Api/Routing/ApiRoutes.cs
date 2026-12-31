@@ -81,19 +81,29 @@ public static class ApiRoutes
     }
 
     /// <summary>Answers requests that match no endpoint: unknown versions get 400, everything else 404.</summary>
-    public static IEndpointRouteBuilder MapApiFallbacks(this IEndpointRouteBuilder app)
+    public static Task HandleUnmatchedApiAsync(HttpContext context, RequestDelegate next)
     {
-        ArgumentNullException.ThrowIfNull(app);
-        foreach (var area in new[] { "management", "client", "staff" })
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(next);
+        if (context.GetEndpoint() is not null || !context.Request.Path.StartsWithSegments("/api", out var rest))
         {
-            app.Map($"/api/{area}/{{version}}/{{**rest}}", (string version) => Unmatched(version))
-                .ExcludeFromDescription();
-            app.Map($"/api/{area}/{{version}}", (string version) => Unmatched(version))
-                .ExcludeFromDescription();
+            return next(context);
         }
 
-        app.Map("/api/{**rest}", () => NotFound()).ExcludeFromDescription();
-        return app;
+        foreach (var area in new[] { "/management", "/client", "/staff" })
+        {
+            if (rest.StartsWithSegments(area, out var versionPath) && versionPath.Value is { Length: > 1 } path)
+            {
+                var separator = path.IndexOf('/', 1);
+                var version = separator < 0 ? path[1..] : path[1..separator];
+                if (version.Length > 0)
+                {
+                    return Unmatched(version).ExecuteAsync(context);
+                }
+            }
+        }
+
+        return NotFound().ExecuteAsync(context);
     }
 
     public static IResult Unmatched(string version) =>

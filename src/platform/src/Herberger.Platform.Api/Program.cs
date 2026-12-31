@@ -193,6 +193,7 @@ internal static class PlatformHost
         app.UseAuthentication();
         app.UseAuthorization();
         app.Use(ApiRoutes.RequireJsonContentTypeAsync);
+        app.Use(ApiRoutes.HandleUnmatchedApiAsync);
 
         app.MapDefaultEndpoints();
         app.MapReadiness();
@@ -220,7 +221,6 @@ internal static class PlatformHost
             .MapClientAnalyses();
         app.MapStaffManagerApi().MapManagerEndpoints();
         app.MapStaffJobApi().MapJobEndpoints();
-        app.MapApiFallbacks();
         app.MapManagementUiFallback();
     }
 }
