@@ -68,6 +68,9 @@ public sealed record AccessDenialResponse(Guid Id, DateTimeOffset OccurredAt, st
     }
 }
 
+/// <summary>The recorded delivery status of one retry.</summary>
+public sealed record EmailRetryReceiptResponse(string Status);
+
 public sealed record SignInRequest(string? Email, string? Password);
 
 public sealed record PasswordRequest(string? Password);

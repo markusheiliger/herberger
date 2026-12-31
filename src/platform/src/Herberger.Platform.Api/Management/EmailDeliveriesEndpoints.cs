@@ -15,11 +15,12 @@ public static class EmailDeliveriesEndpoints
         ArgumentNullException.ThrowIfNull(group);
         group.MapGet("/email-deliveries", ListAsync).Produces<PageResponse<EmailDeliveryResponse>>();
         group.MapPost("/email-deliveries/{id:guid}/retry", RetryAsync).Produces(StatusCodes.Status202Accepted);
+        group.MapGet("/email-deliveries/{id:guid}/retries/{operationId:guid}", GetReceiptAsync).Produces<EmailRetryReceiptResponse>();
         return group;
     }
 
     private static async Task<IResult> ListAsync(
-        string? status, [AsParameters] PageParameters paging, PlatformDatabase database, CancellationToken cancellationToken)
+        string? status, Guid? deliveryId, [AsParameters] PageParameters paging, PlatformDatabase database, CancellationToken cancellationToken)
     {
         if (status is not null && !_statuses.Contains(status, StringComparer.Ordinal))
         {
@@ -31,18 +32,28 @@ public static class EmailDeliveriesEndpoints
             return problem!;
         }
 
-        var result = await database.ReadAsync(s => new ListEmailDeliveriesQuery(status, page).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var result = await database.ReadAsync(
+            s => new ListEmailDeliveriesQuery(status, page, deliveryId).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
         return TypedResults.Ok(result.ToResponse(EmailDeliveryResponse.From));
     }
 
-    private static async Task<IResult> RetryAsync(Guid id, PlatformDatabase database, TimeProvider time, CancellationToken cancellationToken)
+    private static async Task<IResult> RetryAsync(Guid id, Guid? operationId, PlatformDatabase database, TimeProvider time, CancellationToken cancellationToken)
     {
-        var (found, retried) = await database.WriteAsync(
-            s => new RetryEmailDeliveryCommand(id, time.GetUtcNow()).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var (found, accepted) = await database.WriteAsync(
+            s => new RetryEmailDeliveryCommand(id, time.GetUtcNow(), operationId).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
         return !found
             ? ProblemMapping.Problem(ProblemTypes.NotFound, "This email delivery doesn't exist. Reload the list to see the current state.")
-            : retried
-                ? TypedResults.Accepted((string?)null)
+            : accepted
+                ? TypedResults.Accepted(operationId is null ? null : $"{Routing.ApiRoutes.Management}/email-deliveries/{id}/retries/{operationId}")
                 : ProblemMapping.Problem(ProblemTypes.Conflict, "Only failed deliveries can be retried. This one is queued or already sent.");
+    }
+
+    private static async Task<IResult> GetReceiptAsync(Guid id, Guid operationId, PlatformDatabase database, CancellationToken cancellationToken)
+    {
+        var status = await database.ReadAsync(
+            s => new GetEmailRetryReceiptQuery(id, operationId).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        return status is null
+            ? ProblemMapping.Problem(ProblemTypes.NotFound, "This retry wasn't found. Check the retry or reload the delivery list.")
+            : TypedResults.Ok(new EmailRetryReceiptResponse(status));
     }
 }

@@ -237,7 +237,7 @@ async function seedAdministration(postgres: StartedTestContainer): Promise<void>
       FROM app.member WHERE email = '${coach.email}';
       INSERT INTO app.email_delivery (id, template, recipient, model, status, attempt_count, last_error, created_at)
       VALUES ('00000000-0000-4000-8000-000000000005', 'job-failed', '${fixtureDelivery}',
-              '{}', 'failed', 4, 'Delivery uncertain', '${fixtureTime}');
+              '{}', 'failed', 3, 'Delivery uncertain', '${fixtureTime}');
       COMMIT;
     `,
   ]);

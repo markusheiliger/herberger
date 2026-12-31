@@ -18,7 +18,7 @@ public sealed class EmailAndAuditEndpointsTests(PostgresFixture postgres, RustFs
         var failedId = Guid.NewGuid();
         await Seed.ExecuteAsync(factory, """
             INSERT INTO app.email_delivery (id, template, recipient, model, status, attempt_count, last_error, created_at)
-            VALUES (@failedId, 'job-failed', 'coach@example.org', '{}', 'failed', 4, 'Delivery uncertain', now()),
+            VALUES (@failedId, 'job-failed', 'coach@example.org', '{}', 'failed', 3, 'Delivery uncertain', now()),
                    (gen_random_uuid(), 'invitation', 'other@example.org', '{}', 'sent', 1, NULL, now())
             """, new { failedId });
 
