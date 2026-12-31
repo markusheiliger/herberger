@@ -1,5 +1,3 @@
-SELECT pg_advisory_xact_lock(202612210001);
-
 WITH member AS (
     INSERT INTO app.member (id, email, display_name, is_administrator, status, security_stamp, invited_at)
     SELECT @Id, @Email, @DisplayName, true, @Status, @SecurityStamp, @InvitedAt

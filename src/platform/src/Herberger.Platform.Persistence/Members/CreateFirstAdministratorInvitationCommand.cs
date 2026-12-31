@@ -13,11 +13,10 @@ namespace Herberger.Platform.Persistence.Members;
 public sealed record CreateFirstAdministratorInvitationCommand(
     Member Member, Guid TokenId, byte[] TokenHash, DateTimeOffset TokenExpiresAt)
 {
-    public async Task<bool> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
+    public Task<bool> ExecuteAsync(DbSession session, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
-        // The first result is the advisory lock; the second says whether a member was created.
-        using var results = await session.Connection.QueryMultipleAsync(new CommandDefinition(
+        return session.Connection.ExecuteScalarAsync<bool>(new CommandDefinition(
             SqlResource.For<CreateFirstAdministratorInvitationCommand>(),
             new
             {
@@ -33,8 +32,6 @@ public sealed record CreateFirstAdministratorInvitationCommand(
                 Purpose = EnumText.ToText(MemberTokenPurpose.Invitation),
             },
             session.Transaction,
-            cancellationToken: cancellationToken)).ConfigureAwait(false);
-        await results.ReadAsync().ConfigureAwait(false);
-        return await results.ReadSingleAsync<bool>().ConfigureAwait(false);
+            cancellationToken: cancellationToken));
     }
 }
