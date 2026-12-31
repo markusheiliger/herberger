@@ -24,8 +24,8 @@ smoke checks. The Playwright suite includes axe and UI timing checks. Follow the
 before running integration tests.
 
 The Compose performance step needs Linux with Docker Compose and cgroup v2, FFmpeg, k6,
-OpenSSL, Python 3, and permission to use `nsenter` and `tc` in the disposable Toxiproxy
-container's network namespace (root or passwordless `sudo`). It uses the Chromium installed
+OpenSSL, Python 3, and permission to use `nsenter` and `tc` in the disposable containers'
+network namespaces (root or passwordless `sudo`). It uses the Chromium installed
 by Prepare, or `K6_BROWSER_EXECUTABLE_PATH` if set. The step provisions isolated loopback
 ports, test secrets and a local SMTP sink. It gates Management reads, range reads and
 browser playback and seeks under the two R16 network profiles, and enforces the Platform's

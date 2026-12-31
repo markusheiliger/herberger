@@ -91,6 +91,11 @@ class Stamp:
     def container(self, service):
         return self.compose("ps", "-q", service, capture=True)
 
+    def qdisc(self, service, *args):
+        pid = run("docker", "inspect", "--format", "{{.State.Pid}}", self.container(service), capture=True)
+        privilege = () if os.geteuid() == 0 else ("sudo", "-n")
+        run(*privilege, "nsenter", "-t", pid, "-n", "tc", "qdisc", *args)
+
 
 @contextmanager
 def stamp_running(stamp):
@@ -117,7 +122,7 @@ def videos(directory):
 
 def media_workers(container):
     rows = run("docker", "top", container, "-eo", "pid,comm", capture=True, timeout=10).splitlines()
-    return {pid for pid, name in (line.split() for line in rows[1:]) if name in ("ffmpeg", "ffprobe")}
+    return {pid: name for pid, name in (line.split() for line in rows[1:]) if name in ("ffmpeg", "ffprobe")}
 
 
 def exercise_concurrency(container, client, match_id, managers, intake):
@@ -139,7 +144,7 @@ def exercise_concurrency(container, client, match_id, managers, intake):
                 workers = media_workers(container)
                 if len(workers) > 2:
                     raise RuntimeError(f"Platform exceeded its two-process media limit: {workers}")
-                return workers if len(workers) == 2 else None
+                return workers if list(workers.values()) == ["ffmpeg", "ffmpeg"] else None
 
             try:
                 before = wait_for("two simultaneous media processes", two_workers, timeout=12, interval=0.03)
@@ -163,7 +168,7 @@ def exercise_concurrency(container, client, match_id, managers, intake):
             for completion in completions:
                 ready_video(client, completion.result())
             if overlap:
-                print("Observed two media processes throughout ten authenticated Manager requests", flush=True)
+                print("Observed two media processes during a batch of ten authenticated Manager requests", flush=True)
                 return
     raise RuntimeError("Did not observe two media processes overlapping an authenticated batch from ten Managers")
 
@@ -185,11 +190,14 @@ def check_resources(container, initial):
 
 def k6(script, base, credentials):
     env = {**os.environ, **credentials, "HERBERGER_URL": base, "HERBERGER_INSECURE_TLS": "true"}
-    if script == "media-playback.js" and not env.get("K6_BROWSER_EXECUTABLE_PATH"):
-        env["K6_BROWSER_EXECUTABLE_PATH"] = run(
-            "node", "-p", "require('@playwright/test').chromium.executablePath()", cwd=UI, capture=True,
-        )
-    run("k6", "run", SCRIPTS / script, env=env, timeout=600)
+    if script == "media-playback.js":
+        if not env.get("K6_BROWSER_EXECUTABLE_PATH"):
+            env["K6_BROWSER_EXECUTABLE_PATH"] = run(
+                "node", "-p", "require('@playwright/test').chromium.executablePath()", cwd=UI, capture=True,
+            )
+        # The test browser only opens the disposable loopback stamp, as in Playwright's default launch.
+        env.setdefault("K6_BROWSER_ARGS", "no-sandbox")
+    run("k6", "run", "--quiet", SCRIPTS / script, env=env, timeout=600)
 
 
 def media_profiles(stamp, credentials):
@@ -205,11 +213,7 @@ def media_profiles(stamp, credentials):
         print(f"Media profile: {name}", flush=True)
         if loss:
             # Toxiproxy is a TCP proxy. Apply packet loss at its network namespace, not by breaking TCP streams.
-            proxy_pid = run("docker", "inspect", "--format", "{{.State.Pid}}",
-                            stamp.container("toxiproxy"), capture=True)
-            privilege = () if os.geteuid() == 0 else ("sudo", "-n")
-            run(*privilege, "nsenter", "-t", proxy_pid, "-n", "tc", "qdisc", "replace",
-                "dev", "eth0", "root", "netem", "loss", "random", f"{loss}%")
+            stamp.qdisc("toxiproxy", "replace", "dev", "eth0", "root", "netem", "loss", "random", f"{loss}%")
         names = []
         for stream, delay in (("upstream", up_ms), ("downstream", down_ms)):
             for toxic, attributes in (("latency", {"latency": delay}), ("bandwidth", {"rate": kb_per_s})):
@@ -239,11 +243,17 @@ def main():
             )
             video_id = complete_upload(client, stage_upload(client, match, playback))
             ready_video(client, video_id)
-            exercise_concurrency(container, client, match, managers, intake)
-            k6("management-ui.js", base, {"HERBERGER_ADMIN_EMAIL": admin["email"],
-                                         "HERBERGER_ADMIN_PASSWORD": admin["password"]})
+            # Bound S3 read speed during intake so real remuxes overlap even on fast runners.
+            stamp.qdisc("rustfs", "replace", "dev", "eth0", "root",
+                        "tbf", "rate", "100mbit", "burst", "256kb", "latency", "150ms")
+            try:
+                exercise_concurrency(container, client, match, managers, intake)
+            finally:
+                stamp.qdisc("rustfs", "del", "dev", "eth0", "root")
             media_profiles(stamp, {"HERBERGER_COACH_EMAIL": coach["email"], "HERBERGER_COACH_PASSWORD": coach["password"],
                                    "HERBERGER_VIDEO_ID": video_id})
+            k6("management-ui.js", base, {"HERBERGER_ADMIN_EMAIL": admin["email"],
+                                         "HERBERGER_ADMIN_PASSWORD": admin["password"]})
             check_resources(container, initial)
 
 
