@@ -35,7 +35,10 @@ public sealed class StaffManagerContractTests(PostgresFixture postgres, RustFsFi
         using var manager = StaffSession.For(factory, secret);
         var me = await manager.GetAsync("/manager/me");
         await _contract.AssertMatchesAsync(me);
-        Assert.Equal("Garage rig", (await ManagementSession.JsonAsync(me)).GetProperty("displayName").GetString());
+        var ownRegistration = await ManagementSession.JsonAsync(me);
+        Assert.Equal(managerId, ownRegistration.GetProperty("id").GetGuid());
+        Assert.Equal("Garage rig", ownRegistration.GetProperty("displayName").GetString());
+        Assert.Equal("active", ownRegistration.GetProperty("status").GetString());
 
         var available = await manager.GetAsync("/manager/jobs/available");
         await _contract.AssertMatchesAsync(available);
@@ -57,6 +60,7 @@ public sealed class StaffManagerContractTests(PostgresFixture postgres, RustFsFi
         Assert.Equal(HttpStatusCode.Created, claimed.StatusCode);
         var claim = await ManagementSession.JsonAsync(claimed);
         Assert.StartsWith("hj_", claim.GetProperty("jobCredential").GetString(), StringComparison.Ordinal);
+        Assert.Matches("^[0-9a-f]{32}$", claim.GetProperty("traceId").GetString()!);
         Assert.Equal("https://club.example.org", claim.GetProperty("platformBaseUrl").GetString());
         Assert.Equal(PlatformFactory.Start.AddMinutes(5), claim.GetProperty("claimExpiresAt").GetDateTimeOffset());
 
