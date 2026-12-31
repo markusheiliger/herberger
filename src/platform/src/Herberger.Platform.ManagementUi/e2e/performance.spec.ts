@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import { backgroundTimeout, waitForBackgroundStatus } from './background-work';
 import { administrator, coach, timingDelivery, timingJob, timingMember, timingVideo } from './environment';
 import { waitForLink } from './smtp-capture';
 import { claimJob, finishJob, uploadArtifact } from './staff-fixtures';
@@ -249,20 +250,20 @@ async function staffActions(page: Page, request: APIRequestContext, record: Reco
     pending: null,
     finalSelector: `${dialog} h2`,
   });
+  const revoked = page.waitForResponse(/\/api\/management\/v1\/staff-managers\/[^/]+\/revoke$/);
   await record('revoke Staff Manager', button('Revoke Staff Manager'), 'Timing Manager is revoked.');
   const settlement = button('Check settlement for Timing Manager');
   const manager = page.getByRole('row').filter({ hasText: 'Timing Manager' });
-  await expect(manager).toContainText('Settlement pending');
-  await record('check manager settlement', settlement, 'Timing Manager: Settlement', {
+  await waitForBackgroundStatus(
+    page.request,
+    (await revoked).url().replace(/\/revoke$/, ''),
+    'settlementStatus',
+    'completed',
+  );
+  await record('check manager settlement', settlement, 'Timing Manager: Settlement completed.', {
     finalSelector: '.notices [role="status"]',
   });
-  await expect
-    .poll(async () => {
-      await settlement.click();
-      await expect(settlement).not.toHaveAttribute('aria-busy', 'true');
-      return manager.innerText();
-    })
-    .toContain('Settlement completed');
+  await expect(manager).toContainText('Settlement completed');
 }
 
 async function mediaAndEmailActions(page: Page, record: RecordTiming): Promise<void> {
@@ -287,7 +288,9 @@ async function mediaAndEmailActions(page: Page, record: RecordTiming): Promise<v
   await record('remove artifact', button('Delete results'), 'Checking storage cleanup…', {
     finalSelector: '[aria-label="Media cleanup"]',
   });
-  await expect(cleanup).toContainText(`Detection results of ${timingVideo}: Storage cleanup complete.`);
+  await expect(cleanup).toContainText(`Detection results of ${timingVideo}: Storage cleanup complete.`, {
+    timeout: backgroundTimeout,
+  });
 
   await page.getByRole('link', { name: 'Media' }).click();
   await record(
@@ -299,21 +302,26 @@ async function mediaAndEmailActions(page: Page, record: RecordTiming): Promise<v
   await record('remove video', button('Delete video'), 'Checking storage cleanup…', {
     finalSelector: '[aria-label="Media cleanup"]',
   });
-  await expect(cleanup).toContainText(`${timingVideo}: Storage cleanup complete.`);
+  await expect(cleanup).toContainText(`${timingVideo}: Storage cleanup complete.`, { timeout: backgroundTimeout });
 
   await page.getByRole('link', { name: 'Email deliveries' }).click();
   const receipts = page.getByRole('region', { name: 'Email retry receipts' });
+  const retryResponse = page.waitForResponse(/\/api\/management\/v1\/email-deliveries\/[^/]+\/retry\?/);
   await record('retry email', button(`Retry email to ${timingDelivery}`), timingDelivery, {
     finalSelector: '[aria-label="Email retry receipts"]',
   });
   const checkReceipt = button(`Check retry status for ${timingDelivery}`);
-  await expect
-    .poll(async () => {
-      await checkReceipt.click();
-      await expect(checkReceipt).not.toHaveAttribute('aria-busy', 'true');
-      return receipts.innerText();
-    })
-    .toMatch(/: (Sent|Failed)/);
+  const retryUrl = new URL((await retryResponse).url());
+  const operationId = retryUrl.searchParams.get('operationId');
+  expect(operationId, 'The retry was issued with an operation ID').not.toBeNull();
+  await waitForBackgroundStatus(
+    page.request,
+    `${retryUrl.pathname.replace(/\/retry$/, '/retries')}/${operationId}`,
+    'status',
+    'sent',
+  );
+  await checkReceipt.click();
+  await expect(receipts.getByText(`${timingDelivery}: Sent`, { exact: true })).toBeVisible();
   const filter = page.getByLabel('Show');
   await record('filter delivery results', filter, coach.email, {
     event: 'change',

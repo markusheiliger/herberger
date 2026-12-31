@@ -262,10 +262,10 @@ async function seedAdministration(postgres: StartedTestContainer): Promise<void>
       VALUES ('${fixtureJob}', '00000000-0000-4000-8000-000000000004', 'detection', 1, 1024, false, 'available', '${fixtureTime}'),
              ('${timingJob}', '00000000-0000-4000-8000-000000000014', 'detection', 1, 1024, false, 'available', '${fixtureTime}');
       INSERT INTO app.email_delivery (id, template, recipient, model, status, attempt_count, last_error, created_at)
-      VALUES ('00000000-0000-4000-8000-000000000005', 'job-failed', '${fixtureDelivery}',
-              '{}', 'failed', 3, 'Delivery uncertain', '${fixtureTime}'),
-             ('00000000-0000-4000-8000-000000000015', 'job-failed', '${timingDelivery}',
-              '{}', 'failed', 3, 'Delivery uncertain', '${fixtureTime}');
+      VALUES ('00000000-0000-4000-8000-000000000005', 'manager-revoked', '${fixtureDelivery}',
+              '{"managerName":"Revoked fixture Manager"}', 'failed', 3, 'Delivery uncertain', '${fixtureTime}'),
+             ('00000000-0000-4000-8000-000000000015', 'manager-revoked', '${timingDelivery}',
+              '{"managerName":"Revoked timing fixture Manager"}', 'failed', 3, 'Delivery uncertain', '${fixtureTime}');
       COMMIT;
     `,
   ]);
