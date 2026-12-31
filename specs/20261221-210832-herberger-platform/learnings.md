@@ -31,6 +31,7 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Occurrences**: `e2e/administration.spec.ts` (“every page has no WCAG 2.2 AA violations”) reached “Session unavailable” on direct entry to Settings before the axe scan in the full suite, then passed three isolated repetitions. The original error context did not identify the failed request’s status or transport error.
 - **Later occurrences**: The direct Settings scan passed on four fresh runs, but the default suite is intermittent: in two back-to-back pairs of fresh runs, the second run of each failed in `e2e/performance.spec.ts` with settlement still pending at the five-second assertion deadline, while the first run of each pair passed. `ManagerRevocationSettlement.cs` sweeps every five seconds. The email dispatcher polling override is now bound and covered by `EmailConfigurationTests.cs`.
 - **Tasks**: T134, T136
+- **Later occurrence (T146)**: In `e2e/administration.spec.ts`, the full keyboard walkthrough reached the Staff Manager settlement poll but hit the 60-second overall test deadline with settlement still pending, before the poll could finish or the subsequent email and settings steps could run. The other nine browser tests passed, and the same walkthrough passed in 19.8 seconds on a fresh stamp when run separately. The poll budget in `e2e/background-work.ts` cannot protect follow-up checks from time already consumed by the walkthrough.
 
 ### Restart recovery covers every analysis stage
 - **Rule**: Preserve each analysis stage and retained results across readiness after restart, and demonstrate continuing work within one minute.
@@ -45,6 +46,12 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Tasks**: T139, T142
 - **Later occurrences**: The prior non-field and diagnostic errors now have dialog-local alerts. `Teams.tsx` still suppresses the generic alert for rename field and conflict errors and `memberIds` errors without an assertive replacement; `TextField.tsx` associates the rename error with its input but does not announce it. `StaffManagers.tsx` announces a rejected clipboard write in a polite region.
 
+### Standalone Platform checks provision their test prerequisites
+- **Rule**: The Platform block actions provision the test prerequisites needed on a clean runner; workflows invoke the block actions without Platform-specific setup.
+- **Sources**: Constitution Development Workflow and Quality Gates, plan.md automated checks, T011, T012, T131.
+- **Occurrences**: `src/platform/actions/{prepare,build,test}/action.yml` do not set up trusted Aspire development HTTPS. `AppHostSmokeTests.cs` observes Vite serving HTTP and the HTTPS readiness check times out. Setting up trust in an isolated temporary home made the same smoke test pass without a code change.
+- **Tasks**: T147
+
 ## Open spec decisions
 
 ## Round log
@@ -55,3 +62,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-31 · Phase 14 · gaps 2 · settled 3 · new open decisions 0
 - 2026-12-31 · Phase 15 · gaps 1 · settled 2 · new open decisions 0
 - 2026-12-31 · Phase 16 · gaps 1 · settled 1 · new open decisions 0
+- 2026-12-31 · Phase 17 · gaps 2 · settled 1 · new open decisions 0
