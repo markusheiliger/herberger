@@ -4,3 +4,6 @@ export const baseURL = process.env.HERBERGER_E2E_BASE_URL ?? `https://localhost:
 
 export const administrator = { email: 'admin@e2e.example.org', password: 'admin password for e2e' };
 export const coach = { email: 'coach@e2e.example.org', displayName: 'Casey Coach', password: 'coach password for e2e' };
+export const fixtureTime = '2026-12-21T09:00:00Z';
+export const fixtureVideo = 'training.mp4';
+export const fixtureDelivery = 'failed@e2e.example.org';

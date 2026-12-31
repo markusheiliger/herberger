@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { administrator, coach } from './environment';
+import { administrator, coach, fixtureDelivery, fixtureVideo } from './environment';
 
 /** Presses Tab until the target has focus, proving it is reachable with the keyboard alone. */
 async function tabTo(page: Page, target: Locator): Promise<void> {
@@ -15,6 +15,7 @@ async function tabTo(page: Page, target: Locator): Promise<void> {
 
 async function keyboardFill(page: Page, field: Locator, value: string): Promise<void> {
   await tabTo(page, field);
+  await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.type(value);
 }
 
@@ -38,10 +39,9 @@ async function expectAccessible(page: Page): Promise<void> {
   expect(results.violations, results.violations.map((v) => `${v.id}: ${v.help}`).join('\n')).toEqual([]);
 }
 
-test('an administrator signs in, invites, assigns, archives and revokes using only the keyboard', async ({ page }) => {
-  const suffix = Date.now().toString(36);
-  const memberEmail = `erin.${suffix}@e2e.example.org`;
-  const teamName = `U15 ${suffix}`;
+test('an administrator completes the administration walkthrough using only the keyboard', async ({ page }) => {
+  const memberEmail = 'erin@e2e.example.org';
+  const teamName = 'U15 Girls';
 
   await page.goto('/sign-in');
   await keyboardFill(page, page.getByLabel('Email address'), administrator.email);
@@ -49,18 +49,20 @@ test('an administrator signs in, invites, assigns, archives and revokes using on
   await keyboardPress(page, page.getByRole('button', { name: 'Sign in' }));
   await expect(page.getByRole('heading', { level: 1, name: 'Members' })).toBeVisible();
 
-  // On a fresh page the skip link is the first stop, and it moves focus to the main content.
   await page.reload();
-  await expect(page.getByRole('heading', { level: 1, name: 'Members' })).toBeVisible();
-  await page.keyboard.press('Tab');
-  await expect(page.getByRole('link', { name: 'Skip to main content' })).toBeFocused();
-  await page.keyboard.press('Enter');
-  await expect(page.getByRole('main')).toBeFocused();
+  await expect(page.getByRole('heading', { level: 1, name: 'Members' })).toBeFocused();
 
   await keyboardFill(page, page.getByLabel('Email address'), memberEmail);
   await keyboardFill(page, page.getByLabel('Name', { exact: true }), 'Erin Example');
   await keyboardPress(page, page.getByRole('button', { name: 'Send invitation' }));
   await expect(page.getByRole('status')).toHaveText(`Invitation sent to ${memberEmail}.`);
+
+  await keyboardPress(page, page.getByRole('button', { name: 'Grant administrator access for Erin Example' }));
+  await expect(page.getByRole('status')).toHaveText('Erin Example now has administrator access.');
+  await keyboardPress(page, page.getByRole('button', { name: 'Remove administrator access for Erin Example' }));
+  const demotion = page.getByRole('dialog', { name: 'Remove administrator access' });
+  await keyboardPress(page, demotion.getByRole('button', { name: 'Remove administrator access' }));
+  await expect(page.getByRole('status')).toHaveText('Erin Example no longer has administrator access.');
 
   await keyboardPress(page, page.getByRole('link', { name: 'Teams' }));
   await expect(page.getByRole('heading', { level: 1, name: 'Teams' })).toBeVisible();
@@ -76,11 +78,15 @@ test('an administrator signs in, invites, assigns, archives and revokes using on
   await expect(page.getByRole('status')).toHaveText(`The coaches of ${teamName} are saved.`);
   await expect(page.getByRole('row', { name: new RegExp(teamName) })).toContainText(coach.displayName);
 
-  await keyboardPress(page, page.getByRole('button', { name: `Archive team ${teamName}` }));
+  await keyboardPress(page, page.getByRole('button', { name: `Rename ${teamName}` }));
+  await keyboardFill(page, page.getByLabel('New team name'), 'U16 Girls');
+  await keyboardPress(page, page.getByRole('button', { name: 'Save name' }));
+  await expect(page.getByRole('status')).toHaveText('The team is now called U16 Girls.');
+  await keyboardPress(page, page.getByRole('button', { name: 'Archive team U16 Girls' }));
   const archive = page.getByRole('dialog', { name: 'Archive team' });
   await expect(archive.getByRole('button', { name: 'Cancel' })).toBeFocused();
   await keyboardPress(page, archive.getByRole('button', { name: 'Archive team' }));
-  await expect(page.getByRole('status')).toHaveText(`${teamName} is archived.`);
+  await expect(page.getByRole('status')).toHaveText('U16 Girls is archived.');
 
   await keyboardPress(page, page.getByRole('link', { name: 'Members' }));
   await keyboardPress(page, page.getByRole('button', { name: 'Revoke access for Erin Example' }));
@@ -88,6 +94,69 @@ test('an administrator signs in, invites, assigns, archives and revokes using on
   await expect(revoke.getByRole('button', { name: 'Cancel' })).toBeFocused();
   await keyboardPress(page, revoke.getByRole('button', { name: 'Revoke access' }));
   await expect(page.getByRole('status')).toHaveText('Erin Example’s access is revoked.');
+  await keyboardPress(page, page.getByRole('button', { name: 'Invite again Erin Example' }));
+  await expect(page.getByRole('status')).toHaveText('A new invitation to Erin Example is on its way.');
+
+  await keyboardPress(page, page.getByRole('link', { name: 'Staff Managers' }));
+  await keyboardFill(page, page.getByLabel('Name', { exact: true }), 'Training Manager');
+  await keyboardFill(page, page.getByLabel('Contact email'), 'manager@e2e.example.org');
+  await keyboardPress(page, page.getByRole('button', { name: 'Register Staff Manager' }));
+  await keyboardPress(page, page.getByRole('button', { name: 'I have stored the secret' }));
+  await keyboardPress(page, page.getByRole('button', { name: 'Revoke Training Manager' }));
+  const manager = page.getByRole('dialog', { name: 'Revoke Staff Manager' });
+  await keyboardPress(page, manager.getByRole('button', { name: 'Revoke Staff Manager' }));
+  await expect(page.getByRole('status')).toContainText('Training Manager is revoked.');
+
+  await keyboardPress(page, page.getByRole('link', { name: 'Processing' }));
+  await expect(page.getByRole('row', { name: new RegExp(fixtureVideo) })).toContainText('Completed');
+  await keyboardPress(page, page.getByRole('link', { name: 'Media' }));
+  await keyboardPress(page, page.getByRole('button', { name: `Delete video ${fixtureVideo} of Training match` }));
+  const deletion = page.getByRole('dialog', { name: 'Delete video' });
+  await keyboardPress(page, deletion.getByRole('button', { name: 'Delete video' }));
+  await expect(page.getByRole('row', { name: new RegExp(fixtureVideo) })).toHaveCount(0);
+  await expect(page.getByText('There are no videos yet. Coaches upload them with the Client.')).toBeVisible();
+
+  await keyboardPress(page, page.getByRole('link', { name: 'Email deliveries' }));
+  await expect(page.getByText('Delivery uncertain')).toBeVisible();
+  await keyboardPress(page, page.getByRole('button', { name: `Retry email to ${fixtureDelivery}` }));
+  await expect(page.getByRole('status')).toContainText('queued again');
+
+  await keyboardPress(page, page.getByRole('link', { name: 'Access denials' }));
+  await expect(page.getByRole('table', { name: 'Access denials' })).toBeVisible();
+  await keyboardPress(page, page.getByRole('link', { name: 'Settings' }));
+  const notifications = page.getByLabel('Send me notification emails');
+  await tabTo(page, notifications);
+  await page.keyboard.press('Space');
+  await keyboardPress(page, page.getByRole('button', { name: 'Save settings' }));
+  await expect(page.getByRole('status')).toHaveText('You will no longer receive notification emails.');
+  await keyboardPress(page, page.getByRole('button', { name: 'Sign out' }));
+  await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeVisible();
+});
+
+test('a lost invitation response checks the submitted ID without replaying the invitation', async ({ page }) => {
+  await signIn(page, administrator.email, administrator.password);
+  let submissions = 0;
+  let creationId: string | undefined;
+  const reads: string[] = [];
+  page.on('request', (request) => {
+    const pathname = new URL(request.url()).pathname;
+    if (request.method() === 'GET' && /\/api\/management\/v1\/members\/[^/]+$/.test(pathname)) {
+      reads.push(pathname);
+    }
+  });
+  await page.route('**/api/management/v1/members/invitations', async (route) => {
+    submissions++;
+    creationId = (route.request().postDataJSON() as { creationId?: string }).creationId;
+    expect((await route.fetch()).status()).toBe(201);
+    await route.abort('failed');
+  });
+  await page.getByLabel('Email address').fill('lost-invitation@e2e.example.org');
+  await page.getByLabel('Name', { exact: true }).fill('Lost Invitation');
+  await page.getByRole('button', { name: 'Send invitation' }).click();
+  await expect(page.getByRole('status')).toHaveText('Invitation sent to lost-invitation@e2e.example.org.');
+  expect(creationId).toMatch(/^[0-9a-f-]{36}$/);
+  expect(reads).toEqual([`/api/management/v1/members/${creationId}`]);
+  expect(submissions).toBe(1);
 });
 
 test('every page has no WCAG 2.2 AA violations', async ({ page }) => {
@@ -112,6 +181,9 @@ test('every page has no WCAG 2.2 AA violations', async ({ page }) => {
     await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
     await expect(page).toHaveTitle(`${title} – Herberger club administration`);
     await expectAccessible(page);
+    await page.setViewportSize({ width: 320, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    await page.setViewportSize({ width: 1280, height: 720 });
   }
 
   await page.goto('/members');
@@ -167,6 +239,7 @@ test('there are no coaching screens, and a coach is told whom to ask', async ({ 
   for (const path of ['/matches', '/videos', '/analysis', '/presentation']) {
     await page.goto(path);
     await expect(page.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Back to club administration' })).toBeVisible();
   }
 
   await page.getByRole('button', { name: 'Sign out' }).click();

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
-import { administrator, baseURL, coach, e2ePort } from './environment';
+import { administrator, baseURL, coach, e2ePort, fixtureDelivery, fixtureTime, fixtureVideo } from './environment';
 import { SmtpCapture } from './smtp-capture';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -42,12 +42,12 @@ export default async function globalSetup(): Promise<void> {
   }
 
   const [postgres, rustfs, smtp] = await Promise.all([
-    new GenericContainer('postgres:17-alpine')
+    new GenericContainer('postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325')
       .withEnvironment({ POSTGRES_USER: 'herberger', POSTGRES_PASSWORD: 'e2e-postgres', POSTGRES_DB: 'herberger' })
       .withExposedPorts(5432)
       .withWaitStrategy(Wait.forLogMessage(/database system is ready to accept connections/, 2))
       .start(),
-    new GenericContainer('rustfs/rustfs:latest')
+    new GenericContainer('rustfs/rustfs@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620')
       .withEnvironment({
         RUSTFS_ACCESS_KEY: 'e2e-access',
         RUSTFS_SECRET_KEY: 'e2e-secret-key',
@@ -82,11 +82,14 @@ export default async function globalSetup(): Promise<void> {
 
   const env: NodeJS.ProcessEnv = {
     ...process.env,
-    ASPNETCORE_ENVIRONMENT: 'Production',
-    DOTNET_ENVIRONMENT: 'Production',
+    ASPNETCORE_ENVIRONMENT: 'Testing',
+    DOTNET_ENVIRONMENT: 'Testing',
+    Herberger__Testing__UtcNow: fixtureTime,
+    ASPNETCORE_URLS: `https://localhost:${e2ePort}`,
+    ASPNETCORE_Kestrel__Certificates__Default__Path: certificate,
+    ASPNETCORE_Kestrel__Certificates__Default__Password: certificatePassword,
     HERBERGER_SECRETS_DIR: secrets,
     Herberger__Bootstrap__Directory: bootstrap,
-    Herberger__Https__Port: String(e2ePort),
     Herberger__PublicBaseUrl: baseURL,
     Herberger__Club__Name: 'E2E Club',
     Herberger__Club__FirstAdministratorEmail: administrator.email,
@@ -118,6 +121,7 @@ export default async function globalSetup(): Promise<void> {
 
   await waitUntilReady(platform, init, () => output);
   await seed(smtp);
+  await seedAdministration(postgres);
 }
 
 function findApiDll(): string {
@@ -204,4 +208,40 @@ async function seed(smtp: SmtpCapture): Promise<void> {
   await anonymous.request('POST', `/auth/invitations/${encodeURIComponent(coachToken)}/activate`, {
     password: coach.password,
   });
+}
+
+async function seedAdministration(postgres: StartedTestContainer): Promise<void> {
+  const { exitCode, output } = await postgres.exec([
+    'psql',
+    '-v',
+    'ON_ERROR_STOP=1',
+    '-U',
+    'herberger',
+    '-d',
+    'herberger',
+    '-c',
+    `
+      BEGIN;
+      INSERT INTO app.team (id, name, created_at)
+      VALUES ('00000000-0000-4000-8000-000000000001', 'Training team', '${fixtureTime}');
+      INSERT INTO app.match (id, team_id, title, created_by, created_at)
+      SELECT '00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000001', 'Training match', id, '${fixtureTime}'
+      FROM app.member WHERE email = '${coach.email}';
+      INSERT INTO app.video (id, match_id, uploaded_by, original_file_name, source_key, inspection_state, size_bytes, created_at)
+      SELECT '00000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000002', id,
+             '${fixtureVideo}', 'e2e/training.mp4', 'pending', 1024, '${fixtureTime}'
+      FROM app.member WHERE email = '${coach.email}';
+      INSERT INTO app.analysis (id, video_id, requested_by, stage, stage_changed_at, created_at)
+      SELECT '00000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000003', id, 'completed',
+             '${fixtureTime}', '${fixtureTime}'
+      FROM app.member WHERE email = '${coach.email}';
+      INSERT INTO app.email_delivery (id, template, recipient, model, status, attempt_count, last_error, created_at)
+      VALUES ('00000000-0000-4000-8000-000000000005', 'job-failed', '${fixtureDelivery}',
+              '{}', 'failed', 4, 'Delivery uncertain', '${fixtureTime}');
+      COMMIT;
+    `,
+  ]);
+  if (exitCode !== 0) {
+    throw new Error(`Seeding administration fixtures failed: ${output}`);
+  }
 }

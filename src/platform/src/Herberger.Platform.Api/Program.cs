@@ -103,7 +103,10 @@ internal static class PlatformHost
                 "Herberger:ReverseProxy:TrustedPeer must be one IP address in trusted reverse-proxy mode.")
             .ValidateOnStart();
 
-        services.TryAddSingleton(TimeProvider.System);
+        var clock = builder.Environment.IsEnvironment("Testing") && configuration.GetValue<DateTimeOffset?>("Herberger:Testing:UtcNow") is { } now
+            ? new FixedUtcTimeProvider(now)
+            : TimeProvider.System;
+        services.TryAddSingleton(clock);
         services.AddPlatformSecurityHeaders();
         var redactor = new SecretRedactor(SecretsConfiguration.SecretValues(configuration));
         services.AddSingleton(redactor);
@@ -162,6 +165,11 @@ internal static class PlatformHost
         services.AddProblemDetails(o => o.CustomizeProblemDetails = ProblemMapping.Customize);
         services.ConfigureHttpJsonOptions(o => o.SerializerOptions.DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull);
         services.AddPlatformOpenApi();
+    }
+
+    private sealed class FixedUtcTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now.ToUniversalTime();
     }
 
     private static void Configure(WebApplication app, HerbergerOptions herberger)
