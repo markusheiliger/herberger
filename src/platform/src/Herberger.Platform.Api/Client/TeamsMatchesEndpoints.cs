@@ -136,20 +136,39 @@ public static class TeamsMatchesEndpoints
     private static async Task<IResult> ArchiveMatchAsync(
         Guid matchId, HttpContext http, PlatformDatabase database, AnalysisRequests analyses, TimeProvider time, CancellationToken cancellationToken)
     {
-        if (await VisibleMatchAsync(matchId, http, database, cancellationToken).ConfigureAwait(false) is null)
+        var query = new GetMatchQuery(matchId, http.GetCurrentMember().Id, IncludeArchivedMatch: true);
+        var match = await database.ReadAsync(s => query.ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        if (match is null)
         {
             return await Denials.NotFoundAsync(http).ConfigureAwait(false);
         }
 
-        var withdrawn = await database.WriteAsync(
+        if (match.ArchivedAt is not null)
+        {
+            return TypedResults.NoContent();
+        }
+
+        if (!ETags.TryGetExpectedVersion(http.Request, out var expected, out var problem))
+        {
+            return problem!;
+        }
+
+        var (archived, withdrawn) = await database.WriteAsync(
             async s =>
             {
-                await new ArchiveMatchCommand(matchId, time.GetUtcNow()).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
-                return await AnalysisRequests.WithdrawAsync(s, WithdrawAnalysisCommand.ForMatch(matchId, time.GetUtcNow()), cancellationToken).ConfigureAwait(false);
+                var now = time.GetUtcNow();
+                if (await new ArchiveMatchCommand(matchId, now, expected).ExecuteAsync(s, cancellationToken).ConfigureAwait(false) is null)
+                {
+                    var current = await query.ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+                    return (current?.ArchivedAt is not null, (IReadOnlyList<Guid>)[]);
+                }
+
+                var ids = await AnalysisRequests.WithdrawAsync(s, WithdrawAnalysisCommand.ForMatch(matchId, now), cancellationToken).ConfigureAwait(false);
+                return (true, ids);
             },
             cancellationToken).ConfigureAwait(false);
         await analyses.WakeAsync(withdrawn).ConfigureAwait(false);
-        return TypedResults.NoContent();
+        return archived ? TypedResults.NoContent() : ETags.Stale();
     }
 
     internal static async Task<bool> MayAccessTeamAsync(Guid teamId, HttpContext http, PlatformDatabase database, CancellationToken cancellationToken)

@@ -80,7 +80,7 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
         using var administrator = await ManagementSession.SignInAsync(factory, club.Administrator);
         var response = action switch
         {
-            "archive-match" => await club.Coach.SendAsync(HttpMethod.Post, $"/matches/{club.MatchId}/archive"),
+            "archive-match" => await club.Coach.SendAsync(HttpMethod.Post, $"/matches/{club.MatchId}/archive", ifMatch: 1),
             "archive-team" => await administrator.SendAsync(
                 HttpMethod.Post,
                 $"/teams/{club.TeamId}/archive",
