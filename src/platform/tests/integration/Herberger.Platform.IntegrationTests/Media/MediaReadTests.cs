@@ -219,7 +219,7 @@ public sealed class MediaReadTests(PostgresFixture postgres, RustFsFixture objec
     }
 
     /// <summary>A seekable stream of a repeating byte pattern, so large objects need no memory or disk.</summary>
-    private sealed class PatternStream(long length) : Stream
+    internal sealed class PatternStream(long length, Action? onRead = null) : Stream
     {
         public override bool CanRead => true;
 
@@ -233,6 +233,7 @@ public sealed class MediaReadTests(PostgresFixture postgres, RustFsFixture objec
 
         public override int Read(byte[] buffer, int offset, int count)
         {
+            onRead?.Invoke();
             var n = (int)Math.Min(count, length - Position);
             for (var i = 0; i < n; i++)
             {

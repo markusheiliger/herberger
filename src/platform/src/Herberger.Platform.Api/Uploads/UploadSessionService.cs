@@ -159,28 +159,40 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
             return new UploadCompletion(null, Closed(session));
         }
 
+        var expectedParts = parts.ToDictionary(p => p.PartNumber);
         var missing = Enumerable.Range(1, session.PartCount)
-            .Where(n => !parts.Any(p => p.PartNumber == n && p.SizeBytes == session.ExpectedPartSize(n)))
+            .Where(n => !expectedParts.TryGetValue(n, out var part) || part.SizeBytes != session.ExpectedPartSize(n))
             .ToArray();
         if (missing.Length > 0)
         {
-            var listed = string.Join(", ", missing.Take(10)) + (missing.Length > 10 ? ", …" : string.Empty);
-            return new UploadCompletion(null, ProblemMapping.Problem(
-                ProblemTypes.Conflict,
-                $"Parts {listed} haven't arrived. Send them, then complete the upload again."));
+            return Resend(missing);
         }
 
         try
         {
+            var storedParts = await objectStore.ListMultipartPartsAsync(session.TargetKey, session.S3UploadId, cancellationToken).ConfigureAwait(false);
+            var mismatches = FindMismatches(parts, storedParts);
+            if (mismatches.Length > 0)
+            {
+                return Resend(mismatches);
+            }
+
             await objectStore.CompleteMultipartUploadAsync(
                 session.TargetKey, session.S3UploadId, parts.Select(p => new UploadedPart(p.PartNumber, p.Etag)), cancellationToken).ConfigureAwait(false);
+        }
+        catch (AmazonS3Exception ex) when (ex.ErrorCode == "InvalidPart")
+        {
+            var storedParts = await objectStore.ListMultipartPartsAsync(session.TargetKey, session.S3UploadId, cancellationToken).ConfigureAwait(false);
+            var mismatches = FindMismatches(parts, storedParts);
+            return Resend(mismatches.Length == 0 ? parts.Select(p => p.PartNumber).ToArray() : mismatches);
         }
         catch (AmazonS3Exception ex) when (ex.ErrorCode == "NoSuchUpload")
         {
             // An earlier attempt may have completed the multipart upload without recording it; then the object is in place.
-            if (await objectStore.GetInfoAsync(session.TargetKey, cancellationToken).ConfigureAwait(false) is null)
+            if (await objectStore.GetInfoAsync(session.TargetKey, cancellationToken).ConfigureAwait(false) is not { } info
+                || info.SizeBytes != session.DeclaredSize)
             {
-                throw;
+                return new UploadCompletion(null, ProblemMapping.Problem(ProblemTypes.Conflict, "This upload no longer exists in storage. Start a new upload."));
             }
         }
 
@@ -223,14 +235,29 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
 
     public async Task AbortAsync(Guid sessionId, CancellationToken cancellationToken)
     {
-        var aborted = await database.WriteAsync(
-            s => new AbortUploadSessionCommand(sessionId, time.GetUtcNow()).ExecuteAsync(s, cancellationToken),
+        await database.WriteAsync(
+            async s =>
+            {
+                var aborted = await new AbortUploadSessionCommand(sessionId, time.GetUtcNow()).ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+                if (aborted is not null)
+                {
+                    await objectStore.AbortMultipartUploadAsync(aborted.TargetKey, aborted.S3UploadId, cancellationToken).ConfigureAwait(false);
+                }
+            },
             cancellationToken).ConfigureAwait(false);
-        if (aborted is not null)
-        {
-            await objectStore.AbortMultipartUploadAsync(aborted.TargetKey, aborted.S3UploadId, cancellationToken).ConfigureAwait(false);
-        }
     }
+
+    private static UploadCompletion Resend(int[] parts)
+    {
+        var listed = string.Join(", ", parts.Take(10)) + (parts.Length > 10 ? ", …" : string.Empty);
+        return new UploadCompletion(null, ProblemMapping.Problem(
+            ProblemTypes.Conflict, $"Parts {listed} need to be sent again. Resend them, then complete the upload again.",
+            new Dictionary<string, object?> { ["partsToResend"] = parts }));
+    }
+
+    private static int[] FindMismatches(IReadOnlyList<UploadPartRow> parts, IReadOnlyDictionary<int, string> storedParts) =>
+        parts.Where(p => !storedParts.TryGetValue(p.PartNumber, out var etag) || !string.Equals(p.Etag, etag, StringComparison.Ordinal))
+            .Select(p => p.PartNumber).ToArray();
 
     private static IResult Closed(UploadSessionRow session) => ProblemMapping.Problem(
         ProblemTypes.Conflict,
