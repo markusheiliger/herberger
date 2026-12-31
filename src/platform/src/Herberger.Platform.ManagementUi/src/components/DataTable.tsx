@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react';
 import type { PagedList } from './usePagedList';
 
 export interface Column<T> {
@@ -20,7 +20,30 @@ export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTabl
   const action = useRef<HTMLElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
   const status = useRef<HTMLParagraphElement>(null);
+  const loading = useRef(list.loading);
+  // Remember the focused row control so a reload that replaces it can restore focus sensibly.
+  const trackRowFocus = useCallback((table: HTMLTableElement | null) => {
+    if (table === null) return;
+    const focusIn = (event: FocusEvent) => {
+      if (event.target instanceof HTMLElement) {
+        rowFocus.current = event.target;
+        if (loading.current) action.current = event.target;
+      }
+    };
+    const focusOut = (event: FocusEvent) => {
+      if (event.relatedTarget instanceof Node && !table.contains(event.relatedTarget)) {
+        rowFocus.current = null;
+      }
+    };
+    table.addEventListener('focusin', focusIn);
+    table.addEventListener('focusout', focusOut);
+    return () => {
+      table.removeEventListener('focusin', focusIn);
+      table.removeEventListener('focusout', focusOut);
+    };
+  }, []);
   useLayoutEffect(() => {
+    loading.current = list.loading;
     if (list.loading) {
       action.current ??= rowFocus.current;
       return;
@@ -58,19 +81,7 @@ export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTabl
 
   return (
     <div className="table-wrap">
-      <table
-        onFocus={(event) => {
-          if (event.target instanceof HTMLElement) {
-            rowFocus.current = event.target;
-            if (list.loading) action.current = event.target;
-          }
-        }}
-        onBlur={(event) => {
-          if (event.relatedTarget !== null && !event.currentTarget.contains(event.relatedTarget)) {
-            rowFocus.current = null;
-          }
-        }}
-      >
+      <table ref={trackRowFocus}>
         <caption>{caption}</caption>
         <thead>
           <tr>
