@@ -83,9 +83,6 @@ public sealed class StaffCredentialHandler(
             && !JobAttempt.IsExpired(attempt.ClaimedAt, attempt.LastProgressAt, now);
     }
 
-    /// <summary>Marks the only route that can authenticate a job credential to replay a stored outcome.</summary>
-    internal sealed class ReplayJobOutcome;
-
     private AuthenticateResult Success(Guid id, string kind)
     {
         var identity = new ClaimsIdentity(
@@ -96,6 +93,9 @@ public sealed class StaffCredentialHandler(
         return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name));
     }
 }
+
+/// <summary>Marks the only route that can authenticate a job credential to replay a stored outcome.</summary>
+internal sealed class ReplayJobOutcome;
 
 public static class StaffCredentialExtensions
 {

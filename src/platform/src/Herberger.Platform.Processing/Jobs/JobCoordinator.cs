@@ -151,15 +151,15 @@ public sealed partial class JobCoordinator(
     /// <summary>
     /// Revokes access immediately, queues a revocation email, and marks open attempts for background settlement.
     /// </summary>
-    public async Task<bool> RevokeManagerAsync(Guid managerId, Guid revokedBy, CancellationToken cancellationToken)
+    public async Task<StaffManagerRow?> RevokeManagerAsync(Guid managerId, Guid revokedBy, CancellationToken cancellationToken)
     {
         var now = time.GetUtcNow();
-        return await database.WriteAsync(
+        return await database.WriteAsync<StaffManagerRow?>(
             async session =>
             {
                 if (await new RevokeManagerCommand(managerId, revokedBy, now).ExecuteAsync(session, cancellationToken).ConfigureAwait(false) == 0)
                 {
-                    return false;
+                    return null;
                 }
 
                 var manager = await new GetManagerQuery(managerId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false)
@@ -170,9 +170,27 @@ public sealed partial class JobCoordinator(
                     NotificationRules.ManagerRevokedRecipient(manager.ContactEmail),
                     new Dictionary<string, string?> { ["managerName"] = manager.DisplayName },
                     cancellationToken).ConfigureAwait(false);
-                return true;
+                return manager;
             },
             cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Processes one batch of open attempts and checkpoints the Manager's settlement.</summary>
+    public async Task<int> SettleRevokedManagerAsync(Guid managerId, CancellationToken cancellationToken)
+    {
+        var ended = await database.WriteAsync(
+            async session =>
+            {
+                var reason = JobAttempt.RevokedReason;
+                var attempts = await new EndRevokedManagerAttemptsCommand(managerId, time.GetUtcNow(), reason)
+                    .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+                var settled = await SettleAsync(session, attempts, AttemptResult.Failed, reason, cancellationToken).ConfigureAwait(false);
+                await new SetManagerSettlementStatusCommand(managerId, "completed").ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+                return settled;
+            },
+            cancellationToken).ConfigureAwait(false);
+        await PublishAsync(ended, AttemptResult.Failed).ConfigureAwait(false);
+        return ended.Count;
     }
 
     private async Task<IReadOnlyList<EndedAttempt>> SettleAsync(

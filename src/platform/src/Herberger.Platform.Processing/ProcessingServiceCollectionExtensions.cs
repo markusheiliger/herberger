@@ -38,6 +38,7 @@ public static class ProcessingServiceCollectionExtensions
         services.AddSingleton<AnalysisRequests>();
         services.AddSingleton<JobCoordinator>();
         services.AddHostedService<ClaimExpiryService>();
+        services.AddHostedService<ManagerRevocationSettlement>();
         services.AddSingleton<StartupReconciler>();
         services.AddHostedService(sp => sp.GetRequiredService<StartupReconciler>());
         return services;

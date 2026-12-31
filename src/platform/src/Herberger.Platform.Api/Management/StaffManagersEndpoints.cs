@@ -12,12 +12,13 @@ namespace Herberger.Platform.Api.Management;
 public sealed record StaffManagerRequest(string? DisplayName, string? ContactEmail);
 
 public sealed record StaffManagerResponse(
-    Guid Id, string DisplayName, string ContactEmail, string Status, DateTimeOffset RegisteredAt, DateTimeOffset? RevokedAt, DateTimeOffset? LastSeenAt)
+    Guid Id, string DisplayName, string ContactEmail, string Status, DateTimeOffset RegisteredAt, DateTimeOffset? RevokedAt,
+    DateTimeOffset? LastSeenAt, string? SettlementStatus)
 {
     public static StaffManagerResponse From(StaffManagerRow row)
     {
         ArgumentNullException.ThrowIfNull(row);
-        return new(row.Id, row.DisplayName, row.ContactEmail, row.Status, row.RegisteredAt, row.RevokedAt, row.LastSeenAt);
+        return new(row.Id, row.DisplayName, row.ContactEmail, row.Status, row.RegisteredAt, row.RevokedAt, row.LastSeenAt, row.SettlementStatus);
     }
 }
 
@@ -47,9 +48,18 @@ public static class StaffManagersEndpoints
         ArgumentNullException.ThrowIfNull(group);
         group.MapGet("/staff-managers", ListAsync).Produces<PageResponse<StaffManagerResponse>>();
         group.MapPost("/staff-managers", RegisterAsync).Produces<StaffManagerRegisteredResponse>(StatusCodes.Status201Created);
+        group.MapGet("/staff-managers/{id:guid}", GetAsync).Produces<StaffManagerResponse>();
         group.MapPost("/staff-managers/{id:guid}/revoke", RevokeAsync).Produces<StaffManagerResponse>();
         group.MapGet("/staff-managers/{id:guid}/attempts", ListAttemptsAsync).Produces<PageResponse<ManagerAttemptResponse>>();
         return group;
+    }
+
+    private static async Task<IResult> GetAsync(Guid id, PlatformDatabase database, CancellationToken cancellationToken)
+    {
+        var row = await database.ReadAsync(s => new GetManagerQuery(id).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        return row is null
+            ? ProblemMapping.Problem(ProblemTypes.NotFound, "This Staff Manager registration doesn't exist. Reload the list to see the current state.")
+            : TypedResults.Ok(StaffManagerResponse.From(row));
     }
 
     private static async Task<IResult> ListAsync([AsParameters] PageParameters paging, PlatformDatabase database, CancellationToken cancellationToken)
@@ -100,13 +110,10 @@ public static class StaffManagersEndpoints
             return ProblemMapping.Problem(ProblemTypes.NotFound, "This Staff Manager registration doesn't exist. Reload the list to see the current state.");
         }
 
-        if (!await coordinator.RevokeManagerAsync(id, http.GetCurrentMember().Id, cancellationToken).ConfigureAwait(false))
-        {
-            return ProblemMapping.Problem(ProblemTypes.Conflict, "This registration is already revoked. Register the Manager again if it needs access.");
-        }
-
-        var row = await database.ReadAsync(s => new GetManagerQuery(id).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
-        return TypedResults.Ok(StaffManagerResponse.From(row!));
+        var row = await coordinator.RevokeManagerAsync(id, http.GetCurrentMember().Id, cancellationToken).ConfigureAwait(false);
+        return row is null
+            ? ProblemMapping.Problem(ProblemTypes.Conflict, "This registration is already revoked. Register the Manager again if it needs access.")
+            : TypedResults.Ok(StaffManagerResponse.From(row));
     }
 
     private static async Task<IResult> ListAttemptsAsync(
