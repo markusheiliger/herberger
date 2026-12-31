@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Installs or updates this VM's Herberger stamp. The Custom Script extension in stamp.bicep runs
 # it as root on every deployment, from a folder with the files stamp.bicep wrote:
-#   HERBERGER_IMAGE_TOKEN=<token> install.sh <image-artifact-url>
-# The folder holds the Compose files, the Caddyfile, operator.env and smtp_password, plus
-# compose.preview.yaml and mail_password for previews. The image artifact is a zip with
+#   install.sh <image-artifact-url>
+# The folder holds the Compose files, the Caddyfile, operator.env and a separate secrets
+# directory. The image artifact is a zip with
 # platform-image.tar.gz. Generated secrets stay on the VM and are created only once.
 set -euo pipefail
 
@@ -29,18 +29,27 @@ secret() {
 secret postgres_password 24
 secret s3_access_key 10
 secret s3_secret_key 20
-cp "$bundle/smtp_password" "$stamp/secrets/smtp_password"
-chmod 644 "$stamp"/secrets/*
 
 set -a
 # shellcheck source=/dev/null
 . "$stamp/operator.env"
 set +a
 
+if [[ -n "${HERBERGER_SMTP_USERNAME//[[:space:]]/}" ]]; then
+  if [ ! -s "$bundle/secrets/smtp_password" ]; then
+    echo "The secret smtp_password is required for the configured SMTP username." >&2
+    exit 1
+  fi
+  cp "$bundle/secrets/smtp_password" "$stamp/secrets/smtp_password"
+else
+  rm -f "$stamp/secrets/smtp_password"
+fi
+chmod 644 "$stamp"/secrets/*
+
 echo "Loading $HERBERGER_PLATFORM_IMAGE"
 # curl doesn't send the token on to the storage host the artifact URL redirects to.
 curl --fail --silent --show-error --location --retry 5 \
-  --header "Authorization: Bearer $HERBERGER_IMAGE_TOKEN" --output "$bundle/image.zip" "$image_url"
+  --header "@$bundle/secrets/image_authorization" --output "$bundle/image.zip" "$image_url"
 python3 -m zipfile -e "$bundle/image.zip" "$bundle/image"
 gunzip --stdout "$bundle/image/platform-image.tar.gz" | docker load --quiet
 rm -rf "$bundle/image.zip" "$bundle/image"
@@ -49,8 +58,8 @@ docker tag herberger-platform:ci "$HERBERGER_PLATFORM_IMAGE"
 files=(-f compose.yaml -f compose.caddy.yaml)
 if [ -f "$stamp/compose.preview.yaml" ]; then
   files+=(-f compose.preview.yaml)
-  if [ -s "$bundle/mail_password" ]; then
-    hash="$(docker run --rm caddy:2 caddy hash-password --plaintext "$(cat "$bundle/mail_password")")"
+  if [ -s "$bundle/secrets/mail_password" ]; then
+    hash="$(docker run --rm --interactive caddy:2 caddy hash-password < "$bundle/secrets/mail_password")"
     cat > "$stamp/caddy-routes/mail.caddy" <<EOF
 handle /mail/* {
 	basic_auth {
@@ -59,6 +68,9 @@ handle /mail/* {
 	reverse_proxy mailpit:8025
 }
 EOF
+  fi
+  if [ -f "$stamp/secrets/smtp_password" ]; then
+    files+=(-f compose.smtp-auth.yaml)
   fi
 fi
 
