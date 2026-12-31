@@ -25,11 +25,44 @@ public static class SecretsConfiguration
     /// <summary>Secrets the Platform and <c>initialize</c> cannot run without.</summary>
     public static readonly IReadOnlyList<string> Required = [PostgresPassword, S3AccessKey, S3SecretKey];
 
-    public static IConfigurationBuilder AddPlatformSecrets(this IConfigurationBuilder builder, string? directory = null)
+    public static ConfigurationManager AddPlatformSecrets(this ConfigurationManager builder, string? directory = null)
     {
         ArgumentNullException.ThrowIfNull(builder);
         var path = directory ?? Environment.GetEnvironmentVariable("HERBERGER_SECRETS_DIR") ?? DefaultDirectory;
-        return Directory.Exists(path) ? builder.AddKeyPerFile(path, optional: true) : builder;
+        if (!Directory.Exists(path))
+        {
+            return builder;
+        }
+
+        var names = Required.Append(TlsCertificatePassword).ToHashSet(StringComparer.Ordinal);
+        if (!string.IsNullOrWhiteSpace(builder["Herberger:Smtp:UserName"]))
+        {
+            names.Add(SmtpPassword);
+        }
+
+        foreach (var name in names)
+        {
+            try
+            {
+                using var stream = File.OpenRead(Path.Combine(path, name));
+            }
+            catch (FileNotFoundException)
+            {
+                // Required values are validated after the configuration sources are combined.
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new PlatformStartupException($"The secret '{name}' could not be read. Check the mounted file's permissions.");
+            }
+        }
+
+        builder.AddKeyPerFile(source =>
+        {
+            source.FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(path);
+            source.Optional = true;
+            source.IgnoreCondition = name => !names.Contains(name);
+        });
+        return builder;
     }
 
     /// <summary>Stops startup with a message naming the first missing secret, never showing any value.</summary>
@@ -44,7 +77,7 @@ public static class SecretsConfiguration
                 continue;
             }
 
-            if (string.IsNullOrEmpty(configuration[name]))
+            if (string.IsNullOrWhiteSpace(configuration[name]))
             {
                 throw new PlatformStartupException(
                     $"The secret '{name}' is missing. Mount it as a file under {DefaultDirectory} (see the deploy README).");
@@ -79,8 +112,9 @@ public static class SecretsConfiguration
         ArgumentNullException.ThrowIfNull(configuration);
         return new[] { PostgresPassword, S3AccessKey, S3SecretKey, SmtpPassword, TlsCertificatePassword }
             .Select(name => configuration[name])
-            .Where(v => !string.IsNullOrEmpty(v) && v.Length >= 4)
+            .Where(v => !string.IsNullOrEmpty(v))
             .Select(v => v!)
+            .OrderByDescending(v => v.Length)
             .ToArray();
     }
 }

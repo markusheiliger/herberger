@@ -10,7 +10,20 @@ public sealed class HerbergerOptions
 
     public ClubOptions Club { get; set; } = new();
 
-    public Uri? PublicBaseUrl { get; set; }
+    public string? PublicBaseUrl { get; set; }
+
+    public static bool IsHttpsOrigin(string? value)
+    {
+        if (value is null || !value.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+            || value.Any(char.IsWhiteSpace) || value.Contains('\\', StringComparison.Ordinal)
+            || !Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri.Host.Length == 0)
+        {
+            return false;
+        }
+
+        var authority = value.AsSpan("https://".Length).TrimEnd('/');
+        return authority.IndexOfAny("/@?#") < 0 && value.Length - "https://".Length - authority.Length <= 1;
+    }
 
     public DatabaseOptions Database { get; set; } = new();
 
@@ -47,4 +60,6 @@ public sealed class ReverseProxyOptions
 {
     /// <summary>Accept forwarded headers from the operator's reverse proxy instead of terminating TLS.</summary>
     public bool Trusted { get; set; }
+
+    public string? TrustedPeer { get; set; }
 }

@@ -22,6 +22,8 @@ using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.DataProtection.Repositories;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Console;
+using OpenTelemetry.Logs;
+using OpenTelemetry.Trace;
 
 if (args is ["initialize", ..])
 {
@@ -50,8 +52,8 @@ internal static class PlatformHost
     {
         var builder = WebApplication.CreateBuilder(args);
         builder.Configuration.AddPlatformSecrets();
-        builder.AddServiceDefaults();
         ConfigureServices(builder);
+        builder.AddServiceDefaults();
         var herberger = builder.Configuration.GetSection(HerbergerOptions.Section).Get<HerbergerOptions>() ?? new HerbergerOptions();
         if (!forInitialize)
         {
@@ -71,12 +73,18 @@ internal static class PlatformHost
 
         var herberger = configuration.GetSection(HerbergerOptions.Section).Get<HerbergerOptions>() ?? new HerbergerOptions();
         services.AddOptions<HerbergerOptions>().Bind(configuration.GetSection(HerbergerOptions.Section))
-            .Validate(o => o.PublicBaseUrl is not null, "Herberger:PublicBaseUrl is required.")
+            .Validate(o => HerbergerOptions.IsHttpsOrigin(o.PublicBaseUrl),
+                "Herberger:PublicBaseUrl must be an absolute HTTPS origin with no path, credentials, query or fragment.")
+            .Validate(o => !o.ReverseProxy.Trusted || System.Net.IPAddress.TryParse(o.ReverseProxy.TrustedPeer, out _),
+                "Herberger:ReverseProxy:TrustedPeer must be one IP address in trusted reverse-proxy mode.")
             .ValidateOnStart();
 
         services.TryAddSingleton(TimeProvider.System);
         services.AddPlatformSecurityHeaders();
-        services.AddSingleton(new SecretRedactor(SecretsConfiguration.SecretValues(configuration)));
+        var redactor = new SecretRedactor(SecretsConfiguration.SecretValues(configuration));
+        services.AddSingleton(redactor);
+        builder.Logging.AddOpenTelemetry(o => o.AddProcessor(new RedactingLogProcessor(redactor)));
+        services.AddOpenTelemetry().WithTracing(o => o.AddProcessor(new RedactingTraceProcessor(redactor)));
         builder.Logging.AddConsole(o => o.FormatterName = RedactingConsoleFormatter.Name)
             .AddConsoleFormatter<RedactingConsoleFormatter, SimpleConsoleFormatterOptions>();
 

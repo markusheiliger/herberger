@@ -36,7 +36,8 @@ public sealed class MailKitSmtpSender(IOptions<SmtpOptions> options) : ISmtpSend
             await client.AuthenticateAsync(smtp.UserName, smtp.Password ?? string.Empty, cancellationToken).ConfigureAwait(false);
         }
 
-        client.Capabilities &= ~(SmtpCapabilities.Chunking | SmtpCapabilities.BinaryMime);
+        client.Capabilities.Disable(SmtpCapability.Chunking);
+        client.Capabilities.Disable(SmtpCapability.BinaryMime);
         handoff.Observe = true;
         try
         {

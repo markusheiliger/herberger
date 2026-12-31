@@ -14,9 +14,11 @@ public static class EmailServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(configuration);
         services.AddOptions<SmtpOptions>()
             .Bind(configuration.GetSection("Herberger:Smtp"))
-            .Configure(o => o.Password ??= configuration["smtp_password"])
+            .Configure(o => o.Password = configuration["smtp_password"])
             .Validate(o => !string.IsNullOrWhiteSpace(o.Host), "Herberger:Smtp:Host is required.")
             .Validate(o => !string.IsNullOrWhiteSpace(o.From), "Herberger:Smtp:From is required.")
+            .Validate(o => string.IsNullOrWhiteSpace(o.UserName) || !string.IsNullOrWhiteSpace(o.Password),
+                "The secret 'smtp_password' is missing or empty. Mount it to authenticate the configured SMTP username.")
             .ValidateOnStart();
         services.AddOptions<EmailOptions>()
             .Configure(o =>
