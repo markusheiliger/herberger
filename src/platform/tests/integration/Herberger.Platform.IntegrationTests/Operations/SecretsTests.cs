@@ -1,5 +1,10 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Text.Json;
 using Herberger.Platform.ContractTests.Infrastructure;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 
 namespace Herberger.Platform.IntegrationTests.Operations;
 
@@ -53,7 +58,109 @@ public sealed class SecretsTests : IDisposable
         AssertNoSecretValues(run.Output);
     }
 
+    [Fact]
+    public async Task Unreadable_required_secret_stops_both_process_modes()
+    {
+        WriteRequiredSecrets();
+        var path = Path.Combine(_secrets, "s3_secret_key");
+        File.Delete(path);
+        Directory.CreateDirectory(path);
+
+        await AssertStartupRejectedAsync("s3_secret_key");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("https://club.example.org/path")]
+    [InlineData("https://club.example.org?query")]
+    [InlineData("https://club.example.org#fragment")]
+    [InlineData("https://user:password@club.example.org")]
+    [InlineData("http://club.example.org")]
+    public async Task Invalid_public_base_url_stops_both_process_modes(string url)
+    {
+        WriteRequiredSecrets();
+        await AssertStartupRejectedAsync("PublicBaseUrl", new() { ["Herberger__PublicBaseUrl"] = url });
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" \t ")]
+    public async Task Blank_smtp_username_does_not_require_a_password(string username)
+    {
+        WriteRequiredSecrets();
+        var run = await RunPlatformAsync(new() { ["Herberger__Smtp__UserName"] = username }, "initialize");
+        Assert.Contains("'migrations'", run.Output, StringComparison.Ordinal);
+        Assert.DoesNotContain("smtp_password", run.Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Nonblank_smtp_username_requires_a_password_in_both_modes()
+    {
+        WriteRequiredSecrets();
+        await AssertStartupRejectedAsync("smtp_password", new() { ["Herberger__Smtp__UserName"] = "test-relay-user" });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Initialize_logs_json_and_exports_all_signals_only_when_configured(bool export)
+    {
+        WriteRequiredSecrets();
+        var cancellation = TestContext.Current.CancellationToken;
+        var received = new ConcurrentDictionary<string, int>(StringComparer.Ordinal);
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        await using var collector = builder.Build();
+        collector.MapPost("/v1/{signal}", async (string signal, HttpRequest request) =>
+        {
+            using var payload = new MemoryStream();
+            await request.Body.CopyToAsync(payload, cancellation);
+            received[signal] = checked((int)payload.Length);
+            return Results.Bytes([], "application/x-protobuf");
+        });
+        await collector.StartAsync(cancellation);
+        var run = await RunPlatformAsync(new()
+        {
+            ["OTEL_EXPORTER_OTLP_ENDPOINT"] = export ? collector.Urls.Single() : null,
+            ["OTEL_EXPORTER_OTLP_PROTOCOL"] = "http/protobuf",
+        }, "initialize");
+
+        Assert.Contains("'migrations'", run.Output, StringComparison.Ordinal);
+        AssertNoSecretValues(run.Output);
+        var entries = run.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.NotEmpty(entries);
+        Assert.All(entries, line =>
+        {
+            using var entry = JsonDocument.Parse(line);
+            Assert.True(entry.RootElement.TryGetProperty("message", out _));
+        });
+        if (export)
+        {
+            Assert.Equal(new[] { "logs", "metrics", "traces" }, received.Keys.Order(StringComparer.Ordinal));
+            Assert.All(received.Values, length => Assert.True(length > 0));
+        }
+        else
+        {
+            Assert.Empty(received);
+        }
+    }
+
     public void Dispose() => Directory.Delete(_secrets, recursive: true);
+
+    private async Task AssertStartupRejectedAsync(string setting, Dictionary<string, string?>? environment = null)
+    {
+        foreach (var args in new[] { Array.Empty<string>(), ["initialize"] })
+        {
+            var run = await RunPlatformAsync(environment, args);
+            Assert.NotEqual(0, run.ExitCode);
+            Assert.Contains(setting, run.Output, StringComparison.Ordinal);
+            Assert.DoesNotContain("The Platform is ready", run.Output, StringComparison.Ordinal);
+            AssertNoSecretValues(run.Output);
+        }
+    }
+
+    private void WriteRequiredSecrets() =>
+        WriteSecrets(("postgres_password", PostgresPassword), ("s3_access_key", AccessKey), ("s3_secret_key", SecretKey));
 
     private void WriteSecrets(params (string Name, string Value)[] secrets)
     {
@@ -71,7 +178,9 @@ public sealed class SecretsTests : IDisposable
         }
     }
 
-    private async Task<(int ExitCode, string Output)> RunPlatformAsync(params string[] args)
+    private Task<PlatformRun> RunPlatformAsync(params string[] args) => RunPlatformAsync(null, args);
+
+    private async Task<PlatformRun> RunPlatformAsync(Dictionary<string, string?>? environment, params string[] args)
     {
         var start = new ProcessStartInfo("dotnet")
         {
@@ -99,6 +208,21 @@ public sealed class SecretsTests : IDisposable
         start.Environment["Herberger__ReverseProxy__Trusted"] = "true";
         start.Environment["Herberger__ReverseProxy__TrustedPeer"] = "127.0.0.1";
         start.Environment["Herberger__Email__DispatcherEnabled"] = "false";
+        start.Environment.Remove("OTEL_EXPORTER_OTLP_ENDPOINT");
+        if (environment is not null)
+        {
+            foreach (var (name, value) in environment)
+            {
+                if (value is null)
+                {
+                    start.Environment.Remove(name);
+                }
+                else
+                {
+                    start.Environment[name] = value;
+                }
+            }
+        }
 
         using var process = Process.Start(start)!;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
@@ -115,7 +239,7 @@ public sealed class SecretsTests : IDisposable
             throw;
         }
 
-        return (process.ExitCode, await stdout + await stderr);
+        return new PlatformRun(process.ExitCode, await stdout, await stderr);
     }
 
     /// <summary>The Platform built next to this test run, in the same configuration.</summary>
@@ -126,5 +250,10 @@ public sealed class SecretsTests : IDisposable
             RepositoryPaths.Root, "src", "platform", "src", "Herberger.Platform.Api", "bin", configuration, "net10.0", "Herberger.Platform.Api.dll");
         Assert.True(File.Exists(path), $"Build the Platform first: {path} is missing.");
         return path;
+    }
+
+    private sealed record PlatformRun(int ExitCode, string StandardOutput, string StandardError)
+    {
+        public string Output => StandardOutput + StandardError;
     }
 }
