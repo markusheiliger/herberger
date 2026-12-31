@@ -285,12 +285,9 @@ function SecretDialog({ registered, onClose }: { registered: StaffManagerRegiste
       </p>
       <TextField label="Secret" value={registered.secret} readOnly onFocus={(e) => e.target.select()} />
       <p aria-live="polite" className="hint">
-        {copied === 'copied'
-          ? 'Copied.'
-          : copied === 'failed'
-            ? "Copying didn't work. Select the secret and copy it."
-            : ''}
+        {copied === 'copied' ? 'Copied.' : ''}
       </p>
+      <ErrorNotice message={copied === 'failed' ? "Copying didn't work. Select the secret and copy it." : ''} />
       <div className="dialog-actions">
         <PendingButton
           type="button"

@@ -45,9 +45,9 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
   );
 }
 
-export function ErrorNotice({ message }: { message: string }) {
+export function ErrorNotice({ message, id }: { message: string; id?: string }) {
   return (
-    <p role="alert" aria-live="assertive" className={message ? 'notice notice-error' : 'notice'}>
+    <p id={id} role="alert" aria-live="assertive" className={message ? 'notice notice-error' : 'notice'}>
       {message}
     </p>
   );

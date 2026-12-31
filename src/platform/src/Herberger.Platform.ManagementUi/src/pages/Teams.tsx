@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { api } from '../api/client';
 import type { Member, Team } from '../api/types';
 import { CreationStatus } from '../components/CreationStatus';
@@ -190,6 +190,7 @@ function RenameDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => v
           maxLength={120}
           onChange={(e) => setName(e.target.value)}
           error={nameError}
+          announceError
           required
         />
         <ErrorNotice message={nameError === undefined ? (action.error?.message ?? '') : ''} />
@@ -213,6 +214,7 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
   const body = { memberIds: [...selected] };
   const tooLarge = selected.size > maxCoaches || new TextEncoder().encode(JSON.stringify(body)).length > maxRosterBytes;
   const rosterError = action.error?.fieldError('memberIds');
+  const rosterErrorId = useId();
 
   const toggle = (id: string, checked: boolean) =>
     setSelected((current) => {
@@ -249,7 +251,7 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
   return (
     <Dialog title={`Coaches of ${team.name}`} open onClose={() => onDone()}>
       <form onSubmit={(event) => void submit(event)} noValidate>
-        <fieldset>
+        <fieldset aria-describedby={rosterError === undefined ? undefined : rosterErrorId}>
           <legend>Choose the members who coach this team. Administrators can coach too.</legend>
           <p>
             {selected.size} selected. Select at most {maxCoaches} coaches (32 KiB per roster).
@@ -286,8 +288,7 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
             Select fewer coaches to save this roster.
           </p>
         ) : null}
-        {rosterError === undefined ? null : <p className="field-error">{rosterError}</p>}
-        <ErrorNotice message={rosterError === undefined ? (action.error?.message ?? '') : ''} />
+        <ErrorNotice id={rosterErrorId} message={rosterError ?? action.error?.message ?? ''} />
         <div className="dialog-actions">
           <button type="button" onClick={() => onDone()}>
             Cancel

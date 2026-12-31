@@ -79,7 +79,9 @@ async function failNextDialogRequest(page: Page, endpoint: RegExp, detail: strin
 }
 
 async function expectDialogFailure(page: Page, dialog: Locator, detail: string): Promise<void> {
-  await expect(dialog.getByRole('alert')).toHaveText(detail);
+  const alert = dialog.getByRole('alert').filter({ hasText: detail });
+  await expect(alert).toHaveText(detail);
+  await expect(alert).toHaveAttribute('aria-live', 'assertive');
   await expect(page.locator('.notices [role="alert"]')).not.toContainText(detail);
 }
 
@@ -150,6 +152,23 @@ test('an administrator completes the administration walkthrough using only the k
   await keyboardPress(page, saveCoaches);
   await expectDialogFailure(page, coaches, coachError);
   await expect(saveCoaches).toBeFocused();
+  const rosterError = 'Select members who are eligible to coach this team.';
+  await page.route(
+    /\/api\/management\/v1\/teams\/[^/]+\/coaches$/,
+    (route) =>
+      route.fulfill({
+        status: 400,
+        contentType: 'application/problem+json',
+        json: { title: 'Validation failed', status: 400, errors: { memberIds: [rosterError] } },
+      }),
+    { times: 1 },
+  );
+  await keyboardPress(page, saveCoaches);
+  await expectDialogFailure(page, coaches, rosterError);
+  await expect(coaches.getByRole('group')).toHaveAccessibleDescription(rosterError);
+  await expect(candidate).toBeChecked();
+  await expect(saveCoaches).toBeFocused();
+  await expectAccessible(page);
   await keyboardPress(page, saveCoaches);
   await expect(page.getByRole('status')).toHaveText(`The coaches of ${teamName} are saved.`);
   await expect(page.getByRole('row', { name: new RegExp(teamName) })).toContainText('1 assigned');
@@ -160,9 +179,24 @@ test('an administrator completes the administration walkthrough using only the k
   await expect(coaches).not.toBeVisible();
 
   await keyboardPress(page, page.getByRole('button', { name: `Rename ${teamName}` }));
-  await keyboardFill(page, page.getByLabel('New team name'), 'U16 Girls');
   const rename = page.getByRole('dialog', { name: `Rename ${teamName}` });
+  const newName = rename.getByLabel('New team name');
   const saveName = rename.getByRole('button', { name: 'Save name' });
+  await tabTo(page, newName);
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.press('Backspace');
+  await keyboardPress(page, saveName);
+  const invalidName = 'The team name must be 1–120 characters long.';
+  await expectDialogFailure(page, rename, invalidName);
+  await expect(newName).toHaveAccessibleDescription(invalidName);
+  await expect(newName).toHaveAttribute('aria-invalid', 'true');
+  await keyboardFill(page, newName, 'Training team');
+  await keyboardPress(page, saveName);
+  const conflict = 'An active team already has this name. Choose a different name.';
+  await expectDialogFailure(page, rename, conflict);
+  await expect(newName).toHaveAccessibleDescription(conflict);
+  await expectAccessible(page);
+  await keyboardFill(page, newName, 'U16 Girls');
   const renameError = 'The team name could not be saved. Try again.';
   await failNextDialogRequest(page, /\/api\/management\/v1\/teams\/[^/]+$/, renameError);
   await keyboardPress(page, saveName);
@@ -197,10 +231,27 @@ test('an administrator completes the administration walkthrough using only the k
   await expect(secretDialog).toBeVisible();
   const secret = await secretDialog.getByLabel('Secret', { exact: true }).inputValue();
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-  const copy = page.getByRole('button', { name: 'Copy secret' });
+  const copy = secretDialog.getByRole('button', { name: 'Copy secret' });
   await expect(copy).toBeFocused();
+  await page.evaluate(() => {
+    const writeText = navigator.clipboard.writeText;
+    navigator.clipboard.writeText = () => {
+      navigator.clipboard.writeText = writeText;
+      return Promise.reject(new DOMException('Clipboard permission denied', 'NotAllowedError'));
+    };
+  });
   await keyboardPress(page, copy);
-  await expect(page.getByText('Copied.', { exact: true })).toBeVisible();
+  await expectDialogFailure(page, secretDialog, "Copying didn't work. Select the secret and copy it.");
+  await expect(copy).toBeFocused();
+  const secretField = secretDialog.getByLabel('Secret', { exact: true });
+  await tabTo(page, secretField);
+  expect(await secretField.evaluate((field: HTMLInputElement) => [field.selectionStart, field.selectionEnd])).toEqual([
+    0,
+    secret.length,
+  ]);
+  await keyboardPress(page, copy);
+  await expect(secretDialog.locator('[aria-live="polite"]')).toHaveText('Copied.');
+  await expect(secretDialog.getByRole('alert')).toBeEmpty();
   await expect(copy).toBeFocused();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(secret);
   await expectAccessible(page);
