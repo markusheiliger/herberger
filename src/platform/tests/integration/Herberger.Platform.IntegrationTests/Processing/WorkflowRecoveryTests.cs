@@ -3,8 +3,10 @@ using System.Net;
 using System.Text;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.Persistence.Hosting;
 using Herberger.Platform.Processing.Recovery;
 using Microsoft.Extensions.DependencyInjection;
+using WorkflowCore.Models;
 
 namespace Herberger.Platform.IntegrationTests.Processing;
 
@@ -35,12 +37,12 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
     [Fact]
     public async Task Analyses_keep_their_stage_and_results_and_continue_after_a_restart()
     {
-        Guid waiting, claimed, completed, stale;
-        Guid claimedJob, staleJob, detectionId, overlayId, overlayUpload;
-        string claimedCredential;
-        string renderCredential;
+        Guid waiting, claimed, rendering, completed, failed, withdrawn, stale;
+        Guid staleJob, detectionId, overlayId, overlayUpload, renderingDetectionId;
+        string claimedCredential, heldRenderCredential, renderCredential;
         PlatformDependencies dependencies;
         SeededMember coach;
+        Dictionary<Guid, string> snapshots = [];
 
         await using (var before = await AnalysisWorkflowTests.CreateAsync(postgres, objectStore))
         {
@@ -52,7 +54,7 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
             await club.WaitForJobAsync(waiting, "detection");
 
             claimed = await club.RequestAsync();
-            claimedJob = await club.WaitForJobAsync(claimed, "detection");
+            var claimedJob = await club.WaitForJobAsync(claimed, "detection");
             (_, claimedCredential) = await club.Manager.ClaimAsync(claimedJob);
 
             stale = await club.RequestAsync();
@@ -61,6 +63,12 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
             // This claim crosses the five-minute limit while the host is stopped.
             await Seed.ExecuteAsync(before, "UPDATE app.job_attempt SET claimed_at = @claimedAt WHERE id = @staleAttempt",
                 new { staleAttempt, claimedAt = PlatformFactory.Start.AddMinutes(-4) });
+
+            rendering = await club.RequestAsync();
+            var (_, renderingDetection) = await club.Manager.ClaimAsync(await club.WaitForJobAsync(rendering, "detection"));
+            await AnalysisDriver.SucceedAsync(before, renderingDetection, "detection-results", _detections);
+            (_, heldRenderCredential) = await club.Manager.ClaimAsync(await club.WaitForJobAsync(rendering, "render"));
+            renderingDetectionId = await ArtifactIdAsync(before, rendering, "detection-results");
 
             completed = await club.RequestAsync();
             var (_, detection) = await club.Manager.ClaimAsync(await club.WaitForJobAsync(completed, "detection"));
@@ -73,41 +81,79 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
             await club.WaitForStageAsync(completed, "completed");
             detectionId = await ArtifactIdAsync(before, completed, "detection-results");
             overlayId = await ArtifactIdAsync(before, completed, "overlay-video");
+
+            failed = await club.RequestAsync();
+            await club.FailAsync(await club.WaitForJobAsync(failed, "detection"), 3);
+
+            var separateVideo = await MediaSeed.AcceptedVideoAsync(before, club.MatchId, coach.Id, _overlay);
+            using var request = await club.Coach.SendAsync(HttpMethod.Post, $"/videos/{separateVideo.Id}/analyses");
+            Assert.Equal(HttpStatusCode.Accepted, request.StatusCode);
+            withdrawn = (await ManagementSession.JsonAsync(request)).GetProperty("analysisId").GetGuid();
+            var withdrawnJob = await club.WaitForJobAsync(withdrawn, "detection");
+            await club.Manager.ClaimAsync(withdrawnJob);
+            using var administrator = await ManagementSession.SignInAsync(before, club.Administrator);
+            using var withdrawal = await administrator.SendAsync(HttpMethod.Delete, $"/videos/{separateVideo.Id}", ifMatch: 1);
+            Assert.Equal(HttpStatusCode.Accepted, withdrawal.StatusCode);
+
+            foreach (var (id, stage) in new[]
+            {
+                (waiting, "waiting"), (claimed, "detecting"), (rendering, "rendering"),
+                (completed, "completed"), (failed, "failed"), (withdrawn, "withdrawn"),
+            })
+            {
+                await club.WaitForStageAsync(id, stage);
+                snapshots.Add(id, await SnapshotAsync(before, id));
+            }
+
+            foreach (var id in new[] { completed, failed, withdrawn })
+            {
+                await AnalysisDriver.WaitForAsync(async () => await AnalysisDriver.WorkflowStatusAsync(before, id) == WorkflowStatus.Complete);
+            }
         }
 
         await using var after = Restart(dependencies);
         after.Time.Advance(TimeSpan.FromMinutes(1));
+        await after.Services.GetRequiredService<PlatformReadiness>().WhenReadyAsync(TestContext.Current.CancellationToken)
+            .WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
         var clock = Stopwatch.StartNew();
         using var coachClient = await ClientSession.SignInAsync(after, coach);
 
-        Assert.Equal("waiting", await StageAsync(after, waiting));
-        Assert.Equal("detecting", await StageAsync(after, claimed));
-        Assert.Equal("completed", await StageAsync(after, completed));
+        foreach (var (id, snapshot) in snapshots)
+        {
+            Assert.Equal(snapshot, await SnapshotAsync(after, id));
+        }
+
         using var renderAfter = StaffSession.For(after, renderCredential);
         using var repeated = await renderAfter.SendAsync(
             HttpMethod.Post, "/job/outcome", new { result = "succeeded", artifactUploadIds = new[] { overlayUpload } });
         Assert.Equal(HttpStatusCode.OK, repeated.StatusCode);
         Assert.Equal(PlatformFactory.Start, (await ManagementSession.JsonAsync(repeated)).GetProperty("reportedAt").GetDateTimeOffset());
-        Assert.Equal(detectionId, await ArtifactIdAsync(after, completed, "detection-results"));
-        Assert.Equal(overlayId, await ArtifactIdAsync(after, completed, "overlay-video"));
-        using var detectionResult = await coachClient.GetAsync($"/artifacts/{detectionId}");
-        Assert.Equal(HttpStatusCode.OK, detectionResult.StatusCode);
-        Assert.Equal(_detections, await detectionResult.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
-        using var overlayResult = await coachClient.GetAsync($"/artifacts/{overlayId}");
-        Assert.Equal(HttpStatusCode.OK, overlayResult.StatusCode);
-        Assert.Equal("video/mp4", overlayResult.Content.Headers.ContentType?.MediaType);
-        Assert.Equal(_overlay, await overlayResult.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+        await VerifyArtifactAsync(coachClient, detectionId, _detections, "application/json");
+        await VerifyArtifactAsync(coachClient, overlayId, _overlay, "video/mp4");
+        await VerifyArtifactAsync(coachClient, renderingDetectionId, _detections, "application/json");
+
+        await AnalysisDriver.SucceedAsync(after, heldRenderCredential, "overlay-video", _overlay);
+        await AnalysisDriver.WaitForAsync(async () => await StageAsync(after, rendering) == "completed");
+        Assert.Equal(1L, await RenderJobsAsync(after, rendering));
+        Assert.Equal(renderingDetectionId, await ArtifactIdAsync(after, rendering, "detection-results"));
+        await VerifyArtifactAsync(coachClient, await ArtifactIdAsync(after, rendering, "overlay-video"), _overlay, "video/mp4");
 
         // The Manager that held the claim reports after the restart; the workflow continues.
         await AnalysisDriver.SucceedAsync(after, claimedCredential, "detection-results", _detections);
         await AnalysisDriver.WaitForAsync(async () => await StageAsync(after, claimed) == "rendering");
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(60), $"The workflow resumed after {clock.Elapsed}.");
         Assert.Equal(1L, await RenderJobsAsync(after, claimed));
 
         // The startup sweep handles the expired claim without waiting for a timer tick.
         await AnalysisDriver.WaitForAsync(async () =>
             await Seed.QueryAsync<string>(after, "SELECT state FROM app.job WHERE id = @staleJob", new { staleJob }) == "available");
         await AnalysisDriver.WaitForAsync(async () => await StageAsync(after, stale) == "waiting");
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(60), $"Workflows resumed after {clock.Elapsed}.");
+
+        foreach (var id in new[] { completed, failed, withdrawn })
+        {
+            Assert.Equal(WorkflowStatus.Complete, await AnalysisDriver.WorkflowStatusAsync(after, id));
+            Assert.Equal(snapshots[id], await SnapshotAsync(after, id));
+        }
     }
 
     [Fact]
@@ -202,4 +248,23 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
 
     private static Task<Guid> ArtifactIdAsync(PlatformFactory factory, Guid analysisId, string kind) =>
         Seed.QueryAsync<Guid>(factory, "SELECT id FROM app.artifact WHERE analysis_id = @analysisId AND kind = @kind", new { analysisId, kind });
+
+    private static Task<string> SnapshotAsync(PlatformFactory factory, Guid analysisId) =>
+        Seed.QueryAsync<string>(factory, """
+            SELECT jsonb_build_object(
+                'stage', stage, 'createdAt', created_at, 'changedAt', stage_changed_at,
+                'reason', failure_reason, 'workflow', workflow_instance_id,
+                'jobs', (SELECT jsonb_agg(to_jsonb(j) ORDER BY j.id) FROM app.job j WHERE j.analysis_id = a.id),
+                'artifacts', (SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id) FROM app.artifact r WHERE r.analysis_id = a.id)
+            )::text
+            FROM app.analysis a WHERE id = @analysisId
+            """, new { analysisId });
+
+    private static async Task VerifyArtifactAsync(ClientSession client, Guid artifactId, byte[] bytes, string contentType)
+    {
+        using var response = await client.GetAsync($"/artifacts/{artifactId}");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(contentType, response.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(bytes, await response.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+    }
 }
