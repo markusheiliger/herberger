@@ -71,6 +71,8 @@ public sealed class AnalysisMediaDeletionTests(PostgresFixture postgres, RustFsF
             var receipt = await ReadAsync(await admin.GetAsync(receiptPath));
             if (receipt.GetProperty("status").GetString() != "completed")
             {
+                // Cleanup sweeps on the platform clock, which the tests control.
+                factory.Time.Advance(TimeSpan.FromSeconds(2));
                 return false;
             }
 
