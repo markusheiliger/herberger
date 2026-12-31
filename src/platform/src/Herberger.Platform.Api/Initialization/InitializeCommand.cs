@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using Herberger.Platform.Api.Authentication;
 using Herberger.Platform.Api.Configuration;
 using Herberger.Platform.Domain.Common;
@@ -63,21 +65,21 @@ public static partial class InitializeCommand
                 return await ReportFailureAsync(result).ConfigureAwait(false);
             }
 
-            internal static bool IsStep(string? step) => step is ConfigurationStep or MigrationsStep or ObjectStoreStep or ClubStep;
-
-            private static async Task<int> ReportFailureAsync(InitializeResult result)
-            {
-                await Console.Error.WriteLineAsync($"Initialization failed at step '{result.FailedStep}': {result.Message}").ConfigureAwait(false);
-                if (Environment.GetEnvironmentVariable(StartupMarker.FailureFileVariable) is { Length: > 0 } path)
-                {
-                    StartupMarker.WriteAtomically(path, result.FailedStep!);
-                }
-
-                return result.ExitCode;
-            }
-
             return result.ExitCode;
         }
+    }
+
+    internal static bool IsStep(string? step) => step is ConfigurationStep or MigrationsStep or ObjectStoreStep or ClubStep;
+
+    private static async Task<int> ReportFailureAsync(InitializeResult result)
+    {
+        await Console.Error.WriteLineAsync($"Initialization failed at step '{result.FailedStep}': {result.Message}").ConfigureAwait(false);
+        if (Environment.GetEnvironmentVariable(StartupMarker.FailureFileVariable) is { Length: > 0 } path)
+        {
+            StartupMarker.WriteAtomically(path, result.FailedStep!);
+        }
+
+        return result.ExitCode;
     }
 
     public static async Task<InitializeResult> RunStepsAsync(IServiceProvider services, CancellationToken cancellationToken)
@@ -211,5 +213,3 @@ public static partial class InitializeCommand
     [LoggerMessage(Level = LogLevel.Error, Message = "Initialization step {Step} failed: {Reason}")]
     private static partial void LogStepFailed(ILogger logger, string step, string reason);
 }
-using System.Diagnostics;
-using System.Diagnostics.Metrics;
