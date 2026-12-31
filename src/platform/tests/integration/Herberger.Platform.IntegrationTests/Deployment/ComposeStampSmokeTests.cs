@@ -10,7 +10,7 @@ namespace Herberger.Platform.IntegrationTests.Deployment;
 
 public sealed class ComposeStampSmokeTests
 {
-    private static readonly string Workload = Path.Combine(RepositoryPaths.Root, "src", "platform", "deploy", "workload");
+    private static readonly string _workload = Path.Combine(RepositoryPaths.Root, "src", "platform", "deploy", "workload");
 
     [Fact]
     public async Task Only_current_initialization_opens_the_four_service_stamp()
@@ -132,8 +132,8 @@ public sealed class ComposeStampSmokeTests
             foreach (var arg in new[]
             {
                 "compose", "--project-name", _project, "--project-directory", _directory.FullName, "--env-file",
-                Path.Combine(_directory.FullName, "operator.env"), "-f", Path.Combine(Workload, "compose.yaml"),
-            }.Concat(smtpOverride ? ["-f", Path.Combine(Workload, "compose.smtp-auth.yaml")] : Array.Empty<string>()).Concat(args))
+                Path.Combine(_directory.FullName, "operator.env"), "-f", Path.Combine(_workload, "compose.yaml"),
+            }.Concat(smtpOverride ? ["-f", Path.Combine(_workload, "compose.smtp-auth.yaml")] : Array.Empty<string>()).Concat(args))
             {
                 start.ArgumentList.Add(arg);
             }
