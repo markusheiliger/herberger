@@ -6,7 +6,8 @@ namespace Herberger.Platform.ContractTests.Infrastructure;
 /// <summary>A real PostgreSQL server in a container, shared by a test collection (FR-044).</summary>
 public sealed class PostgresFixture : IAsyncLifetime
 {
-    private readonly PostgreSqlContainer _container = new PostgreSqlBuilder("postgres:17-alpine")
+    private readonly PostgreSqlContainer _container = new PostgreSqlBuilder(
+            "postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325")
         .WithCommand("-c", "max_connections=300")
         .Build();
 
