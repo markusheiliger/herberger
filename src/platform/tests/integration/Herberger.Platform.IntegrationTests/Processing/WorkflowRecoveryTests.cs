@@ -159,6 +159,36 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
         Assert.NotNull(await Seed.QueryAsync<string?>(after, "SELECT workflow_instance_id FROM app.analysis WHERE id = @unstarted", new { unstarted }));
     }
 
+    [Fact]
+    public async Task Recovery_republishes_the_render_outcome_even_if_its_job_timestamp_is_older()
+    {
+        Guid analysisId;
+        PlatformDependencies dependencies;
+        await using (var before = await AnalysisWorkflowTests.CreateAsync(postgres, objectStore))
+        {
+            dependencies = before.Dependencies;
+            using var club = await AnalysisDriver.ClubAsync(before);
+            analysisId = await club.RequestAsync();
+            var detectionJob = await club.WaitForJobAsync(analysisId, "detection");
+            var (_, detection) = await club.Manager.ClaimAsync(detectionJob);
+            await AnalysisDriver.SucceedAsync(before, detection, "detection-results", _detections);
+            var renderJob = await club.WaitForJobAsync(analysisId, "render");
+            var (attemptId, _) = await club.Manager.ClaimAsync(renderJob);
+
+            // A clock adjustment can make the later step's timestamp earlier. The render outcome
+            // is durable but has not yet been announced to Workflow Core.
+            await Seed.ExecuteAsync(before, """
+                UPDATE app.job_attempt SET ended_at = @now, result = 'failed', failure_reason = 'Render failed.'
+                WHERE id = @attemptId;
+                UPDATE app.job SET state = 'failed', version = version + 1, failure_reason = 'Render failed.', created_at = @earlier
+                WHERE id = @renderJob;
+                """, new { attemptId, renderJob, now = PlatformFactory.Start, earlier = PlatformFactory.Start.AddSeconds(-1) });
+        }
+
+        await using var after = Restart(dependencies);
+        await AnalysisDriver.WaitForAsync(async () => await StageAsync(after, analysisId) == "failed");
+    }
+
     private static PlatformFactory Restart(PlatformDependencies dependencies) =>
         new(dependencies, new Dictionary<string, string?> { ["Herberger:Jobs:ExpirySweepEnabled"] = "true" });
 

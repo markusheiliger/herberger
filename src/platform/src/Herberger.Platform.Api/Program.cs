@@ -16,6 +16,7 @@ using Herberger.Platform.Email;
 using Herberger.Platform.Persistence;
 using Herberger.Platform.Persistence.Members;
 using Herberger.Platform.Processing;
+using Herberger.Platform.Processing.Recovery;
 using Herberger.Platform.Storage;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
@@ -124,6 +125,8 @@ internal static class PlatformHost
         services.AddPlatformEmail(configuration);
         services.AddPlatformProcessing(configuration, connectionString);
         services.AddHostedService<ReadinessWatcher>();
+        services.AddSingleton<StartupReconciler>();
+        services.AddHostedService(sp => sp.GetRequiredService<StartupReconciler>());
         services.AddScoped<UploadSessionService>();
         services.AddSingleton<AbandonedUploadCleanup>();
         services.AddHostedService(sp => sp.GetRequiredService<AbandonedUploadCleanup>());
