@@ -38,7 +38,18 @@ public static class AuthEndpoints
     {
         if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrEmpty(request.Password))
         {
-            return FieldErrors.ForField(string.IsNullOrWhiteSpace(request.Email) ? "email" : "password", "Enter your email address and password.");
+            var errors = new Dictionary<string, string[]>();
+            if (string.IsNullOrWhiteSpace(request.Email))
+            {
+                errors["email"] = ["Enter your email address."];
+            }
+
+            if (string.IsNullOrEmpty(request.Password))
+            {
+                errors["password"] = ["Enter your password."];
+            }
+
+            return ProblemMapping.Validation(errors);
         }
 
         var member = await users.FindByEmailAsync(request.Email.Trim()).ConfigureAwait(false);

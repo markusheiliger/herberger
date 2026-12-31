@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { NavLink } from 'react-router';
 import { appName } from './components/PageTitle';
+import { PendingButton } from './components/PendingButton';
 import { useSession } from './session';
 
 const sections = [
@@ -18,7 +19,7 @@ const sections = [
  * The page frame: a skip link, the administration sections, and the main area.
  */
 export function AppShell({ children }: { children: ReactNode }) {
-  const { state, signOut } = useSession();
+  const { state, signOut, signingOut, signOutError } = useSession();
 
   return (
     <>
@@ -40,14 +41,20 @@ export function AppShell({ children }: { children: ReactNode }) {
             </nav>
             <p className="signed-in-as">
               Signed in as {state.me.displayName}{' '}
-              <button type="button" onClick={() => void signOut()}>
+              <PendingButton
+                type="button"
+                pending={signingOut}
+                pendingLabel="Signing out…"
+                onClick={() => void signOut()}
+              >
                 Sign out
-              </button>
+              </PendingButton>
             </p>
           </>
         ) : null}
       </header>
       <main id="main" tabIndex={-1}>
+        {signOutError === null ? null : <p role="alert">{signOutError}</p>}
         {children}
       </main>
     </>

@@ -214,6 +214,6 @@ test('there are no coaching screens, and a coach is told whom to ask', async ({ 
   await page.getByRole('button', { name: 'Sign out' }).click();
   await signIn(page, coach.email, coach.password);
   await expect(page.getByRole('heading', { level: 1, name: 'No permission' })).toBeVisible();
-  await expect(page.getByText(/one of the club’s administrators/)).toBeVisible();
+  await expect(page.getByText(/Ask Club administrator, one of the club’s administrators/)).toBeVisible();
   await expectAccessible(page);
 });
