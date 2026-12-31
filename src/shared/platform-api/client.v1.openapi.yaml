@@ -589,7 +589,7 @@ components:
     Problem:
       description: An RFC 9457 problem document (contracts/http-conventions.md § Errors). It never contains stack traces, SQL, object-store keys or other members' data.
       type: object
-      required: [type, title, status]
+      required: [type, title, status, detail, traceId]
       properties:
         type:
           type: string
@@ -600,7 +600,7 @@ components:
         status:
           type: integer
         detail:
-          type: [string, "null"]
+          type: string
           description: What happened and what the caller can do next.
         traceId:
           type: string
