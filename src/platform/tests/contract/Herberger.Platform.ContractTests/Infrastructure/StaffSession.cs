@@ -18,7 +18,12 @@ public sealed class StaffSession : IDisposable
     public static StaffSession For(PlatformFactory factory, string secret)
     {
         ArgumentNullException.ThrowIfNull(factory);
-        var client = factory.CreateDefaultClient(new Uri("https://localhost"));
+        return For(factory.CreateDefaultClient(new Uri("https://localhost")), secret);
+    }
+
+    public static StaffSession For(HttpClient client, string secret)
+    {
+        ArgumentNullException.ThrowIfNull(client);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", secret);
         return new StaffSession(client);
     }

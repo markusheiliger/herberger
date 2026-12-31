@@ -28,16 +28,18 @@ public sealed class ClientSession : IDisposable
         return new ClientSession(factory.CreateDefaultClient(_baseAddress), null);
     }
 
-    public static async Task<ClientSession> SignInAsync(PlatformFactory factory, SeededMember member)
+    public static Task<ClientSession> SignInAsync(PlatformFactory factory, SeededMember member) =>
+        SignInAsync(factory.CreateDefaultClient(_baseAddress), member);
+
+    public static async Task<ClientSession> SignInAsync(HttpClient client, SeededMember member)
     {
         ArgumentNullException.ThrowIfNull(member);
-        var session = Anonymous(factory);
-        var response = await session.Client.PostAsJsonAsync(
+        using var response = await client.PostAsJsonAsync(
             $"{Prefix}/auth/token", new { email = member.Email, password = member.Password }, TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var token = await ManagementSession.JsonAsync(response);
-        session.Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token.GetProperty("accessToken").GetString());
-        return new ClientSession(session.Client, token.GetProperty("refreshToken").GetString());
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token.GetProperty("accessToken").GetString());
+        return new ClientSession(client, token.GetProperty("refreshToken").GetString());
     }
 
     public Task<HttpResponseMessage> GetAsync(string path) => Client.GetAsync(Prefix + path, TestContext.Current.CancellationToken);
