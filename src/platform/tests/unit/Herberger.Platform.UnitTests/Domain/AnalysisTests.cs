@@ -54,5 +54,17 @@ public sealed class AnalysisTests
         Assert.Equal(AnalysisStage.Waiting, analysis.Stage);
     }
 
+    [Theory]
+    [InlineData(JobAttempt.ResourceNeedsUnmetReason, "couldn't provide the resources")]
+    [InlineData(JobAttempt.ExpiredReason, "stopped reporting progress")]
+    [InlineData(JobAttempt.RevokedReason, "access was revoked")]
+    [InlineData(JobAttempt.ReleasedReason, "released the job")]
+    public void Known_failure_causes_give_coaches_a_next_action(string cause, string explanation)
+    {
+        var reason = Analysis.FailureReasonFor(JobKind.Detection, cause);
+        Assert.Contains(explanation, reason, StringComparison.Ordinal);
+        Assert.Contains("Ask a club administrator", reason, StringComparison.Ordinal);
+    }
+
     private static Analysis NewAnalysis() => Analysis.Restore(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), AnalysisStage.Waiting, _now, null);
 }

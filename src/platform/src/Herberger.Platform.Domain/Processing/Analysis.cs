@@ -52,7 +52,7 @@ public sealed class Analysis
     /// <summary>The stages from which <paramref name="target"/> may be reached.</summary>
     public static IReadOnlyList<AnalysisStage> SourcesOf(AnalysisStage target) => target switch
     {
-        AnalysisStage.Waiting => [AnalysisStage.Detecting],
+        AnalysisStage.Waiting => [AnalysisStage.Detecting, AnalysisStage.Rendering],
         AnalysisStage.Detecting => [AnalysisStage.Waiting],
         AnalysisStage.Rendering => [AnalysisStage.Waiting, AnalysisStage.Detecting, AnalysisStage.Rendering],
         AnalysisStage.Completed => [AnalysisStage.Rendering],
@@ -72,7 +72,14 @@ public sealed class Analysis
     public Result Withdraw(DateTimeOffset now) => Change(AnalysisStage.Withdrawn, null, now);
 
     /// <summary>The user-safe reason for an analysis whose job of this kind ran out of attempts.</summary>
-    public static string FailureReasonFor(JobKind kind) => kind == JobKind.Detection ? DetectionFailedReason : RenderingFailedReason;
+    public static string FailureReasonFor(JobKind kind, string? cause = null) => cause switch
+    {
+        JobAttempt.ResourceNeedsUnmetReason => "The Staff Manager couldn't provide the resources for this step. Ask a club administrator to check the available Staff Managers.",
+        JobAttempt.ExpiredReason => "The Staff Manager stopped reporting progress. Ask a club administrator to check that the Staff Manager is running and connected.",
+        JobAttempt.RevokedReason => "The Staff Manager's access was revoked. Ask a club administrator to check that another Staff Manager is available.",
+        JobAttempt.ReleasedReason => "The Staff Manager released the job before finishing. Ask a club administrator to check the available Staff Managers.",
+        _ => kind == JobKind.Detection ? DetectionFailedReason : RenderingFailedReason,
+    };
 
     private Result Change(AnalysisStage target, string? reason, DateTimeOffset now)
     {

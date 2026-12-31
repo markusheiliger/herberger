@@ -38,6 +38,10 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
             factory, "SELECT required_cpu_cores, required_memory_mib, requires_gpu FROM app.job WHERE id = @renderJob", new { renderJob });
         Assert.Equal((2m, 4096, false), renderNeeds);
         Assert.Equal("rendering", await club.StageAsync(analysisId));
+        await club.FailAsync(renderJob, 1);
+        var retry = await ManagementSession.JsonAsync(await club.Coach.GetAsync($"/analyses/{analysisId}"));
+        Assert.Equal("waiting", retry.GetProperty("stage").GetString());
+        Assert.False(retry.TryGetProperty("failureReason", out _));
         var (_, render) = await club.Manager.ClaimAsync(renderJob);
         await AnalysisDriver.SucceedAsync(factory, render, "overlay-video", [0, 0, 0, 24, 102, 116, 121, 112]);
 

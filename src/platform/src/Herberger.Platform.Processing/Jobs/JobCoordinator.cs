@@ -218,7 +218,7 @@ public sealed partial class JobCoordinator(
                 throw new InvalidOperationException("A locked job changed unexpectedly.");
             }
 
-            if (settlement == JobSettlement.Retry && job.Kind == JobKind.Detection)
+            if (settlement == JobSettlement.Retry)
             {
                 await AdvanceAsync(session, job.AnalysisId, AnalysisStage.Waiting, time.GetUtcNow(), cancellationToken).ConfigureAwait(false);
             }
