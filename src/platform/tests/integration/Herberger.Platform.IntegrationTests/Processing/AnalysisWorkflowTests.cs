@@ -62,7 +62,7 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
         Assert.False(analysis.TryGetProperty("failureReason", out _));
         var kinds = analysis.GetProperty("artifacts").EnumerateArray().Select(a => a.GetProperty("kind").GetString()).Order(StringComparer.Ordinal);
         Assert.Equal(["detection-results", "overlay-video"], kinds);
-        Assert.Equal(WorkflowStatus.Complete, await AnalysisDriver.WorkflowStatusAsync(factory, analysisId));
+        await AnalysisDriver.WaitForAsync(async () => await AnalysisDriver.WorkflowStatusAsync(factory, analysisId) == WorkflowStatus.Complete);
     }
 
     [Fact]
