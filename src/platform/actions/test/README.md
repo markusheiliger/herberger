@@ -11,7 +11,7 @@ Run the same commands from the repository root on Linux:
 ```bash
 set -e
 dotnet test --project src/platform/tests/unit/Herberger.Platform.UnitTests --no-build
-timeout --verbose --kill-after=30s 30m dotnet test --project src/platform/tests/integration/Herberger.Platform.IntegrationTests --no-build
+(cd src/platform && bash actions/test/integration.sh)
 dotnet test --project src/platform/tests/contract/Herberger.Platform.ContractTests --no-build
 npm --prefix src/platform/src/Herberger.Platform.ManagementUi test
 npm --prefix src/platform/src/Herberger.Platform.ManagementUi run e2e
@@ -19,9 +19,9 @@ python3 src/platform/actions/test/performance.py
 ```
 
 The integration suite includes local Aspire orchestration, restart recovery and Compose stamp
-smoke checks. The Playwright suite includes axe and UI timing checks. Follow the
-[AppHost certificate setup](../../src/Herberger.Platform.AppHost/README.md#development-prerequisites)
-before running integration tests.
+smoke checks. The integration script creates and verifies development HTTPS trust in a temporary
+home, then removes it after the tests. It does not need a pre-trusted certificate. The Playwright
+suite includes axe and UI timing checks.
 
 The Compose performance step needs Linux with Docker Compose and cgroup v2, FFmpeg, k6,
 OpenSSL, Python 3, and permission to use `nsenter` and `tc` in the disposable containers'

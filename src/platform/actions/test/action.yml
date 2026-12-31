@@ -12,7 +12,7 @@ runs:
     - name: Integration tests (30-minute limit)
       shell: bash
       working-directory: src/platform
-      run: timeout --verbose --kill-after=30s 30m dotnet test --project tests/integration/Herberger.Platform.IntegrationTests --no-build
+      run: bash "$GITHUB_ACTION_PATH/integration.sh"
 
     - name: Contract tests
       shell: bash
