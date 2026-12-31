@@ -16,17 +16,29 @@ namespace Herberger.Platform.IntegrationTests.Processing;
 [Collection(DependenciesCollection.Name)]
 public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixture objectStore)
 {
-    [Fact]
-    public async Task A_request_runs_detection_then_render_and_completes_with_both_artifacts()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_request_runs_detection_then_render_and_completes_with_both_artifacts(bool resourceOverrides)
     {
-        await using var factory = await CreateAsync(postgres, objectStore);
+        var overrides = new Dictionary<string, string?> { ["Herberger:Jobs:ExpirySweepEnabled"] = "false" };
+        if (resourceOverrides)
+        {
+            overrides["Herberger:Jobs:Detection:CpuCores"] = "6";
+            overrides["Herberger:Jobs:Detection:MemoryMib"] = "6144";
+            overrides["Herberger:Jobs:Render:CpuCores"] = "3";
+            overrides["Herberger:Jobs:Render:MemoryMib"] = "3072";
+            overrides["Herberger:Jobs:Render:RequiresGpu"] = "true";
+        }
+
+        await using var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort(), overrides);
         using var club = await AnalysisDriver.ClubAsync(factory);
         var analysisId = await club.RequestAsync();
 
         var detectionJob = await club.WaitForJobAsync(analysisId, "detection");
         var needs = await Seed.QueryAsync<(decimal Cpu, int Memory, bool Gpu)>(
             factory, "SELECT required_cpu_cores, required_memory_mib, requires_gpu FROM app.job WHERE id = @detectionJob", new { detectionJob });
-        Assert.Equal((4m, 8192, false), needs);
+        Assert.Equal(resourceOverrides ? (6m, 6144, false) : (4m, 8192, false), needs);
         Assert.Equal("waiting", await club.StageAsync(analysisId));
 
         var (_, detection) = await club.Manager.ClaimAsync(detectionJob);
@@ -36,7 +48,7 @@ public sealed class AnalysisWorkflowTests(PostgresFixture postgres, RustFsFixtur
         var renderJob = await club.WaitForJobAsync(analysisId, "render");
         var renderNeeds = await Seed.QueryAsync<(decimal Cpu, int Memory, bool Gpu)>(
             factory, "SELECT required_cpu_cores, required_memory_mib, requires_gpu FROM app.job WHERE id = @renderJob", new { renderJob });
-        Assert.Equal((2m, 4096, false), renderNeeds);
+        Assert.Equal(resourceOverrides ? (3m, 3072, true) : (2m, 4096, false), renderNeeds);
         Assert.Equal("rendering", await club.StageAsync(analysisId));
         await club.FailAsync(renderJob, 1);
         var retry = await ManagementSession.JsonAsync(await club.Coach.GetAsync($"/analyses/{analysisId}"));
