@@ -57,7 +57,10 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
 
             stale = await club.RequestAsync();
             staleJob = await club.WaitForJobAsync(stale, "detection");
-            await club.Manager.ClaimAsync(staleJob);
+            var (staleAttempt, _) = await club.Manager.ClaimAsync(staleJob);
+            // This claim crosses the five-minute limit while the host is stopped.
+            await Seed.ExecuteAsync(before, "UPDATE app.job_attempt SET claimed_at = @claimedAt WHERE id = @staleAttempt",
+                new { staleAttempt, claimedAt = PlatformFactory.Start.AddMinutes(-4) });
 
             completed = await club.RequestAsync();
             var (_, detection) = await club.Manager.ClaimAsync(await club.WaitForJobAsync(completed, "detection"));
@@ -73,12 +76,12 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
         }
 
         await using var after = Restart(dependencies);
+        after.Time.Advance(TimeSpan.FromMinutes(1));
         var clock = Stopwatch.StartNew();
         using var coachClient = await ClientSession.SignInAsync(after, coach);
 
         Assert.Equal("waiting", await StageAsync(after, waiting));
         Assert.Equal("detecting", await StageAsync(after, claimed));
-        Assert.Equal("detecting", await StageAsync(after, stale));
         Assert.Equal("completed", await StageAsync(after, completed));
         using var renderAfter = StaffSession.For(after, renderCredential);
         using var repeated = await renderAfter.SendAsync(
@@ -101,8 +104,7 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(60), $"The workflow resumed after {clock.Elapsed}.");
         Assert.Equal(1L, await RenderJobsAsync(after, claimed));
 
-        // The Manager that never returns loses its claim under the normal 5-minute rule.
-        after.Time.Advance(TimeSpan.FromMinutes(5));
+        // The startup sweep handles the expired claim without waiting for a timer tick.
         await AnalysisDriver.WaitForAsync(async () =>
             await Seed.QueryAsync<string>(after, "SELECT state FROM app.job WHERE id = @staleJob", new { staleJob }) == "available");
         await AnalysisDriver.WaitForAsync(async () => await StageAsync(after, stale) == "waiting");

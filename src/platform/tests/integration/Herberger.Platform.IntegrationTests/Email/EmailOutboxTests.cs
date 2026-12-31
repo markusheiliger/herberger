@@ -5,6 +5,7 @@ using Herberger.Platform.Email.Dispatch;
 using Herberger.Platform.Email.Outbox;
 using Herberger.Platform.Email.Templates;
 using Herberger.Platform.IntegrationTests.Infrastructure;
+using Herberger.Platform.IntegrationTests.Processing;
 using Herberger.Platform.Persistence.Email;
 using Herberger.Platform.Persistence.Sql;
 using Microsoft.Extensions.DependencyInjection;
@@ -184,9 +185,11 @@ public sealed class EmailOutboxTests(PostgresFixture postgres, RustFsFixture obj
             Assert.Equal(("sending", 1), await StateAsync(factory));
         }
 
-        await using var restarted = new PlatformFactory(dependencies);
+        await using var restarted = new PlatformFactory(
+            dependencies, new Dictionary<string, string?> { ["Herberger:Email:DispatcherEnabled"] = "true" });
         restarted.Time.Advance(TimeSpan.FromMinutes(2));
-        Assert.Equal(0, await restarted.Services.GetRequiredService<EmailDispatcher>().DispatchDueAsync(ct));
+        using var client = restarted.CreateClient();
+        await AnalysisDriver.WaitForAsync(async () => (await StateAsync(restarted)).Status == "failed");
         await AssertUncertainAsync(restarted);
         Assert.Single(smtp.Messages);
     }
