@@ -53,6 +53,22 @@ test('no failed deliveries means nothing to do', async () => {
   expect(await screen.findByText('No email has failed. Nothing needs your attention.')).toBeInTheDocument();
 });
 
+test('an empty email delivery filter updates the existing live status without moving focus', async () => {
+  fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/email-deliveries', body: page([failed]) },
+    { path: /^\/email-deliveries\?status=sent&/, body: page([]) },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/email-deliveries');
+  const status = await screen.findByText('1 shown');
+  const filter = screen.getByLabelText('Show');
+  await user.selectOptions(filter, 'sent');
+  expect(await screen.findByText('There are no email deliveries to show.')).toBe(status);
+  expect(status).toHaveAttribute('aria-live', 'polite');
+  expect(filter).toHaveFocus();
+});
+
 test('access denials are listed with readable reasons', async () => {
   fakeApi([
     { path: '/me', body: administrator },

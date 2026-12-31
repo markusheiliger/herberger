@@ -60,55 +60,52 @@ export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTabl
     fetchPage();
   };
 
-  if (list.error !== null && list.items.length === 0) {
-    return (
-      <div className="list-error">
-        <p aria-live="assertive">{list.error.message}</p>
+  const showTable = list.loading || list.items.length > 0;
+  const error = list.error?.message;
+  const message = list.loading
+    ? 'Loading…'
+    : error !== undefined
+      ? ''
+      : showTable
+        ? `${list.items.length} shown`
+        : empty;
+
+  return (
+    <div className={showTable ? 'table-wrap' : error !== undefined ? 'list-error' : undefined}>
+      {showTable ? (
+        <table ref={trackRowFocus}>
+          <caption>{caption}</caption>
+          <thead>
+            <tr>
+              {columns.map((column) => (
+                <th key={column.header} scope="col">
+                  {column.header}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {list.items.map((item) => (
+              <tr key={rowKey(item)}>
+                {columns.map((column) => (
+                  <td key={column.header}>{column.cell(item)}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : null}
+      <p aria-live="polite" className="list-status" ref={status} tabIndex={-1}>
+        {message}
+      </p>
+      {error === undefined ? null : <p role="alert">{error}</p>}
+      {!showTable && error !== undefined ? (
         <button type="button" ref={retry} onClick={(event) => load(event, list.reload)}>
           Try again
         </button>
-      </div>
-    );
-  }
-
-  if (!list.loading && list.items.length === 0) {
-    return (
-      <p className="empty" ref={status} tabIndex={-1}>
-        {empty}
-      </p>
-    );
-  }
-
-  return (
-    <div className="table-wrap">
-      <table ref={trackRowFocus}>
-        <caption>{caption}</caption>
-        <thead>
-          <tr>
-            {columns.map((column) => (
-              <th key={column.header} scope="col">
-                {column.header}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {list.items.map((item) => (
-            <tr key={rowKey(item)}>
-              {columns.map((column) => (
-                <td key={column.header}>{column.cell(item)}</td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <p aria-live="polite" className="list-status" ref={status} tabIndex={-1}>
-        {list.loading ? 'Loading…' : list.error === null ? `${list.items.length} shown` : ''}
-      </p>
-      {list.error === null ? null : <p aria-live="assertive">{list.error.message}</p>}
-      {list.hasMore ? (
+      ) : showTable && list.hasMore ? (
         <button type="button" onClick={(event) => load(event, list.loadMore)} aria-busy={list.loading}>
-          {list.loading ? 'Loading…' : list.error === null ? 'Load more' : 'Retry next page'}
+          {list.loading ? 'Loading…' : error === undefined ? 'Load more' : 'Retry next page'}
         </button>
       ) : null}
     </div>

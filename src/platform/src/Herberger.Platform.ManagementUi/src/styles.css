@@ -256,7 +256,6 @@ td {
   gap: 0.5rem;
 }
 
-.empty,
 .list-status {
   color: var(--muted);
 }
