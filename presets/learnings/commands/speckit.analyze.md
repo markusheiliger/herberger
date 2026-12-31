@@ -30,7 +30,7 @@ service or behavior that only a task listed after it creates.
 - A task that depends on a task in a later phase is a HIGH finding; recommend moving the
   prerequisite (or the part of it the earlier phase needs, as its own task) into the earliest
   phase that needs it.
-- A task that depends on a task listed after it in the same phase is a MEDIUM finding; recommend
+- A task that depends on a task listed after it in the same phase is a HIGH finding too; recommend
   moving the prerequisite before it.
 - Name both task IDs and what is needed in each finding.
 

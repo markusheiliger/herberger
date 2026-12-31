@@ -70,8 +70,8 @@ to publish, and the next run compiles again on top of the edit.
 Implementation on GitHub runs `tasks.md` one phase at a time. Independent of the project learnings,
 `/speckit-tasks` orders tasks so that none depends on a task in a later phase (a shared schema,
 contract path or service goes into the earliest phase that needs it) and, within a phase, lists
-each task after the tasks it needs. `/speckit-analyze` reports a task that depends on a later phase
-as HIGH and one that depends on a later task of its own phase as MEDIUM, naming both tasks.
+each task after the tasks it needs. `/speckit-analyze` reports a task that depends on a later phase,
+or on a later task of its own phase, as a HIGH finding, naming both tasks.
 
 ## Install and update
 

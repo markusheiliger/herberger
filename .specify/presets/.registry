@@ -30,9 +30,9 @@
       "installed_at": "2026-12-28T16:50:24.659475+00:00"
     },
     "learnings": {
-      "version": "1.4.0",
+      "version": "1.4.1",
       "source": "local",
-      "manifest_hash": "sha256:6c9d0dd897f37cedcb4e0ab8a60e27a01f3195af973e9cd835a006681ca5dd19",
+      "manifest_hash": "sha256:4f19509867baa1513c7b03f18da608399066394fd050b723b4a5dd0f9a5a5471",
       "enabled": true,
       "priority": 30,
       "registered_commands": {},
@@ -45,7 +45,7 @@
           "speckit-analyze"
         ]
       },
-      "installed_at": "2026-12-31T15:14:25.517998+00:00"
+      "installed_at": "2026-12-31T15:15:34.627433+00:00"
     }
   }
 }
