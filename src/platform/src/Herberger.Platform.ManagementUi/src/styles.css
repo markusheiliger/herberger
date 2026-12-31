@@ -197,12 +197,12 @@ fieldset {
   min-width: 0;
 }
 
-.notices .notice {
+.notice {
   margin: 0;
 }
 
-.notices .notice-success,
-.notices .notice-error {
+.notice-success,
+.notice-error {
   margin: 0.5rem 0 1rem;
   padding: 0.5rem 0.75rem;
   border-left: 4px solid;

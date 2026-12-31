@@ -4,6 +4,7 @@ import type { Member, Team } from '../api/types';
 import { CreationStatus } from '../components/CreationStatus';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog, Dialog } from '../components/Dialog';
+import { ErrorNotice } from '../components/Notices';
 import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
 import { TextField } from '../components/TextField';
@@ -163,8 +164,10 @@ function CreateTeamForm({ onCreated }: { onCreated: () => void }) {
 }
 
 function RenameDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => void }) {
-  const action = useAction();
+  const action = useAction({ reportError: false });
   const [name, setName] = useState(team.name);
+  const nameError =
+    action.error?.fieldError('name') ?? (action.error?.status === 409 ? action.error.message : undefined);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -186,9 +189,10 @@ function RenameDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => v
           value={name}
           maxLength={120}
           onChange={(e) => setName(e.target.value)}
-          error={action.error?.fieldError('name') ?? (action.error?.status === 409 ? action.error.message : undefined)}
+          error={nameError}
           required
         />
+        <ErrorNotice message={nameError === undefined ? (action.error?.message ?? '') : ''} />
         <div className="dialog-actions">
           <button type="button" onClick={() => onDone()}>
             Cancel
@@ -203,11 +207,12 @@ function RenameDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => v
 }
 
 function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => void }) {
-  const action = useAction();
+  const action = useAction({ reportError: false });
   const members = usePagedList<Member>('/members?eligibleForCoaching=true');
   const [selected, setSelected] = useState(new Set(team.coachIds));
   const body = { memberIds: [...selected] };
   const tooLarge = selected.size > maxCoaches || new TextEncoder().encode(JSON.stringify(body)).length > maxRosterBytes;
+  const rosterError = action.error?.fieldError('memberIds');
 
   const toggle = (id: string, checked: boolean) =>
     setSelected((current) => {
@@ -281,9 +286,8 @@ function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => 
             Select fewer coaches to save this roster.
           </p>
         ) : null}
-        {action.error?.fieldError('memberIds') === undefined ? null : (
-          <p className="field-error">{action.error.fieldError('memberIds')}</p>
-        )}
+        {rosterError === undefined ? null : <p className="field-error">{rosterError}</p>}
+        <ErrorNotice message={rosterError === undefined ? (action.error?.message ?? '') : ''} />
         <div className="dialog-actions">
           <button type="button" onClick={() => onDone()}>
             Cancel

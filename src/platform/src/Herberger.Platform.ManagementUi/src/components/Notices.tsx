@@ -38,12 +38,18 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
         >
           {success}
         </p>
-        <p role="alert" aria-live="assertive" className={error ? 'notice notice-error' : 'notice'}>
-          {error}
-        </p>
+        <ErrorNotice message={error} />
       </div>
       {children}
     </NoticeContext.Provider>
+  );
+}
+
+export function ErrorNotice({ message }: { message: string }) {
+  return (
+    <p role="alert" aria-live="assertive" className={message ? 'notice notice-error' : 'notice'}>
+      {message}
+    </p>
   );
 }
 

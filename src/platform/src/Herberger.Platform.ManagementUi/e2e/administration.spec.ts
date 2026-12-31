@@ -65,6 +65,24 @@ async function enterAdministrationPage(page: Page, path: string, title: string):
   await expect(page.getByRole('heading', { level: 1, name: title })).toBeFocused();
 }
 
+async function failNextDialogRequest(page: Page, endpoint: RegExp, detail: string): Promise<void> {
+  await page.route(
+    endpoint,
+    (route) =>
+      route.fulfill({
+        status: 503,
+        contentType: 'application/problem+json',
+        json: { title: 'Temporarily unavailable', status: 503, detail },
+      }),
+    { times: 1 },
+  );
+}
+
+async function expectDialogFailure(page: Page, dialog: Locator, detail: string): Promise<void> {
+  await expect(dialog.getByRole('alert')).toHaveText(detail);
+  await expect(page.locator('.notices [role="alert"]')).not.toContainText(detail);
+}
+
 test('an administrator completes the administration walkthrough using only the keyboard', async ({ page, request }) => {
   const memberEmail = 'erin@e2e.example.org';
   const teamName = 'U15 Girls';
@@ -100,13 +118,26 @@ test('an administrator completes the administration walkthrough using only the k
   const coaches = page.getByRole('dialog', { name: `Coaches of ${teamName}` });
   await tabTo(page, coaches.getByLabel(coach.displayName));
   await page.keyboard.press('Space');
-  await keyboardPress(page, coaches.getByRole('button', { name: 'Save coaches' }));
+  const saveCoaches = coaches.getByRole('button', { name: 'Save coaches' });
+  const coachError = 'The roster could not be saved. Try again.';
+  await failNextDialogRequest(page, /\/api\/management\/v1\/teams\/[^/]+\/coaches$/, coachError);
+  await keyboardPress(page, saveCoaches);
+  await expectDialogFailure(page, coaches, coachError);
+  await expect(saveCoaches).toBeFocused();
+  await keyboardPress(page, saveCoaches);
   await expect(page.getByRole('status')).toHaveText(`The coaches of ${teamName} are saved.`);
   await expect(page.getByRole('row', { name: new RegExp(teamName) })).toContainText('1 assigned');
 
   await keyboardPress(page, page.getByRole('button', { name: `Rename ${teamName}` }));
   await keyboardFill(page, page.getByLabel('New team name'), 'U16 Girls');
-  await keyboardPress(page, page.getByRole('button', { name: 'Save name' }));
+  const rename = page.getByRole('dialog', { name: `Rename ${teamName}` });
+  const saveName = rename.getByRole('button', { name: 'Save name' });
+  const renameError = 'The team name could not be saved. Try again.';
+  await failNextDialogRequest(page, /\/api\/management\/v1\/teams\/[^/]+$/, renameError);
+  await keyboardPress(page, saveName);
+  await expectDialogFailure(page, rename, renameError);
+  await expect(saveName).toBeFocused();
+  await keyboardPress(page, saveName);
   await expect(page.getByRole('status')).toHaveText('The team is now called U16 Girls.');
   await keyboardPress(page, page.getByRole('button', { name: 'Archive team U16 Girls' }));
   const archive = page.getByRole('dialog', { name: 'Archive team' });
@@ -161,17 +192,36 @@ test('an administrator completes the administration walkthrough using only the k
   await keyboardPress(page, retryPage);
   await expect(attempts.getByText('2 shown', { exact: true })).toBeFocused();
   await expect(attempts.getByRole('row').filter({ hasText: 'Rendering, attempt 1' })).toBeVisible();
-  await keyboardPress(page, attempts.getByRole('button', { name: 'View log' }));
+  const viewLog = attempts.getByRole('button', { name: 'View log' });
+  const viewHistory = attempts
+    .getByRole('row')
+    .filter({ hasText: 'Detection, attempt 1' })
+    .getByRole('button', { name: 'History' });
+  const logError = 'The job log could not be read. Try again.';
+  await failNextDialogRequest(page, /\/api\/management\/v1\/job-attempts\/[^/]+\/log$/, logError);
+  await keyboardPress(page, viewLog);
+  await expectDialogFailure(page, attempts, logError);
+  await expect(viewLog).toBeFocused();
+  const historyError = 'The attempt history could not be read. Try again.';
+  await failNextDialogRequest(page, /\/api\/management\/v1\/job-attempts\/[^/]+\/history\?/, historyError);
+  await keyboardPress(page, viewHistory);
+  await expectDialogFailure(page, attempts, historyError);
+  await expect(viewHistory).toBeFocused();
+  await keyboardPress(page, viewLog);
   await expect(attempts.getByRole('region', { name: 'Job log' })).toContainText(log);
-  await keyboardPress(
-    page,
-    attempts.getByRole('row').filter({ hasText: 'Detection, attempt 1' }).getByRole('button', { name: 'History' }),
-  );
+  await keyboardPress(page, viewHistory);
   const history = attempts.getByRole('region', { name: 'Attempt history' });
   await expect(history).toContainText('Upload started');
   await expect(history).not.toContainText('Upload completed');
-  await keyboardPress(page, history.getByRole('button', { name: 'Load more events' }));
+  const moreEvents = history.getByRole('button', { name: 'Load more events' });
+  const pageError = 'More events could not be read. Try again.';
+  await failNextDialogRequest(page, /\/api\/management\/v1\/job-attempts\/[^/]+\/history\?.*cursor=/, pageError);
+  await keyboardPress(page, moreEvents);
+  await expectDialogFailure(page, attempts, pageError);
+  await expect(moreEvents).toBeFocused();
+  await keyboardPress(page, moreEvents);
   await expect(history).toContainText('Upload completed');
+  await expect(attempts.getByRole('alert')).toBeEmpty();
   await expect(history.getByRole('heading', { name: 'Events', exact: true })).toBeFocused();
   await expectAccessible(page);
   await keyboardPress(page, attempts.getByRole('button', { name: 'Close' }));

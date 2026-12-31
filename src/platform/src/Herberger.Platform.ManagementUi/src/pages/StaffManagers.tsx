@@ -3,6 +3,7 @@ import { api, ApiError, apiText, isUnconfirmed, pagePath } from '../api/client';
 import type { AttemptHistory, ManagerAttempt, StaffManager, StaffManagerRegistered } from '../api/types';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog, Dialog } from '../components/Dialog';
+import { ErrorNotice } from '../components/Notices';
 import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
 import { TextField } from '../components/TextField';
@@ -357,7 +358,7 @@ function AttemptsDialog({ manager, onClose }: { manager: StaffManager; onClose: 
 }
 
 function AttemptDetails({ attemptId, view }: { attemptId: string; view: 'log' | 'history' }) {
-  const { run, pending, error } = useAction();
+  const { run, pending, error } = useAction({ reportError: false });
   const [log, setLog] = useState<string | null>(null);
   const [history, setHistory] = useState<AttemptHistory | null>(null);
   const eventsHeading = useRef<HTMLHeadingElement>(null);
@@ -451,7 +452,7 @@ function AttemptDetails({ attemptId, view }: { attemptId: string; view: 'log' | 
         )}
       </div>
       {pending && history === null ? <p role="status">Loading…</p> : null}
-      {error === null ? null : <p>{error.message}</p>}
+      <ErrorNotice message={error?.message ?? ''} />
     </section>
   );
 }
