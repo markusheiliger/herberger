@@ -9,10 +9,10 @@ runs:
       working-directory: src/platform
       run: dotnet test --project tests/unit/Herberger.Platform.UnitTests --no-build
 
-    - name: Integration tests
+    - name: Integration tests (30-minute limit)
       shell: bash
       working-directory: src/platform
-      run: dotnet test --project tests/integration/Herberger.Platform.IntegrationTests --no-build
+      run: timeout --verbose --kill-after=30s 30m dotnet test --project tests/integration/Herberger.Platform.IntegrationTests --no-build
 
     - name: Contract tests
       shell: bash
@@ -27,4 +27,4 @@ runs:
     - name: Management Web UI end-to-end tests
       shell: bash
       working-directory: src/platform/src/Herberger.Platform.ManagementUi
-      run: npx playwright install --with-deps chromium && npm run e2e
+      run: npm run e2e
