@@ -23,13 +23,23 @@ public sealed partial class AccessDenialRecorder(PlatformDatabase database, Time
             kind == CallerKind.Anonymous ? null : context.User.GetSubjectId(),
             OperationOf(context),
             reason);
-        try
+        for (var attempt = 1; ; attempt++)
         {
-            await database.WriteAsync(s => command.ExecuteAsync(s, CancellationToken.None), CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is Npgsql.NpgsqlException or TimeoutException)
-        {
-            LogRecordFailed(logger, command.Operation, ex);
+            try
+            {
+                await database.WriteAsync(s => command.ExecuteAsync(s, CancellationToken.None), CancellationToken.None).ConfigureAwait(false);
+                return;
+            }
+            catch (Exception ex) when (ex is Npgsql.NpgsqlException or TimeoutException)
+            {
+                if (attempt == 3 || ex is Npgsql.NpgsqlException { IsTransient: false })
+                {
+                    LogRecordFailed(logger, command.Operation, ex);
+                    return;
+                }
+
+                LogRecordRetry(logger, command.Operation, attempt);
+            }
         }
     }
 
@@ -43,4 +53,7 @@ public sealed partial class AccessDenialRecorder(PlatformDatabase database, Time
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Could not record an access denial for {Operation}")]
     private static partial void LogRecordFailed(ILogger logger, string operation, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Retrying access denial recording for {Operation} after attempt {Attempt}")]
+    private static partial void LogRecordRetry(ILogger logger, string operation, int attempt);
 }
