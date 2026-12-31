@@ -859,6 +859,7 @@ paths:
     get:
       operationId: listAnalyses
       summary: The club's analyses and where each stands, oldest first (FR-011, FR-033).
+      description: Includes artifact metadata only. Artifact content is available to authorized coaches through the Client API.
       parameters:
         - name: stage
           in: query
@@ -884,6 +885,7 @@ paths:
   /analyses/{id}:
     get:
       operationId: getAnalysis
+      summary: Read one analysis's stage, last change, failure reason and artifact metadata.
       parameters:
         - $ref: "#/components/parameters/Id"
       responses:
