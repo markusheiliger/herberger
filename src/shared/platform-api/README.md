@@ -18,8 +18,10 @@ Back to [Shared contracts](../README.md).
 The Management Web UI's API is not shared: the Platform keeps its document in
 `src/platform/src/Herberger.Platform.Api/openapi/management.v1.openapi.yaml`.
 
-The Platform implements every operation in both documents. Consumers are not built yet, so
-these contracts are verified from the Platform side only.
+The Platform implements both documents. Its contract tests check published operations and
+schemas against the live Platform and exercise access boundaries, including team-scoped
+media reads and attempt-scoped Staff credentials. This is Platform-side evidence, not
+qualification of the desktop Client or Staff workloads.
 
 **Versioning**: the major version is part of the path. Within a major version, changes only
 add things (optional fields, endpoints and enum values consumers must tolerate). A request for
