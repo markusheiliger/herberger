@@ -162,7 +162,10 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal(HttpStatusCode.OK, archived.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/videos/{video.Id}")).StatusCode);
 
-        var revoked = await administrator.SendAsync(HttpMethod.Post, $"/members/{coach.Id}/revoke", ifMatch: 1);
+        using var member = await administrator.GetAsync($"/members/{coach.Id}");
+        Assert.Equal(HttpStatusCode.OK, member.StatusCode);
+        var memberVersion = (await ManagementSession.JsonAsync(member)).GetProperty("version").GetInt32();
+        var revoked = await administrator.SendAsync(HttpMethod.Post, $"/members/{coach.Id}/revoke", ifMatch: memberVersion);
         Assert.Equal(HttpStatusCode.OK, revoked.StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync($"/videos/{video.Id}")).StatusCode);
         Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.media_deletion"));
