@@ -91,6 +91,12 @@ public sealed record JobAttemptRow
 
     public Guid AnalysisId { get; init; }
 
+    public string TraceId { get; init; } = string.Empty;
+
+    public bool ManagerActive { get; init; }
+
+    public bool AnalysisWithdrawn { get; init; }
+
     public DateTimeOffset ClaimExpiresAt => JobAttempt.ExpiresAt(ClaimedAt, LastProgressAt);
 }
 
