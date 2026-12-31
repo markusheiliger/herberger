@@ -1,4 +1,9 @@
+using Herberger.Platform.Api.Authentication;
+using Herberger.Platform.Api.Authorization;
 using Herberger.Platform.Api.Problems;
+using Herberger.Platform.Domain.Authorization;
+using Microsoft.AspNetCore.Http.Metadata;
+using Microsoft.Net.Http.Headers;
 
 namespace Herberger.Platform.Api.Routing;
 
@@ -30,6 +35,50 @@ public static class ApiRoutes
 
     public static RouteGroupBuilder MapStaffJobApi(this IEndpointRouteBuilder app) =>
         app.MapGroup(StaffJob).WithGroupName(StaffDocument);
+
+    public static async Task CheckCredentialPrefixAsync(HttpContext context, RequestDelegate next)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(next);
+        var path = context.Request.Path;
+        var expected = path.StartsWithSegments(Management) ? PlatformClaims.ManagementScheme
+            : path.StartsWithSegments(Client) ? PlatformClaims.ClientScheme
+            : path.StartsWithSegments(StaffManager) ? PlatformClaims.StaffManagerScheme
+            : path.StartsWithSegments(StaffJob) ? PlatformClaims.JobScheme
+            : null;
+        var authorization = context.Request.Headers.Authorization.ToString();
+        var bearerScheme = authorization.StartsWith("Bearer hm_", StringComparison.OrdinalIgnoreCase) ? PlatformClaims.StaffManagerScheme
+            : authorization.StartsWith("Bearer hj_", StringComparison.OrdinalIgnoreCase) ? PlatformClaims.JobScheme
+            : authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? PlatformClaims.ClientScheme
+            : null;
+        if (expected is not null && (bearerScheme is not null && bearerScheme != expected
+            || context.Request.Cookies.ContainsKey(ManagementCookieSetup.CookieName) && expected != PlatformClaims.ManagementScheme))
+        {
+            await context.RequestServices.GetRequiredService<AccessDenialRecorder>()
+                .RecordAsync(context, DenialReason.Unauthenticated).ConfigureAwait(false);
+            await ProblemMapping.Problem(ProblemTypes.Unauthenticated,
+                "This credential isn't accepted on this interface. Sign in with the credential for this interface.")
+                .ExecuteAsync(context).ConfigureAwait(false);
+            return;
+        }
+
+        await next(context).ConfigureAwait(false);
+    }
+
+    public static Task RequireJsonContentTypeAsync(HttpContext context, RequestDelegate next)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(next);
+        var accepts = context.GetEndpoint()?.Metadata.GetMetadata<IAcceptsMetadata>();
+        if (accepts?.ContentTypes.Contains("application/json", StringComparer.OrdinalIgnoreCase) == true
+            && (!MediaTypeHeaderValue.TryParse(context.Request.ContentType, out var contentType)
+                || !contentType.MediaType.Equals("application/json", StringComparison.OrdinalIgnoreCase)))
+        {
+            return ProblemMapping.Problem(ProblemTypes.UnsupportedMediaType).ExecuteAsync(context);
+        }
+
+        return next(context);
+    }
 
     /// <summary>Answers requests that match no endpoint: unknown versions get 400, everything else 404.</summary>
     public static IEndpointRouteBuilder MapApiFallbacks(this IEndpointRouteBuilder app)

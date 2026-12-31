@@ -133,12 +133,23 @@ internal static class PlatformHost
     {
         app.UsePlatformTransport(herberger);
         app.UseExceptionHandler();
-        app.UseStatusCodePages();
+        app.UseStatusCodePages(async status =>
+        {
+            var context = status.HttpContext;
+            if (!HttpMethods.IsHead(context.Request.Method))
+            {
+                var problem = new Microsoft.AspNetCore.Mvc.ProblemDetails { Status = context.Response.StatusCode };
+                ProblemMapping.Customize(new ProblemDetailsContext { HttpContext = context, ProblemDetails = problem });
+                await new PlatformProblemResult(problem).ExecuteAsync(context).ConfigureAwait(false);
+            }
+        });
         app.UsePlatformSecurityHeaders();
         app.UseMiddleware<ReadinessMiddleware>();
         app.UseManagementUi();
+        app.Use(ApiRoutes.CheckCredentialPrefixAsync);
         app.UseAuthentication();
         app.UseAuthorization();
+        app.Use(ApiRoutes.RequireJsonContentTypeAsync);
 
         app.MapDefaultEndpoints();
         app.MapReadiness();
