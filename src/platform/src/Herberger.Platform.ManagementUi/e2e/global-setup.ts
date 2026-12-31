@@ -8,6 +8,8 @@ import {
   administrator,
   baseURL,
   coach,
+  competingDelivery,
+  deletionVideo,
   e2ePort,
   fixtureDelivery,
   fixtureJob,
@@ -15,6 +17,9 @@ import {
   fixtureTime,
   fixtureVideo,
   keyboardMember,
+  resultsJob,
+  resultsVideo,
+  settlementRenderJob,
   timingDelivery,
   timingJob,
   timingMember,
@@ -257,22 +262,32 @@ async function seedAdministration(postgres: StartedTestContainer): Promise<void>
              'e2e/' || v.name, 'pending', 1024, '${fixtureTime}'
       FROM app.member m CROSS JOIN (VALUES
         ('00000000-0000-4000-8000-000000000003', '${fixtureVideo}'),
-        ('00000000-0000-4000-8000-000000000013', '${timingVideo}')
+        ('00000000-0000-4000-8000-000000000013', '${timingVideo}'),
+        ('00000000-0000-4000-8000-000000000023', '${deletionVideo}'),
+        ('00000000-0000-4000-8000-000000000033', 'settlement.mp4'),
+        ('00000000-0000-4000-8000-000000000043', '${resultsVideo}')
       ) v(id, name) WHERE m.email = '${coach.email}';
       INSERT INTO app.analysis (id, video_id, requested_by, stage, stage_changed_at, created_at)
       SELECT a.id::uuid, a.video_id::uuid, m.id, 'completed', '${fixtureTime}', '${fixtureTime}'
       FROM app.member m CROSS JOIN (VALUES
         ('00000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000003'),
-        ('00000000-0000-4000-8000-000000000014', '00000000-0000-4000-8000-000000000013')
+        ('00000000-0000-4000-8000-000000000014', '00000000-0000-4000-8000-000000000013'),
+        ('00000000-0000-4000-8000-000000000024', '00000000-0000-4000-8000-000000000023'),
+        ('00000000-0000-4000-8000-000000000034', '00000000-0000-4000-8000-000000000033'),
+        ('00000000-0000-4000-8000-000000000044', '00000000-0000-4000-8000-000000000043')
       ) a(id, video_id) WHERE m.email = '${coach.email}';
       INSERT INTO app.job (id, analysis_id, kind, required_cpu_cores, required_memory_mib, requires_gpu, state, created_at)
       VALUES ('${fixtureJob}', '00000000-0000-4000-8000-000000000004', 'detection', 1, 1024, false, 'available', '${fixtureTime}'),
              ('${fixtureRenderJob}', '00000000-0000-4000-8000-000000000004', 'render', 1, 1024, false, 'available', '${fixtureTime}'),
              ('${timingJob}', '00000000-0000-4000-8000-000000000014', 'detection', 1, 1024, false, 'available', '${fixtureTime}'),
-             ('${timingRenderJob}', '00000000-0000-4000-8000-000000000014', 'render', 1, 1024, false, 'available', '${fixtureTime}');
+             ('${timingRenderJob}', '00000000-0000-4000-8000-000000000014', 'render', 1, 1024, false, 'available', '${fixtureTime}'),
+             ('${settlementRenderJob}', '00000000-0000-4000-8000-000000000034', 'render', 1, 1024, false, 'available', '${fixtureTime}'),
+             ('${resultsJob}', '00000000-0000-4000-8000-000000000044', 'detection', 1, 1024, false, 'available', '${fixtureTime}');
       INSERT INTO app.email_delivery (id, template, recipient, model, status, attempt_count, last_error, created_at)
       VALUES ('00000000-0000-4000-8000-000000000005', 'manager-revoked', '${fixtureDelivery}',
               '{"managerName":"Revoked fixture Manager"}', 'failed', 3, 'Delivery uncertain', '${fixtureTime}'),
+             ('00000000-0000-4000-8000-000000000008', 'manager-revoked', '${competingDelivery}',
+              '{"managerName":"Competing fixture Manager"}', 'failed', 3, 'Delivery uncertain', '${fixtureTime}'),
              ('00000000-0000-4000-8000-000000000015', 'manager-revoked', '${timingDelivery}',
               '{"managerName":"Revoked timing fixture Manager"}', 'failed', 3, 'Delivery uncertain', '${fixtureTime}');
       COMMIT;

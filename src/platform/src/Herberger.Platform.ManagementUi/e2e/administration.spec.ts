@@ -1,15 +1,19 @@
+import { randomUUID } from 'node:crypto';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 import { backgroundTimeout, waitForBackgroundStatus } from './background-work';
 import {
   administrator,
   coach,
+  competingDelivery,
+  deletionVideo,
   fixtureDelivery,
   fixtureJob,
   fixtureRenderJob,
-  fixtureVideo,
   keyboardMember,
-  timingDelivery,
+  resultsJob,
+  resultsVideo,
+  settlementRenderJob,
 } from './environment';
 import { interruptionBeforeCreation, lostRegistrationResponse } from './recovery-fixtures';
 import { waitForLink } from './smtp-capture';
@@ -44,6 +48,18 @@ async function signIn(page: Page, email: string, password: string): Promise<void
   await page.getByLabel('Password').fill(password);
   await page.getByRole('button', { name: 'Sign in' }).click();
   await page.waitForURL((url) => url.pathname !== '/sign-in');
+}
+
+async function seedManager(page: Page, displayName: string, contactEmail: string): Promise<string> {
+  const token = (await page.context().cookies(page.url())).find((cookie) => cookie.name === 'XSRF-TOKEN');
+  if (!token) throw new Error('The administrator session did not supply an antiforgery token.');
+  const response = await page.request.post('/api/management/v1/staff-managers', {
+    headers: { 'X-XSRF-TOKEN': decodeURIComponent(token.value) },
+    data: { displayName, contactEmail, registrationId: randomUUID() },
+  });
+  expect(response.status()).toBe(201);
+  const { secret } = (await response.json()) as { secret: string };
+  return secret;
 }
 
 async function expectAccessible(page: Page): Promise<void> {
@@ -112,7 +128,7 @@ async function expectBlockedAction(page: Page, button: Locator): Promise<void> {
   await expect(button).toBeFocused();
 }
 
-test('an administrator completes the administration walkthrough using only the keyboard', async ({ page, request }) => {
+test('an administrator manages members and teams using only the keyboard', async ({ page }) => {
   const memberEmail = 'erin@e2e.example.org';
   const teamName = 'U15 Girls';
 
@@ -245,7 +261,13 @@ test('an administrator completes the administration walkthrough using only the k
   await expect(page.getByRole('status')).toHaveText('Erin Example’s access is revoked.');
   await keyboardPress(page, page.getByRole('button', { name: 'Invite again Erin Example' }));
   await expect(page.getByRole('status')).toHaveText('A new invitation to Erin Example is on its way.');
+});
 
+test('an administrator registers a Staff Manager and reads job diagnostics using only the keyboard', async ({
+  page,
+  request,
+}) => {
+  await signIn(page, administrator.email, administrator.password);
   await keyboardPress(page, page.getByRole('link', { name: 'Staff Managers' }));
   await expect(page.getByRole('heading', { level: 1, name: 'Staff Managers' })).toBeFocused();
   await expect(
@@ -354,6 +376,44 @@ test('an administrator completes the administration walkthrough using only the k
   await expect(history.getByRole('heading', { name: 'Events', exact: true })).toBeFocused();
   await expectAccessible(page);
   await keyboardPress(page, attempts.getByRole('button', { name: 'Close' }));
+});
+
+test('an administrator revokes a Staff Manager and checks settlement using only the keyboard', async ({
+  page,
+  request,
+}) => {
+  await signIn(page, administrator.email, administrator.password);
+  const name = 'Settlement Manager';
+  const secret = await seedManager(page, name, 'settlement-manager@e2e.example.org');
+  await claimJob(request, secret, settlementRenderJob);
+
+  await keyboardPress(page, page.getByRole('link', { name: 'Staff Managers' }));
+  await keyboardPress(page, page.getByRole('button', { name: `Revoke ${name}` }));
+  const manager = page.getByRole('dialog', { name: 'Revoke Staff Manager' });
+  const revoked = page.waitForResponse(/\/api\/management\/v1\/staff-managers\/[^/]+\/revoke$/);
+  await keyboardPress(page, manager.getByRole('button', { name: 'Revoke Staff Manager' }));
+  await expect(page.getByRole('status')).toContainText(`${name} is revoked.`);
+  await waitForBackgroundStatus(
+    page.request,
+    (await revoked).url().replace(/\/revoke$/, ''),
+    'settlementStatus',
+    'completed',
+  );
+  const settlement = page.getByRole('button', { name: `Check settlement for ${name}` });
+  await keyboardPress(page, settlement);
+  await expect(page.getByRole('status')).toHaveText(`${name}: Settlement completed.`);
+  await expect(page.getByRole('row', { name: new RegExp(name) })).toContainText('Settlement completed');
+  await expect(settlement).toBeFocused();
+  await expectAccessible(page);
+});
+
+test('an administrator deletes detection results and sees completed cleanup using only the keyboard', async ({
+  page,
+  request,
+}) => {
+  await signIn(page, administrator.email, administrator.password);
+  const secret = await seedManager(page, 'Results Manager', 'results-manager@e2e.example.org');
+  const jobCredential = await claimJob(request, secret, resultsJob);
   const resultUpload = await uploadArtifact(
     request,
     jobCredential,
@@ -363,27 +423,10 @@ test('an administrator completes the administration walkthrough using only the k
     '{"players":[]}',
   );
   await finishJob(request, jobCredential, resultUpload);
-  await keyboardPress(page, page.getByRole('button', { name: 'Revoke Training Manager' }));
-  const manager = page.getByRole('dialog', { name: 'Revoke Staff Manager' });
-  const revoked = page.waitForResponse(/\/api\/management\/v1\/staff-managers\/[^/]+\/revoke$/);
-  await keyboardPress(page, manager.getByRole('button', { name: 'Revoke Staff Manager' }));
-  await expect(page.getByRole('status')).toContainText('Training Manager is revoked.');
-  await waitForBackgroundStatus(
-    page.request,
-    (await revoked).url().replace(/\/revoke$/, ''),
-    'settlementStatus',
-    'completed',
-  );
-  const settlement = page.getByRole('button', { name: 'Check settlement for Training Manager' });
-  await keyboardPress(page, settlement);
-  await expect(page.getByRole('status')).toHaveText('Training Manager: Settlement completed.');
-  await expect(page.getByRole('row', { name: /Training Manager/ })).toContainText('Settlement completed');
-  await expect(settlement).toBeFocused();
-  await expectAccessible(page);
 
   await keyboardPress(page, page.getByRole('link', { name: 'Processing' }));
   const stage = page.getByLabel('Show');
-  const analysis = page.getByRole('row').filter({ hasText: fixtureVideo });
+  const analysis = page.getByRole('row').filter({ hasText: resultsVideo });
   await expect(analysis).toContainText('Completed');
   await tabTo(page, stage);
   await page.keyboard.press('End');
@@ -392,7 +435,7 @@ test('an administrator completes the administration walkthrough using only the k
   await page.keyboard.press('Home');
   await expect(stage).toHaveValue('');
   await expect(analysis).toContainText('Completed');
-  const deleteResults = analysis.getByRole('button', { name: `Delete detection results of ${fixtureVideo}` });
+  const deleteResults = analysis.getByRole('button', { name: `Delete detection results of ${resultsVideo}` });
   await keyboardPress(page, deleteResults);
   const results = page.getByRole('dialog', { name: 'Delete results' });
   await expect(results.getByRole('button', { name: 'Cancel' })).toBeFocused();
@@ -400,20 +443,27 @@ test('an administrator completes the administration walkthrough using only the k
   await keyboardPress(page, results.getByRole('button', { name: 'Delete results' }));
   await expect(deleteResults).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Media cleanup' })).toContainText(
-    `Detection results of ${fixtureVideo}: Storage cleanup complete.`,
+    `Detection results of ${resultsVideo}: Storage cleanup complete.`,
     { timeout: backgroundTimeout },
   );
+});
+
+test('an administrator deletes a video and sees completed cleanup using only the keyboard', async ({ page }) => {
+  await signIn(page, administrator.email, administrator.password);
   await keyboardPress(page, page.getByRole('link', { name: 'Media' }));
-  await keyboardPress(page, page.getByRole('button', { name: `Delete video ${fixtureVideo} of Training match` }));
+  await keyboardPress(page, page.getByRole('button', { name: `Delete video ${deletionVideo} of Training match` }));
   const deletion = page.getByRole('dialog', { name: 'Delete video' });
   await expect(deletion.getByRole('button', { name: 'Cancel' })).toBeFocused();
   await keyboardPress(page, deletion.getByRole('button', { name: 'Delete video' }));
-  await expect(page.getByRole('row', { name: new RegExp(fixtureVideo) })).toHaveCount(0);
+  await expect(page.getByRole('row', { name: new RegExp(deletionVideo) })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Media cleanup' })).toContainText(
-    `${fixtureVideo}: Storage cleanup complete.`,
+    `${deletionVideo}: Storage cleanup complete.`,
     { timeout: backgroundTimeout },
   );
+});
 
+test('an administrator retries email and checks the sent receipt using only the keyboard', async ({ page }) => {
+  await signIn(page, administrator.email, administrator.password);
   const failedDeliveries = /\/api\/management\/v1\/email-deliveries\?status=failed&limit=/;
   await limitPageSize(page, failedDeliveries, 1);
   await keyboardPress(page, page.getByRole('link', { name: 'Email deliveries' }));
@@ -426,7 +476,9 @@ test('an administrator completes the administration walkthrough using only the k
   const retryEndpoint = /\/api\/management\/v1\/email-deliveries\/[^/]+\/retry\?/;
   const releaseRetry = await holdNextAction(page, retryEndpoint, 'POST');
   const retryResponse = page.waitForResponse(retryEndpoint);
-  const secondRetry = page.getByRole('button', { name: new RegExp(`Retry email to ${RegExp.escape(timingDelivery)}`) });
+  const secondRetry = page.getByRole('button', {
+    name: new RegExp(`Retry email to ${RegExp.escape(competingDelivery)}`),
+  });
   try {
     await keyboardPress(page, page.getByRole('button', { name: `Retry email to ${fixtureDelivery}` }));
     await expect(page.getByRole('button', { name: /^Retrying…/ })).toBeVisible();
@@ -454,7 +506,12 @@ test('an administrator completes the administration walkthrough using only the k
   await expect(deliveryFilter).toHaveValue('');
   await expect(deliveryRow).toContainText('Sent');
   await expectAccessible(page);
+});
 
+test('an administrator reads access denials, changes settings and signs out using only the keyboard', async ({
+  page,
+}) => {
+  await signIn(page, administrator.email, administrator.password);
   await keyboardPress(page, page.getByRole('link', { name: 'Access denials' }));
   await expect(page.getByRole('table', { name: 'Access denials' })).toBeVisible();
   await keyboardPress(page, page.getByRole('link', { name: 'Settings' }));
