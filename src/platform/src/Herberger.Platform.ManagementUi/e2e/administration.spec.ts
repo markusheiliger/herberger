@@ -93,8 +93,23 @@ test('an administrator completes the administration walkthrough using only the k
   await keyboardPress(page, page.getByRole('button', { name: 'Sign in' }));
   await expect(page.getByRole('heading', { level: 1, name: 'Members' })).toBeVisible();
 
+  // Members represents the standalone DataTable paging shared by the administration lists.
+  const memberPages = /\/api\/management\/v1\/members\?limit=/;
+  await limitPageSize(page, memberPages, 1);
   await page.reload();
   await expect(page.getByRole('heading', { level: 1, name: 'Members' })).toBeFocused();
+  const members = page.getByRole('table', { name: 'Members of the club' });
+  const coachRow = members.getByRole('row').filter({ hasText: coach.email });
+  await expect(page.getByText('1 shown', { exact: true })).toBeVisible();
+  await expect(coachRow).toHaveCount(0);
+  const moreMembers = page.getByRole('button', { name: 'Load more', exact: true });
+  await keyboardPress(page, moreMembers);
+  await expect(page.getByText('2 shown', { exact: true })).toBeVisible();
+  await expect(coachRow).toContainText(coach.displayName);
+  await expect(members.getByRole('row').filter({ hasText: administrator.email })).toBeVisible();
+  await expect(moreMembers).toBeFocused();
+  await expectAccessible(page);
+  await page.unroute(memberPages);
 
   await keyboardFill(page, page.getByLabel('Email address'), memberEmail);
   await keyboardFill(page, page.getByLabel('Name', { exact: true }), 'Erin Example');
@@ -114,10 +129,21 @@ test('an administrator completes the administration walkthrough using only the k
   await keyboardPress(page, page.getByRole('button', { name: 'Create team' }));
   await expect(page.getByRole('status')).toHaveText(`${teamName} is created.`);
 
-  await keyboardPress(page, page.getByRole('button', { name: `Edit coaches of ${teamName}` }));
+  await limitPageSize(page, /\/api\/management\/v1\/members\?.*\beligibleForCoaching=true\b/, 1);
+  const editCoaches = page.getByRole('button', { name: `Edit coaches of ${teamName}` });
+  await keyboardPress(page, editCoaches);
   const coaches = page.getByRole('dialog', { name: `Coaches of ${teamName}` });
-  await tabTo(page, coaches.getByLabel(coach.displayName));
+  const candidate = coaches.getByRole('checkbox', { name: coach.displayName, exact: true });
+  const moreCoaches = coaches.getByRole('button', { name: 'Load more', exact: true });
+  await expect(coaches.getByText('1 shown', { exact: true })).toBeVisible();
+  await expect(candidate).toHaveCount(0);
+  await keyboardPress(page, moreCoaches);
+  await expect(coaches.getByText('2 shown', { exact: true })).toBeVisible();
+  await expect(moreCoaches).toBeFocused();
+  await tabTo(page, candidate);
   await page.keyboard.press('Space');
+  await expect(candidate).toBeChecked();
+  await expectAccessible(page);
   const saveCoaches = coaches.getByRole('button', { name: 'Save coaches' });
   const coachError = 'The roster could not be saved. Try again.';
   await failNextDialogRequest(page, /\/api\/management\/v1\/teams\/[^/]+\/coaches$/, coachError);
@@ -127,6 +153,11 @@ test('an administrator completes the administration walkthrough using only the k
   await keyboardPress(page, saveCoaches);
   await expect(page.getByRole('status')).toHaveText(`The coaches of ${teamName} are saved.`);
   await expect(page.getByRole('row', { name: new RegExp(teamName) })).toContainText('1 assigned');
+  await keyboardPress(page, editCoaches);
+  await keyboardPress(page, moreCoaches);
+  await expect(candidate).toBeChecked();
+  await page.keyboard.press('Escape');
+  await expect(coaches).not.toBeVisible();
 
   await keyboardPress(page, page.getByRole('button', { name: `Rename ${teamName}` }));
   await keyboardFill(page, page.getByLabel('New team name'), 'U16 Girls');
