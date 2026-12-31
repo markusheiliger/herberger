@@ -102,7 +102,8 @@ public sealed class AccessDenialRecordingTests(PostgresFixture postgres, RustFsF
         await using (var factory = await PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort()))
         {
             dependencies = factory.Dependencies;
-            await using var connection = await factory.Services.GetRequiredService<PlatformDatabase>().DataSource.OpenConnectionAsync();
+            await using var connection = await factory.Services.GetRequiredService<PlatformDatabase>().DataSource
+                .OpenConnectionAsync(TestContext.Current.CancellationToken);
             await connection.ExecuteAsync("""
                 CREATE SEQUENCE app.test_denial_attempt;
                 CREATE FUNCTION app.fail_first_denial() RETURNS trigger LANGUAGE plpgsql AS $$
