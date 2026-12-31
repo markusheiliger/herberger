@@ -119,6 +119,32 @@ public sealed class MemberTests
     public void Invited_administrator_does_not_count_as_the_last_administrator() =>
         Assert.True(Invited(isAdministrator: true).Revoke(_time.GetUtcNow(), activeAdministratorCount: 1).IsSuccess);
 
+    [Fact]
+    public void Password_change_rotates_the_stamp_and_clears_lockout()
+    {
+        var member = Active();
+        member.AccessFailedCount = 5;
+        member.LockoutEnd = _time.GetUtcNow();
+        var stamp = member.SecurityStamp;
+
+        Assert.True(member.ChangePassword("replacement").IsSuccess);
+        Assert.Equal("replacement", member.PasswordHash);
+        Assert.NotEqual(stamp, member.SecurityStamp);
+        Assert.Equal(0, member.AccessFailedCount);
+        Assert.Null(member.LockoutEnd);
+    }
+
+    [Fact]
+    public void Password_change_requires_an_active_account()
+    {
+        foreach (var member in new[] { Invited(), Revoked() })
+        {
+            var before = (member.PasswordHash, member.SecurityStamp);
+            Assert.False(member.ChangePassword("replacement").IsSuccess);
+            Assert.Equal(before, (member.PasswordHash, member.SecurityStamp));
+        }
+    }
+
     private static Member Invited(bool isAdministrator = false) =>
         Member.Invite($"{Guid.NewGuid():N}@example.org", "Member", isAdministrator, _administratorId, _time).Value!;
 
