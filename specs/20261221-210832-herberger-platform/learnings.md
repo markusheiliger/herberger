@@ -11,14 +11,16 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Sources**: Constitution VIII, FR-015, US2/AC6, SC-007, Management API UI behavior requirements, T059.
 - **Occurrences**: `e2e/administration.spec.ts` covers video deletion but not standalone artifact deletion; activation and recovery only appear as scan entries, not completed keyboard workflows; the usable account forms, not-found view and session-unavailable view lack axe checks.
 - **Later occurrences**: `e2e/administration.spec.ts` now covers the original cleanup and account flows, but does not complete settlement and email receipt follow-up, Staff Manager secret copy, diagnostic pagination, or manual creation/registration recovery by keyboard.
-- **Tasks**: T132, T138
+- **Tasks**: T132, T138, T141
+- **Later occurrences**: The keyboard suite now exercises Staff Manager diagnostics paging and recovery, but it selects an eligible coach from the first page in `e2e/administration.spec.ts`; `Teams.test.tsx` exercises a later page by mouse. Standalone paged administration is not exercised by keyboard.
 
 ### Measured Management action feedback
 - **Rule**: Every asynchronous administrative action must acknowledge within 100 ms; 95% finish within one second and longer operations show progress and a final result.
 - **Sources**: Constitution IX, FR-016, US2/AC5, SC-006, Management API UI behavior requirements.
 - **Occurrences**: `e2e/performance.spec.ts` measures sign-in, session check, invite, revoke, assignment, archive, a paged read and a filter. It omits sign-out, activation and recovery; member access and reinvite; team creation and rename; Staff Manager registration, revocation and diagnostics; media removal, email retry and settings. Background completion is not measured there.
 - **Later occurrences**: `e2e/performance.spec.ts` expanded the main walkthrough but omits clipboard, manual recovery, receipt rechecks and attempt diagnostic paging. `src/pages/StaffManagers.tsx` awaits clipboard access without pending feedback.
-- **Tasks**: T133, T137
+- **Tasks**: T133, T137, T140
+- **Later occurrences**: `e2e/performance.spec.ts` now measures the prior recovery and diagnostic paths. It does not measure initial candidate loading and paging in the coach editor, first-page completion on navigation to administrative lists, ordinary successful list paging, Staff Manager `Start over`, or sign-out from the No permission view.
 
 ### Deterministic default browser checks
 - **Rule**: Keep the automated browser checks deterministic and enabled; diagnose fixture or runtime failures instead of hiding them with retries.
@@ -33,9 +35,16 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Occurrences**: `WorkflowRecoveryTests.cs` verifies waiting, detecting and completed survive. Its render replay exercises a transition to failed, not preservation of analyses already rendering, failed or withdrawn; `ComposeStampSmokeTests.cs` covers a detection claim and a completed analysis.
 - **Tasks**: T135
 
+### Assertive failure feedback inside the active modal
+- **Rule**: A failed action that leaves a modal open must expose its final error in that dialog's active accessibility scope, with an assertive announcement and a usable next action.
+- **Sources**: Constitution VIII, FR-015, FR-016, T059, T068.
+- **Occurrences**: `src/pages/Teams.tsx` leaves rename and coach assignment modals open for non-field errors while `src/components/Notices.tsx` announces in the inert page behind the dialog; `src/pages/StaffManagers.tsx` renders log, initial history and later history failures as unannounced text inside the dialog.
+- **Tasks**: T139
+
 ## Open spec decisions
 
 ## Round log
 
 - 2026-12-31 · Phase 11 · gaps 4 · settled 0 · new open decisions 0
 - 2026-12-31 · Phase 12 · gaps 3 · settled 2 · new open decisions 0
+- 2026-12-31 · Phase 13 · gaps 3 · settled 1 · new open decisions 0
