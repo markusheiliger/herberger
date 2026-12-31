@@ -83,6 +83,7 @@ internal static class PlatformHost
         services.AddPlatformSecurityHeaders();
         var redactor = new SecretRedactor(SecretsConfiguration.SecretValues(configuration));
         services.AddSingleton(redactor);
+        builder.Logging.ClearProviders();
         builder.Logging.AddOpenTelemetry(o => o.AddProcessor(new RedactingLogProcessor(redactor)));
         services.AddOpenTelemetry().WithTracing(o => o.AddProcessor(new RedactingTraceProcessor(redactor)));
         builder.Logging.AddConsole(o => o.FormatterName = RedactingConsoleFormatter.Name)

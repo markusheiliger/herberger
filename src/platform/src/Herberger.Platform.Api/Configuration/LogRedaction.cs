@@ -1,8 +1,8 @@
 using System.Diagnostics;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging.Console;
-using Microsoft.Extensions.Options;
 using OpenTelemetry;
 using OpenTelemetry.Logs;
 
@@ -60,7 +60,7 @@ internal sealed class RedactingLogProcessor(SecretRedactor redactor) : BaseProce
 
         if (data.Attributes is { } attributes)
         {
-            data.Attributes = attributes.Select(pair => KeyValuePair.Create(pair.Key,
+            data.Attributes = attributes.Select(pair => KeyValuePair.Create<string, object?>(pair.Key,
                 SecretRedactor.IsCredentialField(pair.Key) ? SecretRedactor.Mask
                 : pair.Value is string value ? redactor.Redact(value) : pair.Value)).ToArray();
         }
@@ -92,8 +92,8 @@ internal sealed class RedactingTraceProcessor(SecretRedactor redactor) : BasePro
     }
 }
 
-/// <summary>A console formatter that writes the simple format with secrets and credentials redacted.</summary>
-public sealed class RedactingConsoleFormatter(IOptionsMonitor<SimpleConsoleFormatterOptions> options, SecretRedactor redactor)
+/// <summary>Writes one JSON log object per line with secrets and credentials redacted.</summary>
+public sealed class RedactingConsoleFormatter(SecretRedactor redactor)
     : ConsoleFormatter(Name)
 {
     public new const string Name = "redacted";
@@ -102,26 +102,15 @@ public sealed class RedactingConsoleFormatter(IOptionsMonitor<SimpleConsoleForma
     {
         ArgumentNullException.ThrowIfNull(textWriter);
         var message = logEntry.Formatter?.Invoke(logEntry.State, logEntry.Exception) ?? string.Empty;
-        var line = $"{TimestampOf()}{LevelOf(logEntry.LogLevel)}: {logEntry.Category}[{logEntry.EventId.Id}] {message}";
-        if (logEntry.Exception is not null)
+        textWriter.WriteLine(JsonSerializer.Serialize(new
         {
-            line += Environment.NewLine + logEntry.Exception;
-        }
-
-        textWriter.WriteLine(redactor.Redact(line));
+            timestamp = DateTimeOffset.UtcNow,
+            level = logEntry.LogLevel.ToString(),
+            category = redactor.Redact(logEntry.Category),
+            eventId = logEntry.EventId.Id,
+            traceId = Activity.Current?.TraceId.ToString(),
+            message = redactor.Redact(message),
+            exception = logEntry.Exception is { } error ? redactor.Redact(error.ToString()) : null,
+        }));
     }
-
-    private string TimestampOf() =>
-        options.CurrentValue.TimestampFormat is { } format ? DateTimeOffset.UtcNow.ToString(format, System.Globalization.CultureInfo.InvariantCulture) : string.Empty;
-
-    private static string LevelOf(Microsoft.Extensions.Logging.LogLevel level) => level switch
-    {
-        Microsoft.Extensions.Logging.LogLevel.Trace => "trce",
-        Microsoft.Extensions.Logging.LogLevel.Debug => "dbug",
-        Microsoft.Extensions.Logging.LogLevel.Information => "info",
-        Microsoft.Extensions.Logging.LogLevel.Warning => "warn",
-        Microsoft.Extensions.Logging.LogLevel.Error => "fail",
-        Microsoft.Extensions.Logging.LogLevel.Critical => "crit",
-        _ => "none",
-    };
 }
