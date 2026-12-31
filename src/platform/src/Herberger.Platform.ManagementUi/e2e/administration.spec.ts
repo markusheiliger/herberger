@@ -9,6 +9,7 @@ import {
   fixtureRenderJob,
   fixtureVideo,
   keyboardMember,
+  timingDelivery,
 } from './environment';
 import { interruptionBeforeCreation, lostRegistrationResponse } from './recovery-fixtures';
 import { waitForLink } from './smtp-capture';
@@ -65,7 +66,7 @@ async function enterAdministrationPage(page: Page, path: string, title: string):
   await expect(page.getByRole('heading', { level: 1, name: title })).toBeFocused();
 }
 
-async function failNextDialogRequest(page: Page, endpoint: RegExp, detail: string): Promise<void> {
+async function failNextRequest(page: Page, endpoint: RegExp, detail: string): Promise<void> {
   await page.route(
     endpoint,
     (route) =>
@@ -83,6 +84,28 @@ async function expectDialogFailure(page: Page, dialog: Locator, detail: string):
   await expect(alert).toHaveText(detail);
   await expect(alert).toHaveAttribute('aria-live', 'assertive');
   await expect(page.locator('.notices [role="alert"]')).not.toContainText(detail);
+}
+
+async function holdNextAction(page: Page, endpoint: RegExp, method: string): Promise<() => void> {
+  let release: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(endpoint, async (route) => {
+    if (route.request().method() !== method) return route.fallback();
+    await page.unroute(endpoint);
+    await held;
+    await route.continue();
+  });
+  return () => release();
+}
+
+async function expectBlockedAction(page: Page, button: Locator): Promise<void> {
+  await expect(button).toBeDisabled();
+  await expect(button).toHaveAttribute('aria-busy', 'true');
+  await expect(button).toHaveText('Please wait…');
+  await keyboardPress(page, button);
+  await expect(button).toBeFocused();
 }
 
 test('an administrator completes the administration walkthrough using only the keyboard', async ({ page, request }) => {
@@ -148,7 +171,7 @@ test('an administrator completes the administration walkthrough using only the k
   await expectAccessible(page);
   const saveCoaches = coaches.getByRole('button', { name: 'Save coaches' });
   const coachError = 'The roster could not be saved. Try again.';
-  await failNextDialogRequest(page, /\/api\/management\/v1\/teams\/[^/]+\/coaches$/, coachError);
+  await failNextRequest(page, /\/api\/management\/v1\/teams\/[^/]+\/coaches$/, coachError);
   await keyboardPress(page, saveCoaches);
   await expectDialogFailure(page, coaches, coachError);
   await expect(saveCoaches).toBeFocused();
@@ -198,7 +221,7 @@ test('an administrator completes the administration walkthrough using only the k
   await expectAccessible(page);
   await keyboardFill(page, newName, 'U16 Girls');
   const renameError = 'The team name could not be saved. Try again.';
-  await failNextDialogRequest(page, /\/api\/management\/v1\/teams\/[^/]+$/, renameError);
+  await failNextRequest(page, /\/api\/management\/v1\/teams\/[^/]+$/, renameError);
   await keyboardPress(page, saveName);
   await expectDialogFailure(page, rename, renameError);
   await expect(saveName).toBeFocused();
@@ -278,7 +301,7 @@ test('an administrator completes the administration walkthrough using only the k
   const viewLog = detection.getByRole('button', { name: 'View log', exact: true });
   const viewHistory = detection.getByRole('button', { name: 'History', exact: true });
   const logError = 'The job log could not be read. Try again.';
-  await failNextDialogRequest(page, /\/api\/management\/v1\/job-attempts\/[^/]+\/log$/, logError);
+  await failNextRequest(page, /\/api\/management\/v1\/job-attempts\/[^/]+\/log$/, logError);
   await keyboardPress(page, viewLog);
   await expectDialogFailure(page, attempts, logError);
   await expect(viewLog).toBeFocused();
@@ -296,7 +319,7 @@ test('an administrator completes the administration walkthrough using only the k
     await expect(jobLog).toContainText(log);
   });
   const historyError = 'The attempt history could not be read. Try again.';
-  await failNextDialogRequest(page, /\/api\/management\/v1\/job-attempts\/[^/]+\/history\?/, historyError);
+  await failNextRequest(page, /\/api\/management\/v1\/job-attempts\/[^/]+\/history\?/, historyError);
   await keyboardPress(page, viewHistory);
   await expectDialogFailure(page, attempts, historyError);
   await expect(viewHistory).toBeFocused();
@@ -317,7 +340,7 @@ test('an administrator completes the administration walkthrough using only the k
   });
   const moreEvents = history.getByRole('button', { name: 'Load more events' });
   const pageError = 'More events could not be read. Try again.';
-  await failNextDialogRequest(page, /\/api\/management\/v1\/job-attempts\/[^/]+\/history\?.*cursor=/, pageError);
+  await failNextRequest(page, /\/api\/management\/v1\/job-attempts\/[^/]+\/history\?.*cursor=/, pageError);
   await keyboardPress(page, moreEvents);
   await expectDialogFailure(page, attempts, pageError);
   await expect(moreEvents).toBeFocused();
@@ -387,15 +410,36 @@ test('an administrator completes the administration walkthrough using only the k
     { timeout: backgroundTimeout },
   );
 
+  const failedDeliveries = /\/api\/management\/v1\/email-deliveries\?status=failed&limit=/;
+  await limitPageSize(page, failedDeliveries, 1);
   await keyboardPress(page, page.getByRole('link', { name: 'Email deliveries' }));
+  await keyboardPress(page, page.getByRole('button', { name: 'Load more', exact: true }));
+  await expect(page.getByText('2 shown', { exact: true })).toBeVisible();
   const deliveryRow = page.getByRole('row').filter({
     has: page.getByRole('cell', { name: fixtureDelivery, exact: true }),
   });
   await expect(deliveryRow).toContainText('Delivery uncertain');
-  const retryResponse = page.waitForResponse(/\/api\/management\/v1\/email-deliveries\/[^/]+\/retry\?/);
-  await keyboardPress(page, page.getByRole('button', { name: `Retry email to ${fixtureDelivery}` }));
+  const retryEndpoint = /\/api\/management\/v1\/email-deliveries\/[^/]+\/retry\?/;
+  const releaseRetry = await holdNextAction(page, retryEndpoint, 'POST');
+  const retryResponse = page.waitForResponse(retryEndpoint);
+  const secondRetry = page.getByRole('button', { name: new RegExp(`Retry email to ${RegExp.escape(timingDelivery)}`) });
+  try {
+    await keyboardPress(page, page.getByRole('button', { name: `Retry email to ${fixtureDelivery}` }));
+    await expect(page.getByRole('button', { name: /^Retrying…/ })).toBeVisible();
+    await expectBlockedAction(page, secondRetry);
+    await expect(page.getByRole('region', { name: 'Email retry receipts' })).toHaveCount(0);
+  } finally {
+    releaseRetry();
+  }
   const receiptPath = (await retryResponse).headers().location;
   expect(receiptPath).toMatch(/\/retries\/[0-9a-f-]+$/);
+  await expect(secondRetry).toBeEnabled();
+  await expect(secondRetry).toBeFocused();
+  await failNextRequest(page, retryEndpoint, 'The second delivery could not be retried. Try again.');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('alert').filter({ hasText: 'The second delivery could not be retried.' })).toBeVisible();
+  await expect(secondRetry).toBeFocused();
+  await page.unroute(failedDeliveries);
   await waitForBackgroundStatus(page.request, receiptPath, 'status', 'sent');
   await keyboardPress(page, page.getByRole('button', { name: `Check retry status for ${fixtureDelivery}` }));
   const receipt = page.getByRole('region', { name: 'Email retry receipts' });
@@ -420,6 +464,52 @@ test('an administrator completes the administration walkthrough using only the k
   );
   await keyboardPress(page, page.getByRole('button', { name: 'Sign out' }));
   await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeVisible();
+});
+
+test('member row actions remain keyboard reachable while another member is being saved', async ({ page }) => {
+  await signIn(page, administrator.email, administrator.password);
+  const button = (name: RegExp) => page.getByRole('button', { name });
+  for (const [email, name] of [
+    ['busy-first@e2e.example.org', 'Busy First'],
+    ['busy-second@e2e.example.org', 'Busy Second'],
+    ['busy-grant@e2e.example.org', 'Busy Grant'],
+    ['busy-reinvite@e2e.example.org', 'Busy Reinvite'],
+  ] as const) {
+    await page.getByLabel('Email address').fill(email);
+    await page.getByLabel('Name', { exact: true }).fill(name);
+    await page.getByRole('button', { name: 'Send invitation' }).click();
+    await expect(page.getByRole('status')).toHaveText(`Invitation sent to ${email}.`);
+  }
+  const revoke = button(/Revoke access for Busy Reinvite/);
+  await expect(revoke).toBeEnabled();
+  await keyboardPress(page, revoke);
+  await keyboardPress(page, page.getByRole('dialog').getByRole('button', { name: 'Revoke access' }));
+  await expect(page.getByRole('status')).toHaveText('Busy Reinvite’s access is revoked.');
+
+  const grant = button(/Grant administrator access for Busy Grant/);
+  const reinvite = button(/Invite again Busy Reinvite/);
+  for (const [target, otherAccess, result] of [
+    [grant, button(/Grant administrator access for Busy First/), 'Busy Grant now has administrator access.'],
+    [
+      reinvite,
+      button(/Grant administrator access for Busy Second/),
+      'A new invitation to Busy Reinvite is on its way.',
+    ],
+  ] as const) {
+    await expect(otherAccess).toBeEnabled();
+    const releaseSave = await holdNextAction(page, /\/api\/management\/v1\/members\/[^/]+$/, 'PATCH');
+    try {
+      await keyboardPress(page, otherAccess);
+      await expect(otherAccess).toHaveText('Saving…');
+      await expectBlockedAction(page, target);
+    } finally {
+      releaseSave();
+    }
+    await expect(target).toBeEnabled();
+    await expect(target).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('status')).toHaveText(result);
+  }
 });
 
 test('a member activates and recovers an account using only the keyboard', async ({ page }) => {

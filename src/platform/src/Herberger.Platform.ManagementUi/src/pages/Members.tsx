@@ -12,18 +12,19 @@ import { usePagedList } from '../components/usePagedList';
 import { formatDateTime, memberStatusLabel } from '../format';
 import { useCreation } from '../operations/useCreation';
 
+type MemberAction = 'access' | 'reinvite' | 'revoke';
+
 export function Members() {
-  const list = usePagedList<Member>('/members');
+  const list = usePagedList<Member>('/members', { keepRowsOnReload: true });
   const rowAction = useAction();
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busy, setBusy] = useState<{ memberId: string; action: MemberAction } | null>(null);
   const [revoking, setRevoking] = useState<Member | null>(null);
   const [demoting, setDemoting] = useState<Member | null>(null);
+  const rowsBusy = rowAction.pending || list.loading;
 
-  const change = async (member: Member, path: string, body: unknown, message: string) => {
-    if (rowAction.pending) {
-      return;
-    }
-    setBusyId(member.id);
+  const change = async (member: Member, action: MemberAction, body: unknown, message: string) => {
+    setBusy({ memberId: member.id, action });
+    const path = `/members/${member.id}${action === 'access' ? '' : `/${action}`}`;
     await rowAction.run(async () => {
       await api<Member>(path, {
         method: body === undefined ? 'POST' : 'PATCH',
@@ -33,14 +34,14 @@ export function Members() {
       list.reload();
       return message;
     });
-    setBusyId(null);
+    setBusy(null);
   };
 
   const demote = async () => {
     if (demoting !== null) {
       await change(
         demoting,
-        `/members/${demoting.id}`,
+        'access',
         { isAdministrator: false },
         `${demoting.displayName} no longer has administrator access.`,
       );
@@ -50,12 +51,7 @@ export function Members() {
 
   const revoke = async () => {
     if (revoking !== null) {
-      await change(
-        revoking,
-        `/members/${revoking.id}/revoke`,
-        undefined,
-        `${revoking.displayName}’s access is revoked.`,
-      );
+      await change(revoking, 'revoke', undefined, `${revoking.displayName}’s access is revoked.`);
       setRevoking(null);
     }
   };
@@ -79,21 +75,16 @@ export function Members() {
           {
             header: 'Actions',
             cell: (m) => {
-              const busy = busyId === m.id && rowAction.pending;
+              const memberAction = busy?.memberId === m.id && rowAction.pending ? busy.action : null;
               if (m.status === 'revoked') {
                 return (
                   <PendingButton
                     type="button"
-                    pending={busy}
-                    pendingLabel="Sending…"
+                    pending={rowsBusy}
+                    pendingLabel={memberAction === 'reinvite' ? 'Sending…' : 'Please wait…'}
                     aria-label={`Invite again ${m.displayName}`}
                     onClick={() =>
-                      void change(
-                        m,
-                        `/members/${m.id}/reinvite`,
-                        undefined,
-                        `A new invitation to ${m.displayName} is on its way.`,
-                      )
+                      void change(m, 'reinvite', undefined, `A new invitation to ${m.displayName} is on its way.`)
                     }
                   >
                     Invite again
@@ -105,8 +96,8 @@ export function Members() {
                 <div className="row-actions">
                   <PendingButton
                     type="button"
-                    pending={busy}
-                    pendingLabel="Saving…"
+                    pending={rowsBusy}
+                    pendingLabel={memberAction === 'access' ? 'Saving…' : 'Please wait…'}
                     aria-label={`${accessLabel} for ${m.displayName}`}
                     onClick={() => {
                       if (m.isAdministrator) {
@@ -114,7 +105,7 @@ export function Members() {
                       } else {
                         void change(
                           m,
-                          `/members/${m.id}`,
+                          'access',
                           { isAdministrator: true },
                           `${m.displayName} now has administrator access.`,
                         );
@@ -123,14 +114,16 @@ export function Members() {
                   >
                     {accessLabel}
                   </PendingButton>
-                  <button
+                  <PendingButton
                     type="button"
                     className="danger"
+                    pending={rowsBusy}
+                    pendingLabel={memberAction === 'revoke' ? 'Revoking…' : 'Please wait…'}
                     aria-label={`Revoke access for ${m.displayName}`}
                     onClick={() => setRevoking(m)}
                   >
                     Revoke access
-                  </button>
+                  </PendingButton>
                 </div>
               );
             },

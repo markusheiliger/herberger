@@ -16,15 +16,14 @@ type RetryReceipt = RetryReference & ({ status: ReceiptStatus; problem?: never }
 export function EmailDeliveries() {
   const filterId = useId();
   const [status, setStatus] = useState('failed');
-  const list = usePagedList<EmailDelivery>(status === '' ? '/email-deliveries' : `/email-deliveries?status=${status}`);
+  const list = usePagedList<EmailDelivery>(status === '' ? '/email-deliveries' : `/email-deliveries?status=${status}`, {
+    keepRowsOnReload: true,
+  });
   const retry = useAction();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [receipts, setReceipts] = useState<RetryReceipt[]>([]);
 
   const retryDelivery = async (delivery: EmailDelivery) => {
-    if (retry.pending) {
-      return;
-    }
     setBusyId(delivery.id);
     await retry.run(async () => {
       const operationId = crypto.randomUUID();
@@ -85,8 +84,8 @@ export function EmailDeliveries() {
               d.status === 'failed' && !receipts.some((r) => r.delivery.id === d.id && r.status === undefined) ? (
                 <PendingButton
                   type="button"
-                  pending={retry.pending && busyId === d.id}
-                  pendingLabel="Retrying…"
+                  pending={retry.pending || list.loading}
+                  pendingLabel={retry.pending && busyId === d.id ? 'Retrying…' : 'Please wait…'}
                   aria-label={`Retry email to ${d.recipient}`}
                   onClick={() => void retryDelivery(d)}
                 >

@@ -24,6 +24,7 @@ type RecordTiming = (action: string, trigger: Locator, final: string, options?: 
 
 const pendingButton = 'button[aria-busy="true"]';
 const pendingList = '.list-status';
+const actionResult = '.notices [role="status"]';
 const dialog = 'dialog[open]';
 const listTiming = { pending: pendingList, finalSelector: pendingList };
 const inlineNavigation = { pending: null, finalSelector: 'main h1:focus' };
@@ -236,6 +237,7 @@ async function memberAndTeamActions(page: Page, record: RecordTiming): Promise<v
     'grant access',
     button('Grant administrator access for Timing Member'),
     'Timing Member now has administrator access.',
+    { finalSelector: actionResult },
   );
   await record(
     'open demotion confirmation',
@@ -253,7 +255,9 @@ async function memberAndTeamActions(page: Page, record: RecordTiming): Promise<v
   );
   await record('open revocation confirmation', button('Revoke access for Timing Member'), 'Revoke access', opening);
   await record('revoke access', confirm('Revoke access'), 'Timing Member’s access is revoked.');
-  await record('reinvite', button('Invite again Timing Member'), 'A new invitation to Timing Member is on its way.');
+  await record('reinvite', button('Invite again Timing Member'), 'A new invitation to Timing Member is on its way.', {
+    finalSelector: actionResult,
+  });
   const memberRecovery = await interruptionBeforeCreation(page, '/members/invitations', '/members');
   await page.getByLabel('Email address').fill('timing-recovery@e2e.example.org');
   await page.getByLabel('Name', { exact: true }).fill('Timing Recovery Member');
@@ -485,8 +489,8 @@ async function mediaAndEmailActions(page: Page, record: RecordTiming): Promise<v
   await page.getByRole('link', { name: 'Email deliveries' }).click();
   const receipts = page.getByRole('region', { name: 'Email retry receipts' });
   const retryResponse = page.waitForResponse(/\/api\/management\/v1\/email-deliveries\/[^/]+\/retry\?/);
-  await record('retry email', button(`Retry email to ${timingDelivery}`), timingDelivery, {
-    finalSelector: '[aria-label="Email retry receipts"]',
+  await record('retry email', button(`Retry email to ${timingDelivery}`), `${timingDelivery}:`, {
+    finalSelector: '[aria-label="Email retry receipts"] p',
   });
   const checkReceipt = button(`Check retry status for ${timingDelivery}`);
   const receiptPath = (await retryResponse).headers().location;

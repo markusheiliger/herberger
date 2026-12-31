@@ -16,11 +16,16 @@ interface DataTableProps<T> {
 
 /** An accessible table of one paged list, with "Load more" and an empty state that says what to do. */
 export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTableProps<T>) {
-  const action = useRef<HTMLButtonElement>(null);
+  const rowFocus = useRef<HTMLElement>(null);
+  const action = useRef<HTMLElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
   const status = useRef<HTMLParagraphElement>(null);
   useLayoutEffect(() => {
-    if (list.loading || action.current === null) return;
+    if (list.loading) {
+      action.current ??= rowFocus.current;
+      return;
+    }
+    if (action.current === null) return;
     if (!action.current.isConnected && document.activeElement === document.body) {
       (retry.current ?? status.current)?.focus();
     }
@@ -53,7 +58,19 @@ export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTabl
 
   return (
     <div className="table-wrap">
-      <table>
+      <table
+        onFocus={(event) => {
+          if (event.target instanceof HTMLElement) {
+            rowFocus.current = event.target;
+            if (list.loading) action.current = event.target;
+          }
+        }}
+        onBlur={(event) => {
+          if (event.relatedTarget !== null && !event.currentTarget.contains(event.relatedTarget)) {
+            rowFocus.current = null;
+          }
+        }}
+      >
         <caption>{caption}</caption>
         <thead>
           <tr>
