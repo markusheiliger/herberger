@@ -355,13 +355,27 @@ async function staffActions(page: Page, request: APIRequestContext, record: Reco
   await record('read manager attempts', button('Show jobs of Timing Manager'), '1 shown', attempts);
   await record('load next manager attempt', button('Load more'), '2 shown', attempts);
   const detection = page.getByRole('row').filter({ hasText: 'Detection, attempt 1' });
-  await record('read attempt log', button('View log'), log, {
-    pending: '[aria-label="Job log"] [role="status"]',
-    finalSelector: '[aria-label="Job log"] pre',
+  const logRegion = '[aria-label="Job log"]';
+  const historyRegion = '[aria-label="Attempt history"]';
+  const viewLog = button('View log');
+  const viewHistory = detection.getByRole('button', { name: 'History' });
+  await page.route(/\/job-attempts\/[^/]+\/log$/, (route) => route.fulfill({ status: 503 }), { times: 1 });
+  await record('read attempt log unsuccessfully', viewLog, 'Try again', {
+    pending: `${logRegion} [role="status"]`,
+    finalSelector: `${logRegion} [role="alert"]`,
   });
-  await record('read attempt history', detection.getByRole('button', { name: 'History' }), 'Upload started', {
-    pending: '[aria-label="Attempt history"] [role="status"]',
-    finalSelector: '[aria-label="Attempt history"] ol',
+  await record('retry attempt log', viewLog, log, {
+    pending: `${logRegion} [role="status"]`,
+    finalSelector: `${logRegion} pre`,
+  });
+  await page.route(/\/job-attempts\/[^/]+\/history\?/, (route) => route.fulfill({ status: 503 }), { times: 1 });
+  await record('read attempt history unsuccessfully', viewHistory, 'Try again', {
+    pending: `${historyRegion} [role="status"]`,
+    finalSelector: `${historyRegion} [role="alert"]`,
+  });
+  await record('retry attempt history', viewHistory, 'Upload started', {
+    pending: `${historyRegion} [role="status"]`,
+    finalSelector: `${historyRegion} ol`,
   });
   await record('load next history event', button('Load more events'), 'Upload completed', {
     finalSelector: '[aria-label="Attempt history"] ol',

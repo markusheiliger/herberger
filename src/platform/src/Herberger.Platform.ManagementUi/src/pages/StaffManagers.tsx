@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, apiText, isUnconfirmed, pagePath } from '../api/client';
 import type { AttemptHistory, ManagerAttempt, StaffManager, StaffManagerRegistered } from '../api/types';
 import { DataTable } from '../components/DataTable';
@@ -306,9 +306,11 @@ function SecretDialog({ registered, onClose }: { registered: StaffManagerRegiste
   );
 }
 
+type AttemptSelection = { attemptId: string; view: 'log' | 'history' };
+
 function AttemptsDialog({ manager, onClose }: { manager: StaffManager; onClose: () => void }) {
   const list = usePagedList<ManagerAttempt>(`/staff-managers/${manager.id}/attempts`);
-  const [details, setDetails] = useState<{ attemptId: string; view: 'log' | 'history' } | null>(null);
+  const [details, setDetails] = useState<AttemptSelection | null>(null);
   return (
     <Dialog title={`Jobs of ${manager.displayName}`} open onClose={onClose}>
       <DataTable
@@ -344,7 +346,7 @@ function AttemptsDialog({ manager, onClose }: { manager: StaffManager; onClose: 
           },
         ]}
       />
-      {details === null ? null : <AttemptDetails key={`${details.attemptId}:${details.view}`} {...details} />}
+      {details === null ? null : <AttemptDetails key={`${details.attemptId}:${details.view}`} selection={details} />}
       <div className="dialog-actions">
         <button type="button" data-initial-focus onClick={onClose}>
           Close
@@ -354,7 +356,8 @@ function AttemptsDialog({ manager, onClose }: { manager: StaffManager; onClose: 
   );
 }
 
-function AttemptDetails({ attemptId, view }: { attemptId: string; view: 'log' | 'history' }) {
+function AttemptDetails({ selection }: { selection: AttemptSelection }) {
+  const { attemptId, view } = selection;
   const { run, pending, error } = useAction({ reportError: false });
   const [log, setLog] = useState<string | null>(null);
   const [history, setHistory] = useState<AttemptHistory | null>(null);
@@ -362,7 +365,8 @@ function AttemptDetails({ attemptId, view }: { attemptId: string; view: 'log' | 
   const nextPage = useRef<HTMLButtonElement>(null);
   const path = `/job-attempts/${attemptId}/${view}`;
 
-  useEffect(() => {
+  const readInitial = useEffectEvent(() => {
+    if (log !== null || history !== null) return;
     void run(async () => {
       if (view === 'log') {
         setLog(await apiText(path));
@@ -370,7 +374,12 @@ function AttemptDetails({ attemptId, view }: { attemptId: string; view: 'log' | 
         setHistory((await api<AttemptHistory>(pagePath(path, null))).data);
       }
     });
-  }, [path, run, view]);
+  });
+
+  // Each click makes a new selection, but the same attempt and view keep their current result.
+  useEffect(() => {
+    readInitial();
+  }, [selection]);
 
   useLayoutEffect(() => {
     if (pending || nextPage.current === null) return;
