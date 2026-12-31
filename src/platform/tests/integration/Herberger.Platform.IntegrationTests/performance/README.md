@@ -6,29 +6,36 @@ of `dotnet test`.
 
 | Script | Budget |
 |--------|--------|
-| `management-ui.js` | 95% of Management Web UI actions complete within 1 s (SC-006) |
-| `media-range.js` | 95% of video range reads return their first byte within 500 ms (SC-005) |
+| `management-ui.js` | 95% of authenticated Management HTTP reads complete within 1 s |
+| `media-range.js` | Every authenticated range read receives its first byte within 500 ms (SC-005) |
+| `media-playback.js` | The first rendered frame after playback or a seek arrives within 2 s (SC-005) |
 
 ## Run
 
-Prepare the stamp with an administrator, a coach of a team and an accepted video of that team.
-Then, from the repository root:
+After building `herberger-platform:ci`, run `python3 src/platform/actions/test/performance.py`
+from the repository root. This starts a disposable Compose stamp and seeds the administrator,
+coach, team and video using invitation mail and the Management and Client APIs. Management reads
+run against the stamp; both media checks run through Toxiproxy under each R16 profile (wired
+club LAN and club Wi-Fi). The resource check separately exercises two media workers and ten
+distinct Staff Managers.
 
-```powershell
-$env:HERBERGER_URL = 'https://club.example'
-$env:HERBERGER_ADMIN_EMAIL = '<administrator email>'
-$env:HERBERGER_ADMIN_PASSWORD = '<administrator password>'
-k6 run src/platform/tests/integration/Herberger.Platform.IntegrationTests/performance/management-ui.js
+To run only k6 against an existing **test** stamp, use a test administrator and a coach with
+access to a seekable, accepted H.264 video. Export the following settings in your shell or
+provide them from a test-only credential store:
 
-$env:HERBERGER_COACH_EMAIL = '<coach email>'
-$env:HERBERGER_COACH_PASSWORD = '<coach password>'
-$env:HERBERGER_VIDEO_ID = '<accepted video id>'
-k6 run src/platform/tests/integration/Herberger.Platform.IntegrationTests/performance/media-range.js
+```bash
+scripts=src/platform/tests/integration/Herberger.Platform.IntegrationTests/performance
+HERBERGER_URL=https://localhost:<stamp-port> k6 run "$scripts/management-ui.js"
+# Apply each reference profile to the proxy, then run both commands for that profile.
+HERBERGER_URL=https://localhost:<proxy-port> k6 run "$scripts/media-range.js"
+HERBERGER_URL=https://localhost:<proxy-port> k6 run "$scripts/media-playback.js"
 ```
 
-Optional: `VUS` (default 5), `DURATION` (default `2m`), and `HERBERGER_INSECURE_TLS=true` for a
-self-signed development certificate. k6 exits non-zero when a budget's threshold fails.
+Set `HERBERGER_ADMIN_EMAIL` and `HERBERGER_ADMIN_PASSWORD` for Management and
+`HERBERGER_COACH_EMAIL`, `HERBERGER_COACH_PASSWORD` and `HERBERGER_VIDEO_ID` for media.
+Management accepts `VUS` (default 5) and `DURATION` (default `2m`). Playback needs a
+Chromium executable with H.264 support; set `K6_BROWSER_EXECUTABLE_PATH` if it is not on
+`PATH`. For an isolated stamp with a self-signed TLS certificate, set
+`HERBERGER_INSECURE_TLS=true`. k6 exits nonzero when a threshold fails.
 
-While they run, watch the Platform container's memory with `docker stats`; it should stay under
-1 GiB (research R16). Record the results in the pull request. These are planning baselines for
-the tested stamp, not support claims.
+These are planning baselines for the tested stamp, not support claims.
