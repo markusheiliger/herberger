@@ -17,6 +17,7 @@ namespace Herberger.Platform.IntegrationTests.Processing;
 public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixture objectStore)
 {
     private static readonly byte[] _detections = Encoding.UTF8.GetBytes("""{"players":[]}""");
+    private static readonly byte[] _overlay = [0, 0, 0, 24, 102, 116, 121, 112];
 
     [Fact]
     public async Task The_workflow_engine_shuts_down_cleanly_after_repeated_stop_requests()
@@ -35,8 +36,9 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
     public async Task Analyses_keep_their_stage_and_results_and_continue_after_a_restart()
     {
         Guid waiting, claimed, completed, stale;
-        Guid claimedJob, staleJob, overlayId;
+        Guid claimedJob, staleJob, detectionId, overlayId, overlayUpload;
         string claimedCredential;
+        string renderCredential;
         PlatformDependencies dependencies;
         SeededMember coach;
 
@@ -60,11 +62,14 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
             completed = await club.RequestAsync();
             var (_, detection) = await club.Manager.ClaimAsync(await club.WaitForJobAsync(completed, "detection"));
             await AnalysisDriver.SucceedAsync(before, detection, "detection-results", _detections);
-            var (_, render) = await club.Manager.ClaimAsync(await club.WaitForJobAsync(completed, "render"));
-            await AnalysisDriver.SucceedAsync(before, render, "overlay-video", [0, 0, 0, 24, 102, 116, 121, 112]);
+            (_, renderCredential) = await club.Manager.ClaimAsync(await club.WaitForJobAsync(completed, "render"));
+            using var render = StaffSession.For(before, renderCredential);
+            overlayUpload = await render.UploadArtifactAsync("overlay-video", _overlay);
+            using var outcome = await render.SendAsync(HttpMethod.Post, "/job/outcome", new { result = "succeeded", artifactUploadIds = new[] { overlayUpload } });
+            Assert.Equal(HttpStatusCode.OK, outcome.StatusCode);
             await club.WaitForStageAsync(completed, "completed");
-            overlayId = await Seed.QueryAsync<Guid>(
-                before, "SELECT id FROM app.artifact WHERE analysis_id = @completed AND kind = 'overlay-video'", new { completed });
+            detectionId = await ArtifactIdAsync(before, completed, "detection-results");
+            overlayId = await ArtifactIdAsync(before, completed, "overlay-video");
         }
 
         await using var after = Restart(dependencies);
@@ -75,9 +80,20 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
         Assert.Equal("detecting", await StageAsync(after, claimed));
         Assert.Equal("detecting", await StageAsync(after, stale));
         Assert.Equal("completed", await StageAsync(after, completed));
-        var overlay = await coachClient.GetAsync($"/artifacts/{overlayId}");
-        Assert.Equal(HttpStatusCode.OK, overlay.StatusCode);
-        Assert.Equal("video/mp4", overlay.Content.Headers.ContentType?.MediaType);
+        using var renderAfter = StaffSession.For(after, renderCredential);
+        using var repeated = await renderAfter.SendAsync(
+            HttpMethod.Post, "/job/outcome", new { result = "succeeded", artifactUploadIds = new[] { overlayUpload } });
+        Assert.Equal(HttpStatusCode.OK, repeated.StatusCode);
+        Assert.Equal(PlatformFactory.Start, (await ManagementSession.JsonAsync(repeated)).GetProperty("reportedAt").GetDateTimeOffset());
+        Assert.Equal(detectionId, await ArtifactIdAsync(after, completed, "detection-results"));
+        Assert.Equal(overlayId, await ArtifactIdAsync(after, completed, "overlay-video"));
+        using var detectionResult = await coachClient.GetAsync($"/artifacts/{detectionId}");
+        Assert.Equal(HttpStatusCode.OK, detectionResult.StatusCode);
+        Assert.Equal(_detections, await detectionResult.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+        using var overlayResult = await coachClient.GetAsync($"/artifacts/{overlayId}");
+        Assert.Equal(HttpStatusCode.OK, overlayResult.StatusCode);
+        Assert.Equal("video/mp4", overlayResult.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(_overlay, await overlayResult.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
 
         // The Manager that held the claim reports after the restart; the workflow continues.
         await AnalysisDriver.SucceedAsync(after, claimedCredential, "detection-results", _detections);
@@ -151,4 +167,7 @@ public sealed class WorkflowRecoveryTests(PostgresFixture postgres, RustFsFixtur
 
     private static Task<long> RenderJobsAsync(PlatformFactory factory, Guid analysisId) =>
         Seed.QueryAsync<long>(factory, "SELECT count(*) FROM app.job WHERE analysis_id = @analysisId AND kind = 'render'", new { analysisId });
+
+    private static Task<Guid> ArtifactIdAsync(PlatformFactory factory, Guid analysisId, string kind) =>
+        Seed.QueryAsync<Guid>(factory, "SELECT id FROM app.artifact WHERE analysis_id = @analysisId AND kind = @kind", new { analysisId, kind });
 }
