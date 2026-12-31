@@ -54,6 +54,12 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Occurrences**: `src/platform/actions/{prepare,build,test}/action.yml` do not set up trusted Aspire development HTTPS. `AppHostSmokeTests.cs` observes Vite serving HTTP and the HTTPS readiness check times out. Setting up trust in an isolated temporary home made the same smoke test pass without a code change.
 - **Tasks**: T147
 
+### Announced outcomes for Management lists
+- **Rule**: Expose final list status, including empty results and errors, to assistive technology without requiring a focus change. Announce failures assertively.
+- **Sources**: Constitution VIII, FR-015, US2/AC6, SC-007, Management API UI accessibility requirements, T059, T068.
+- **Occurrences**: `src/components/DataTable.tsx` removes its polite live region on an empty result, including after filtering in `src/pages/Analyses.tsx` and `src/pages/EmailDeliveries.tsx`. The same shared table inserts already-populated `aria-live` regions on first-page and later-page errors. This applies to page tables, coach candidates, and Staff Manager attempts.
+- **Tasks**: T150
+
 ## Open spec decisions
 
 ## Round log
@@ -66,3 +72,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-31 · Phase 16 · gaps 1 · settled 1 · new open decisions 0
 - 2026-12-31 · Phase 17 · gaps 2 · settled 1 · new open decisions 0
 - 2026-12-31 · Phase 18 · gaps 2 · settled 2 · new open decisions 0
+- 2026-12-31 · Phase 19 · gaps 1 · settled 2 · new open decisions 0
