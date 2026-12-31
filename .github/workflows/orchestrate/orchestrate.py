@@ -132,8 +132,9 @@ def ensure_pull_request(github, issue, spec_id, branch, base, existing):
     body = (f"Closes #{issue['number']}\n\nImplements [`specs/{spec_id}`](../tree/{branch}/specs/{spec_id}): "
             f"[spec]({tree}/spec.md), [plan]({tree}/plan.md) and [tasks]({tree}/tasks.md). "
             "The Implement workflow implements one task phase per run and marks this pull "
-            "request ready for review once every task is done, converge finds no gaps and the "
-            "tests of the changed blocks pass. Copilot reviews it against the spec first; then the "
+            "request ready for review once every task is done, converge finds no gaps, the "
+            "tests of the changed blocks pass and the reviewer settled the open spec decisions and human "
+            "checks in their review threads. Copilot reviews it against the spec first; then the "
             "assignees are asked to review. To add tasks, leave review comments and submit **Request "
             "changes**: every unresolved review thread becomes a task.")
     pull, _ = github.request("POST", "pulls", {"title": issue["title"], "head": branch, "base": base,

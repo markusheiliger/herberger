@@ -1,7 +1,8 @@
 """Drive one step of GitHub implementation for a spec on its `specs/<spec-id>` branch.
 
-Implementation only works on a draft pull request: the review step makes it ready for review, and
-review tasks (a review that requests changes) or `/retry` turn it back into a draft.
+Implementation only works on a draft pull request: the review step makes it ready for review once no
+open spec decision or human check is left to settle (the Review workflow does when the reviewer settles
+the last one), and review tasks (a review that requests changes) or `/retry` turn it back into a draft.
 
   implement.py decide   First merge the default branch into the spec branch: push a clean merge, or
                         choose `merge` so the agent resolves its conflicts. Then choose the step:
@@ -12,11 +13,13 @@ review tasks (a review that requests changes) or `/retry` turn it back into a dr
                         Writes `action`, `spec`, `pull_request`, `open`, `phase`, `sha` (the commit a
                         `test` step builds or a `review` step marks ready) and `reason` to
                         GITHUB_OUTPUT. For `task` it posts the phase's comment on the pull request.
-  implement.py review   Mark the spec Implemented, the pull request ready for review and request
-                        Copilot, and open one review thread per item the reviewer must still decide
-                        (open spec decisions in learnings.md) or check (`needs human verification`
-                        rows in ledger.md), also listed in one comment. Fails when the branch moved
-                        since the tested commit (TESTED_SHA).
+  implement.py review   Open one review thread per item the reviewer must still decide (open spec
+                        decisions in learnings.md) or check (`needs human verification` rows in
+                        ledger.md), also listed in one comment. While any is left, the pull request
+                        stays a draft with the `speckit:handoff` label and the Review workflow starts
+                        the code review once the reviewer settled them all. Otherwise mark the spec
+                        Implemented, the pull request ready for review and request Copilot. Fails when
+                        the branch moved since the tested commit (TESTED_SHA).
   implement.py finish   Act on the step's result: dispatch the next run or stop with
                         `speckit:status:failed`. After a failed test it acts on the analysis: a phase
                         of fix tasks is implemented and converged again before the next test, and an
@@ -57,14 +60,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 import tasks  # noqa: E402
-from gitops import commit_and_push  # noqa: E402
 import items  # noqa: E402
-from github import (COPILOT_REVIEWER, ITEM, MARKER, STATUS_PREFIX, cancelled, command_block,  # noqa: E402
-                    from_env, label_names, normalized, summary)
+from github import (COPILOT_REVIEWER, HANDOFF_LABEL, ITEM, MARKER, STATUS_PREFIX, assignees,  # noqa: E402
+                    cancelled, command_block, from_env, label_names, normalized, summary)
 
 WORKFLOW = "implement.yml"
-WORKFLOW_SOURCE = Path(__file__).resolve().parents[3]
-SPECS_SCRIPT = WORKFLOW_SOURCE / "extensions" / "herberger" / "scripts" / "specs.py"
 MAX_FIX_ROUNDS = 3
 MAX_PROOF_ROUNDS = 2
 IMPLEMENTING, FAILED = STATUS_PREFIX + "implementing", STATUS_PREFIX + "failed"
@@ -346,29 +346,30 @@ class Run:
 
     def request_reviews(self):
         """Request only Copilot; the Review workflow requests the assignees once Copilot has reviewed."""
-        if self.github.request_reviews(self.pull, [COPILOT_REVIEWER], self.log):
-            return "Copilot reviews it first; the assignees are asked to review once Copilot has reviewed."
-        return ("Copilot could not be requested; request it from the pull request's Reviewers menu. The "
-                "assignees are asked to review once Copilot has reviewed.")
+        return items.request_copilot(self.github, self.pull, self.log)
 
     def complete(self):
-        subprocess.run([sys.executable, str(SPECS_SCRIPT), "status", f"specs/{self.spec}", "Implemented"],
-                       check=True)
-        if git("status", "--porcelain", "--untracked-files=no").stdout.strip():
-            commit_and_push(self.branch, "Mark Implemented", spec=self.spec)
-        pull = self.github.get(f"pulls/{self.pull}")
-        if pull.get("draft"):
-            self.github.set_draft(pull["node_id"], False)
-        reviews = self.request_reviews()
-        message = (f"Every task is done, converge found no gaps and Build passed ({self.url}). "
-                   f"The pull request is ready for review. {reviews} It merges once an assignee approves "
-                   "after Copilot's review. To add tasks, leave review comments and submit **Request "
-                   "changes**: every unresolved review thread becomes a task.")
-        self.github.comment(self.issue, message)
+        """Open the item threads first. While an open spec decision or human check is left, the pull
+        request stays a draft with the handoff label and the Review workflow starts the code review once
+        the reviewer settled them all; otherwise the code review starts now."""
         threads = post_item_review(self.github, self.pull, self.spec, self.log)
-        handoff = handoff_comment(self.github.repository, self.branch, self.spec, threads)
+        deciders = assignees(self.github.get(f"issues/{self.issue}")) if threads else []
+        handoff = handoff_comment(self.github.repository, self.branch, self.spec, threads, deciders)
         if handoff:
-            self.github.upsert_comment(self.pull, f"<!-- speckit-handoff: {self.spec} -->", handoff)
+            self.github.upsert_comment(self.pull, items.handoff_marker(self.spec), handoff)
+        done = f"Every task is done, converge found no gaps and Build passed ({self.url})."
+        if threads:
+            self.github.add_label(self.pull, HANDOFF_LABEL)
+            self.github.comment(self.issue, f"{done} Before the code review starts, settle the {threads} open spec "
+                                            f"decision(s) and human check(s) in their review threads on #{self.pull}. "
+                                            "The pull request stays a draft until none is left; then the spec is "
+                                            "marked Implemented, the pull request becomes ready for review and "
+                                            "Copilot is requested.")
+            self.log(f"Waiting for the reviewer to settle {threads} item(s) before the code review.")
+            return
+        items.mark_implemented(self.spec, self.branch)
+        pull = self.github.get(f"pulls/{self.pull}")
+        items.start_code_review(self.github, pull, self.issue, done, self.log)
         self.log("Marked the spec Implemented and the pull request ready for review.")
 
 
@@ -412,34 +413,10 @@ def stop_comment(reason, url, branch, retry="", issue=None):
             + f"\n\n<details><summary>Other ways to continue</summary>\n\n- {decide}\n\n</details>")
 
 
-def section(text, title):
-    """The body of a `## <title>` section of a Markdown file, up to the next `## ` heading."""
-    match = re.search(rf"^## {re.escape(title)}[ \t]*\r?\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
-    return match.group(1) if match else ""
-
-
-def open_decisions(text):
-    """(heading, title) of each Open spec decision in learnings.md that has no `**Answer**` yet."""
-    body = re.sub(r"<!--.*?-->", "", section(text, "Open spec decisions"), flags=re.DOTALL)
-    entries = re.split(r"^(?=### )", body, flags=re.MULTILINE)
-    return [(match.group(1), match.group(2).strip()) for entry in entries
-            if (match := re.match(r"### (OD\d+):\s*(.+)", entry)) and "**Answer**" not in entry]
-
-
-def human_checks(text):
-    """(ID, evidence) of each ledger.md row whose result is `needs human verification`."""
-    rows = []
-    for line in text.splitlines():
-        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        if line.lstrip().startswith("|") and len(cells) >= 3 and cells[1] == "needs human verification":
-            rows.append((cells[0], cells[2]))
-    return rows
-
-
-ITEM_REVIEW = """One thread per item to settle before merging. Each thread recommends a command; reply with it \
-(or another one the thread lists) and resolve the thread. The command says how the item is settled, resolving \
-says you are done with it. Nothing is applied until you submit your review, with any verdict; then every resolved \
-thread with a command is applied in one commit:
+ITEM_REVIEW = """**Decisions before code review:** you are not reviewing code yet. Reply in each thread below with \
+a command (each recommends one), resolve the thread, then submit a **Comment** review: nothing is applied until you \
+submit, then every resolved thread with a command is applied in one commit. The command says how the item is \
+settled, resolving says you are done with it.
 
 - Decisions: `/answer <text>` records your answer in `learnings.md`, `/task <change>` appends a Review fixes \
 task, `/issue <title>` with a `## Spec input` body creates a follow-up spec issue.
@@ -448,12 +425,13 @@ a Review fixes task.
 
 A resolved thread without a command is reopened; a command in an unresolved thread waits until you resolve it. \
 No command edits `spec.md`, the plan artifacts or an existing task, so none makes the spec stale: a change to what \
-the spec states goes into a follow-up spec through `/issue`."""
+the spec states goes into a follow-up spec through `/issue`. Once no item is left, the pull request becomes ready \
+for review and Copilot reviews the code; a `/task` first continues implementation."""
 
 
 def decision_entries(learnings):
     """(line number, ID, title, entry lines) of each unanswered open spec decision in learnings.md."""
-    open_ids = {heading for heading, _ in open_decisions(learnings)}
+    open_ids = {heading for heading, _ in items.open_decisions(learnings)}
     lines, inside, found = learnings.splitlines(), False, []
     for number, line in enumerate(lines, 1):
         if line.startswith("## "):
@@ -522,24 +500,30 @@ def post_item_review(github, pull, spec, log=print):
         except RuntimeError as error:
             log(f"Could not open review threads for the items to settle: {error}")
             return 0
-        log(f"Opened {len(new)} review thread(s) for the items to settle before merging.")
+        log(f"Opened {len(new)} review thread(s) for the items to settle before the code review.")
     return len(comments)
 
 
-def handoff_comment(repository, branch, spec, threads=0):
-    """What the reviewer must decide or check before merging, or "" when nothing is left. `threads`
-    is how many of the items have their own review thread."""
+def handoff_comment(repository, branch, spec, threads=0, deciders=()):
+    """What the reviewer must decide or check before the code review (with item threads, mentioning the
+    `deciders`) or before merging (without), or "" when nothing is left. `threads` is how many of the
+    items have their own review thread."""
     folder = Path("specs") / spec
     read = lambda name: (folder / name).read_text(encoding="utf-8") if (folder / name).exists() else ""
-    decisions, checks = open_decisions(read("learnings.md")), human_checks(read("ledger.md"))
+    decisions, checks = items.open_decisions(read("learnings.md")), items.human_checks(read("ledger.md"))
     if not (decisions or checks):
         return ""
     base = f"{env('GITHUB_SERVER_URL', 'https://github.com')}/{repository}/blob/{branch}/specs/{spec}"
-    lines = ["### Before merging", ""]
+    lines = [f"### {items.HANDOFF_HEADING if threads else 'Before merging'}", ""]
     if threads:
-        lines += ["Each item below has its own review thread on its line in `learnings.md` or `ledger.md`, with a "
-                  "recommended command. Reply with a command and resolve the thread; when you submit your review, "
-                  "every resolved thread with a command is applied in one commit.", ""]
+        who = " ".join(f"@{login}" for login in deciders)
+        lines += [(f"{who}: i" if who else "I") + "mplementation is done and needs your decisions before the code "
+                  "review starts. You are not reviewing code yet: this pull request stays a draft until every "
+                  "item below is settled, then it becomes ready for review and Copilot reviews the code.", "",
+                  "**To settle an item:** reply in its review thread on `learnings.md` or `ledger.md` with a "
+                  "command (each thread recommends one), resolve the thread, then submit a **Comment** review. "
+                  "Nothing is applied until you submit; then every resolved thread with a command is applied in "
+                  "one commit.", ""]
     if decisions:
         lines += [f"**Open spec decisions** ({len(decisions)}): the spec does not settle these, and the "
                   f"implementation follows one reading. Details in [learnings.md]({base}/learnings.md).", ""]
@@ -673,7 +657,7 @@ def finish():
                 run.next(reason="review", tested=env("TESTED_SHA"), proof_round=0)
         elif action == "review":
             if env("REVIEW_RESULT") == "success":
-                run.log("Marked the spec Implemented, the pull request ready for review and requested Copilot.")
+                run.log("Handed the pull request over for review.")
             else:
                 run.fail("The review step did not finish (`" + (env("REVIEW_RESULT") or "not run")
                          + "`). Its run explains why.")
@@ -686,8 +670,9 @@ def finish():
 
 
 def review():
-    """The review step: Build passed on the commit decide resolved, so mark the spec Implemented, the pull
-    request ready for review and request Copilot. Fails when the branch moved since that commit."""
+    """The review step: Build passed on the commit decide resolved, so open the item threads and either wait
+    for the reviewer to settle them or mark the spec Implemented, the pull request ready for review and
+    request Copilot. Fails when the branch moved since that commit."""
     validate_target()
     run = Run(from_env(agent="speckit-implement"))
     tested = env("TESTED_SHA")

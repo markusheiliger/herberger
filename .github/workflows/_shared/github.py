@@ -10,6 +10,7 @@ import json
 import os
 import re
 import urllib.error
+import urllib.parse
 import urllib.request
 
 SPEC_LABEL = "speckit:spec"
@@ -17,7 +18,11 @@ STATUS_PREFIX = "speckit:status:"
 IMPLEMENT_PREFIX = "speckit:implement:"
 IMPLEMENT_LOCAL = "speckit:implement:local"
 IMPLEMENT_GITHUB = "speckit:implement:github"
+# On a draft spec pull request: implementation is done, and the reviewer settles the open spec
+# decisions and human checks before the pull request becomes ready for review.
+HANDOFF_LABEL = "speckit:handoff"
 LABELS = {
+    HANDOFF_LABEL: ("fef2c0", "Settle the open spec decisions and human checks; then Copilot reviews the code"),
     SPEC_LABEL: ("5319e7", "Issue mirroring a Spec Kit spec"),
     IMPLEMENT_LOCAL: ("c5def5", "Someone implements this spec locally"),
     IMPLEMENT_GITHUB: ("bfdadc", "Implement this spec on GitHub once it is ready and unblocked"),
@@ -150,6 +155,12 @@ class GitHub:
 
     def set_labels(self, number, labels):
         self.request("PUT", f"issues/{number}/labels", {"labels": sorted(set(labels))})
+
+    def add_label(self, number, name):
+        self.request("POST", f"issues/{number}/labels", {"labels": [name]})
+
+    def remove_label(self, number, name):
+        self.request("DELETE", f"issues/{number}/labels/{urllib.parse.quote(name, safe='')}", accept_missing=True)
 
     def comment(self, number, body):
         """Post a comment; returns its URL (empty in a dry run)."""

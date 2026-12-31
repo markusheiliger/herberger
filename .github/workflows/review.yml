@@ -1,10 +1,13 @@
 name: Review
 run-name: "Review - ${{ github.event.pull_request.head.ref }} - ${{ github.event.review.state }} by @${{ github.event.review.user.login }}"
 
-# Reviews of a spec pull request that is ready for review. A Copilot review requests the issue's
-# assignees; Request changes turns every unresolved review thread into a phase of tasks and continues
-# implementation. Any submitted review also applies the command of each resolved thread of an open spec
-# decision or human check (/answer, /task, /issue, /confirm, /defer). review.py has the details.
+# Reviews of a spec pull request. A draft with the speckit:handoff label waits for the reviewer to settle
+# its open spec decisions and human checks: any submitted human review applies the command of each
+# resolved item thread (/answer, /task, /issue, /confirm, /defer), and once none is left the pull request
+# becomes ready for review and Copilot is requested. On a pull request ready for review, a Copilot review
+# requests the issue's assignees, Request changes turns every unresolved review thread into a phase of
+# tasks and continues implementation, and any human review applies item commands too. review.py has the
+# details.
 on:
   pull_request_review:
     types: [submitted]
@@ -18,9 +21,10 @@ concurrency:
 
 jobs:
   review:
+    # Copilot's reviews and every person's review; review.py ignores drafts without the handoff label.
     if: >-
-      startsWith(github.event.pull_request.head.ref, 'specs/') && !github.event.pull_request.draft &&
-      (contains(github.event.review.user.login, 'copilot') || github.event.review.state == 'changes_requested')
+      startsWith(github.event.pull_request.head.ref, 'specs/') &&
+      (contains(github.event.review.user.login, 'copilot') || github.event.review.user.type != 'Bot')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # contents: write pushes the review tasks; actions: write dispatches the Implement workflow.

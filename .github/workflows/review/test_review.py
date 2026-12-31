@@ -31,7 +31,7 @@ class FakeGitHub:
     def __init__(self, threads=(), labels=("speckit:status:implementing",), permission="write"):
         self.threads, self.labels, self.permission = list(threads), list(labels), permission
         self.comments, self.requested, self.mutations, self.dispatched, self.drafts = [], [], [], [], []
-        self.issues = []
+        self.issues, self.removed, self.upserts = [], [], []
 
     def open_issue(self, title, body):
         self.issues.append((title, body))
@@ -61,20 +61,27 @@ class FakeGitHub:
     def set_draft(self, node_id, draft):
         self.drafts.append(draft)
 
+    def remove_label(self, number, name):
+        self.removed.append(name)
+
+    def upsert_comment(self, number, marker, body):
+        self.upserts.append(marker)
+
     def dispatch(self, workflow, ref, inputs):
         self.dispatched.append(inputs)
 
 
 def event(login="copilot-pull-request-reviewer[bot]", state="commented", body="", draft=False, branch="specs/x",
-          user_type="Bot"):
+          user_type="Bot", labels=()):
     return {"review": {"id": 5, "user": {"login": login, "type": user_type}, "state": state, "body": body,
                        "html_url": "https://x/pull/9#review-5"},
             "pull_request": {"number": 9, "state": "open", "draft": draft, "node_id": "PR_9",
+                             "labels": [{"name": name} for name in labels],
                              "head": {"ref": branch, "repo": {"full_name": "o/r"}}}}
 
 
-def human(state="changes_requested", body=""):
-    return event(login="alice", state=state, body=body, user_type="User")
+def human(state="changes_requested", body="", **pull):
+    return event(login="alice", state=state, body=body, user_type="User", **pull)
 
 
 class ReviewTests(unittest.TestCase):
@@ -120,7 +127,8 @@ class ReviewTests(unittest.TestCase):
         self.assertIn("/retry", github.comments[0])
 
     def test_ignores_drafts_approvals_readers_and_other_branches(self):
-        cases = (event(draft=True), human(state="approved"), human(state="commented"), event(branch="feature/x"))
+        cases = (event(draft=True), human(state="commented", draft=True), human(state="approved"),
+                 human(state="commented"), event(branch="feature/x"))
         for item in cases:
             github = FakeGitHub([thread("A", "Fix it.")])
             review.handle(github, item, lambda message: None, self.commit)
@@ -131,6 +139,36 @@ class ReviewTests(unittest.TestCase):
 
     def replies(self, github, mutation="addPullRequestReviewThreadReply"):
         return [(v["thread"], v.get("body", "")) for q, v in github.mutations if q == mutation]
+
+    def test_handed_over_draft_settles_items_before_the_code_review(self):
+        handoff = {"draft": True, "labels": ["speckit:handoff"]}
+        github = FakeGitHub([item("D1", "decision", "OD1", True, ["/answer Keep it."])])
+        review.handle(github, event(**handoff), print, self.commit)
+        self.assertEqual(([], [], []), (github.requested, github.comments, self.answers))
+        for left in ((["OD2"], []), ([], [])):
+            self.answers = []
+            github = FakeGitHub([item("D1", "decision", "OD1", True, ["/answer Keep it."])])
+            with patch.object(review.items, "unsettled", return_value=([(i, "t") for i in left[0]], [])), \
+                    patch.object(review.items, "mark_implemented") as marked:
+                review.handle(github, human(state="commented", **handoff), print, self.commit)
+            self.assertEqual([("OD1", "/answer", "Keep it.", None)], self.answers)
+            if left[0]:
+                self.assertFalse(marked.called)
+                self.assertEqual(([], [], []), (github.drafts, github.requested, github.removed))
+                self.assertIn("Still to settle before the code review: OD2.", github.comments[-1])
+            else:
+                marked.assert_called_once_with("x", "specs/x")
+                self.assertEqual(([False], ["copilot-pull-request-reviewer[bot]"], ["speckit:handoff"]),
+                                 (github.drafts, github.requested, github.removed))
+                self.assertEqual(["<!-- speckit-handoff: x -->"], github.upserts)
+                self.assertIn("ready for review", github.comments[0])
+        github = FakeGitHub([item("D1", "decision", "OD1", True, ["/task Retry three times."])])
+        with patch.object(review.items, "mark_implemented") as marked:
+            review.handle(github, human(state="commented", **handoff), print, self.commit)
+        self.assertFalse(marked.called)
+        self.assertEqual(([], [], ["speckit:handoff"]), (github.drafts, github.requested, github.removed))
+        self.assertEqual("T100 to T100 from review", github.dispatched[0]["reason"])
+        self.assertNotIn("draft again", github.comments[-1])
 
     def test_resolved_item_threads_apply_their_command_whatever_the_verdict(self):
         for state in ("approved", "commented", "changes_requested"):

@@ -1,7 +1,10 @@
 """Act on reviews of a spec pull request: review threads become tasks, no slash commands needed.
 
-The Implement workflow marks the pull request ready for review and requests only Copilot. Reviews of
-a draft pull request are ignored: implementation is still running.
+The Implement workflow hands the pull request over once Build passed. While an open spec decision or
+human check is left, it stays a draft with the `speckit:handoff` label: only the item threads count
+(see below), and once none is left this workflow marks the spec Implemented, the pull request ready for
+review and requests only Copilot. Without items Implement does that itself. Reviews of any other draft
+pull request are ignored: implementation is still running.
 
 - A Copilot review requests the human assignees of the spec's issue, who decide on its findings.
 - A person with write access who submits **Request changes** turns every unresolved review thread,
@@ -24,6 +27,8 @@ review's tasks:
 - `/confirm <evidence>`, `/defer <reason>` (check): the ledger row becomes `confirmed by reviewer` or
   `deferred by reviewer`, with the text as its evidence.
 - `/task <change>` (either): a task in the Review fixes phase; a decision records it as its answer.
+  On a handed-over draft, a task removes the handoff label and implementation continues; Implement
+  hands the pull request over again once it is done.
 
 A resolved item thread without a valid command is reopened with a reply saying why; a command in an
 unresolved thread waits, with a reply saying so once. An applied thread gets a reply carrying the
@@ -46,8 +51,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 import items  # noqa: E402
 import tasks  # noqa: E402
-from github import (COPILOT_LOGINS, ITEM, STATUS_PREFIX, assignees, command_block, comment_text,  # noqa: E402
-                    from_env, is_bot, label_names, summary)
+from github import (COPILOT_LOGINS, HANDOFF_LABEL, ITEM, STATUS_PREFIX, assignees, command_block,  # noqa: E402
+                    comment_text, from_env, is_bot, label_names, summary)
 from gitops import git  # noqa: E402
 
 WORKFLOW_SOURCE = Path(__file__).resolve().parents[3]
@@ -308,7 +313,25 @@ def reply(github, thread, body):
     github.graphql(REPLY, {"thread": thread["id"], "body": body})
 
 
-def process(github, pull, spec, review, state, log, commit=commit_review):
+def handoff_settled(github, pull, spec, log):
+    """For a pull request handed over to settle its items: start the code review once none is left in the
+    checked-out spec; otherwise say which are left."""
+    decisions, checks = items.unsettled(spec)
+    if decisions or checks:
+        left = [item_id for item_id, _ in decisions + checks]
+        log(f"Still to settle: {', '.join(left)}.")
+        return f" Still to settle before the code review: {', '.join(left)}."
+    items.mark_implemented(spec, pull["head"]["ref"])
+    why = "Every open spec decision and human check is settled."
+    github.upsert_comment(pull["number"], items.handoff_marker(spec), f"### {items.HANDOFF_HEADING}\n\n{why} "
+                          "This pull request is ready for review; Copilot reviews the code first.")
+    issue = github.spec_issues().get(spec)
+    items.start_code_review(github, pull, issue["number"] if issue else pull["number"], why, log)
+    log("Every item is settled: marked the spec Implemented and the pull request ready for review.")
+    return " Every item is settled: the spec is Implemented, this pull request is ready for review and Copilot reviews the code."
+
+
+def process(github, pull, spec, review, state, log, commit=commit_review, handoff=False):
     number, author = pull["number"], review["user"]["login"]
     descriptions, answers, reopen, pending = plan(github, number, review, state)
     for thread, reason in reopen:
@@ -322,7 +345,10 @@ def process(github, pull, spec, review, state, log, commit=commit_review):
             github.comment(number, f"@{author} requested changes, but no review thread is unresolved and the "
                                    "review has no text, so there is nothing to implement. Leave review comments, "
                                    "or write what to change in the review, and request changes again.")
-        return log(f"Review by @{author}: nothing to apply; reopened {len(reopen)}, waiting {len(pending)}.")
+        log(f"Review by @{author}: nothing to apply; reopened {len(reopen)}, waiting {len(pending)}.")
+        if handoff and not any(items.unsettled(spec)):
+            github.comment(number, handoff_settled(github, pull, spec, log).strip())
+        return None
     create_issues(github, spec, answers, log)
     ids, reopened = commit(pull["head"]["ref"], spec, author, [d for d, _ in descriptions], answers)
     if descriptions and not ids:
@@ -339,12 +365,16 @@ def process(github, pull, spec, review, state, log, commit=commit_review):
     if settled:
         note += f": settled {', '.join(settled)}"
     if not ids:
-        github.comment(number, f"{note}. No task was added.")
+        extra = handoff_settled(github, pull, spec, log) if handoff else ""
+        github.comment(number, f"{note}. No task was added.{extra}")
         return log(f"Settled {', '.join(settled)} from the review of @{author}.")
     note += (f"{' and' if settled else ':'} added {', '.join(ids)} to `specs/{spec}/tasks.md` as one phase"
-             + (" and set the spec back to Ready" if reopened else "") + "; this pull request is a draft again.")
+             + (" and set the spec back to Ready" if reopened else "")
+             + ("" if pull.get("draft") else "; this pull request is a draft again") + ".")
     if not pull.get("draft"):
         github.set_draft(pull["node_id"], True)
+    if handoff:
+        github.remove_label(number, HANDOFF_LABEL)
     issue = github.spec_issues().get(spec)
     labels = label_names(issue) if issue else []
     if issue and IMPLEMENTING in labels:
@@ -365,10 +395,13 @@ def handle(github, event, log, commit=commit_review):
     if not branch.startswith("specs/") or pull["head"]["repo"]["full_name"] != github.repository \
             or pull.get("state") != "open":
         return log("Not an open spec pull request; ignored.")
-    if pull.get("draft"):
+    if pull.get("draft") and HANDOFF_LABEL not in label_names(pull):
         return log("The pull request is a draft: implementation is running, so the review is ignored.")
+    handoff = bool(pull.get("draft"))
     spec, user = branch[len("specs/"):], review["user"]
     if user["login"] in COPILOT_LOGINS:
+        if handoff:
+            return log("Copilot reviews once the open spec decisions and human checks are settled; ignored.")
         return copilot_reviewed(github, pull, spec, log)
     state = (review.get("state") or "").lower()
     if is_bot(user) or state not in ("changes_requested", "approved", "commented"):
@@ -377,7 +410,7 @@ def handle(github, event, log, commit=commit_review):
     if permission not in WRITERS:
         return log(f"@{user['login']} has `{permission}` access; review answers and tasks need write access. "
                    "Ignored.")
-    return process(github, pull, spec, review, state, log, commit)
+    return process(github, pull, spec, review, state, log, commit, handoff)
 
 
 def main():
