@@ -451,9 +451,21 @@ paths:
         "304":
           description: Not modified (If-None-Match or If-Modified-Since)
         "412":
-          description: A conditional header didn't match; no body
+          description: A conditional header didn't match.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
         "416":
-          description: The range is outside the video; Content-Range gives its size and there is no body
+          description: The range is outside the video.
+          headers:
+            Content-Range:
+              schema:
+                type: string
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -642,6 +654,12 @@ components:
           description: For unsupported-version, the versions the Platform supports.
           items:
             type: string
+        partsToResend:
+          type: array
+          description: For multipart completion conflicts, the part numbers to resend before completing the upload.
+          items:
+            type: integer
+            minimum: 1
     PageInfo:
       description: The cursor part of every collection response; each list adds its own `items`.
       type: object

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Globalization;
 using Herberger.Platform.Api.Problems;
 using Herberger.Platform.Storage;
 using Yarp.ReverseProxy.Forwarder;
@@ -47,6 +48,12 @@ public sealed class MediaReadForwarder(IHttpForwarder forwarder, ObjectStore obj
         if (!context.Response.HasStarted && transformer.ConditionalProblem is { } problem)
         {
             context.Response.ContentLength = null;
+            if (problem == ProblemTypes.RangeNotSatisfiable && !context.Response.Headers.ContainsKey("Content-Range")
+                && await objectStore.GetInfoAsync(key, context.RequestAborted).ConfigureAwait(false) is { } info)
+            {
+                context.Response.Headers.ContentRange = "bytes */" + info.SizeBytes.ToString(CultureInfo.InvariantCulture);
+            }
+
             return ProblemMapping.Problem(problem);
         }
 
@@ -87,6 +94,8 @@ public sealed class MediaReadForwarder(IHttpForwarder forwarder, ObjectStore obj
             }
 
             headers.XContentTypeOptions = "nosniff";
+            headers.Remove("Location");
+            headers.Remove("Content-Location");
             if (proxyResponse is { StatusCode: >= HttpStatusCode.BadRequest })
             {
                 // Store error bodies name the bucket and key, so they never reach the caller.
