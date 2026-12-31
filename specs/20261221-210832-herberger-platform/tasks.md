@@ -357,7 +357,7 @@ resource list (quickstart §3, `AppHostSmokeTests`).
 
 ### Implementation for User Story 7
 
-- [ ] T124 [US7] Implement `src/platform/src/Herberger.Platform.AppHost/Program.cs`: PostgreSQL and a RustFS container with development parameters supplied as secrets, the Api project run once with `initialize`, the Api project waiting for that run to complete (checking `/health/ready` over its internal HTTP endpoint), and the Management Web UI Vite development server forwarding Management API calls to the Platform's HTTPS endpoint; no Staff or Client resources (FR-040, contracts/operations.md Local development)
+- [X] T124 [US7] Implement `src/platform/src/Herberger.Platform.AppHost/Program.cs`: PostgreSQL and a RustFS container with development parameters supplied as secrets, the Api project run once with `initialize`, the Api project waiting for that run to complete (checking `/health/ready` over its internal HTTP endpoint), and the Management Web UI Vite development server forwarding Management API calls to the Platform's HTTPS endpoint; no Staff or Client resources (FR-040, contracts/operations.md Local development)
 - [ ] T125 [US7] Update `src/platform/src/Herberger.Platform.AppHost/README.md` with the development prerequisites and the one-command start, stating that these are development prerequisites, not support claims, and that Staff components run separately against the published contracts (FR-040, FR-045)
 
 **Checkpoint**: All user stories are independently functional.

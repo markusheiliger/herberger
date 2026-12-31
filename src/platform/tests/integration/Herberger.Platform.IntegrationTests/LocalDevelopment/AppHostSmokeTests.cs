@@ -30,6 +30,10 @@ public sealed class AppHostSmokeTests
         Assert.All(_platformResources, name => Assert.Contains(name, names));
         Assert.DoesNotContain(names, n => _foreignComponents.Any(f => n.Contains(f, StringComparison.OrdinalIgnoreCase)));
 
+        var platform = Assert.Single(appHost.Resources, resource => resource.Name == "platform");
+        Assert.Contains(platform.Annotations.OfType<WaitAnnotation>(),
+            wait => wait.Resource.Name == "initialize" && wait.WaitType == WaitType.WaitForCompletion);
+
         await using var app = await appHost.BuildAsync(ct);
         await app.StartAsync(ct);
         var notifications = app.Services.GetRequiredService<ResourceNotificationService>();
@@ -39,8 +43,7 @@ public sealed class AppHostSmokeTests
         var initialized = await notifications.WaitForResourceAsync("initialize", e => e.Snapshot.State?.Text == KnownResourceStates.Finished, ct);
         Assert.Equal(0, initialized.Snapshot.ExitCode);
 
-        var platform = await notifications.WaitForResourceHealthyAsync("platform", ct);
-        Assert.True(platform.Snapshot.StartTimeStamp >= initialized.Snapshot.StopTimeStamp, "The Platform started before initialization finished.");
+        await notifications.WaitForResourceHealthyAsync("platform", ct);
         var managementUi = await notifications.WaitForResourceHealthyAsync("management-ui", ct);
         Assert.Equal(HealthStatus.Healthy, managementUi.Snapshot.HealthStatus);
 

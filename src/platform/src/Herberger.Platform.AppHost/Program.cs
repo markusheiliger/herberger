@@ -40,7 +40,8 @@ var managementUi = builder.AddViteApp("management-ui", "../Herberger.Platform.Ma
         endpoint.Name = "https";
         endpoint.UriScheme = "https";
     })
-    .WithReference(platform)
+    .WithReference(platform.GetEndpoint("https"))
+    .WithHttpHealthCheck("/", endpointName: "https")
     .WaitFor(platform);
 #pragma warning disable ASPIRECERTIFICATES001 // Aspire's development-only Vite certificate support.
 managementUi.WithHttpsDeveloperCertificate();
@@ -52,7 +53,7 @@ platform.WithEnvironment("Herberger__PublicBaseUrl", publicOrigin);
 
 builder.Build().Run();
 
-/// <summary>The AppHost entry point; public so the integration suite can start it (T109).</summary>
+/// <summary>The AppHost entry point; public so the integration suite can start it.</summary>
 public static partial class Program
 {
     private const string PlatformProject = "../Herberger.Platform.Api/Herberger.Platform.Api.csproj";
