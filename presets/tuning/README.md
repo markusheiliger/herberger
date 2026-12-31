@@ -25,7 +25,7 @@ round's fix, and stops:
 | Code over reproduction | Findings come from reading code and running existing tests; at most one live reproduction per round |
 | Stated behavior only | An edge case no source states needs a spec decision and gets no task; CRITICAL only for MUST violations or broken P1 baselines |
 | Coverage table | One row per inventory item: `met`, `gap`, `needs spec decision`, `needs human verification` or `not assessed` |
-| Needs human verification | An item only a person, device or environment the runner lacks can judge gets no task and no open decision; it is listed for the reviewer |
+| Needs human verification | Rules the constitution verifies at merge or at release, and success criteria written as release acceptance checks, are not assessed per spec; any other item only a person, device or environment the runner lacks can judge gets no task and no open decision; it is listed for the reviewer |
 | Design documents are inputs | Appended tasks change code, never a feature document; when the code follows `spec.md` but a design document disagrees, that design drift is one open spec decision per document, answered in the pull request review with `/answer`, or `/issue` for a follow-up spec that corrects the document, and appends no task |
 | Converged | Also requires no `not assessed` row; otherwise the round reports "Incomplete" |
 

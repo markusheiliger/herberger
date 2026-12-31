@@ -28,12 +28,15 @@ strategy: wrap
    `needs human verification` or `not assessed`, and Evidence names the file, test or reason. Every
    `not assessed` row gives its reason. Add the count per result to the summary metrics; the size
    of the inventory alone is not coverage.
-6. **Needs human verification.** An item that the code and the existing tests cannot decide on
-   this machine, because judging it needs a person, a device or an environment the runner lacks
-   (for example an unassisted usability session, a measurement on the production network or a
-   release qualification run), is `needs human verification`, with that reason. It is neither a
-   gap nor a spec decision: it appends no task, records no open decision and is assessed. It is
-   listed for the reviewer instead.
+6. **Needs human verification.** When the constitution assigns its rules to verification levels,
+   assess only the levels it says a single spec covers (for example CI and Documents): leave
+   rules verified at merge or at release out of the inventory, and leave out a success criterion
+   the spec writes as a release acceptance check, keeping only any automated part it states. An
+   item that remains and that the code and the existing tests cannot decide on this machine,
+   because judging it needs a person, a device or an environment the runner lacks, is
+   `needs human verification`, with that reason. It is neither a gap nor a spec decision: it
+   appends no task, records no open decision and is assessed. It is listed for the reviewer
+   instead.
 7. **Design documents are inputs.** A task you append changes code, tests or build configuration
    so the code meets its sources; it never edits a document of the feature folder (`spec.md`,
    `plan.md`, `research.md`, `data-model.md`, `contracts/`, `quickstart.md`), not even to record

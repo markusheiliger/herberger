@@ -65,15 +65,19 @@ state recovery predictable.
   separately; headless operation alone MUST NOT be presented as establishing any of them.
 - Documents and artifacts MUST NOT imply that the architecture is implemented or qualified
   beyond what has actually been built and tested.
+- Support is qualified at the Release level (see Development Workflow and Quality Gates), in the
+  release checklist `docs/platform-release-checklist.md`; a spec or pull request does not qualify
+  a combination.
 
 Rationale: Coaches and contributors run Herberger on their own hardware; overstated support
 claims cause failures that the project cannot diagnose remotely.
 
 ### V. Reviewable Compliance
 
-- Every spec, plan, and pull request MUST identify which components and boundaries it affects,
-  and how the affected contracts, access controls, initialization behavior, support claims, UX
-  conventions, and performance targets are verified.
+- Every spec and plan MUST identify which components and boundaries it affects, and how the
+  affected contracts, access controls, initialization behavior, support claims, UX conventions,
+  and performance targets are verified. A pull request MUST link the spec it implements, which
+  carries this identification.
 - Architecture changes MUST be recorded with their rationale and impact before or alongside the
   implementing change.
 
@@ -91,7 +95,9 @@ after release.
 - Errors MUST be handled explicitly: failures are either recovered with a stated reason or
   surfaced with enough context to diagnose them. Silent catch-and-ignore is prohibited.
 - Dead code, commented-out code, and unexplained TODOs MUST NOT be merged.
-- Every change MUST be reviewed by someone other than its author.
+- Every change MUST be approved by a person who did not author it; for a change an agent
+  authored, the approval of the human reviewer counts. This is verified at the Merge level, by
+  the review process.
 
 Rationale: Herberger is maintained by a small group of contributors; consistent, readable code
 keeps changes cheap and reviews meaningful.
@@ -111,15 +117,19 @@ keeps changes cheap and reviews meaningful.
   justification in the pull request.
 - Every task in `tasks.md` MUST be completable and verifiable without a person; tasks MUST NOT
   require a human to perform, observe, or time something.
-- Success criteria that only a person can verify, such as timed or unassisted usability
-  walkthroughs, MUST be written as manual acceptance checks in the spec's `quickstart.md`, with
-  the steps and a results table. Reviewers carry them out and record the results; they never
-  replace the automated tests this principle requires.
+- Success criteria MUST be verifiable by automated tests in a reproducible environment (CI or a
+  local Compose stamp). A criterion that only a person can verify, such as a timed or unassisted
+  usability walkthrough, a review with assistive technology, or a measurement on a club's own
+  hardware or network, MUST state why no automated check suffices and MUST be written as a
+  release acceptance check in the spec's `quickstart.md`, with the steps and a results table. It
+  is carried out at the Release level, never blocks a merge, and never replaces the automated
+  tests this principle requires.
 
 Rationale: Components run on hardware the project does not control; automated evidence is the
 only scalable way to know a change works before it reaches a club. A task that needs a person
-cannot be finished or verified by whoever implements it, so human judgment is gathered once, at
-review, where a person is present.
+cannot be finished or verified by whoever implements it, and a merge that waits for a person
+stalls every change; human judgment is gathered once per release, where it covers everything
+the release ships.
 
 ### VIII. User Experience Consistency
 
@@ -133,7 +143,9 @@ review, where a person is present.
 - Error messages shown to users MUST state what happened and what the user can do next, and
   MUST NOT expose stack traces, internal identifiers, or other users' data.
 - User-facing features MUST meet WCAG 2.2 Level AA for the surfaces they change, including
-  keyboard operability and sufficient contrast.
+  keyboard operability and sufficient contrast. The merge evidence is automated: accessibility
+  scans of each changed surface (for example axe) and keyboard-only end-to-end tests. A review
+  with assistive technology is a release acceptance check (Principle VII).
 
 Rationale: Coaches and club administrators use Herberger occasionally and under time pressure;
 predictable behavior reduces errors and support effort.
@@ -141,8 +153,11 @@ predictable behavior reduces errors and support effort.
 ### IX. Performance Requirements
 
 - Every spec that affects user-facing latency, processing throughput, or resource use MUST
-  state measurable performance targets for the affected flows, and changes to those flows MUST
-  include a measurement showing the targets are still met.
+  state measurable performance targets for the affected flows against a reference environment
+  that automated tests can reproduce (for example a Compose stamp with a defined network
+  profile), and changes to those flows MUST include an automated measurement showing the targets
+  are still met. A measurement on a club's own hardware or network is a release acceptance check
+  (Principle VII).
 - Interactive Client and Management Web UI actions MUST acknowledge input within 100 ms and
   SHOULD complete within 1 s; work that cannot meet this MUST move to background processing
   with progress feedback (Principle VIII).
@@ -177,15 +192,31 @@ product usable without requiring operators to scale infrastructure.
 
 Each gate references the rules it checks; the rules themselves are stated once, above.
 
+Every rule is verified at exactly one level:
+
+- **CI**: automated builds, analyzers, and tests.
+- **Documents**: the spec, plan, and tasks, checked by the plan's Constitution Check and by
+  convergence.
+- **Merge**: the pull request review (Principle VI's independent approval, and blocking merges
+  that violate a principle).
+- **Release**: the release checklist (Principle IV's qualified combinations and the release
+  acceptance checks of Principle VII).
+
+Assessment of a single spec, including convergence, covers only CI and Documents rules; Merge
+and Release rules are not assessed per spec.
+
 - **Spec**: affected components and boundaries identified (V); UX and performance expectations
-  stated (VIII, IX); human-only success criteria written as manual acceptance checks (VII).
+  stated, with performance targets against a reproducible reference environment (VIII, IX);
+  human-only success criteria written as release acceptance checks with their reason (VII).
 - **Plan**: the Constitution Check against Principles I–IX passes before design and again after
   design; deviations and trade-offs are recorded in Complexity Tracking (Governance).
 - **Tasks**: every task is completable and verifiable without a person (VII).
 - **Merge**: formatting, analyzers, and the full automated test suite pass (VI, VII); the
-  verification stated under Principle V is present; manual acceptance checks are carried out and
-  recorded (VII); the change is reviewed by someone other than its author (VI). Reviewers MUST
-  block merges that violate a principle without an approved exception.
+  verification stated under Principle V is present in the spec and plan; the change is approved
+  by a person who did not author it (VI). Reviewers MUST block merges that violate a principle
+  without an approved exception.
+- **Release**: the tested combinations are published (IV), and the release acceptance checks of
+  every spec the release includes are carried out and recorded in the release checklist (VII).
 
 ## Governance
 
@@ -205,4 +236,4 @@ Each gate references the rules it checks; the rules themselves are stated once, 
 - A principle MUST NOT be waived silently. A temporary exception requires maintainer approval,
   a tracked follow-up issue, and a stated removal condition.
 
-**Version**: 1.0.0 | **Ratified**: 2026-12-23 | **Last Amended**: 2026-12-23
+**Version**: 1.0.0 | **Ratified**: 2026-12-31 | **Last Amended**: 2026-12-31
