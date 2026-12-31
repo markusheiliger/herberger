@@ -10,19 +10,22 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Rule**: Run all administrative actions by keyboard and scan each Management page with axe in the deterministic default suite.
 - **Sources**: Constitution VIII, FR-015, US2/AC6, SC-007, Management API UI behavior requirements, T059.
 - **Occurrences**: `e2e/administration.spec.ts` covers video deletion but not standalone artifact deletion; activation and recovery only appear as scan entries, not completed keyboard workflows; the usable account forms, not-found view and session-unavailable view lack axe checks.
-- **Tasks**: T132
+- **Later occurrences**: `e2e/administration.spec.ts` now covers the original cleanup and account flows, but does not complete settlement and email receipt follow-up, Staff Manager secret copy, diagnostic pagination, or manual creation/registration recovery by keyboard.
+- **Tasks**: T132, T138
 
 ### Measured Management action feedback
 - **Rule**: Every asynchronous administrative action must acknowledge within 100 ms; 95% finish within one second and longer operations show progress and a final result.
 - **Sources**: Constitution IX, FR-016, US2/AC5, SC-006, Management API UI behavior requirements.
 - **Occurrences**: `e2e/performance.spec.ts` measures sign-in, session check, invite, revoke, assignment, archive, a paged read and a filter. It omits sign-out, activation and recovery; member access and reinvite; team creation and rename; Staff Manager registration, revocation and diagnostics; media removal, email retry and settings. Background completion is not measured there.
-- **Tasks**: T133
+- **Later occurrences**: `e2e/performance.spec.ts` expanded the main walkthrough but omits clipboard, manual recovery, receipt rechecks and attempt diagnostic paging. `src/pages/StaffManagers.tsx` awaits clipboard access without pending feedback.
+- **Tasks**: T133, T137
 
 ### Deterministic default browser checks
 - **Rule**: Keep the automated browser checks deterministic and enabled; diagnose fixture or runtime failures instead of hiding them with retries.
 - **Sources**: Constitution VII, T131.
 - **Occurrences**: `e2e/administration.spec.ts` (“every page has no WCAG 2.2 AA violations”) reached “Session unavailable” on direct entry to Settings before the axe scan in the full suite, then passed three isolated repetitions. The original error context did not identify the failed request’s status or transport error.
-- **Tasks**: T134
+- **Later occurrences**: The direct Settings scan passed on four fresh runs, but the default suite is intermittent: in two back-to-back pairs of fresh runs, the second run of each failed in `e2e/performance.spec.ts` with settlement still pending at the five-second assertion deadline, while the first run of each pair passed. `ManagerRevocationSettlement.cs` sweeps every five seconds. The email dispatcher polling override is now bound and covered by `EmailConfigurationTests.cs`.
+- **Tasks**: T134, T136
 
 ### Restart recovery covers every analysis stage
 - **Rule**: Preserve each analysis stage and retained results across readiness after restart, and demonstrate continuing work within one minute.
@@ -35,3 +38,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 ## Round log
 
 - 2026-12-31 · Phase 11 · gaps 4 · settled 0 · new open decisions 0
+- 2026-12-31 · Phase 12 · gaps 3 · settled 2 · new open decisions 0
