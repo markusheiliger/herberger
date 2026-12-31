@@ -18,7 +18,7 @@ public sealed class EmailAndAuditEndpointsTests(PostgresFixture postgres, RustFs
         var failedId = Guid.NewGuid();
         await Seed.ExecuteAsync(factory, """
             INSERT INTO app.email_delivery (id, template, recipient, model, status, attempt_count, last_error, created_at)
-            VALUES (@failedId, 'job-failed', 'coach@example.org', '{}', 'failed', 4, 'The mail relay could not be reached.', now()),
+            VALUES (@failedId, 'job-failed', 'coach@example.org', '{}', 'failed', 4, 'Delivery uncertain', now()),
                    (gen_random_uuid(), 'invitation', 'other@example.org', '{}', 'sent', 1, NULL, now())
             """, new { failedId });
 
@@ -26,16 +26,40 @@ public sealed class EmailAndAuditEndpointsTests(PostgresFixture postgres, RustFs
         await _contract.AssertMatchesAsync(failed);
         var items = (await ManagementSession.JsonAsync(failed)).GetProperty("items");
         Assert.Equal(failedId, Assert.Single(items.EnumerateArray()).GetProperty("id").GetGuid());
-        Assert.Equal("The mail relay could not be reached.", items[0].GetProperty("lastError").GetString());
+        Assert.Equal("Delivery uncertain", items[0].GetProperty("lastError").GetString());
 
-        var retried = await session.SendAsync(HttpMethod.Post, $"/email-deliveries/{failedId}/retry");
+        var exact = await session.GetAsync($"/email-deliveries?deliveryId={failedId}");
+        await _contract.AssertMatchesAsync(exact);
+        Assert.Equal(failedId, Assert.Single((await ManagementSession.JsonAsync(exact)).GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+
+        var operationId = Guid.NewGuid();
+        var receiptPath = $"/email-deliveries/{failedId}/retries/{operationId}";
+        var retryPath = $"/email-deliveries/{failedId}/retry?operationId={operationId}";
+        var retried = await session.SendAsync(HttpMethod.Post, retryPath);
         await _contract.AssertMatchesAsync(retried);
         Assert.Equal(HttpStatusCode.Accepted, retried.StatusCode);
+        Assert.Equal(ManagementSession.Prefix + receiptPath, retried.Headers.Location?.OriginalString);
         Assert.Equal(("queued", 0), await Seed.QueryAsync<(string, int)>(factory, "SELECT status, attempt_count FROM app.email_delivery WHERE id = @failedId", new { failedId }));
+
+        foreach (var status in new[] { "queued", "sent", "failed" })
+        {
+            await Seed.ExecuteAsync(factory, "UPDATE app.email_retry_receipt SET status = @status WHERE email_delivery_id = @failedId", new { status, failedId });
+            var receipt = await session.GetAsync(receiptPath);
+            await _contract.AssertMatchesAsync(receipt);
+            Assert.Equal(status, (await ManagementSession.JsonAsync(receipt)).GetProperty("status").GetString());
+        }
+
+        var repeated = await session.SendAsync(HttpMethod.Post, retryPath);
+        Assert.Equal(HttpStatusCode.Accepted, repeated.StatusCode);
+        Assert.Equal(retried.Headers.Location, repeated.Headers.Location);
+        Assert.Equal("failed", (await ManagementSession.JsonAsync(await session.GetAsync(receiptPath))).GetProperty("status").GetString());
 
         var again = await session.SendAsync(HttpMethod.Post, $"/email-deliveries/{failedId}/retry");
         await _contract.AssertMatchesAsync(again);
         Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+        var unknown = await session.SendAsync(HttpMethod.Post, $"/email-deliveries/{Guid.NewGuid()}/retry?operationId={operationId}");
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        await _contract.AssertMatchesAsync(unknown);
     }
 
     [Fact]
@@ -69,6 +93,9 @@ public sealed class EmailAndAuditEndpointsTests(PostgresFixture postgres, RustFs
         var me = await session.GetAsync("/me");
         await _contract.AssertMatchesAsync(me);
         Assert.False((await ManagementSession.JsonAsync(me)).GetProperty("notificationEmailsEnabled").GetBoolean());
+        var enabled = await session.SendAsync(HttpMethod.Patch, "/me/notification-settings", new { enabled = true });
+        await _contract.AssertMatchesAsync(enabled);
+        Assert.True((await ManagementSession.JsonAsync(enabled)).GetProperty("notificationEmailsEnabled").GetBoolean());
     }
 
     private Task<PlatformFactory> CreateAsync() => PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
