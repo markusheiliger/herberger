@@ -15,13 +15,13 @@ CLIENT = "/api/client/v1"
 STAFF = "/api/staff/v1"
 
 
-def wait_for(description, probe, timeout=90):
+def wait_for(description, probe, timeout=90, interval=0.5):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if value := probe():
             return value
-        time.sleep(0.5)
-    raise RuntimeError(f"Timed out waiting for {description}")
+        time.sleep(interval)
+    raise TimeoutError(f"Timed out waiting for {description}")
 
 
 class Api:

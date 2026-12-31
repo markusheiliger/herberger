@@ -58,7 +58,7 @@ export default async function (token) {
         };
         video.addEventListener('error', failed, { once: true });
         const onFrame = (_, frame) => {
-          if (frame.mediaTime < target - 0.15 || video.seeking) {
+          if (Math.abs(frame.mediaTime - target) > 0.2 || video.seeking) {
             video.requestVideoFrameCallback(onFrame);
             return;
           }

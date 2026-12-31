@@ -25,10 +25,10 @@ provide them from a test-only credential store:
 
 ```bash
 scripts=src/platform/tests/integration/Herberger.Platform.IntegrationTests/performance
-HERBERGER_URL=https://localhost:<stamp-port> k6 run "$scripts/management-ui.js"
+HERBERGER_URL="https://localhost:${STAMP_PORT:?}" k6 run "$scripts/management-ui.js"
 # Apply each reference profile to the proxy, then run both commands for that profile.
-HERBERGER_URL=https://localhost:<proxy-port> k6 run "$scripts/media-range.js"
-HERBERGER_URL=https://localhost:<proxy-port> k6 run "$scripts/media-playback.js"
+HERBERGER_URL="https://localhost:${PROXY_PORT:?}" k6 run "$scripts/media-range.js"
+HERBERGER_URL="https://localhost:${PROXY_PORT:?}" k6 run "$scripts/media-playback.js"
 ```
 
 Set `HERBERGER_ADMIN_EMAIL` and `HERBERGER_ADMIN_PASSWORD` for Management and

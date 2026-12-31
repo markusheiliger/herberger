@@ -15,11 +15,22 @@ timeout --verbose --kill-after=30s 30m dotnet test --project src/platform/tests/
 dotnet test --project src/platform/tests/contract/Herberger.Platform.ContractTests --no-build
 npm --prefix src/platform/src/Herberger.Platform.ManagementUi test
 npm --prefix src/platform/src/Herberger.Platform.ManagementUi run e2e
+python3 src/platform/actions/test/performance.py
 ```
 
 The integration suite includes local Aspire orchestration, restart recovery and Compose stamp
-smoke checks. The Playwright suite includes axe and UI timing checks. T127 adds the separate
-Compose k6 performance run.
+smoke checks. The Playwright suite includes axe and UI timing checks. Follow the
+[AppHost certificate setup](../../src/Herberger.Platform.AppHost/README.md#development-prerequisites)
+before running integration tests.
+
+The Compose performance step needs Linux with Docker Compose and cgroup v2, FFmpeg, k6,
+OpenSSL, Python 3, and permission to use `nsenter` and `tc` in the disposable Toxiproxy
+container's network namespace (root or passwordless `sudo`). It uses the Chromium installed
+by Prepare, or `K6_BROWSER_EXECUTABLE_PATH` if set. The step provisions isolated loopback
+ports, test secrets and a local SMTP sink. It gates Management reads, range reads and
+browser playback and seeks under the two R16 network profiles, and enforces the Platform's
+1 GiB cgroup peak with two live media workers and ten distinct authenticated Staff Managers.
+An OOM or restart fails the step. The stamp and volumes are removed even on failure.
 
 Back to the [Platform CI actions](../README.md).
 
