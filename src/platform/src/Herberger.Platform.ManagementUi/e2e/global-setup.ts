@@ -14,7 +14,9 @@ export interface E2eState {
   postgres: StartedTestContainer;
   rustfs: StartedTestContainer;
   smtp: SmtpCapture;
+  init: ChildProcess;
   platform: ChildProcess;
+  secrets: string;
 }
 
 declare global {
@@ -23,7 +25,7 @@ declare global {
 
 /**
  * Runs the Platform as a stamp does (T053): PostgreSQL and RustFS in containers, runtime secrets in files, the
- * one-shot `initialize` step, then the Platform serving the built Management Web UI over HTTPS. The first
+ * supervised `initialize` step, and the Platform serving the built Management Web UI over HTTPS. The first
  * administrator and a coach are seeded through their real invitation emails, captured by a local SMTP server.
  * Set HERBERGER_E2E_BASE_URL to test an already running stamp instead.
  */
@@ -58,7 +60,8 @@ export default async function globalSetup(): Promise<void> {
   ]);
 
   const secrets = mkdtempSync(path.join(tmpdir(), 'herberger-e2e-'));
-  mkdirSync(secrets, { recursive: true });
+  const bootstrap = path.join(secrets, 'bootstrap');
+  mkdirSync(bootstrap);
   const certificatePassword = 'e2e-certificate';
   const certificate = path.join(secrets, 'tls_certificate');
   const exported = spawnSync('dotnet', ['dev-certs', 'https', '-ep', certificate, '-p', certificatePassword], {
@@ -80,7 +83,9 @@ export default async function globalSetup(): Promise<void> {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     ASPNETCORE_ENVIRONMENT: 'Production',
+    DOTNET_ENVIRONMENT: 'Production',
     HERBERGER_SECRETS_DIR: secrets,
+    Herberger__Bootstrap__Directory: bootstrap,
     Herberger__Https__Port: String(e2ePort),
     Herberger__PublicBaseUrl: baseURL,
     Herberger__Club__Name: 'E2E Club',
@@ -98,18 +103,20 @@ export default async function globalSetup(): Promise<void> {
     Herberger__Smtp__PollInterval: '00:00:01',
   };
 
-  const initialized = spawnSync('dotnet', [apiDll, 'initialize'], { cwd: apiDirectory, env, encoding: 'utf8' });
-  if (initialized.status !== 0) {
-    throw new Error(`initialize failed (exit ${initialized.status}):\n${initialized.stdout}\n${initialized.stderr}`);
-  }
-
+  const init = spawn('dotnet', [apiDll, 'supervise-initialize'], {
+    cwd: apiDirectory,
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
   const platform = spawn('dotnet', [apiDll], { cwd: apiDirectory, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '';
-  platform.stdout.on('data', (chunk: Buffer) => (output += chunk.toString()));
-  platform.stderr.on('data', (chunk: Buffer) => (output += chunk.toString()));
-  globalThis.herbergerE2e = { postgres, rustfs, smtp, platform };
+  for (const child of [init, platform]) {
+    child.stdout.on('data', (chunk: Buffer) => (output += chunk.toString()));
+    child.stderr.on('data', (chunk: Buffer) => (output += chunk.toString()));
+  }
+  globalThis.herbergerE2e = { postgres, rustfs, smtp, init, platform, secrets };
 
-  await waitUntilReady(platform, () => output);
+  await waitUntilReady(platform, init, () => output);
   await seed(smtp);
 }
 
@@ -123,11 +130,14 @@ function findApiDll(): string {
   throw new Error('The Platform is not built. Run `dotnet build` in src/platform first.');
 }
 
-async function waitUntilReady(platform: ChildProcess, output: () => string): Promise<void> {
+async function waitUntilReady(platform: ChildProcess, init: ChildProcess, output: () => string): Promise<void> {
   const deadline = Date.now() + 90_000;
   while (Date.now() < deadline) {
     if (platform.exitCode !== null) {
       throw new Error(`The Platform exited with ${platform.exitCode}:\n${output()}`);
+    }
+    if (init.exitCode !== null) {
+      throw new Error(`The initialization supervisor exited with ${init.exitCode}:\n${output()}`);
     }
     try {
       if ((await fetch(`${baseURL}/health/ready`)).ok) {
