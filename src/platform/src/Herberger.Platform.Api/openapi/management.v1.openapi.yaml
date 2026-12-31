@@ -705,10 +705,31 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /staff-managers/{id}:
+    get:
+      operationId: getStaffManager
+      summary: Read a registration and follow settlement independently of the revocation email.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The registration, without its secret.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffManager"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /staff-managers/{id}/revoke:
     post:
       operationId: revokeStaffManager
-      summary: Revoke a registration; ends its open attempts and emails its contact address (FR-038a).
+      summary: Revoke access immediately, settle open attempts in the background, and queue an email to the registered contact (FR-038a).
       parameters:
         - $ref: "#/components/parameters/Id"
       responses:
@@ -741,6 +762,50 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ManagerAttemptPage"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /job-attempts/{attemptId}/log:
+    get:
+      operationId: readJobAttemptLog
+      summary: Stream the private job log of an attempt to an administrator.
+      parameters:
+        - $ref: "#/components/parameters/AttemptId"
+      responses:
+        "200":
+          description: The UTF-8 job log, never an analysis artifact.
+          content:
+            text/plain:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
+  /job-attempts/{attemptId}/history:
+    get:
+      operationId: readJobAttemptHistory
+      summary: Read the attempt's trace ID, grouped progress and rejections, and one page of ordered events.
+      parameters:
+        - $ref: "#/components/parameters/AttemptId"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Attempt history, restricted to administrators.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AttemptHistory"
         "400":
           $ref: "#/components/responses/ValidationFailed"
         "401":
@@ -918,9 +983,13 @@ components:
         contactEmail:
           type: string
           format: email
+        registrationId:
+          type: string
+          format: uuid
+          description: Caller-generated ID for looking up a registration after an interrupted response. A duplicate returns 409 and never returns the secret again.
     StaffManager:
       type: object
-      required: [id, displayName, contactEmail, status, registeredAt]
+      required: [id, displayName, contactEmail, status, registeredAt, settlementStatus]
       properties:
         id:
           type: string
@@ -941,6 +1010,10 @@ components:
         lastSeenAt:
           type: [string, "null"]
           format: date-time
+        settlementStatus:
+          type: [string, "null"]
+          enum: [pending, retrying, completed, null]
+          description: Background settlement status after revocation. It does not report email delivery.
     StaffManagerRegistered:
       type: object
       required: [id, displayName, contactEmail, status, registeredAt, secret]
@@ -974,15 +1047,15 @@ components:
                 $ref: "#/components/schemas/StaffManager"
     ManagerAttempt:
       type: object
-      required: [id, jobId, jobKind, attemptNumber, claimedAt]
+      required: [attemptId, jobId, kind, attemptNumber, result, traceId, hasLog]
       properties:
-        id:
+        attemptId:
           type: string
           format: uuid
         jobId:
           type: string
           format: uuid
-        jobKind:
+        kind:
           type: string
           enum: [detection, render]
         attemptNumber:
@@ -1003,6 +1076,10 @@ components:
           enum: [succeeded, failed, expired, withdrawn, null]
         failureReason:
           type: [string, "null"]
+        traceId:
+          $ref: "#/components/schemas/AttemptTraceId"
+        hasLog:
+          type: boolean
     ManagerAttemptPage:
       allOf:
         - $ref: "#/components/schemas/PageInfo"
@@ -1013,6 +1090,68 @@ components:
               type: array
               items:
                 $ref: "#/components/schemas/ManagerAttempt"
+    AttemptTraceId:
+      type: string
+      pattern: "^[0-9a-f]{32}$"
+    AttemptHistory:
+      type: object
+      required: [traceId, progress, events, rejections, nextCursor]
+      properties:
+        traceId:
+          $ref: "#/components/schemas/AttemptTraceId"
+        progress:
+          type: object
+          required: [count]
+          properties:
+            count:
+              type: integer
+              minimum: 0
+            firstAt:
+              type: [string, "null"]
+              format: date-time
+            lastAt:
+              type: [string, "null"]
+              format: date-time
+            lastPercent:
+              type: [integer, "null"]
+              minimum: 0
+              maximum: 100
+        events:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            required: [kind, occurredAt, detail]
+            properties:
+              kind:
+                type: string
+                enum: [claimed, upload-started, upload-completed, expired, outcome]
+              occurredAt:
+                type: string
+                format: date-time
+              detail:
+                type: [object, "null"]
+                description: Platform-defined event details, never Staff-authored text.
+        rejections:
+          type: array
+          items:
+            type: object
+            required: [errorType, count, firstAt, lastAt]
+            properties:
+              errorType:
+                type: string
+                format: uri
+              count:
+                type: integer
+                minimum: 1
+              firstAt:
+                type: string
+                format: date-time
+              lastAt:
+                type: string
+                format: date-time
+        nextCursor:
+          type: [string, "null"]
     Problem:
       description: An RFC 9457 problem document (contracts/http-conventions.md § Errors). It never contains stack traces, SQL, object-store keys or other members' data.
       type: object
@@ -1333,6 +1472,13 @@ components:
         enabled:
           type: boolean
   parameters:
+    AttemptId:
+      name: attemptId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     Limit:
       name: limit
       in: query
