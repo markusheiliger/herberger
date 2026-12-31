@@ -37,7 +37,8 @@ Three sections, from `templates/learnings-template.md`:
 - **Open spec decisions**: questions no source document answers, with the quality word, the
   requirement, the evidence and a recommended reviewer command. On GitHub, the implement workflow
   opens one review thread per unanswered decision before it marks the pull request ready for review,
-  showing that command ready to paste; the pull request stays a draft until every decision is settled. The spec is not edited after handover, because that would
+  showing that command ready to paste; the pull request stays a draft until every decision is
+  settled. The spec is not edited after handover, because that would
   make it stale: the reviewer replies `/answer <text>` (recorded under the decision as
   `- **Answer**: …`), `/task <change>` (a review task that changes code, never a spec document) or
   `/issue <title>` (a follow-up spec with a `## Supersedes` section), and resolves the thread; the
@@ -63,6 +64,14 @@ steps and applies the guidance whose situation matches the spec at hand:
 The file is never a source of requirements. Without it, the four commands behave as without the
 preset. Edit it by hand only when no Learn run is in progress; a run whose base it changed refuses
 to publish, and the next run compiles again on top of the edit.
+
+## Dependency order
+
+Implementation on GitHub runs `tasks.md` one phase at a time. Independent of the project learnings,
+`/speckit-tasks` orders tasks so that none depends on a task in a later phase (a shared schema,
+contract path or service goes into the earliest phase that needs it) and, within a phase, lists
+each task after the tasks it needs. `/speckit-analyze` reports a task that depends on a later phase
+as HIGH and one that depends on a later task of its own phase as MEDIUM, naming both tasks.
 
 ## Install and update
 
