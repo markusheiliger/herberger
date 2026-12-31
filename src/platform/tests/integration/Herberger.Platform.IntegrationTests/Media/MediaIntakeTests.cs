@@ -75,6 +75,22 @@ public sealed class MediaIntakeTests(PostgresFixture postgres, RustFsFixture obj
     }
 
     [Fact]
+    public async Task A_clip_over_the_duration_limit_is_rejected_with_a_next_step()
+    {
+        await using var factory = await PlatformFactory.CreateAsync(
+            postgres, objectStore, SmtpCaptureServer.UnreachablePort(),
+            new Dictionary<string, string?> { ["Herberger:Media:MaxDurationSeconds"] = "1" });
+        var (client, matchId) = await UploadSessionTests.CoachWithMatchAsync(factory);
+        using var _ = client;
+        var clip = await GenerateClipAsync("mkv", "-c:v", "libx264", "-pix_fmt", "yuv420p");
+        var completed = await client.UploadVideoAsync(matchId, "long.mkv", clip);
+        var video = await WaitForInspectionAsync(client, (await ManagementSession.JsonAsync(completed)).GetProperty("videoId").GetGuid());
+
+        Assert.Equal("rejected", video.GetProperty("inspectionState").GetString());
+        Assert.Contains("Split it into shorter parts", video.GetProperty("rejectionReason").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_file_that_is_not_video_is_rejected()
     {
         await using var factory = await CreateAsync();
