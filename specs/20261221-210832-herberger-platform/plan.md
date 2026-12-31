@@ -42,6 +42,9 @@ Management Web UI.
 - **Data and storage**: Dapper and Npgsql; FluentMigrator (R12); AWSSDK.S3 (R5).
 - **Email**: MailKit and Fluid (R11).
 - **Development**: Aspire (AppHost and ServiceDefaults with OpenTelemetry).
+- **Observability**: OpenTelemetry logs, metrics and traces with W3C Trace Context; JSON logs on
+  standard output by default, OTLP export only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (R13,
+  R19).
 - **Web UI**: React, React Router and Vite (R14).
 
 **Storage**: PostgreSQL (`app` and `wfc` schemas) and RustFS as the default
@@ -78,7 +81,7 @@ production/development .NET projects, a separate React/Vite Management Web UI, t
 test projects, two shared OpenAPI contracts and a Compose stamp.
 
 All Technical Context items are resolved; none still needs clarification. See
-[research.md](research.md) R1–R18.
+[research.md](research.md) R1–R19.
 
 ## Constitution Check
 
@@ -94,7 +97,10 @@ All Technical Context items are resolved; none still needs clarification. See
 | VI. Code Quality | **Build checks**: analyzers with warnings as errors, `.editorconfig`, `dotnet format`, ESLint, Prettier and `tsc` (R15). One area per project (R1). **Documentation**: contracts are documented where they are defined (OpenAPI). **Errors**: handled through problem documents (R13). | Pass |
 | VII. Testing Standards | **Real dependencies**: unit tests for domain rules; integration tests against real PostgreSQL and RustFS. **Contract tests** for every interface another component consumes (Client, Staff and Management APIs). **Deterministic**: tests use `FakeTimeProvider` and no external network. **Before merge**: the full suite passes; every check runs through `src/platform/actions/{prepare,build,test}`, on its own or in any pipeline (R15). **Tasks** are completable without a person; SC-002, the assistive-technology review of SC-007 and SC-008 are release acceptance checks ([quickstart](quickstart.md) §7), each stating why a person is needed, carried out at the Release level and never blocking a merge; R17 states the automated evidence before merge. The full integration suite must finish within its time budget (R17). | Pass |
 | VIII. User Experience Consistency | **Shared conventions**: `docs/ux-conventions.md` defines terms and patterns shared with the Client (R14). **UX targets**: immediate feedback and final states, WCAG 2.2 AA checked with axe on every page, a keyboard-only test of every administrative task in the default test suite, and user-safe error text (FR-015 to FR-017; R18). | Pass |
-| IX. Performance Requirements | **Targets** stated above and measured automatically with k6 and Playwright timings, failing the test run when missed; media targets under both reference network profiles on the Compose stamp (R15, R16). **Bounded work**: lists use keyset pagination with at most 100 items; media streams. **Job resources**: jobs declare CPU, memory and GPU needs, and unmet needs fail explicitly (FR-028a). | Pass |
+| IX. Performance Requirements | **Targets** stated above and measured automatically with k6 and Playwright timings, failing the test run when missed; media targets under both reference network profiles on the Compose stamp (R15, R16). **Bounded work**: lists use keyset pagination with at most 100 items; media streams. **Job resources**: jobs declare CPU, memory and GPU needs, and unmet needs fail explicitly (FR-028a). **Club network**: media latency on a club's own network is a release acceptance check (quickstart §8, R17), never a merge gate. | Pass |
+| X. Simplicity | **No speculative structure**: every project, endpoint and setting serves a requirement in this spec. **Direct use**: ASP.NET Core, Identity (with Dapper stores), YARP, Workflow Core and AWSSDK.S3 are used directly; the Dapper command and query classes are the structure Technology Constraints prescribes. **One model per concept**: Domain entities are the single model; Persistence maps rows straight to them, and API request and response types exist only at the HTTP boundary (Principle I). **Additional projects**: Domain, Processing and Email are justified in Complexity Tracking. | Pass |
+| XI. Observability | **Structured logs**: OpenTelemetry logs, metrics and traces through ServiceDefaults, written as JSON to standard output and exported over OTLP only when the operator configures an endpoint, with secrets and tokens redacted (R9, R13, R18). **Correlation**: W3C Trace Context; each job attempt has a trace ID that the claim returns and that the Staff Manager and job send on every Staff API call, so Platform and Staff entries share one ID (contracts/staff-api.md). **Health**: `/health/live` and `/health/ready`, readiness gated on initialization (FR-039). **Job diagnosis**: an attempt's failure reason, its admin-only log artifact and its history (events, progress reports grouped into one entry, and rejected calls grouped by error type) are readable in Management without shell access to the Staff machine or the stamp's host (FR-033, research R19). | Pass |
+| Technology Constraints | PostgreSQL, Dapper with CQRS, FluentMigrator, RustFS, Workflow Core, Compose with key-per-file secrets and a Linux image, and OpenTelemetry with W3C Trace Context, as recorded. Workflow Core's PostgreSQL provider uses EF Core internally; this is a library dependency, not Platform data access. | Pass |
 
 **Post-design re-check** (after Phase 1): **Pass**. The [data model](data-model.md) and
 [contracts](contracts/) introduce no new service, store or component dependency, and keep
@@ -102,7 +108,12 @@ All Technical Context items are resolved; none still needs clarification. See
 container beyond the four documented ones. The only layout change is the three libraries from
 R1, which extend the existing one-area-per-project pattern. The R17 decisions and R18 rules
 change contract details and add the `sending` email state, but no service, store or
-dependency. This is not a constitution deviation, so Complexity Tracking stays empty.
+dependency. Simplicity (X) holds: the three new libraries are justified in Complexity Tracking.
+Observability (XI) adds the attempt trace ID, the admin-only `job-log` artifact and the attempt
+history with progress reports grouped on the attempt and grouped
+rejections from the job or the claim-holding Manager (research R19) to the data model and the Staff and Management
+contracts, and an optional OTLP endpoint to the operations contract (R13), but no service or
+store.
 
 ## Project Structure
 
@@ -111,7 +122,7 @@ dependency. This is not a constitution deviation, so Complexity Tracking stays e
 ```text
 specs/20261221-210832-herberger-platform/
 ├── plan.md              # This file
-├── research.md          # Phase 0 decisions R1–R18
+├── research.md          # Phase 0 decisions R1–R19
 ├── data-model.md        # Entities, states and authorization rules
 ├── quickstart.md        # Validation guide
 ├── contracts/
@@ -183,4 +194,8 @@ because this is the first code in the repository; the Client and Staff will reus
 
 ## Complexity Tracking
 
-No constitution violations.
+| Addition | Why needed | Simpler alternative rejected because |
+|---|---|---|
+| `Herberger.Platform.Domain` project | Access, state and notification rules must be unit-tested without infrastructure (Principle VII) and shared by Api, Processing and Email. | Keeping them in `Api`: Processing and Email would then depend on the web host, and the rules could not be tested in isolation. |
+| `Herberger.Platform.Processing` project | Workflows, claim expiry and FFmpeg supervision are one area that runs in the background, separate from HTTP handling. | Keeping them in `Api`: one project would own HTTP and background processing, two responsibilities (Principle VI, `src/platform/src/README.md`). |
+| `Herberger.Platform.Email` project | The outbox dispatcher, MailKit and templates are one area used by Api and Processing. | Keeping it in `Persistence` or `Api`: either would gain a second responsibility (Principle VI) and a MailKit dependency it does not otherwise need. |

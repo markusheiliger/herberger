@@ -56,6 +56,13 @@ is changed.
 - Q: Can members turn off the notification emails they receive? → A: Yes; each member can turn notification emails on or off; invitations and account recovery are always sent.
 - Q: Can one club member be both a club administrator and a coach, using one account? → A: Yes; administrator access is a flag on top of coaching. Any member coaches the teams they are assigned to, and administrators additionally use the Management Web UI.
 
+### Session 2026-12-31
+
+- Q: When a job attempt fails, which of the Platform's own log entries for that attempt should administrators be able to read in the Management Web UI? → A: An attempt history kept in the database (claim, each progress report, uploads, claim expiry, the outcome, and every request the Platform rejected for the attempt with its error type), shown to administrators with the trace ID next to the job log and deleted with the video. (Refined by the answers below: rejected requests and progress reports are grouped.)
+- Q: How should an attempt's history stay bounded when a faulty or hostile job sends many rejected requests? → A: Rejected requests are grouped per attempt and error type, with a count and the first and last time; all other events stay individual entries.
+- Q: How should the Platform record a job's progress reports in the attempt's history? → A: As one grouped entry per attempt with a count, the first and last time, and the last reported percentage; the claim, uploads, claim expiry and the outcome stay individual entries.
+- Q: Should requests the Platform rejects from a Staff Manager about an attempt also appear in that attempt's history? → A: Yes, only from the Manager holding the claim, grouped by error type like the job's rejections; calls naming an attempt the Manager does not hold go to the access-denial audit.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Operator Brings a Club Stamp Online Safely (Priority: P1)
@@ -415,7 +422,16 @@ Management Web UI and Client contract against it.
 - **FR-033**: Workflow stage, last change time, failure reason and results MUST be visible to
   authorized coaches for their matches. Administrators MUST see the stage, last change time,
   failure reason and each result's kind and size for the whole club; reviewing result content
-  stays in the desktop Client (FR-013).
+  stays in the desktop Client (FR-013). Administrators MUST also be able to read the log a job
+  attempt uploaded, and the attempt's history, without access to the Staff machine or the
+  stamp's host; coaches never see either (constitution Principle XI). The history records the
+  claim, each upload, claim expiry and the outcome as individual entries. It groups the
+  attempt's progress reports into one entry with a count, the first and last time and the last
+  reported percentage, and groups the requests the Platform rejected for the attempt (made with
+  the job's credential or by the Manager holding the claim) by error
+  type, with a count and the first and last time, so a job reporting often or retrying a
+  rejected request cannot grow it without bound. It
+  is kept under the attempt's trace ID and removed with the video (FR-026).
 
 #### Operation
 
@@ -516,6 +532,8 @@ Principle V.
 - **Job**: One unit of work within a workflow (detection or render); has a state (available,
   claimed, succeeded, failed, withdrawn), declared resource needs, the claiming Manager, claim
   expiry and attempt count.
+- **Job Attempt**: One claim of a job by a Manager; has its trace ID, outcome and failure
+  reason, an optional uploaded job log, and its history of Platform-recorded events (FR-033).
 - **Staff Manager Registration**: A trusted contributor's Manager that may discover and claim
   jobs; has the contributor's contact email address; may be active or revoked.
 - **Job Credential**: A short-lived credential scoped to exactly one claimed job.

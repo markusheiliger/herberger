@@ -130,12 +130,12 @@ A fixture belonging to a team.
 
 ## Upload Session
 
-A resumable upload of a video or a job artifact (research R5).
+A resumable upload of a video, a job artifact or a job log (research R5, R19).
 
 | Field | Type | Rules |
 |---|---|---|
 | `id` | uuid | |
-| `purpose` | enum `video` \| `artifact` | |
+| `purpose` | enum `video` \| `artifact` \| `job-log` | |
 | `owner_member_id` / `owner_job_attempt_id` | uuid | Exactly one is set |
 | `target_key` | text | The object-store key; never returned to callers |
 | `s3_upload_id` | text | Internal |
@@ -253,11 +253,16 @@ One claim of a job by a Staff Manager.
 | `manager_id` | uuid → Staff Manager Registration | |
 | `credential_hash` | bytea | The job credential's hash (research R3) |
 | `claimed_at` | timestamptz | |
+| `trace_id` | text | W3C trace ID (32 lowercase hex characters) generated when the attempt is claimed; every Platform log entry for the attempt carries it (Principle XI, research R19) |
+| `first_progress_at` | timestamptz | Time of the first progress report; null before it (FR-033) |
 | `last_progress_at` | timestamptz | Each progress report renews the claim |
-| `progress_percent` | smallint | 0–100, optional |
+| `progress_report_count` | integer | ≥ 0; incremented by each progress report. With `first_progress_at`, `last_progress_at` and `progress_percent` it is the attempt history's grouped progress entry (FR-033) |
+| `progress_percent` | smallint | 0–100, optional; the last reported percentage |
 | `ended_at` | timestamptz | Once set, ordinary job access ends; only stored-outcome replay may remain |
 | `result` | enum `succeeded` \| `failed` \| `expired` \| `withdrawn` | Null while running |
 | `outcome_payload` | jsonb | The first reported outcome; a duplicate report returns it (FR-031) |
+| `log_object_key` | text | Private; set when the attempt's `job-log` upload completes; at most one per attempt (research R19) |
+| `log_size_bytes` | bigint | Size of the job log, at most 10 MiB |
 
 **Rules**: A claim expires when `last_progress_at` (or `claimed_at` before the first report)
 is 5 minutes old (FR-030). Ordinary access requires an open, unexpired attempt and is scoped
@@ -265,7 +270,44 @@ to that attempt's job (FR-029). After the attempt ends, only the mapped `POST /a
 can accept the credential to replay an existing `outcome_payload`. Replay returns the stored
 outcome unchanged and does not advance the workflow (FR-031). Replay also works after the
 analysis was withdrawn (User Story 5, scenario 6). See the
-[Staff credential lifetime contract](contracts/staff-api.md#credential-lifetime).
+[Staff credential lifetime contract](contracts/staff-api.md#credential-lifetime). A job log is
+removed with the analysis's other stored objects when its video is deleted (FR-026).
+
+## Job Attempt Event
+
+One entry in an attempt's history (FR-033, research R19). Only administrators read it.
+
+| Field | Type | Rules |
+|---|---|---|
+| `id` | bigint | Ordered per attempt |
+| `attempt_id` | uuid → Job Attempt | |
+| `kind` | enum `claimed` \| `upload-started` \| `upload-completed` \| `expired` \| `outcome` | Progress reports are not events; they are grouped on the Job Attempt (FR-033) |
+| `occurred_at` | timestamptz | |
+| `detail` | jsonb | Fixed fields per kind (upload purpose and size, outcome result and failure reason); never free text from Staff (research R17) |
+
+**Rules**: Written in the same transaction as the change it records, so the history never
+disagrees with the attempt. Removed with the attempt's job log when the video is deleted
+(FR-026).
+
+## Job Attempt Rejection
+
+Requests the Platform rejected for one attempt, grouped by error type so a retrying job or
+Manager cannot grow the history without bound (FR-033).
+
+| Field | Type | Rules |
+|---|---|---|
+| `attempt_id` | uuid → Job Attempt | Part of the key |
+| `error_type` | text | The problem document's `type` (research R13); part of the key |
+| `count` | integer | Incremented on each rejection |
+| `first_at` | timestamptz | |
+| `last_at` | timestamptz | |
+
+**Rules**: At most one row per attempt and error type, updated with a single upsert per
+rejection. A request is attributed to an attempt only when its job credential identifies
+one, or when it comes from the authenticated Manager whose `manager_id` holds the attempt it
+names (for example a rejected claim release). Rejections without an attempt, including a
+Manager naming an attempt it does not hold, are covered by the access-denial audit (FR-005). Removed
+with the video (FR-026).
 
 ## Artifact
 
@@ -413,6 +455,8 @@ erDiagram
     STAFF_MANAGER_REGISTRATION ||--o{ JOB_ATTEMPT : claims
     ANALYSIS ||--o{ ARTIFACT : produces
     JOB_ATTEMPT ||--o{ ARTIFACT : uploads
+    JOB_ATTEMPT ||--o{ JOB_ATTEMPT_EVENT : records
+    JOB_ATTEMPT ||--o{ JOB_ATTEMPT_REJECTION : groups
     MEMBER ||--o{ ANALYSIS : requests
     MEMBER ||--o{ MEMBER_TOKEN : has
     MEMBER ||--o{ MEMBER_REFRESH_TOKEN : has

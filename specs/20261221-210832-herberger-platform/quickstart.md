@@ -62,6 +62,7 @@ npm --prefix src/platform/src/Herberger.Platform.ManagementUi run e2e   # Playwr
 | A job credential replays its stored outcome after the analysis was withdrawn; every other call with it gets `401` | User Story 5, scenario 6 | contract |
 | Revoking a Manager queues the revocation email and makes its open credentials fail | FR-038a, User Story 5, scenario 2 | integration |
 | A job reported with `resourceNeedsUnmet` is recorded as a failure | FR-028a | contract |
+| A failed attempt's job log and history are readable by an administrator, with its trace ID; repeated progress reports appear as one entry with their count and last percentage; repeated rejected calls of one error type, from the job or the Manager holding the claim, appear as one entry with their count; a rejected call from another Manager appears only in the access-denial audit; a coach and the job credential are denied | FR-033, research R19 | contract |
 | Management Web UI tasks are completed by keyboard only, with axe reporting no violations | SC-007 | e2e |
 
 The keyboard-only walkthrough runs in the default suite with deterministic fixtures (research
@@ -167,7 +168,7 @@ are understandable.
 2. Stop the timer when `/health/ready` reports `ready`.
 3. Pass when the operator reaches ready in under 30 minutes.
 
-| Date | Reviewer | Machine and Docker version | Time to ready | Result |
+| Date | Checked by | Machine and Docker version | Time to ready | Result |
 |---|---|---|---|---|
 | | | | | |
 
@@ -179,10 +180,9 @@ error text can only be judged by a person; axe and the keyboard-only tests (§2)
 1. Review every Management Web UI page against `docs/ux-conventions.md` and WCAG 2.2 Level AA,
    including what axe cannot check: meaningful focus order, understandable labels and error
    text, and use with a screen reader.
-2. Complete each administrative task by keyboard alone.
-3. Pass when no WCAG 2.2 AA failure remains; record each finding in the release checklist.
+2. Pass when no WCAG 2.2 AA failure remains; record each finding in the release checklist.
 
-| Date | Reviewer | Browser and assistive technology | Findings | Result |
+| Date | Checked by | Browser and assistive technology | Findings | Result |
 |---|---|---|---|---|
 | | | | | |
 
@@ -196,7 +196,7 @@ needs no assistance; the administration e2e tests (§2) prove that it works.
    revoke the member's access. Count only active time.
 3. Pass when the three steps take under 3 minutes in total without assistance.
 
-| Date | Reviewer | Administrator | Combined active time | Result |
+| Date | Checked by | Administrator | Combined active time | Result |
 |---|---|---|---|---|
 | | | | | |
 

@@ -311,9 +311,13 @@ integration test before it is relied on (constitution Principle IV).
   audits out-of-scope artifact upload references. It returns a non-disclosing `409 conflict`
   without distinguishing a missing upload from one outside the attempt's scope. Aspire
   service defaults provide OpenTelemetry logs, metrics and traces, plus `/health/live` and
-  `/health/ready` checks.
+  `/health/ready` checks. In production, logs are written as structured JSON to standard
+  output; OTLP export of logs, metrics and traces is enabled only when the operator sets
+  `OTEL_EXPORTER_OTLP_ENDPOINT` ([operations](contracts/operations.md#configuration-environment)).
+  Secrets, credentials and media content are never logged.
 - **Rationale**: This meets FR-005 and FR-017 and the constitution's rule against exposing
-  internal details. Standard telemetry supports operators without adding a service.
+  internal details. Standard telemetry supports operators without adding a service: a stamp
+  needs no collector, and an operator who runs one points the Platform at it.
 - **Alternatives considered**: Logging denials only: rejected because administrators could not
   review them in the Web UI.
 
@@ -553,3 +557,47 @@ them when it is built rather than in a later pass.
   each task avoids reworking every endpoint and screen after the fact.
 - **Alternatives considered**: Leaving them to convergence after implementation: rejected
   because that turns into one round per occurrence across the whole feature.
+
+## R19. Job correlation and diagnosis
+
+- **Decision**: Each job attempt gets a W3C trace ID when it is claimed, stored as
+  `JobAttempt.trace_id` and returned by the claim and by `GET /job`. The Staff Manager and the
+  job send it as `traceparent` on every Staff API call, and the Platform writes every log entry
+  for the attempt under it, also when a call omits or changes the header
+  ([Staff API: Correlation](contracts/staff-api.md#correlation)).
+- **Rationale**: Principle XI requires one correlation ID across the Platform, Staff Manager
+  and Staff jobs. W3C Trace Context needs no shared infrastructure across machines and matches
+  the OpenTelemetry logs and traces the Platform already writes (T034).
+- **Alternatives considered**: The attempt ID as correlation ID: rejected because
+  OpenTelemetry tooling does not understand it, so traces and logs would not line up. A
+  Platform-only trace: rejected because it does not reach the Staff logs.
+- **Decision (job logs)**: A job may upload one log per attempt (`job-log`, `text/plain`, at
+  most 10 MiB) through the existing upload sessions before reporting its outcome. The Platform
+  stores it privately with the attempt; only administrators read it in Management, next to the
+  attempt's failure reason and trace ID. Outcome reports still carry no free text (R17).
+- **Rationale**: Principle XI requires a job failure's correlated logs to be retrievable through
+  the Platform. Tool errors need their actual output, and a separate private object reaches
+  neither coaches nor outcome reports.
+- **Alternatives considered**: Structured diagnostic events with fixed codes: rejected because
+  codes cannot explain unexpected tool errors. Platform-side logs only: rejected because a
+  failure inside the job would still need the Staff machine.
+- **Decision (attempt history)**: The Platform records each attempt's history in the database
+  (`job_attempt_event`): the claim, each upload, claim expiry and the outcome, written in the
+  same transaction as the change. Progress reports are grouped on the attempt itself
+  (`progress_report_count`, `first_progress_at`, `last_progress_at`, `progress_percent`), which
+  the claim renewal already updates. Rejected calls made with the job credential, or by the
+  Manager holding the claim, are grouped per attempt and problem `type`
+  (`job_attempt_rejection`) with a count and the first and last time; a Manager naming an
+  attempt it does not hold goes to the access-denial audit instead. Administrators read it with the trace ID next to the job log
+  (`GET /job-attempts/{attemptId}/history`). It is removed with the video (FR-026, FR-033).
+- **Rationale**: Principle XI requires the Platform's own entries for a failure to be
+  readable without shell access to the stamp. The database already holds these events, so the
+  history needs no log store; grouping progress reports and rejections keeps it bounded
+  however often a job reports or retries a rejected call (Principle IX). Grouping progress on
+  the attempt row keeps one representation of progress (Principle X). Only the claim holder's
+  rejections enter a history, so another Manager cannot write into it.
+- **Alternatives considered**: Reading container output on the host: rejected because it needs
+  shell access. A log store inside the stamp: rejected because it adds a component (Principle
+  X). One event per progress report: rejected because a job may report as often as it likes.
+  Individual rejection rows with a cap: rejected because a cap drops the most recent
+  failures, which matter most.

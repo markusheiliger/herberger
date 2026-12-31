@@ -64,6 +64,7 @@ names the secret but never shows its value (User Story 1, scenario 3).
 | `Herberger__Jobs__Detection__CpuCores`, `__MemoryMib`, `__RequiresGpu`; the same under `Herberger__Jobs__Render__` | No (detection `4`, `8192`, `false`; render `2`, `4096`, `false`) | The resource needs declared on new jobs, which Staff Managers match against their machine (FR-028a). No GPU setup is qualified as supported, so no job requires one by default. |
 | `Herberger__ReverseProxy__Trusted` | No | Accept forwarded headers from the operator's proxy |
 | `Herberger__ReverseProxy__TrustedPeer` | In trusted reverse-proxy mode | The single immediate proxy IP address as seen by the Platform; only this peer's forwarded headers are accepted |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | No | Exports OpenTelemetry logs, metrics and traces over OTLP to the operator's collector. Without it, the Platform and the one-shot commands write structured JSON logs to standard output only, readable with `docker compose logs` (research R13). |
 
 The Management UI and Platform APIs must be served from the root of the public origin, even behind
 a proxy. A port and a single trailing slash are allowed; path prefixes, credentials, queries, and
