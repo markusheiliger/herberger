@@ -19,7 +19,7 @@ public enum ClaimStatus
     Conflict,
 }
 
-public sealed record ClaimResult(ClaimStatus Status, Guid AttemptId, DateTimeOffset ClaimExpiresAt);
+public sealed record ClaimResult(ClaimStatus Status, Guid AttemptId, DateTimeOffset ClaimExpiresAt, string? TraceId);
 
 /// <summary>The data of a <see cref="JobCoordinator.AttemptEndedEvent"/>, keyed by the job's ID.</summary>
 public sealed record AttemptEndedData(Guid AttemptId, string Result);
@@ -45,33 +45,34 @@ public sealed partial class JobCoordinator(
     {
         var now = time.GetUtcNow();
         var attemptId = Ids.New(time);
-        var status = await database.WriteAsync(
+        var (status, traceId) = await database.WriteAsync<(ClaimStatus, string?)>(
             async session =>
             {
                 var row = await new GetJobForUpdateQuery(jobId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
                 if (row is null)
                 {
-                    return ClaimStatus.NotFound;
+                    return (ClaimStatus.NotFound, null);
                 }
 
                 var claimed = row.ToJob().Claim();
                 if (!claimed.IsSuccess)
                 {
-                    return ClaimStatus.Conflict;
+                    return (ClaimStatus.Conflict, null);
                 }
 
-                if (!await new ClaimJobCommand(jobId, row.Version, claimed.Value, attemptId, managerId, credentialHash, now)
-                    .ExecuteAsync(session, cancellationToken).ConfigureAwait(false))
+                var traceId = await new ClaimJobCommand(jobId, row.Version, claimed.Value, attemptId, managerId, credentialHash, now)
+                    .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+                if (traceId is null)
                 {
-                    return ClaimStatus.Conflict;
+                    return (ClaimStatus.Conflict, null);
                 }
 
                 var stage = row.ToJob().Kind == JobKind.Detection ? AnalysisStage.Detecting : AnalysisStage.Rendering;
                 await AdvanceAsync(session, row.AnalysisId, stage, now, cancellationToken).ConfigureAwait(false);
-                return ClaimStatus.Claimed;
+                return (ClaimStatus.Claimed, traceId);
             },
             cancellationToken).ConfigureAwait(false);
-        return new ClaimResult(status, attemptId, JobAttempt.ExpiresAt(now, null));
+        return new ClaimResult(status, attemptId, JobAttempt.ExpiresAt(now, null), traceId);
     }
 
     /// <summary>Releases a Manager's own open claim; it counts as a failed attempt. Returns false when there is no such claim.</summary>
@@ -149,37 +150,30 @@ public sealed partial class JobCoordinator(
     }
 
     /// <summary>
-    /// Revokes a registration: ends every open attempt it claimed as failed, which invalidates their credentials,
-    /// and queues the revocation email to its contact address (User Story 5 scenario 2, FR-038a). Returns false
-    /// when the registration doesn't exist or was already revoked.
+    /// Revokes access immediately, queues a revocation email, and marks open attempts for background settlement.
     /// </summary>
     public async Task<bool> RevokeManagerAsync(Guid managerId, Guid revokedBy, CancellationToken cancellationToken)
     {
         var now = time.GetUtcNow();
-        var (revoked, ended) = await database.WriteAsync<(bool Revoked, IReadOnlyList<EndedAttempt> Ended)>(
+        return await database.WriteAsync(
             async session =>
             {
-                var manager = await new GetManagerQuery(managerId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-                var attempts = manager is null
-                    ? null
-                    : await new RevokeManagerCommand(managerId, revokedBy, JobAttempt.RevokedReason, now).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
-                if (attempts is null)
+                if (await new RevokeManagerCommand(managerId, revokedBy, now).ExecuteAsync(session, cancellationToken).ConfigureAwait(false) == 0)
                 {
-                    return (false, []);
+                    return false;
                 }
 
+                var manager = await new GetManagerQuery(managerId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false)
+                    ?? throw new InvalidOperationException("The revoked registration no longer exists.");
                 await outbox.EnqueueAsync(
                     session,
                     EmailTemplate.ManagerRevoked,
-                    NotificationRules.ManagerRevokedRecipient(manager!.ContactEmail),
+                    NotificationRules.ManagerRevokedRecipient(manager.ContactEmail),
                     new Dictionary<string, string?> { ["managerName"] = manager.DisplayName },
                     cancellationToken).ConfigureAwait(false);
-                var settled = await SettleAsync(session, attempts, AttemptResult.Failed, JobAttempt.RevokedReason, cancellationToken).ConfigureAwait(false);
-                return (true, settled);
+                return true;
             },
             cancellationToken).ConfigureAwait(false);
-        await PublishAsync(ended, AttemptResult.Failed).ConfigureAwait(false);
-        return revoked;
     }
 
     private async Task<IReadOnlyList<EndedAttempt>> SettleAsync(

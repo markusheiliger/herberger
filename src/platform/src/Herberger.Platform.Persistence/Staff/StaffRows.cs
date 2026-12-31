@@ -23,6 +23,8 @@ public sealed record StaffManagerRow
     public DateTimeOffset? RevokedAt { get; init; }
 
     public DateTimeOffset? LastSeenAt { get; init; }
+
+    public string? SettlementStatus { get; init; }
 }
 
 /// <summary>A job (data-model.md Job).</summary>
@@ -92,6 +94,8 @@ public sealed record JobAttemptRow
     public Guid AnalysisId { get; init; }
 
     public string TraceId { get; init; } = string.Empty;
+
+    public string? LogObjectKey { get; init; }
 
     public bool ManagerActive { get; init; }
 
