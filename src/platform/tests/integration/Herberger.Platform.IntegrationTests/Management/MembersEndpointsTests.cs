@@ -15,6 +15,66 @@ public sealed class MembersEndpointsTests(PostgresFixture postgres, RustFsFixtur
 {
     private static readonly ResponseSchemaValidator _contract = ResponseSchemaValidator.Management;
 
+    [Fact]
+    public async Task Creation_id_is_used_and_revoked_member_is_readable_but_not_eligible()
+    {
+        await using var factory = await CreateAsync();
+        using var session = await ManagementSession.SignInAsync(factory, await Seed.MemberAsync(factory, "Ada Admin", true));
+        var creationId = Guid.NewGuid();
+        var path = $"/members/{creationId}";
+        var created = await session.SendAsync(HttpMethod.Post, "/members/invitations",
+            new { creationId, email = "original@example.org", displayName = "Original" });
+        await _contract.AssertMatchesAsync(created);
+        Assert.Equal(creationId, (await ManagementSession.JsonAsync(created)).GetProperty("id").GetGuid());
+        Assert.Equal(ManagementSession.Prefix + path, created.Headers.Location?.OriginalString);
+        var duplicate = await session.SendAsync(HttpMethod.Post, "/members/invitations",
+            new { creationId, email = "different@example.org", displayName = "Different" });
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+        await _contract.AssertMatchesAsync(duplicate);
+        var revoked = await session.SendAsync(HttpMethod.Post, path + "/revoke", ifMatch: 1);
+        Assert.Equal(HttpStatusCode.OK, revoked.StatusCode);
+        var read = await session.GetAsync(path);
+        await _contract.AssertMatchesAsync(read);
+        Assert.Equal(revoked.Headers.ETag, read.Headers.ETag);
+        var member = await ManagementSession.JsonAsync(read);
+        Assert.Equal("revoked", member.GetProperty("status").GetString());
+        Assert.Equal("Original", member.GetProperty("displayName").GetString());
+        var eligible = await session.GetAsync("/members?eligibleForCoaching=true");
+        await _contract.AssertMatchesAsync(eligible);
+        Assert.DoesNotContain((await ManagementSession.JsonAsync(eligible)).GetProperty("items").EnumerateArray(),
+            item => item.GetProperty("id").GetGuid() == creationId);
+    }
+
+    [Fact]
+    public async Task Sign_out_clears_the_session_without_an_antiforgery_header_and_is_idempotent()
+    {
+        await using var factory = await CreateAsync();
+        using var session = await ManagementSession.SignInAsync(factory, await Seed.MemberAsync(factory, "Ada Admin", true));
+        session.Cookies.GetCookies(new Uri("https://localhost"))["XSRF-TOKEN"]!.Expired = true;
+        for (var i = 0; i < 2; i++)
+        {
+            var response = await session.SendAsync(HttpMethod.Post, "/auth/sign-out");
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+            await _contract.AssertMatchesAsync(response);
+        }
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await session.GetAsync("/members")).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("/auth/invitations/invalid-token/activate")]
+    [InlineData("/auth/recovery/invalid-token")]
+    public async Task Rejected_link_is_audited_without_logging_the_token(string path)
+    {
+        await using var factory = await CreateAsync();
+        using var anonymous = ManagementSession.Anonymous(factory);
+        var response = await anonymous.SendAsync(HttpMethod.Post, path, new { password = ManagementSession.DefaultPassword });
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        await _contract.AssertMatchesAsync(response);
+        var operation = await Seed.QueryAsync<string>(factory, "SELECT operation FROM app.access_denial");
+        Assert.DoesNotContain("invalid-token", operation, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -145,8 +205,10 @@ public sealed class MembersEndpointsTests(PostgresFixture postgres, RustFsFixtur
         Assert.Equal(1, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.member WHERE is_administrator AND status = 'active'"));
     }
 
-    [Fact]
-    public async Task Concurrent_demotions_keep_one_active_administrator()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Concurrent_demotions_or_revocations_keep_one_active_administrator(bool revoke)
     {
         await using var factory = await CreateAsync();
         var first = await Seed.MemberAsync(factory, "Ada Admin", true);
@@ -154,9 +216,18 @@ public sealed class MembersEndpointsTests(PostgresFixture postgres, RustFsFixtur
         using var firstSession = await ManagementSession.SignInAsync(factory, first);
         using var secondSession = await ManagementSession.SignInAsync(factory, second);
 
-        await Task.WhenAll(
-            firstSession.SendAsync(HttpMethod.Patch, $"/members/{second.Id}", new { isAdministrator = false }, await VersionAsync(factory, second.Id)),
-            secondSession.SendAsync(HttpMethod.Patch, $"/members/{first.Id}", new { isAdministrator = false }, await VersionAsync(factory, first.Id)));
+        async Task<HttpResponseMessage> ChangeSelfAsync(ManagementSession session, Guid id)
+        {
+            var version = await VersionAsync(factory, id);
+            return revoke
+                ? await session.SendAsync(HttpMethod.Post, $"/members/{id}/revoke", ifMatch: version)
+                : await session.SendAsync(HttpMethod.Patch, $"/members/{id}", new { isAdministrator = false }, version);
+        }
+
+        var responses = await Task.WhenAll(ChangeSelfAsync(firstSession, first.Id), ChangeSelfAsync(secondSession, second.Id));
+        var rejected = Assert.Single(responses, response => response.StatusCode == HttpStatusCode.Conflict);
+        await _contract.AssertMatchesAsync(rejected);
+        Assert.Equal("https://herberger.app/problems/last-administrator", await ManagementSession.ProblemTypeAsync(rejected));
 
         Assert.Equal(1, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.member WHERE is_administrator AND status = 'active'"));
     }

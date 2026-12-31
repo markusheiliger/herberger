@@ -37,7 +37,8 @@ paths:
   /auth/sign-out:
     post:
       operationId: signOut
-      summary: Sign out and remove the session cookie.
+      summary: Sign out and remove the session cookie, with or without a valid session.
+      description: This endpoint does not require the X-XSRF-TOKEN antiforgery header.
       security: []
       responses:
         "204":
@@ -101,6 +102,11 @@ paths:
       operationId: listMembers
       summary: List members.
       parameters:
+        - name: eligibleForCoaching
+          in: query
+          description: When true, omit members whose access is revoked.
+          schema:
+            type: boolean
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
       responses:
@@ -130,6 +136,10 @@ paths:
         "201":
           description: Invited
           headers:
+            Location:
+              description: The by-ID read for the invited member.
+              schema:
+                type: string
             ETag:
               $ref: "#/components/headers/ETag"
           content:
@@ -145,6 +155,27 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
   /members/{id}:
+    get:
+      operationId: getMember
+      summary: Read a member by ID, including revoked members.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Member"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
     patch:
       operationId: updateMember
       summary: Grant or remove administrator access; rotates the member's security stamp.
@@ -1101,6 +1132,10 @@ components:
       type: object
       required: [email, displayName]
       properties:
+        creationId:
+          type: string
+          format: uuid
+          description: Optional record ID. A duplicate ID is rejected without changing the member.
         email:
           type: string
         displayName:
