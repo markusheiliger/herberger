@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
 import {
   administrator,
+  auditDenialPath,
   baseURL,
   coach,
   competingDelivery,
@@ -145,6 +146,11 @@ export default async function globalSetup(): Promise<void> {
   await waitUntilReady(platform, init, () => output);
   await seed();
   await seedAdministration(postgres);
+  // Give the keyboard and axe checks a real audit entry on every fresh stamp.
+  const denial = await fetch(`${baseURL}${auditDenialPath}`);
+  if (denial.status !== 401) {
+    throw new Error(`Seeding the access-denial audit failed: HTTP ${denial.status} (expected 401).`);
+  }
 }
 
 function findApiDll(): string {

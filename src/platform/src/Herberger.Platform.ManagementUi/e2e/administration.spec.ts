@@ -4,12 +4,14 @@ import { expect, test, type Locator, type Page, type Route } from '@playwright/t
 import { backgroundTimeout, waitForBackgroundStatus } from './background-work';
 import {
   administrator,
+  auditDenialPath,
   coach,
   competingDelivery,
   deletionVideo,
   fixtureDelivery,
   fixtureJob,
   fixtureRenderJob,
+  fixtureVideo,
   keyboardMember,
   resultsJob,
   resultsVideo,
@@ -42,6 +44,14 @@ async function keyboardPress(page: Page, button: Locator): Promise<void> {
   await page.keyboard.press('Enter');
 }
 
+async function keyboardSignInAsAdministrator(page: Page): Promise<void> {
+  await page.goto('/sign-in');
+  await keyboardFill(page, page.getByLabel('Email address'), administrator.email);
+  await keyboardFill(page, page.getByLabel('Password'), administrator.password);
+  await keyboardPress(page, page.getByRole('button', { name: 'Sign in' }));
+  await expect(page.getByRole('heading', { level: 1, name: 'Members' })).toBeFocused();
+}
+
 async function signIn(page: Page, email: string, password: string): Promise<void> {
   await page.goto('/sign-in');
   await page.getByLabel('Email address').fill(email);
@@ -67,6 +77,15 @@ async function expectAccessible(page: Page): Promise<void> {
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
     .analyze();
   expect(results.violations, results.violations.map((v) => `${v.id}: ${v.help}`).join('\n')).toEqual([]);
+}
+
+async function expectAuditDenial(page: Page): Promise<void> {
+  const audit = page.getByRole('table', { name: 'Access denials' });
+  const entry = audit.getByRole('row').filter({
+    has: page.getByRole('cell', { name: `GET ${auditDenialPath}`, exact: true }),
+  });
+  await expect(entry.getByRole('cell', { name: 'Anonymous', exact: true })).toBeVisible();
+  await expect(entry.getByRole('cell', { name: 'Not signed in', exact: true })).toBeVisible();
 }
 
 async function enterAdministrationPage(page: Page, path: string, title: string): Promise<void> {
@@ -132,11 +151,7 @@ test('an administrator manages members and teams using only the keyboard', async
   const memberEmail = 'erin@e2e.example.org';
   const teamName = 'U15 Girls';
 
-  await page.goto('/sign-in');
-  await keyboardFill(page, page.getByLabel('Email address'), administrator.email);
-  await keyboardFill(page, page.getByLabel('Password'), administrator.password);
-  await keyboardPress(page, page.getByRole('button', { name: 'Sign in' }));
-  await expect(page.getByRole('heading', { level: 1, name: 'Members' })).toBeVisible();
+  await keyboardSignInAsAdministrator(page);
 
   // Members represents the standalone DataTable paging shared by the administration lists.
   const memberPages = /\/api\/management\/v1\/members\?limit=/;
@@ -511,9 +526,10 @@ test('an administrator retries email and checks the sent receipt using only the 
 test('an administrator reads access denials, changes settings and signs out using only the keyboard', async ({
   page,
 }) => {
-  await signIn(page, administrator.email, administrator.password);
+  await keyboardSignInAsAdministrator(page);
   await keyboardPress(page, page.getByRole('link', { name: 'Access denials' }));
-  await expect(page.getByRole('table', { name: 'Access denials' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Access denials' })).toBeFocused();
+  await expectAuditDenial(page);
   await keyboardPress(page, page.getByRole('link', { name: 'Settings' }));
   const notifications = page.getByLabel('Send me notification emails');
   const wasEnabled = await notifications.isChecked();
@@ -702,17 +718,24 @@ test('every page has no WCAG 2.2 AA violations', async ({ page }) => {
   }
 
   await signIn(page, administrator.email, administrator.password);
-  for (const [path, title] of [
-    ['/members', 'Members'],
-    ['/teams', 'Teams'],
-    ['/media', 'Media'],
-    ['/analyses', 'Processing status'],
-    ['/staff-managers', 'Staff Managers'],
-    ['/email-deliveries', 'Email deliveries'],
+  const manager = 'Accessibility Scan Manager';
+  await seedManager(page, manager, 'accessibility-scan-manager@e2e.example.org');
+  for (const [path, title, cell] of [
+    ['/members', 'Members', administrator.email],
+    ['/teams', 'Teams', 'Training team'],
+    ['/media', 'Media', fixtureVideo],
+    ['/analyses', 'Processing status', fixtureVideo],
+    ['/staff-managers', 'Staff Managers', manager],
+    ['/email-deliveries', 'Email deliveries', competingDelivery],
     ['/access-denials', 'Access denials'],
   ] as const) {
     await enterAdministrationPage(page, path, title);
     await expect(page).toHaveTitle(`${title} – Herberger club administration`);
+    if (cell === undefined) {
+      await expectAuditDenial(page);
+    } else {
+      await expect(page.getByRole('cell', { name: cell, exact: true })).toBeVisible();
+    }
     await expectAccessible(page);
     await page.setViewportSize({ width: 320, height: 900 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
