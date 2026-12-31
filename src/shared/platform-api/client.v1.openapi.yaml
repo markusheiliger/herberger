@@ -596,13 +596,14 @@ paths:
           $ref: "#/components/responses/DependencyUnavailable"
     head:
       operationId: probeArtifact
+      summary: Return the same media headers as GET, including for a range, without a body.
       parameters:
         - $ref: "#/components/parameters/Range"
       responses:
         "200":
-          description: The headers of the full stream
+          $ref: "#/components/responses/ArtifactHeaders"
         "206":
-          description: The headers of the requested range
+          $ref: "#/components/responses/ArtifactHeaders"
         "304":
           description: Not modified (If-None-Match or If-Modified-Since)
         "412":
@@ -1110,6 +1111,26 @@ components:
           schema:
             type: string
             format: binary
+    ArtifactHeaders:
+      description: Headers of the full artifact or requested range, without a response body.
+      headers:
+        Content-Type:
+          schema:
+            type: string
+            enum: [application/json, video/mp4]
+        Content-Length:
+          schema:
+            type: integer
+            format: int64
+        Accept-Ranges:
+          schema:
+            type: string
+        Content-Range:
+          schema:
+            type: string
+        ETag:
+          schema:
+            type: string
     DependencyUnavailable:
       description: "dependency-unavailable: the database or object store can't be reached; retry later"
       content:

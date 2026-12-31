@@ -36,7 +36,10 @@ public sealed class ClientAnalysesContractTests(PostgresFixture postgres, RustFs
 
         var waiting = await coach.GetAsync($"/analyses/{analysisId}");
         await _contract.AssertMatchesAsync(waiting);
-        Assert.Equal("waiting", (await ManagementSession.JsonAsync(waiting)).GetProperty("stage").GetString());
+        var waitingAnalysis = await ManagementSession.JsonAsync(waiting);
+        Assert.Equal("waiting", waitingAnalysis.GetProperty("stage").GetString());
+        Assert.False(waitingAnalysis.TryGetProperty("failureReason", out _));
+        Assert.Equal(PlatformFactory.Start, waitingAnalysis.GetProperty("stageChangedAt").GetDateTimeOffset());
 
         var (completedId, detectionsId, overlayId) = await CompletedAnalysisAsync(factory, club.VideoId, club.Coach.Id, club.Administrator.Id);
         var list = await coach.GetAsync($"/matches/{club.MatchId}/analyses");
@@ -61,6 +64,25 @@ public sealed class ClientAnalysesContractTests(PostgresFixture postgres, RustFs
         Assert.Equal(HttpStatusCode.PartialContent, partial.StatusCode);
         Assert.Equal("video/mp4", partial.Content.Headers.ContentType?.MediaType);
         Assert.Equal(_overlay[4..8], await partial.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+
+        using var probe = new HttpRequestMessage(HttpMethod.Head, $"{ClientSession.Prefix}/artifacts/{overlayId}");
+        probe.Headers.Range = range.Headers.Range;
+        using var head = await coach.Client.SendAsync(probe, TestContext.Current.CancellationToken);
+        await _contract.AssertMatchesAsync(head);
+        Assert.Equal(partial.StatusCode, head.StatusCode);
+        Assert.Equal(partial.Content.Headers.ContentType, head.Content.Headers.ContentType);
+        Assert.Equal(partial.Content.Headers.ContentLength, head.Content.Headers.ContentLength);
+        Assert.Equal(partial.Content.Headers.ContentRange, head.Content.Headers.ContentRange);
+        Assert.Equal(partial.Headers.ETag, head.Headers.ETag);
+        Assert.Equal(partial.Headers.AcceptRanges, head.Headers.AcceptRanges);
+        Assert.Empty(await head.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+
+        const string failureReason = "Detection did not finish. Ask your club administrator to check the Staff Manager.";
+        await Seed.ExecuteAsync(factory, "UPDATE app.analysis SET stage = 'failed', failure_reason = @failureReason WHERE id = @analysisId",
+            new { analysisId, failureReason });
+        var failed = await coach.GetAsync($"/analyses/{analysisId}");
+        await _contract.AssertMatchesAsync(failed);
+        Assert.Equal(failureReason, (await ManagementSession.JsonAsync(failed)).GetProperty("failureReason").GetString());
     }
 
     [Fact]
