@@ -15,6 +15,7 @@ public sealed class TcpRelay : IAsyncDisposable
     private readonly List<TcpClient> _connections = [];
     private readonly Task _accepting;
     private long _downstreamBytes;
+    private bool _paused;
 
     public TcpRelay(Uri target)
     {
@@ -28,6 +29,28 @@ public sealed class TcpRelay : IAsyncDisposable
 
     /// <summary>Bytes sent from the dependency back to the Platform.</summary>
     public long DownstreamBytes => Interlocked.Read(ref _downstreamBytes);
+
+    public void Pause()
+    {
+        lock (_connections)
+        {
+            _paused = true;
+            foreach (var connection in _connections)
+            {
+                connection.Dispose();
+            }
+
+            _connections.Clear();
+        }
+    }
+
+    public void Resume()
+    {
+        lock (_connections)
+        {
+            _paused = false;
+        }
+    }
 
     /// <summary>Closes every connection and refuses new ones, as if the dependency stopped.</summary>
     public async Task StopAsync()
@@ -69,6 +92,13 @@ public sealed class TcpRelay : IAsyncDisposable
             var outbound = new TcpClient();
             lock (_connections)
             {
+                if (_paused)
+                {
+                    inbound.Dispose();
+                    outbound.Dispose();
+                    continue;
+                }
+
                 _connections.Add(inbound);
                 _connections.Add(outbound);
             }

@@ -617,6 +617,17 @@ paths:
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
+        - in: query
+          name: matchId
+          schema:
+            type: string
+            format: uuid
+        - in: query
+          name: videoId
+          description: Limit the page to one video by its ID.
+          schema:
+            type: string
+            format: uuid
       responses:
         "200":
           description: OK
@@ -633,13 +644,13 @@ paths:
   /videos/{id}:
     delete:
       operationId: deleteVideo
-      summary: Delete a video, its stored objects and its analyses' artifacts (FR-026).
+      summary: Hide a video immediately and queue removal of its stored objects and analysis results (FR-026).
       parameters:
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"
       responses:
-        "204":
-          description: Deleted
+        "202":
+          $ref: "#/components/responses/MediaDeletionAccepted"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -746,8 +757,8 @@ paths:
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IfMatch"
       responses:
-        "204":
-          description: Deleted
+        "202":
+          $ref: "#/components/responses/MediaDeletionAccepted"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -760,6 +771,25 @@ paths:
           $ref: "#/components/responses/PreconditionRequired"
         "503":
           $ref: "#/components/responses/DependencyUnavailable"
+  /media-deletions/{id}:
+    get:
+      operationId: getMediaDeletion
+      summary: Read the progress of a media cleanup operation (FR-026).
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Current cleanup status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MediaDeletion"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /analyses:
     get:
       operationId: listAnalyses
@@ -1135,6 +1165,25 @@ components:
           format: date-time
         version:
           type: integer
+    MediaDeletion:
+      type: object
+      required: [id, status, discovering, totalObjects, remainingObjects]
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          description: Pending, retrying automatically after a storage error, or completed.
+        discovering:
+          type: boolean
+          description: True while the counts cover only objects found so far.
+        totalObjects:
+          type: integer
+          minimum: 0
+        remainingObjects:
+          type: integer
+          minimum: 0
     ManagedVideoPage:
       type: object
       required: [items]
@@ -1323,6 +1372,13 @@ components:
       schema:
         type: string
   responses:
+    MediaDeletionAccepted:
+      description: Hidden immediately; storage cleanup is tracked separately.
+      headers:
+        Location:
+          required: true
+          schema:
+            type: string
     ValidationFailed:
       description: "validation-failed or unsupported-version"
       content:
