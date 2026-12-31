@@ -21,6 +21,7 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         using var administrator = await ManagementSession.SignInAsync(factory, await Seed.MemberAsync(factory, "Ada Admin", true));
         using var client = await ClientSession.SignInAsync(factory, coach);
         var store = factory.Services.GetRequiredService<ObjectStore>();
+        await MediaSeed.AcceptedVideoAsync(factory, matchId, coach.Id, [4, 5, 6]);
 
         var list = await administrator.GetAsync($"/videos?videoId={video.Id}");
         await _contract.AssertMatchesAsync(list);
@@ -41,8 +42,8 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal(HttpStatusCode.Accepted, deleted.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/videos/{video.Id}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/videos/{video.Id}/playback")).StatusCode);
-        Assert.Empty((await ManagementSession.JsonAsync(await client.GetAsync($"/matches/{matchId}/videos"))).GetProperty("items").EnumerateArray());
-        Assert.Empty((await ManagementSession.JsonAsync(await administrator.GetAsync("/videos"))).GetProperty("items").EnumerateArray());
+        Assert.Single((await ManagementSession.JsonAsync(await client.GetAsync($"/matches/{matchId}/videos"))).GetProperty("items").EnumerateArray());
+        Assert.Single((await ManagementSession.JsonAsync(await administrator.GetAsync("/videos"))).GetProperty("items").EnumerateArray());
 
         await WaitForStatusAsync(factory, administrator, deleted, "completed", 2);
         Assert.Null(await store.GetInfoAsync(video.SourceKey, TestContext.Current.CancellationToken));
@@ -83,20 +84,51 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal(4, retrying.GetProperty("remainingObjects").GetInt32());
         Assert.Equal(1, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.job_attempt_event WHERE attempt_id = @attemptId", new { attemptId }));
 
+        await factory.DisposeAsync();
         relay.Resume();
-        var completed = await WaitForStatusAsync(factory, administrator, deleted, "completed", 4);
+        await using var restarted = new PlatformFactory(factory.Dependencies, new Dictionary<string, string?>
+        {
+            ["Herberger:Workflows:Enabled"] = "false",
+            ["Herberger:ObjectStore:Endpoint"] = relay.Endpoint.ToString(),
+        });
+        using var restartedAdministrator = await ManagementSession.SignInAsync(restarted, admin);
+        using var restartedCoach = await ClientSession.SignInAsync(restarted, coach);
+        store = await MediaSeed.StoreAsync(restarted);
+        var completed = await WaitForStatusAsync(restarted, restartedAdministrator, deleted, "completed", 4);
         Assert.False(completed.GetProperty("discovering").GetBoolean());
         Assert.Equal(0, completed.GetProperty("remainingObjects").GetInt32());
         Assert.Null(await store.GetInfoAsync(video.SourceKey, TestContext.Current.CancellationToken));
         Assert.Null(await store.GetInfoAsync(video.PlaybackKey, TestContext.Current.CancellationToken));
         Assert.Null(await store.GetInfoAsync(overlayKey, TestContext.Current.CancellationToken));
         Assert.Null(await store.GetInfoAsync(logKey, TestContext.Current.CancellationToken));
-        Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.job_attempt_event WHERE attempt_id = @attemptId", new { attemptId }));
-        Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.job_attempt_rejection WHERE attempt_id = @attemptId", new { attemptId }));
-        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/artifacts/{artifactId}")).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/analyses/{analysisId}")).StatusCode);
-        Assert.Empty((await ManagementSession.JsonAsync(await client.GetAsync($"/matches/{matchId}/analyses"))).GetProperty("items").EnumerateArray());
-        Assert.True(await Seed.QueryAsync<bool>(factory, "SELECT deleted_at IS NOT NULL FROM app.artifact WHERE id = @artifactId", new { artifactId }));
+        Assert.Equal(0, await Seed.QueryAsync<int>(restarted, "SELECT count(*)::int FROM app.job_attempt_event WHERE attempt_id = @attemptId", new { attemptId }));
+        Assert.Equal(0, await Seed.QueryAsync<int>(restarted, "SELECT count(*)::int FROM app.job_attempt_rejection WHERE attempt_id = @attemptId", new { attemptId }));
+        Assert.Equal(HttpStatusCode.NotFound, (await restartedCoach.GetAsync($"/artifacts/{artifactId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await restartedCoach.GetAsync($"/analyses/{analysisId}")).StatusCode);
+        Assert.Empty((await ManagementSession.JsonAsync(await restartedCoach.GetAsync($"/matches/{matchId}/analyses"))).GetProperty("items").EnumerateArray());
+        Assert.True(await Seed.QueryAsync<bool>(restarted, "SELECT deleted_at IS NOT NULL FROM app.artifact WHERE id = @artifactId", new { artifactId }));
+    }
+
+    [Fact]
+    public async Task Deleting_a_single_artifact_leaves_the_video_and_job_log_in_storage()
+    {
+        await using var factory = await CreateAsync();
+        var (coach, matchId) = await CoachAndMatchAsync(factory);
+        var video = await MediaSeed.AcceptedVideoAsync(factory, matchId, coach.Id, [1, 2, 3]);
+        var admin = await Seed.MemberAsync(factory, "Ada Admin", true);
+        using var administrator = await ManagementSession.SignInAsync(factory, admin);
+        var store = await MediaSeed.StoreAsync(factory);
+        var (_, artifactId, attemptId, overlayKey, logKey) = await CompletedAnalysisAsync(factory, store, video.Id, coach.Id, admin.Id);
+
+        var deleted = await administrator.SendAsync(HttpMethod.Delete, $"/artifacts/{artifactId}", ifMatch: 1);
+        await _contract.AssertMatchesAsync(deleted);
+        Assert.Equal(HttpStatusCode.Accepted, deleted.StatusCode);
+
+        await WaitForStatusAsync(factory, administrator, deleted, "completed", 1);
+        Assert.Null(await store.GetInfoAsync(overlayKey, TestContext.Current.CancellationToken));
+        Assert.NotNull(await store.GetInfoAsync(logKey, TestContext.Current.CancellationToken));
+        Assert.NotNull(await store.GetInfoAsync(video.PlaybackKey, TestContext.Current.CancellationToken));
+        Assert.Equal(1, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.job_attempt_event WHERE attempt_id = @attemptId", new { attemptId }));
     }
 
     [Fact]
@@ -113,6 +145,30 @@ public sealed class MediaDeletionTests(PostgresFixture postgres, RustFsFixture o
         Assert.Equal(HttpStatusCode.Forbidden, list.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, delete.StatusCode);
         Assert.NotNull(await factory.Services.GetRequiredService<ObjectStore>().GetInfoAsync(video.PlaybackKey, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task Team_archive_and_member_revocation_never_queue_media_removal()
+    {
+        await using var factory = await CreateAsync();
+        var (coach, matchId) = await CoachAndMatchAsync(factory);
+        var video = await MediaSeed.AcceptedVideoAsync(factory, matchId, coach.Id, [1, 2, 3]);
+        var teamId = await Seed.QueryAsync<Guid>(factory, "SELECT team_id FROM app.match WHERE id = @matchId", new { matchId });
+        using var administrator = await ManagementSession.SignInAsync(factory, await Seed.MemberAsync(factory, "Ada Admin", true));
+        using var client = await ClientSession.SignInAsync(factory, coach);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/videos/{video.Id}")).StatusCode);
+
+        var archived = await administrator.SendAsync(HttpMethod.Post, $"/teams/{teamId}/archive", ifMatch: 1);
+        Assert.Equal(HttpStatusCode.OK, archived.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/videos/{video.Id}")).StatusCode);
+
+        var revoked = await administrator.SendAsync(HttpMethod.Post, $"/members/{coach.Id}/revoke", ifMatch: 1);
+        Assert.Equal(HttpStatusCode.OK, revoked.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync($"/videos/{video.Id}")).StatusCode);
+        Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.media_deletion"));
+        var store = await MediaSeed.StoreAsync(factory);
+        Assert.NotNull(await store.GetInfoAsync(video.SourceKey, TestContext.Current.CancellationToken));
+        Assert.NotNull(await store.GetInfoAsync(video.PlaybackKey, TestContext.Current.CancellationToken));
     }
 
     [Fact]
