@@ -19,8 +19,9 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Sources**: Constitution IX, FR-016, US2/AC5, SC-006, Management API UI behavior requirements.
 - **Occurrences**: `e2e/performance.spec.ts` measures sign-in, session check, invite, revoke, assignment, archive, a paged read and a filter. It omits sign-out, activation and recovery; member access and reinvite; team creation and rename; Staff Manager registration, revocation and diagnostics; media removal, email retry and settings. Background completion is not measured there.
 - **Later occurrences**: `e2e/performance.spec.ts` expanded the main walkthrough but omits clipboard, manual recovery, receipt rechecks and attempt diagnostic paging. `src/pages/StaffManagers.tsx` awaits clipboard access without pending feedback.
-- **Tasks**: T133, T137, T140
+- **Tasks**: T133, T137, T140, T143
 - **Later occurrences**: `e2e/performance.spec.ts` now measures the prior recovery and diagnostic paths. It does not measure initial candidate loading and paging in the coach editor, first-page completion on navigation to administrative lists, ordinary successful list paging, Staff Manager `Start over`, or sign-out from the No permission view.
+- **Later occurrences**: Those timing samples are now present. In `StaffManagers.tsx`, the enabled `View log` and `History` controls do not start a new read when the same attempt and view are selected after a failed first read. `e2e/administration.spec.ts` switches views before retrying and `e2e/performance.spec.ts` does not measure a direct retry of either read.
 
 ### Deterministic default browser checks
 - **Rule**: Keep the automated browser checks deterministic and enabled; diagnose fixture or runtime failures instead of hiding them with retries.
@@ -39,7 +40,8 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Rule**: A failed action that leaves a modal open must expose its final error in that dialog's active accessibility scope, with an assertive announcement and a usable next action.
 - **Sources**: Constitution VIII, FR-015, FR-016, T059, T068.
 - **Occurrences**: `src/pages/Teams.tsx` leaves rename and coach assignment modals open for non-field errors while `src/components/Notices.tsx` announces in the inert page behind the dialog; `src/pages/StaffManagers.tsx` renders log, initial history and later history failures as unannounced text inside the dialog.
-- **Tasks**: T139
+- **Tasks**: T139, T142
+- **Later occurrences**: The prior non-field and diagnostic errors now have dialog-local alerts. `Teams.tsx` still suppresses the generic alert for rename field and conflict errors and `memberIds` errors without an assertive replacement; `TextField.tsx` associates the rename error with its input but does not announce it. `StaffManagers.tsx` announces a rejected clipboard write in a polite region.
 
 ## Open spec decisions
 
@@ -48,3 +50,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-31 · Phase 11 · gaps 4 · settled 0 · new open decisions 0
 - 2026-12-31 · Phase 12 · gaps 3 · settled 2 · new open decisions 0
 - 2026-12-31 · Phase 13 · gaps 3 · settled 1 · new open decisions 0
+- 2026-12-31 · Phase 14 · gaps 2 · settled 3 · new open decisions 0
