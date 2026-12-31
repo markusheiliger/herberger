@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 import { backgroundTimeout, waitForBackgroundStatus } from './background-work';
 import {
   administrator,
@@ -91,12 +91,16 @@ async function holdNextAction(page: Page, endpoint: RegExp, method: string): Pro
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await page.route(endpoint, async (route) => {
-    if (route.request().method() !== method) return route.fallback();
-    await page.unroute(endpoint);
+  let holding = false;
+  // Unroute only after continuing: removing the last route earlier turns interception off and lets the request through.
+  const hold = async (route: Route) => {
+    if (holding || route.request().method() !== method) return route.fallback();
+    holding = true;
     await held;
     await route.continue();
-  });
+    await page.unroute(endpoint, hold);
+  };
+  await page.route(endpoint, hold);
   return () => release();
 }
 
