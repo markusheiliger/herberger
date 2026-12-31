@@ -13,6 +13,7 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Later occurrences**: `e2e/administration.spec.ts` now covers the original cleanup and account flows, but does not complete settlement and email receipt follow-up, Staff Manager secret copy, diagnostic pagination, or manual creation/registration recovery by keyboard.
 - **Tasks**: T132, T138, T141
 - **Later occurrences**: The keyboard suite now exercises Staff Manager diagnostics paging and recovery, but it selects an eligible coach from the first page in `e2e/administration.spec.ts`; `Teams.test.tsx` exercises a later page by mouse. Standalone paged administration is not exercised by keyboard.
+- **Later occurrence (T149)**: Real cursor paging is now exercised by keyboard. The Access denials case in `e2e/administration.spec.ts` does not assert any loaded audit entry; `DataTable.tsx` shows the expected table while loading and `e2e/global-setup.ts` seeds no known denial. The general axe scan starts at heading focus instead of waiting for the expected settled view of each paged route.
 
 ### Measured Management action feedback
 - **Rule**: Every asynchronous administrative action must acknowledge within 100 ms; 95% finish within one second and longer operations show progress and a final result.
@@ -32,6 +33,7 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - **Later occurrences**: The direct Settings scan passed on four fresh runs, but the default suite is intermittent: in two back-to-back pairs of fresh runs, the second run of each failed in `e2e/performance.spec.ts` with settlement still pending at the five-second assertion deadline, while the first run of each pair passed. `ManagerRevocationSettlement.cs` sweeps every five seconds. The email dispatcher polling override is now bound and covered by `EmailConfigurationTests.cs`.
 - **Tasks**: T134, T136
 - **Later occurrence (T146)**: In `e2e/administration.spec.ts`, the full keyboard walkthrough reached the Staff Manager settlement poll but hit the 60-second overall test deadline with settlement still pending, before the poll could finish or the subsequent email and settings steps could run. The other nine browser tests passed, and the same walkthrough passed in 19.8 seconds on a fresh stamp when run separately. The poll budget in `e2e/background-work.ts` cannot protect follow-up checks from time already consumed by the walkthrough.
+- **Later occurrence (T148)**: All 15 administration cases passed in the default suite, including the separate settlement, cleanup and email cases. `e2e/performance.spec.ts` stopped at "open video removal" after artifact cleanup: Media showed "The Platform could not be reached" and no delete control. The error context did not retain the status or transport cause of the failed list read, and the run never reached the timing assertions. The timing case passed when run alone on a fresh stamp.
 
 ### Restart recovery covers every analysis stage
 - **Rule**: Preserve each analysis stage and retained results across readiness after restart, and demonstrate continuing work within one minute.
@@ -63,3 +65,4 @@ questions the spec leaves open. It is never a source of requirements: tasks trac
 - 2026-12-31 · Phase 15 · gaps 1 · settled 2 · new open decisions 0
 - 2026-12-31 · Phase 16 · gaps 1 · settled 1 · new open decisions 0
 - 2026-12-31 · Phase 17 · gaps 2 · settled 1 · new open decisions 0
+- 2026-12-31 · Phase 18 · gaps 2 · settled 2 · new open decisions 0
