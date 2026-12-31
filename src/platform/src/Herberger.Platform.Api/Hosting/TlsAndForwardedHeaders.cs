@@ -1,5 +1,7 @@
+using System.Net;
 using System.Security.Cryptography.X509Certificates;
 using Herberger.Platform.Api.Configuration;
+using Herberger.Platform.Api.Readiness;
 using Microsoft.AspNetCore.HttpOverrides;
 
 namespace Herberger.Platform.Api.Hosting;
@@ -25,11 +27,17 @@ public static class TlsAndForwardedHeaders
 
         if (options.ReverseProxy.Trusted)
         {
+            if (!IPAddress.TryParse(options.ReverseProxy.TrustedPeer, out var peer))
+            {
+                throw new PlatformStartupException("Herberger:ReverseProxy:TrustedPeer must be one IP address in trusted reverse-proxy mode.");
+            }
+
             builder.Services.Configure<ForwardedHeadersOptions>(o =>
             {
                 o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
                 o.KnownIPNetworks.Clear();
                 o.KnownProxies.Clear();
+                o.KnownProxies.Add(peer);
             });
             builder.WebHost.ConfigureKestrel(k => k.ListenAnyIP(ReverseProxyHttpPort));
             return builder;
@@ -55,6 +63,17 @@ public static class TlsAndForwardedHeaders
             app.UseForwardedHeaders();
         }
 
+        app.Use(async (context, next) =>
+        {
+            if (!context.Request.IsHttps && !ReadinessMiddleware.IsHealthProbe(context.Request.Path))
+            {
+                context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                return;
+            }
+
+            await next(context).ConfigureAwait(false);
+        });
+
         return app;
     }
 
@@ -63,17 +82,22 @@ public static class TlsAndForwardedHeaders
     {
         var directory = Environment.GetEnvironmentVariable("HERBERGER_SECRETS_DIR") ?? SecretsConfiguration.DefaultDirectory;
         var path = Path.Combine(directory, SecretsConfiguration.TlsCertificate);
-        if (!File.Exists(path))
+        if (string.IsNullOrWhiteSpace(password))
         {
             throw new PlatformStartupException(
-                $"The secret '{SecretsConfiguration.TlsCertificate}' is missing. Mount the PKCS#12 certificate under {directory}, or set Herberger__ReverseProxy__Trusted=true behind your own TLS proxy.");
+                $"The secret '{SecretsConfiguration.TlsCertificatePassword}' is missing. Mount it under {directory} for direct HTTPS.");
         }
 
         try
         {
             return X509CertificateLoader.LoadPkcs12FromFile(path, password);
         }
-        catch (System.Security.Cryptography.CryptographicException)
+        catch (FileNotFoundException)
+        {
+            throw new PlatformStartupException(
+                $"The secret '{SecretsConfiguration.TlsCertificate}' is missing. Mount the PKCS#12 certificate under {directory} for direct HTTPS.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
         {
             throw new PlatformStartupException(
                 $"The secret '{SecretsConfiguration.TlsCertificate}' could not be read. Check that it is a PKCS#12 file and that '{SecretsConfiguration.TlsCertificatePassword}' matches.");
