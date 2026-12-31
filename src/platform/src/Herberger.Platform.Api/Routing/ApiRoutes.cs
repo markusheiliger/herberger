@@ -1,5 +1,6 @@
 using Herberger.Platform.Api.Authentication;
 using Herberger.Platform.Api.Authorization;
+using Herberger.Platform.Api.Hosting;
 using Herberger.Platform.Api.Problems;
 using Herberger.Platform.Domain.Authorization;
 using Microsoft.AspNetCore.Http.Metadata;
@@ -85,7 +86,8 @@ public static class ApiRoutes
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(next);
-        if (context.GetEndpoint() is not null || !context.Request.Path.StartsWithSegments("/api", out var rest))
+        if (!context.Request.Path.StartsWithSegments("/api", out var rest)
+            || context.GetEndpoint() is { } endpoint && endpoint.Metadata.GetMetadata<ManagementUiHosting.Fallback>() is null)
         {
             return next(context);
         }

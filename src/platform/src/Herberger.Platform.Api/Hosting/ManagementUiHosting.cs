@@ -8,6 +8,8 @@ namespace Herberger.Platform.Api.Hosting;
 /// </summary>
 public static class ManagementUiHosting
 {
+    internal sealed class Fallback;
+
     public static WebApplication UseManagementUi(this WebApplication app)
     {
         ArgumentNullException.ThrowIfNull(app);
@@ -31,7 +33,7 @@ public static class ManagementUiHosting
         app.MapFallbackToFile("{*path:nonfile}", "index.html", new StaticFileOptions
         {
             OnPrepareResponse = context => context.Context.Response.Headers[HeaderNames.CacheControl] = "no-cache",
-        });
+        }).WithMetadata(new Fallback());
         return app;
     }
 }
