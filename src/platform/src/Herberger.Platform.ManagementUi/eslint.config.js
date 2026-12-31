@@ -9,7 +9,9 @@ export default tseslint.config(
     ignores: [
       'node_modules',
       'dist',
+      'build',
       'coverage',
+      '**/*.min.js',
       'playwright-report',
       'test-results',
       '../Herberger.Platform.Api/wwwroot',
