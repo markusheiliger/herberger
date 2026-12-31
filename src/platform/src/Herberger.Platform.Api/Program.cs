@@ -3,6 +3,7 @@ using Herberger.Platform.Api.Authorization;
 using Herberger.Platform.Api.Client;
 using Herberger.Platform.Api.Configuration;
 using Herberger.Platform.Api.Hosting;
+using Herberger.Platform.Api.Initialization;
 using Herberger.Platform.Api.Management;
 using Herberger.Platform.Api.Media;
 using Herberger.Platform.Api.Problems;
@@ -22,21 +23,45 @@ using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.DataProtection.Repositories;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Console;
+using Microsoft.Extensions.Options;
 using OpenTelemetry.Logs;
+using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
 
 if (args is ["initialize", ..])
 {
-    return await Herberger.Platform.Api.Initialization.InitializeCommand.RunAsync(args[1..]).ConfigureAwait(false);
+    return await InitializeCommand.RunAsync(args[1..]).ConfigureAwait(false);
+}
+
+if (args is ["supervise-initialize", ..])
+{
+    return await InitializeSupervisor.RunAsync(args[1..]).ConfigureAwait(false);
 }
 
 try
 {
-    var app = PlatformHost.Build(args);
+    await using var app = PlatformHost.Build(args);
+    _ = app.Services.GetRequiredService<IOptions<HerbergerOptions>>().Value;
+    _ = app.Services.GetRequiredService<IOptions<SmtpOptions>>().Value;
+    if (StartupMarker.GetDirectory(app.Configuration, app.Environment) is { } directory)
+    {
+        var startupId = Guid.NewGuid().ToString("N");
+        try
+        {
+            StartupMarker.WriteAtomically(Path.Combine(directory, StartupMarker.StartupFile), startupId);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new PlatformStartupException($"The Platform could not announce its startup in {StartupMarker.DirectorySetting}. Check the shared volume.");
+        }
+
+        app.Configuration["Herberger:Bootstrap:StartupId"] = startupId;
+    }
+
     await app.RunAsync().ConfigureAwait(false);
     return 0;
 }
-catch (PlatformStartupException ex)
+catch (Exception ex) when (ex is PlatformStartupException or OptionsValidationException)
 {
     await Console.Error.WriteLineAsync($"Startup failed: {ex.Message}").ConfigureAwait(false);
     return 1;
@@ -85,7 +110,9 @@ internal static class PlatformHost
         services.AddSingleton(redactor);
         builder.Logging.ClearProviders();
         builder.Logging.AddOpenTelemetry(o => o.AddProcessor(new RedactingLogProcessor(redactor)));
-        services.AddOpenTelemetry().WithTracing(o => o.AddProcessor(new RedactingTraceProcessor(redactor)));
+        services.AddOpenTelemetry()
+            .WithMetrics(o => o.AddMeter(InitializeCommand.MeterName))
+            .WithTracing(o => o.AddProcessor(new RedactingTraceProcessor(redactor)));
         builder.Logging.AddConsole(o => o.FormatterName = RedactingConsoleFormatter.Name)
             .AddConsoleFormatter<RedactingConsoleFormatter, SimpleConsoleFormatterOptions>();
 

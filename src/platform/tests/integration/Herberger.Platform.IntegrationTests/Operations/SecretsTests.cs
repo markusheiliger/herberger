@@ -88,7 +88,7 @@ public sealed class SecretsTests : IDisposable
     public async Task Blank_smtp_username_does_not_require_a_password(string username)
     {
         WriteRequiredSecrets();
-        var run = await RunPlatformAsync(new() { ["Herberger__Smtp__UserName"] = username }, "initialize");
+        var run = await RunConfiguredPlatformAsync(new() { ["Herberger__Smtp__UserName"] = username }, "initialize");
         Assert.Contains("'migrations'", run.Output, StringComparison.Ordinal);
         Assert.DoesNotContain("smtp_password", run.Output, StringComparison.Ordinal);
     }
@@ -119,7 +119,7 @@ public sealed class SecretsTests : IDisposable
             return Results.Bytes([], "application/x-protobuf");
         });
         await collector.StartAsync(cancellation);
-        var run = await RunPlatformAsync(new()
+        var run = await RunConfiguredPlatformAsync(new()
         {
             ["OTEL_EXPORTER_OTLP_ENDPOINT"] = export ? collector.Urls.Single() : null,
             ["OTEL_EXPORTER_OTLP_PROTOCOL"] = "http/protobuf",
@@ -151,7 +151,7 @@ public sealed class SecretsTests : IDisposable
     {
         foreach (var args in new[] { Array.Empty<string>(), ["initialize"] })
         {
-            var run = await RunPlatformAsync(environment, args);
+            var run = await RunConfiguredPlatformAsync(environment, args);
             Assert.NotEqual(0, run.ExitCode);
             Assert.Contains(setting, run.Output, StringComparison.Ordinal);
             Assert.DoesNotContain("The Platform is ready", run.Output, StringComparison.Ordinal);
@@ -178,9 +178,9 @@ public sealed class SecretsTests : IDisposable
         }
     }
 
-    private Task<PlatformRun> RunPlatformAsync(params string[] args) => RunPlatformAsync(null, args);
+    private Task<PlatformRun> RunPlatformAsync(params string[] args) => RunConfiguredPlatformAsync(null, args);
 
-    private async Task<PlatformRun> RunPlatformAsync(Dictionary<string, string?>? environment, params string[] args)
+    private async Task<PlatformRun> RunConfiguredPlatformAsync(Dictionary<string, string?>? environment, params string[] args)
     {
         var start = new ProcessStartInfo("dotnet")
         {

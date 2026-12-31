@@ -10,6 +10,8 @@ using Herberger.Platform.Persistence.Migrations;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Storage;
 using Microsoft.Extensions.Options;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Trace;
 
 namespace Herberger.Platform.Api.Initialization;
 
@@ -30,6 +32,9 @@ public static partial class InitializeCommand
     public const string MigrationsStep = "migrations";
     public const string ObjectStoreStep = "object-store";
     public const string ClubStep = "club";
+    internal const string MeterName = "Herberger.Platform.Initialization";
+    private static readonly Meter _meter = new(MeterName);
+    private static readonly Counter<long> _attempts = _meter.CreateCounter<long>("herberger.initialize.attempts");
 
     /// <summary>Runs initialization as a process: builds the host, runs every step and returns the exit code.</summary>
     public static async Task<int> RunAsync(string[] args)
@@ -41,16 +46,34 @@ public static partial class InitializeCommand
         }
         catch (Exception ex) when (ex is PlatformStartupException or OptionsValidationException)
         {
-            await Console.Error.WriteLineAsync($"Initialization failed at step '{ConfigurationStep}': {ex.Message}").ConfigureAwait(false);
-            return 1;
+            return await ReportFailureAsync(new InitializeResult(1, ConfigurationStep, ex.Message)).ConfigureAwait(false);
         }
 
         await using (app.ConfigureAwait(false))
         {
+            _ = app.Services.GetRequiredService<TracerProvider>();
+            _ = app.Services.GetRequiredService<MeterProvider>();
+            using var source = new ActivitySource(app.Environment.ApplicationName);
+            using var activity = source.StartActivity("initialize");
             var result = await RunStepsAsync(app.Services, CancellationToken.None).ConfigureAwait(false);
+            _attempts.Add(1, new KeyValuePair<string, object?>("outcome", result.ExitCode == 0 ? "succeeded" : "failed"));
             if (result.ExitCode != 0)
             {
+                activity?.SetStatus(ActivityStatusCode.Error, result.FailedStep);
+                return await ReportFailureAsync(result).ConfigureAwait(false);
+            }
+
+            internal static bool IsStep(string? step) => step is ConfigurationStep or MigrationsStep or ObjectStoreStep or ClubStep;
+
+            private static async Task<int> ReportFailureAsync(InitializeResult result)
+            {
                 await Console.Error.WriteLineAsync($"Initialization failed at step '{result.FailedStep}': {result.Message}").ConfigureAwait(false);
+                if (Environment.GetEnvironmentVariable(StartupMarker.FailureFileVariable) is { Length: > 0 } path)
+                {
+                    StartupMarker.WriteAtomically(path, result.FailedStep!);
+                }
+
+                return result.ExitCode;
             }
 
             return result.ExitCode;
@@ -188,3 +211,5 @@ public static partial class InitializeCommand
     [LoggerMessage(Level = LogLevel.Error, Message = "Initialization step {Step} failed: {Reason}")]
     private static partial void LogStepFailed(ILogger logger, string step, string reason);
 }
+using System.Diagnostics;
+using System.Diagnostics.Metrics;
