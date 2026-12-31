@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Herberger.Platform.Api.Authentication;
 using Herberger.Platform.Api.Authorization;
 using Herberger.Platform.Api.Configuration;
@@ -9,6 +10,7 @@ using Herberger.Platform.Api.Routing;
 using Herberger.Platform.Api.Uploads;
 using Herberger.Platform.Domain.Common;
 using Herberger.Platform.Domain.Processing;
+using Herberger.Platform.Persistence.Analyses;
 using Herberger.Platform.Persistence.Sql;
 using Herberger.Platform.Persistence.Staff;
 using Herberger.Platform.Persistence.Uploads;
@@ -24,15 +26,18 @@ public sealed record JobInputResponse(Guid InputId, string Kind, string ContentT
 public sealed record ResourceNeedsResponse(decimal CpuCores, int MemoryMib, bool RequiresGpu);
 
 public sealed record JobDescriptorResponse(
-    Guid JobId, string Kind, int AttemptNumber, DateTimeOffset ClaimExpiresAt, IReadOnlyList<JobInputResponse> Inputs, ResourceNeedsResponse ResourceNeeds);
+    Guid JobId, string Kind, int AttemptNumber, DateTimeOffset ClaimExpiresAt, string TraceId,
+    IReadOnlyList<JobInputResponse> Inputs, ResourceNeedsResponse ResourceNeeds);
 
-public sealed record ProgressRequest(int? Percent, string? Message);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ProgressRequest(int? Percent);
 
 public sealed record ProgressResponse(DateTimeOffset ClaimExpiresAt);
 
 public sealed record ArtifactUploadCreateRequest(string? FileName, long? SizeBytes, string? ContentType, string? Kind);
 
-public sealed record OutcomeRequest(string? Result, IReadOnlyList<Guid>? ArtifactUploadIds, string? FailureReason, bool? ResourceNeedsUnmet);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record OutcomeRequest(string? Result, IReadOnlyList<Guid>? ArtifactUploadIds, bool? ResourceNeedsUnmet);
 
 /// <summary>The stored outcome of an attempt; a repeated report returns it unchanged (FR-031).</summary>
 public sealed record OutcomeResponse(string Result, IReadOnlyList<Guid> ArtifactUploadIds, string? FailureReason, bool ResourceNeedsUnmet, DateTimeOffset ReportedAt);
@@ -45,6 +50,9 @@ public sealed record OutcomeResponse(string Result, IReadOnlyList<Guid> Artifact
 public static class JobEndpoints
 {
     private const string Uploads = "/artifacts/uploads";
+    private const string JobLogKind = "job-log";
+    private const string JobLogContentType = "text/plain; charset=utf-8";
+    private const long JobLogMaxBytes = 10 * 1024 * 1024;
 
     private static readonly JsonSerializerOptions _payloadJson = new(JsonSerializerDefaults.Web);
 
@@ -81,9 +89,14 @@ public static class JobEndpoints
         foreach (var input in inputs)
         {
             var size = input.SizeBytes
-                ?? (await objectStore.GetInfoAsync(input.ObjectKey, cancellationToken).ConfigureAwait(false))?.SizeBytes
-                ?? 0;
-            described.Add(new JobInputResponse(input.InputId, input.Kind, input.ContentType, size));
+                ?? (await objectStore.GetInfoAsync(input.ObjectKey, cancellationToken).ConfigureAwait(false))?.SizeBytes;
+            if (size is null)
+            {
+                http.Response.Headers.RetryAfter = "5";
+                return ProblemMapping.Problem(ProblemTypes.DependencyUnavailable, "An input is temporarily unavailable. Wait a moment and try again.");
+            }
+
+            described.Add(new JobInputResponse(input.InputId, input.Kind, input.ContentType, size.Value));
         }
 
         return TypedResults.Ok(new JobDescriptorResponse(
@@ -91,6 +104,7 @@ public static class JobEndpoints
             attempt.JobKind,
             attempt.AttemptNumber,
             attempt.ClaimExpiresAt,
+            attempt.TraceId,
             described,
             new ResourceNeedsResponse(job!.RequiredCpuCores, job.RequiredMemoryMib, job.RequiresGpu)));
     }
@@ -123,24 +137,33 @@ public static class JobEndpoints
     {
         var attempt = http.GetCurrentAttempt();
         var expectedKind = Job.ArtifactKindOf(EnumText.Parse<JobKind>(attempt.JobKind));
-        if (!string.Equals(request.Kind, expectedKind, StringComparison.Ordinal))
+        var isLog = request.Kind == JobLogKind;
+        if (!isLog && !string.Equals(request.Kind, expectedKind, StringComparison.Ordinal))
         {
             return Management.FieldErrors.ForField("kind", $"This job produces {expectedKind}.");
         }
 
-        var expectedContentType = Job.ArtifactContentTypeOf(expectedKind);
-        if (!string.Equals(request.ContentType, expectedContentType, StringComparison.OrdinalIgnoreCase))
+        var expectedContentType = isLog ? JobLogContentType : Job.ArtifactContentTypeOf(expectedKind);
+        if (!string.Equals(request.ContentType, expectedContentType, StringComparison.OrdinalIgnoreCase)
+            && !(isLog && string.Equals(request.ContentType, "text/plain", StringComparison.OrdinalIgnoreCase)))
         {
-            return Management.FieldErrors.ForField("contentType", $"Upload {expectedKind} as {expectedContentType}.");
+            return Management.FieldErrors.ForField("contentType", $"Upload {request.Kind} as {expectedContentType}.");
+        }
+
+        if (isLog && request.SizeBytes > JobLogMaxBytes)
+        {
+            return ProblemMapping.Problem(ProblemTypes.TooLarge, "Job logs are limited to 10 MiB. Shorten the log before uploading it.");
         }
 
         var (session, problem) = await uploads.CreateAsync(
             UploadPurpose.Artifact,
             new UploadOwner(null, attempt.Id),
             null,
-            new UploadCreateRequest(request.FileName, request.SizeBytes, request.ContentType),
-            options.Value.Media.MaxSizeBytes,
-            cancellationToken).ConfigureAwait(false);
+            new UploadCreateRequest(request.FileName, request.SizeBytes, expectedContentType),
+            isLog ? JobLogMaxBytes : options.Value.Media.MaxSizeBytes,
+            cancellationToken,
+            (s, row) => new RecordAttemptEventCommand(attempt.Id, "upload-started", row.CreatedAt, request.Kind!, row.DeclaredSize)
+                .ExecuteAsync(s, cancellationToken)).ConfigureAwait(false);
         return problem ?? TypedResults.Created(
             new Uri($"{ApiRoutes.StaffJob}{Uploads}/{session!.Id}", UriKind.Relative),
             new UploadCreatedResponse(session.Id, session.PartSize, session.PartCount));
@@ -162,15 +185,31 @@ public static class JobEndpoints
             : await Denials.NotFoundAsync(http).ConfigureAwait(false);
     }
 
-    private static async Task<IResult> CompleteUploadAsync(Guid uploadId, HttpContext http, UploadSessionService uploads, CancellationToken cancellationToken)
+    private static async Task<IResult> CompleteUploadAsync(
+        Guid uploadId, HttpContext http, UploadSessionService uploads, TimeProvider time, CancellationToken cancellationToken)
     {
         if (await OwnedUploadAsync(uploadId, http, uploads, cancellationToken).ConfigureAwait(false) is null)
         {
             return await Denials.NotFoundAsync(http).ConfigureAwait(false);
         }
 
-        // The artifact record is created by the analysis workflow from the reported outcome.
-        var completion = await uploads.CompleteAsync(uploadId, (_, _, _) => Task.CompletedTask, cancellationToken).ConfigureAwait(false);
+        var attempt = http.GetCurrentAttempt();
+        var completion = await uploads.CompleteAsync(
+            uploadId,
+            async (s, row, _) =>
+            {
+                var isLog = row.ContentType == JobLogContentType;
+                if (isLog && await new SaveJobLogCommand(attempt.Id, row.TargetKey, row.DeclaredSize)
+                    .ExecuteAsync(s, cancellationToken).ConfigureAwait(false) != 1)
+                {
+                    throw new InvalidOperationException("The completed job log could not be attached to its attempt.");
+                }
+
+                var kind = isLog ? JobLogKind : Job.ArtifactKindOf(EnumText.Parse<JobKind>(attempt.JobKind));
+                await new RecordAttemptEventCommand(attempt.Id, "upload-completed", time.GetUtcNow(), kind, row.DeclaredSize)
+                    .ExecuteAsync(s, cancellationToken).ConfigureAwait(false);
+            },
+            cancellationToken).ConfigureAwait(false);
         if (completion.Problem is not null)
         {
             return completion.Problem;
@@ -202,28 +241,29 @@ public static class JobEndpoints
             return Management.FieldErrors.ForField("result", "Report succeeded or failed.");
         }
 
-        var uploadIds = request.ArtifactUploadIds?.Distinct().ToList() ?? [];
-        foreach (var uploadId in uploadIds)
-        {
-            var found = await uploads.GetAsync(uploadId, cancellationToken).ConfigureAwait(false);
-            if (found is not { } upload
-                || upload.Session.Purpose != EnumText.ToText(UploadPurpose.Artifact)
-                || upload.Session.OwnerJobAttemptId != attempt.Id)
-            {
-                return ProblemMapping.Problem(ProblemTypes.Conflict, "An artifact upload doesn't belong to this job attempt. Report only uploads this attempt created.");
-            }
-
-            if (upload.Session.Status != "completed")
-            {
-                return ProblemMapping.Problem(ProblemTypes.Conflict, "An artifact upload isn't complete. Complete it before reporting the outcome.");
-            }
-        }
-
         var unmet = request.ResourceNeedsUnmet ?? false;
         var result = JobAttempt.ResultOf(request.Result == "succeeded", unmet);
+        var now = time.GetUtcNow();
+        IReadOnlyList<Guid> uploadIds = [];
+        CreateArtifactCommand? artifact = null;
+        if (result == AttemptResult.Succeeded)
+        {
+            var kind = Job.ArtifactKindOf(EnumText.Parse<JobKind>(attempt.JobKind));
+            if (request.ArtifactUploadIds is not [{ } uploadId]
+                || await OwnedUploadAsync(uploadId, http, uploads, cancellationToken).ConfigureAwait(false) is not
+                    { Session: { Status: "completed", ResultId: { } artifactId } completed }
+                || completed.ContentType != Job.ArtifactContentTypeOf(kind))
+            {
+                return ProblemMapping.Problem(ProblemTypes.Conflict, "A successful outcome needs one completed artifact upload of the expected kind from this attempt.");
+            }
+
+            uploadIds = [uploadId];
+            artifact = new CreateArtifactCommand(artifactId, attempt.AnalysisId, attempt.Id, kind, completed.TargetKey, completed.ContentType, completed.DeclaredSize, now);
+        }
+
         var failureReason = result == AttemptResult.Succeeded ? null : JobAttempt.FailureReasonOf(unmet);
-        var outcome = new OutcomeResponse(EnumText.ToText(result), uploadIds, failureReason, unmet, time.GetUtcNow());
-        var stored = await coordinator.ReportOutcomeAsync(attempt.Id, result, failureReason, JsonSerializer.Serialize(outcome, _payloadJson), cancellationToken)
+        var outcome = new OutcomeResponse(EnumText.ToText(result), uploadIds, failureReason, unmet, now);
+        var stored = await coordinator.ReportOutcomeAsync(attempt.Id, result, failureReason, JsonSerializer.Serialize(outcome, _payloadJson), artifact, cancellationToken)
             .ConfigureAwait(false);
         return Stored(stored);
     }

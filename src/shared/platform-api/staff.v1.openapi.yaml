@@ -118,6 +118,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /job:
     get:
       operationId: getJob
@@ -540,7 +542,7 @@ components:
           minimum: 1
         contentType:
           type: string
-          enum: [application/json, video/mp4, "text/plain; charset=utf-8"]
+          enum: [application/json, video/mp4, text/plain, "text/plain; charset=utf-8"]
           description: application/json for detection-results, video/mp4 for overlay-video, and UTF-8 text/plain for the private job log.
         kind:
           type: string

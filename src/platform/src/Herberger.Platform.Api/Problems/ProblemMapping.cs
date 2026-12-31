@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using Herberger.Platform.Api.Staff;
 using Herberger.Platform.Domain.Common;
+using Herberger.Platform.Persistence.Staff;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Herberger.Platform.Api.Problems;
@@ -10,6 +12,8 @@ namespace Herberger.Platform.Api.Problems;
 /// </summary>
 public static class ProblemMapping
 {
+    internal const string ResponseTypeKey = "herberger.response-problem-type";
+
     public static IResult Problem(ProblemType type, string? detail = null, IDictionary<string, object?>? extensions = null)
     {
         ArgumentNullException.ThrowIfNull(type);
@@ -74,21 +78,7 @@ public static class ProblemMapping
         var problem = context.ProblemDetails;
         if (problem.Type is null || !problem.Type.StartsWith(ProblemType.BaseUri, StringComparison.Ordinal))
         {
-            var type = problem.Status switch
-            {
-                400 => ProblemTypes.ValidationFailed,
-                401 => ProblemTypes.Unauthenticated,
-                403 => ProblemTypes.Forbidden,
-                404 => ProblemTypes.NotFound,
-                409 => ProblemTypes.Conflict,
-                412 => ProblemTypes.PreconditionFailed,
-                413 => ProblemTypes.TooLarge,
-                415 => ProblemTypes.UnsupportedMediaType,
-                416 => ProblemTypes.RangeNotSatisfiable,
-                428 => ProblemTypes.PreconditionRequired,
-                503 => ProblemTypes.DependencyUnavailable,
-                _ => ProblemTypes.Unexpected,
-            };
+            var type = ForStatus(problem.Status);
             problem.Type = type.Type;
             problem.Title = type.Title;
             problem.Detail = DefaultDetail(type);
@@ -97,12 +87,30 @@ public static class ProblemMapping
         problem.Instance = null;
         problem.Extensions.Remove("exception");
         problem.Extensions.Remove("requestId");
-        problem.Extensions["traceId"] = Activity.Current?.TraceId.ToString() ?? context.HttpContext.TraceIdentifier;
+        problem.Extensions["traceId"] = (context.HttpContext.Items[StaffAttemptRequests.AssociatedAttemptKey] as JobAttemptRow)?.TraceId
+            ?? Activity.Current?.TraceId.ToString() ?? context.HttpContext.TraceIdentifier;
+        context.HttpContext.Items[ResponseTypeKey] = problem.Type;
         if (problem.Type == ProblemTypes.ValidationFailed.Type)
         {
             problem.Extensions.TryAdd("errors", new Dictionary<string, string[]> { ["request"] = [problem.Detail!] });
         }
     }
+
+    internal static ProblemType ForStatus(int? status) => status switch
+    {
+        400 => ProblemTypes.ValidationFailed,
+        401 => ProblemTypes.Unauthenticated,
+        403 => ProblemTypes.Forbidden,
+        404 => ProblemTypes.NotFound,
+        409 => ProblemTypes.Conflict,
+        412 => ProblemTypes.PreconditionFailed,
+        413 => ProblemTypes.TooLarge,
+        415 => ProblemTypes.UnsupportedMediaType,
+        416 => ProblemTypes.RangeNotSatisfiable,
+        428 => ProblemTypes.PreconditionRequired,
+        503 => ProblemTypes.DependencyUnavailable,
+        _ => ProblemTypes.Unexpected,
+    };
 
     private static string DefaultDetail(ProblemType type) => type.Slug switch
     {
@@ -133,6 +141,7 @@ public sealed class PlatformProblemResult(ProblemDetails problem) : IResult, ISt
     public Task ExecuteAsync(HttpContext httpContext)
     {
         ArgumentNullException.ThrowIfNull(httpContext);
+        httpContext.Items[ProblemMapping.ResponseTypeKey] = problem.Type;
         if (HttpMethods.IsHead(httpContext.Request.Method))
         {
             httpContext.Response.StatusCode = problem.Status!.Value;

@@ -191,6 +191,7 @@ internal static class PlatformHost
         app.UseManagementUi();
         app.Use(ApiRoutes.CheckCredentialPrefixAsync);
         app.UseAuthentication();
+        app.UseMiddleware<StaffAttemptRequests>();
         app.UseAuthorization();
         app.Use(ApiRoutes.RequireJsonContentTypeAsync);
         app.Use(ApiRoutes.HandleUnmatchedApiAsync);

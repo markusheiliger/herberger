@@ -56,7 +56,8 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
     }
 
     public async Task<(UploadSessionRow? Session, IResult? Problem)> CreateAsync(
-        UploadPurpose purpose, UploadOwner owner, Guid? matchId, UploadCreateRequest request, long maxSizeBytes, CancellationToken cancellationToken)
+        UploadPurpose purpose, UploadOwner owner, Guid? matchId, UploadCreateRequest request, long maxSizeBytes, CancellationToken cancellationToken,
+        Func<DbSession, UploadSessionRow, Task>? onCreated = null)
     {
         ArgumentNullException.ThrowIfNull(owner);
         ArgumentNullException.ThrowIfNull(request);
@@ -100,7 +101,28 @@ public sealed class UploadSessionService(PlatformDatabase database, ObjectStore 
             CreatedAt = time.GetUtcNow(),
             LastActivityAt = time.GetUtcNow(),
         };
-        await database.WriteAsync(s => new CreateUploadSessionCommand(session).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var created = await database.WriteAsync(
+            async s =>
+            {
+                if (await new CreateUploadSessionCommand(session).ExecuteAsync(s, cancellationToken).ConfigureAwait(false) == 0)
+                {
+                    return false;
+                }
+
+                if (onCreated is not null)
+                {
+                    await onCreated(s, session).ConfigureAwait(false);
+                }
+
+                return true;
+            },
+            cancellationToken).ConfigureAwait(false);
+        if (!created)
+        {
+            await objectStore.AbortMultipartUploadAsync(key, s3UploadId, cancellationToken).ConfigureAwait(false);
+            return (null, ProblemMapping.Problem(ProblemTypes.Conflict, "This upload cannot start. The attempt ended or already has a job log."));
+        }
+
         return (session, null);
     }
 

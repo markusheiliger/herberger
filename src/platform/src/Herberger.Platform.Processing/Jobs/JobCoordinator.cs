@@ -110,7 +110,7 @@ public sealed partial class JobCoordinator(
     /// the stored outcome (FR-031). Returns null when the attempt ended without an outcome.
     /// </summary>
     public async Task<string?> ReportOutcomeAsync(
-        Guid attemptId, AttemptResult result, string? failureReason, string payloadJson, CancellationToken cancellationToken)
+        Guid attemptId, AttemptResult result, string? failureReason, string payloadJson, CreateArtifactCommand? artifact, CancellationToken cancellationToken)
     {
         var now = time.GetUtcNow();
         var (stored, ended) = await database.WriteAsync<(string? Stored, IReadOnlyList<EndedAttempt> Ended)>(
@@ -122,6 +122,11 @@ public sealed partial class JobCoordinator(
                 {
                     var existing = await new GetJobAttemptQuery(attemptId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
                     return (existing?.OutcomePayload, []);
+                }
+
+                if (artifact is not null)
+                {
+                    await artifact.ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
                 }
 
                 var settled = await SettleAsync(session, [attempt], result, failureReason, cancellationToken).ConfigureAwait(false);
