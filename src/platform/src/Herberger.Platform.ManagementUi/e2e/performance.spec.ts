@@ -25,6 +25,10 @@ type RecordTiming = (action: string, trigger: Locator, final: string, options?: 
 const pendingButton = 'button[aria-busy="true"]';
 const pendingList = '.list-status';
 const dialog = 'dialog[open]';
+const listTiming = { pending: pendingList, finalSelector: pendingList };
+const inlineNavigation = { pending: null, finalSelector: 'main h1:focus' };
+const dialogClosed = { pending: null, finalSelector: `body:not(:has(${dialog})) main h1` };
+const coachingCandidates = /\/api\/management\/v1\/members\?.*\beligibleForCoaching=true\b/;
 
 async function readTiming(page: Page, attribute: string): Promise<Timing> {
   const body = page.locator('body');
@@ -47,16 +51,19 @@ async function measure(
   await trigger.evaluate(
     (element, { event, pending, final, finalSelector, pendingList, pendingButton }) => {
       const visibleText = (selector: string, text?: string) =>
-        [...document.querySelectorAll(selector)].some(
-          (node) =>
-            node.getClientRects().length > 0 && (text ? node.textContent?.includes(text) : node.textContent?.trim()),
-        );
+        [...document.querySelectorAll(selector)].some((node) => {
+          const rendered = node.textContent?.trim();
+          return (
+            node.getClientRects().length > 0 &&
+            (text === undefined ? rendered : /^\d+ shown$/.test(text) ? rendered === text : rendered?.includes(text))
+          );
+        });
       element.addEventListener(
         event,
         () => {
           const start = performance.now();
           let acknowledgement: number | undefined;
-          const observer = new MutationObserver(() => {
+          const sample = () => {
             const busy =
               pending === pendingButton
                 ? element.isConnected && element.matches(pendingButton)
@@ -66,14 +73,17 @@ async function measure(
             }
             if (!busy && visibleText(finalSelector, final) && (pending === null || acknowledgement !== undefined)) {
               observer.disconnect();
+              document.removeEventListener('focusin', sample);
               const completion = performance.now() - start;
               document.body.dataset.timing = JSON.stringify({
                 acknowledgement: acknowledgement ?? completion,
                 completion,
               });
             }
-          });
+          };
+          const observer = new MutationObserver(sample);
           observer.observe(document.body, { subtree: true, attributes: true, childList: true, characterData: true });
+          document.addEventListener('focusin', sample);
         },
         { capture: true, once: true },
       );
@@ -129,12 +139,23 @@ test('management actions acknowledge within 100 ms and their p95 finishes within
     pending: 'main > [aria-live]',
     finalSelector: 'main h1',
   });
-  await page.getByRole('link', { name: 'Members' }).click();
+  await record(
+    'navigate to members and load first page',
+    page.getByRole('link', { name: 'Members' }),
+    ' shown',
+    listTiming,
+  );
   await memberAndTeamActions(page, record);
   await staffActions(page, request, record);
   await mediaAndEmailActions(page, record);
 
-  await page.getByRole('link', { name: 'Settings' }).click();
+  await record('open settings', page.getByRole('link', { name: 'Settings' }), 'Settings', inlineNavigation);
+  const skipLink = page.getByRole('link', { name: 'Skip to main content' });
+  await record('skip to main content', skipLink, 'Settings', {
+    pending: null,
+    finalSelector: 'main:focus h1',
+    act: () => skipLink.press('Enter'),
+  });
   const option = page.getByLabel('Send me notification emails');
   const wasEnabled = await option.isChecked();
   await option.setChecked(!wasEnabled);
@@ -144,6 +165,15 @@ test('management actions acknowledge within 100 ms and their p95 finishes within
     wasEnabled ? 'You will no longer receive notification emails.' : 'You will receive notification emails.',
   );
   await record('sign out', page.getByRole('button', { name: 'Sign out' }), 'Sign in', { finalSelector: 'main h1' });
+
+  await page.getByLabel('Email address').fill(coach.email);
+  await page.getByLabel('Password').fill(coach.password);
+  await record('sign in without administrator access', page.getByRole('button', { name: 'Sign in' }), 'No permission', {
+    finalSelector: 'main h1',
+  });
+  await record('sign out from No permission', page.getByRole('button', { name: 'Sign out' }), 'Sign in', {
+    finalSelector: 'main h1',
+  });
 
   for (const [action, timing] of timings) {
     expect(timing.acknowledgement, `${action} showed no pending state`).toBeGreaterThanOrEqual(0);
@@ -166,13 +196,33 @@ async function accountActions(page: Page, record: RecordTiming): Promise<void> {
     page.getByRole('button', { name: 'Activate account' }),
     'Your account is active.',
   );
-  await page.goto('/recovery');
+  await record(
+    'continue from account activation to sign in',
+    page.getByRole('main').getByRole('link', { name: 'Sign in' }),
+    'Sign in',
+    inlineNavigation,
+  );
+  await record(
+    'open password recovery',
+    page.getByRole('link', { name: 'Forgot your password?' }),
+    'Reset your password',
+    inlineNavigation,
+  );
+  await record(
+    'return from recovery to sign in',
+    page.getByRole('link', { name: 'Back to sign in' }),
+    'Sign in',
+    inlineNavigation,
+  );
+  await page.getByRole('link', { name: 'Forgot your password?' }).click();
+  await expect(page.getByRole('heading', { name: 'Reset your password' })).toBeVisible();
   await page.getByLabel('Email address').fill(timingMember.email);
   await record('request recovery', page.getByRole('button', { name: 'Send reset link' }), 'Check your email.');
   const recovery = await waitForLink(timingMember.email, '/recovery', 20_000);
   await page.goto(`/recovery/${encodeURIComponent(recovery)}`);
   await fillPassword('replacement password for timing e2e');
   await record('reset password', page.getByRole('button', { name: 'Change password' }), 'Your password is changed.');
+  // The reset completion link returns to Sign in via the same route as activation.
 }
 
 async function memberAndTeamActions(page: Page, record: RecordTiming): Promise<void> {
@@ -193,6 +243,9 @@ async function memberAndTeamActions(page: Page, record: RecordTiming): Promise<v
     'Remove administrator access',
     opening,
   );
+  // All destructive-action Cancel buttons share ConfirmDialog; the other editor closes share Dialog.
+  await record('cancel confirmation', confirm('Cancel'), 'Members', dialogClosed);
+  await button('Remove administrator access for Timing Member').click();
   await record(
     'remove access',
     confirm('Remove administrator access'),
@@ -218,15 +271,24 @@ async function memberAndTeamActions(page: Page, record: RecordTiming): Promise<v
   await page.getByLabel('Team name').fill('Timing team');
   await record('create team', button('Create team'), 'Timing team is created.');
   await record('open rename editor', button('Rename Timing team'), 'Rename Timing team', opening);
+  await record('cancel team editor', confirm('Cancel'), 'Teams', dialogClosed);
+  await button('Rename Timing team').click();
   await page.getByLabel('New team name').fill('Renamed timing team');
   await record('rename team', confirm('Save name'), 'The team is now called Renamed timing team.');
+  await limitPageSize(page, coachingCandidates, 1);
+  const coachList = { pending: `${dialog} ${pendingList}`, finalSelector: `${dialog} ${pendingList}` };
   await record(
-    'open coach editor',
+    'open coach editor and load candidates',
     button('Edit coaches of Renamed timing team'),
-    'Coaches of Renamed timing team',
-    opening,
+    '1 shown',
+    coachList,
   );
-  await page.getByRole('dialog').getByLabel(coach.displayName).check();
+  const candidate = page.getByRole('dialog').getByLabel(coach.displayName, { exact: true });
+  await expect(candidate).toHaveCount(0);
+  await record('page coach candidates', confirm('Load more'), '2 shown', coachList);
+  await expect(candidate).toBeVisible();
+  // Native fields echo edits immediately; the coach checkbox also updates a derived selection count.
+  await record('select a coach', candidate, '1 selected.', { pending: null, finalSelector: `${dialog} fieldset p` });
   await record('assign coaches', confirm('Save coaches'), 'The coaches of Renamed timing team are saved.');
   await record('open archive confirmation', button('Archive team Renamed timing team'), 'Archive team', opening);
   await record('archive team', confirm('Archive team'), 'Renamed timing team is archived.');
@@ -239,9 +301,25 @@ async function memberAndTeamActions(page: Page, record: RecordTiming): Promise<v
 
   const teams = /\/api\/management\/v1\/teams\?/;
   await limitPageSize(page, teams, 1);
+  // Members, Teams, Media, Processing, Staff Managers, Email deliveries and Access denials
+  // share AppShell navigation and usePagedList/DataTable for first and subsequent pages.
+  await page.getByRole('link', { name: 'Members' }).click();
+  await record(
+    'navigate to teams and load first page',
+    page.getByRole('link', { name: 'Teams' }),
+    '1 shown',
+    listTiming,
+  );
+  await record('load next team page', button('Load more'), '2 shown', listTiming);
+  await page.goto('/unknown-management-page');
+  await record(
+    'return to administration from an unknown route',
+    page.getByRole('link', { name: 'Back to club administration' }),
+    ' shown',
+    listTiming,
+  );
   await page.route(teams, (route) => route.fulfill({ status: 503 }), { times: 1 });
   await page.goto('/teams');
-  const listTiming = { pending: pendingList, finalSelector: pendingList };
   await record('reload failed team list', button('Try again'), '1 shown', listTiming);
   await page.route(/\/api\/management\/v1\/teams\?.*cursor=/, (route) => route.fulfill({ status: 503 }), { times: 1 });
   await record('failed next team page', button('Load more'), 'Retry next page', {
@@ -263,7 +341,7 @@ async function staffActions(page: Page, request: APIRequestContext, record: Reco
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   await record('copy Staff Manager secret', button('Copy secret'), 'Copied.', { finalSelector: `${dialog} .hint` });
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(secret);
-  await button('I have stored the secret').click();
+  await record('dismiss Staff Manager secret', button('I have stored the secret'), 'Staff Managers', dialogClosed);
   const credential = await claimJob(request, secret, timingJob);
   await claimJob(request, secret, timingRenderJob);
   const log = 'Timing detection worker started.';
@@ -331,6 +409,25 @@ async function staffActions(page: Page, request: APIRequestContext, record: Reco
     'Timing Recovered Manager is registered, but its secret could not be recovered.',
   );
   registration();
+
+  const abandonedRegistration = await lostRegistrationResponse(page);
+  const name = page.getByLabel('Name', { exact: true });
+  await name.fill('Timing Restart Manager');
+  await page.getByLabel('Contact email').fill('timing-restart-manager@e2e.example.org');
+  await record(
+    'unconfirmed registration before starting over',
+    button('Register Staff Manager'),
+    'Check registration',
+    { finalSelector: 'form .row-actions button' },
+  );
+  await expect(button('Check registration')).toBeVisible();
+  await record('start over after unconfirmed registration', button('Start over'), 'Register Staff Manager', {
+    pending: null,
+    finalSelector: 'form:has(input:focus) button[type="submit"]',
+  });
+  await expect(name).toBeFocused();
+  await expect(button('Check registration')).toHaveCount(0);
+  abandonedRegistration();
 }
 
 async function mediaAndEmailActions(page: Page, record: RecordTiming): Promise<void> {

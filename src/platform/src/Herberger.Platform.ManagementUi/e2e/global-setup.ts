@@ -242,6 +242,11 @@ async function seedAdministration(postgres: StartedTestContainer): Promise<void>
     '-c',
     `
       BEGIN;
+      -- Keep the first two member pages stable when later invitations share the fixture clock.
+      UPDATE app.member SET invited_at = TIMESTAMPTZ '${fixtureTime}' - INTERVAL '2 seconds'
+      WHERE email = '${administrator.email}';
+      UPDATE app.member SET invited_at = TIMESTAMPTZ '${fixtureTime}' - INTERVAL '1 second'
+      WHERE email = '${coach.email}';
       INSERT INTO app.team (id, name, created_at)
       VALUES ('00000000-0000-4000-8000-000000000001', 'Training team', '${fixtureTime}');
       INSERT INTO app.match (id, team_id, title, created_by, created_at)
