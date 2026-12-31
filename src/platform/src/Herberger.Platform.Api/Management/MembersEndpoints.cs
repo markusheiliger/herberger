@@ -21,6 +21,7 @@ public static class MembersEndpoints
     {
         ArgumentNullException.ThrowIfNull(group);
         group.MapGet("/members", ListAsync).Produces<PageResponse<MemberResponse>>();
+        group.MapGet("/members/{id:guid}", GetAsync).Produces<MemberResponse>();
         group.MapPost("/members/invitations", InviteAsync).Produces<MemberResponse>(StatusCodes.Status201Created);
         group.MapPatch("/members/{id:guid}", UpdateAsync).Produces<MemberResponse>();
         group.MapPost("/members/{id:guid}/revoke", RevokeAsync).Produces<MemberResponse>();
@@ -28,15 +29,29 @@ public static class MembersEndpoints
         return group;
     }
 
-    private static async Task<IResult> ListAsync([AsParameters] PageParameters paging, PlatformDatabase database, CancellationToken cancellationToken)
+    private static async Task<IResult> ListAsync(
+        bool? eligibleForCoaching, [AsParameters] PageParameters paging, PlatformDatabase database, CancellationToken cancellationToken)
     {
         if (!paging.TryGetRequest(out var page, out var problem))
         {
             return problem!;
         }
 
-        var result = await database.ReadAsync(s => new ListMembersQuery(page).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var result = await database.ReadAsync(
+            s => new ListMembersQuery(page, eligibleForCoaching == true).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
         return TypedResults.Ok(result.ToResponse(MemberResponse.From));
+    }
+
+    private static async Task<IResult> GetAsync(Guid id, HttpContext http, PlatformDatabase database, CancellationToken cancellationToken)
+    {
+        var row = await database.ReadAsync(s => new GetMemberQuery(id).ExecuteAsync(s, cancellationToken), cancellationToken).ConfigureAwait(false);
+        if (row is null)
+        {
+            return MemberNotFound();
+        }
+
+        ETags.Set(http.Response, row.Version);
+        return TypedResults.Ok(MemberResponse.From(row));
     }
 
     private static async Task<IResult> InviteAsync(
@@ -49,7 +64,7 @@ public static class MembersEndpoints
             return invalid;
         }
 
-        var member = Member.Invite(request.Email!, request.DisplayName!, request.IsAdministrator, http.GetCurrentMember().Id, time).Value!;
+        var member = Member.Invite(request.Email!, request.DisplayName!, request.IsAdministrator, http.GetCurrentMember().Id, time, request.CreationId).Value!;
         var created = await database.WriteAsync(
             async session =>
             {
@@ -64,7 +79,7 @@ public static class MembersEndpoints
             cancellationToken).ConfigureAwait(false);
         if (!created)
         {
-            return ProblemMapping.Problem(ProblemTypes.Conflict, "A member with this email address already exists. Find them in the member list instead.");
+            return ProblemMapping.Problem(ProblemTypes.Conflict, "A member with this email address or ID already exists. Find them in the member list instead.");
         }
 
         ETags.Set(http.Response, member.Version);
@@ -133,8 +148,11 @@ public static class MembersEndpoints
                 var member = await GetMemberForAuthQuery.ById(id).ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
                 if (member is null)
                 {
-                    return (ProblemMapping.Problem(ProblemTypes.NotFound, "This member doesn't exist. Reload the list to see the current state."), null);
+                    return (MemberNotFound(), null);
                 }
+
+                private static IResult MemberNotFound() =>
+                    ProblemMapping.Problem(ProblemTypes.NotFound, "This member doesn't exist. Reload the list to see the current state.");
 
                 if (member.Version != expected)
                 {

@@ -107,7 +107,8 @@ public sealed class TeamsEndpointsTests(PostgresFixture postgres, RustFsFixture 
         string? cursor = null;
         do
         {
-            var page = await session.GetAsync($"/teams/{id}/coaches?limit=1&cursor={Uri.EscapeDataString(cursor ?? string.Empty)}");
+            var next = cursor is null ? string.Empty : $"&cursor={Uri.EscapeDataString(cursor)}";
+            var page = await session.GetAsync($"/teams/{id}/coaches?limit=1{next}");
             await _contract.AssertMatchesAsync(page);
             var body = await ManagementSession.JsonAsync(page);
             pagedIds.Add(Assert.Single(body.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
