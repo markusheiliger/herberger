@@ -39,6 +39,19 @@ async function expectAccessible(page: Page): Promise<void> {
   expect(results.violations, results.violations.map((v) => `${v.id}: ${v.help}`).join('\n')).toEqual([]);
 }
 
+async function enterAdministrationPage(page: Page, path: string, title: string): Promise<void> {
+  const [request] = await Promise.all([
+    page.waitForRequest(
+      (request) => request.method() === 'GET' && new URL(request.url()).pathname === '/api/management/v1/me',
+    ),
+    page.goto(path),
+  ]);
+  const response = await request.response();
+  const result = response === null ? (request.failure()?.errorText ?? 'no response') : `HTTP ${response.status()}`;
+  expect(response?.status(), `Session check on direct entry to ${path}: ${result}`).toBe(200);
+  await expect(page.getByRole('heading', { level: 1, name: title })).toBeFocused();
+}
+
 test('an administrator completes the administration walkthrough using only the keyboard', async ({ page, request }) => {
   const memberEmail = 'erin@e2e.example.org';
   const teamName = 'U15 Girls';
@@ -213,10 +226,8 @@ test('every page has no WCAG 2.2 AA violations', async ({ page }) => {
     ['/staff-managers', 'Staff Managers'],
     ['/email-deliveries', 'Email deliveries'],
     ['/access-denials', 'Access denials'],
-    ['/settings', 'Settings'],
   ] as const) {
-    await page.goto(path);
-    await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
+    await enterAdministrationPage(page, path, title);
     await expect(page).toHaveTitle(`${title} – Herberger club administration`);
     await expectAccessible(page);
     await page.setViewportSize({ width: 320, height: 900 });
@@ -236,6 +247,17 @@ test('every page has no WCAG 2.2 AA violations', async ({ page }) => {
   await page.getByRole('button', { name: 'Revoke access for Casey Coach' }).click();
   await expect(page.getByRole('dialog', { name: 'Revoke access' })).toBeVisible();
   await expectAccessible(page);
+});
+
+test('direct entry to Settings checks the session and has no WCAG 2.2 AA violations', async ({ page }) => {
+  const signInResponse = await page.request.post('/api/management/v1/auth/sign-in', { data: administrator });
+  expect(signInResponse.ok(), `Fixture sign-in: HTTP ${signInResponse.status()}`).toBe(true);
+
+  await enterAdministrationPage(page, '/settings', 'Settings');
+  await expect(page).toHaveTitle('Settings – Herberger club administration');
+  await expectAccessible(page);
+  await page.setViewportSize({ width: 320, height: 900 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });
 
 test('there are no coaching screens, and a coach is told whom to ask', async ({ page }) => {
