@@ -11,12 +11,14 @@ import {
   e2ePort,
   fixtureDelivery,
   fixtureJob,
+  fixtureRenderJob,
   fixtureTime,
   fixtureVideo,
   keyboardMember,
   timingDelivery,
   timingJob,
   timingMember,
+  timingRenderJob,
   timingVideo,
 } from './environment';
 import { SmtpCapture, waitForLink } from './smtp-capture';
@@ -260,7 +262,9 @@ async function seedAdministration(postgres: StartedTestContainer): Promise<void>
       ) a(id, video_id) WHERE m.email = '${coach.email}';
       INSERT INTO app.job (id, analysis_id, kind, required_cpu_cores, required_memory_mib, requires_gpu, state, created_at)
       VALUES ('${fixtureJob}', '00000000-0000-4000-8000-000000000004', 'detection', 1, 1024, false, 'available', '${fixtureTime}'),
-             ('${timingJob}', '00000000-0000-4000-8000-000000000014', 'detection', 1, 1024, false, 'available', '${fixtureTime}');
+             ('${fixtureRenderJob}', '00000000-0000-4000-8000-000000000004', 'render', 1, 1024, false, 'available', '${fixtureTime}'),
+             ('${timingJob}', '00000000-0000-4000-8000-000000000014', 'detection', 1, 1024, false, 'available', '${fixtureTime}'),
+             ('${timingRenderJob}', '00000000-0000-4000-8000-000000000014', 'render', 1, 1024, false, 'available', '${fixtureTime}');
       INSERT INTO app.email_delivery (id, template, recipient, model, status, attempt_count, last_error, created_at)
       VALUES ('00000000-0000-4000-8000-000000000005', 'manager-revoked', '${fixtureDelivery}',
               '{"managerName":"Revoked fixture Manager"}', 'failed', 3, 'Delivery uncertain', '${fixtureTime}'),

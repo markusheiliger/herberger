@@ -1,6 +1,14 @@
-import { expect, type APIRequestContext } from '@playwright/test';
+import { expect, type APIRequestContext, type Page } from '@playwright/test';
 
 const staff = '/api/staff/v1';
+
+export async function limitPageSize(page: Page, endpoint: RegExp, limit: number): Promise<void> {
+  await page.route(endpoint, async (route) => {
+    const url = new URL(route.request().url());
+    url.searchParams.set('limit', String(limit));
+    await route.fallback({ url: url.href });
+  });
+}
 
 export async function claimJob(request: APIRequestContext, secret: string, jobId: string): Promise<string> {
   const claim = await request.post(`${staff}/manager/jobs/${jobId}/claims`, {

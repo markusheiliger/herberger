@@ -33,7 +33,11 @@ test('registering shows the secret once with a copy button', async () => {
   ]);
   // userEvent installs its own clipboard; replace it afterwards.
   const user = userEvent.setup();
-  const writeText = vi.fn().mockResolvedValue(undefined);
+  let release: () => void = () => undefined;
+  const delay = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const writeText = vi.fn().mockReturnValue(delay);
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
   renderApp('/staff-managers');
 
@@ -52,7 +56,13 @@ test('registering shows the secret once with a copy button', async () => {
 
   await user.click(within(dialog).getByRole('button', { name: 'Copy secret', hidden: true }));
   expect(writeText).toHaveBeenCalledWith('hm_secret-value');
-  expect(within(dialog).getByText('Copied.')).toBeInTheDocument();
+  const copying = within(dialog).getByRole('button', { name: 'Copying…', hidden: true });
+  expect(copying).toHaveAttribute('aria-busy', 'true');
+  expect(copying).toHaveAttribute('aria-disabled', 'true');
+  await user.click(copying);
+  expect(writeText).toHaveBeenCalledTimes(1);
+  release();
+  expect(await within(dialog).findByText('Copied.')).toBeInTheDocument();
 
   await user.click(within(dialog).getByRole('button', { name: 'I have stored the secret', hidden: true }));
   expect(screen.queryByDisplayValue('hm_secret-value')).not.toBeInTheDocument();

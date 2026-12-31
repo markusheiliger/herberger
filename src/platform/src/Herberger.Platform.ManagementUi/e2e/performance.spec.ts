@@ -1,8 +1,17 @@
 import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import { backgroundTimeout, waitForBackgroundStatus } from './background-work';
-import { administrator, coach, timingDelivery, timingJob, timingMember, timingVideo } from './environment';
+import {
+  administrator,
+  coach,
+  timingDelivery,
+  timingJob,
+  timingMember,
+  timingRenderJob,
+  timingVideo,
+} from './environment';
+import { interruptionBeforeCreation, lostRegistrationResponse } from './recovery-fixtures';
 import { waitForLink } from './smtp-capture';
-import { claimJob, finishJob, uploadArtifact } from './staff-fixtures';
+import { claimJob, finishJob, limitPageSize, uploadArtifact } from './staff-fixtures';
 
 type Timing = { acknowledgement: number; completion: number };
 type TimingOptions = {
@@ -36,7 +45,7 @@ async function measure(
   await expect(trigger).toBeVisible();
   await page.locator('body').evaluate((body) => delete body.dataset.timing);
   await trigger.evaluate(
-    (element, { event, pending, final, finalSelector, pendingList }) => {
+    (element, { event, pending, final, finalSelector, pendingList, pendingButton }) => {
       const visibleText = (selector: string, text?: string) =>
         [...document.querySelectorAll(selector)].some(
           (node) =>
@@ -48,10 +57,14 @@ async function measure(
           const start = performance.now();
           let acknowledgement: number | undefined;
           const observer = new MutationObserver(() => {
-            if (pending !== null && visibleText(pending, pending.endsWith(pendingList) ? 'Loading…' : undefined)) {
+            const busy =
+              pending === pendingButton
+                ? element.isConnected && element.matches(pendingButton)
+                : pending !== null && visibleText(pending, pending.endsWith(pendingList) ? 'Loading…' : undefined);
+            if (busy) {
               acknowledgement ??= performance.now() - start;
             }
-            if (visibleText(finalSelector, final) && (pending === null || acknowledgement !== undefined)) {
+            if (!busy && visibleText(finalSelector, final) && (pending === null || acknowledgement !== undefined)) {
               observer.disconnect();
               const completion = performance.now() - start;
               document.body.dataset.timing = JSON.stringify({
@@ -65,7 +78,7 @@ async function measure(
         { capture: true, once: true },
       );
     },
-    { event, pending, final, finalSelector, pendingList },
+    { event, pending, final, finalSelector, pendingList, pendingButton },
   );
   await act();
   return readTiming(page, 'data-timing');
@@ -110,6 +123,13 @@ test('management actions acknowledge within 100 ms and their p95 finishes within
   await page.reload();
   timings.push(['session check', await readTiming(page, 'data-entry-timing')]);
 
+  await page.route('**/api/management/v1/me', (route) => route.fulfill({ status: 503 }), { times: 1 });
+  await page.goto('/settings');
+  await record('recheck session', page.getByRole('button', { name: 'Check session again' }), 'Settings', {
+    pending: 'main > [aria-live]',
+    finalSelector: 'main h1',
+  });
+  await page.getByRole('link', { name: 'Members' }).click();
   await memberAndTeamActions(page, record);
   await staffActions(page, request, record);
   await mediaAndEmailActions(page, record);
@@ -181,6 +201,17 @@ async function memberAndTeamActions(page: Page, record: RecordTiming): Promise<v
   await record('open revocation confirmation', button('Revoke access for Timing Member'), 'Revoke access', opening);
   await record('revoke access', confirm('Revoke access'), 'Timing Member’s access is revoked.');
   await record('reinvite', button('Invite again Timing Member'), 'A new invitation to Timing Member is on its way.');
+  const memberRecovery = await interruptionBeforeCreation(page, '/members/invitations', '/members');
+  await page.getByLabel('Email address').fill('timing-recovery@e2e.example.org');
+  await page.getByLabel('Name', { exact: true }).fill('Timing Recovery Member');
+  await record('unconfirmed invitation', button('Send invitation'), 'The record could not be checked.');
+  await record('check invitation submission', button('Check submission'), 'The record was not found.');
+  await record(
+    'retry invitation submission',
+    button('Retry original submission'),
+    'Invitation sent to timing-recovery@e2e.example.org.',
+  );
+  memberRecovery();
 
   await page.getByRole('link', { name: 'Teams' }).click();
   await expect(page.getByRole('row').filter({ hasText: 'Training team' })).toBeVisible();
@@ -199,16 +230,25 @@ async function memberAndTeamActions(page: Page, record: RecordTiming): Promise<v
   await record('assign coaches', confirm('Save coaches'), 'The coaches of Renamed timing team are saved.');
   await record('open archive confirmation', button('Archive team Renamed timing team'), 'Archive team', opening);
   await record('archive team', confirm('Archive team'), 'Renamed timing team is archived.');
-  await page.route(/\/api\/management\/v1\/teams\?/, async (route) => {
-    const url = new URL(route.request().url());
-    url.searchParams.set('limit', '1');
-    await route.continue({ url: url.href });
-  });
+  const teamRecovery = await interruptionBeforeCreation(page, '/teams', '/teams');
+  await page.getByLabel('Team name').fill('Timing Recovery Team');
+  await record('unconfirmed team creation', button('Create team'), 'The record could not be checked.');
+  await record('check team submission', button('Check submission'), 'The record was not found.');
+  await record('retry team submission', button('Retry original submission'), 'Timing Recovery Team is created.');
+  teamRecovery();
+
+  const teams = /\/api\/management\/v1\/teams\?/;
+  await limitPageSize(page, teams, 1);
+  await page.route(teams, (route) => route.fulfill({ status: 503 }), { times: 1 });
   await page.goto('/teams');
-  await record('paged teams read', button('Load more'), '2 shown', {
+  const listTiming = { pending: pendingList, finalSelector: pendingList };
+  await record('reload failed team list', button('Try again'), '1 shown', listTiming);
+  await page.route(/\/api\/management\/v1\/teams\?.*cursor=/, (route) => route.fulfill({ status: 503 }), { times: 1 });
+  await record('failed next team page', button('Load more'), 'Retry next page', {
     pending: pendingList,
-    finalSelector: pendingList,
+    finalSelector: '.table-wrap button',
   });
+  await record('retry next team page', button('Retry next page'), '2 shown', listTiming);
 }
 
 async function staffActions(page: Page, request: APIRequestContext, record: RecordTiming): Promise<void> {
@@ -220,20 +260,32 @@ async function staffActions(page: Page, request: APIRequestContext, record: Reco
     finalSelector: `${dialog} h2`,
   });
   const secret = await page.getByLabel('Secret', { exact: true }).inputValue();
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await record('copy Staff Manager secret', button('Copy secret'), 'Copied.', { finalSelector: `${dialog} .hint` });
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(secret);
   await button('I have stored the secret').click();
   const credential = await claimJob(request, secret, timingJob);
+  await claimJob(request, secret, timingRenderJob);
   const log = 'Timing detection worker started.';
   await uploadArtifact(request, credential, 'job-log', 'timing.log', 'text/plain', log);
-  await record('read manager attempts', button('Show jobs of Timing Manager'), 'Detection, attempt 1', {
+  await limitPageSize(page, /\/staff-managers\/[^/]+\/attempts\?/, 1);
+  await limitPageSize(page, /\/job-attempts\/[^/]+\/history\?/, 2);
+  const attempts = {
     pending: `${dialog} ${pendingList}`,
-    finalSelector: `${dialog} tbody`,
-  });
+    finalSelector: `${dialog} ${pendingList}`,
+  };
+  await record('read manager attempts', button('Show jobs of Timing Manager'), '1 shown', attempts);
+  await record('load next manager attempt', button('Load more'), '2 shown', attempts);
+  const detection = page.getByRole('row').filter({ hasText: 'Detection, attempt 1' });
   await record('read attempt log', button('View log'), log, {
     pending: '[aria-label="Job log"] [role="status"]',
     finalSelector: '[aria-label="Job log"] pre',
   });
-  await record('read attempt history', button('History'), 'Upload completed', {
+  await record('read attempt history', detection.getByRole('button', { name: 'History' }), 'Upload started', {
     pending: '[aria-label="Attempt history"] [role="status"]',
+    finalSelector: '[aria-label="Attempt history"] ol',
+  });
+  await record('load next history event', button('Load more events'), 'Upload completed', {
     finalSelector: '[aria-label="Attempt history"] ol',
   });
   await button('Close').click();
@@ -264,6 +316,21 @@ async function staffActions(page: Page, request: APIRequestContext, record: Reco
     finalSelector: '.notices [role="status"]',
   });
   await expect(manager).toContainText('Settlement completed');
+
+  const registration = await lostRegistrationResponse(page);
+  await page.getByLabel('Name', { exact: true }).fill('Timing Recovered Manager');
+  await page.getByLabel('Contact email').fill('timing-recovered-manager@e2e.example.org');
+  await record(
+    'unconfirmed manager registration',
+    button('Register Staff Manager'),
+    'The registration could not be confirmed.',
+  );
+  await record(
+    'check manager registration',
+    button('Check registration'),
+    'Timing Recovered Manager is registered, but its secret could not be recovered.',
+  );
+  registration();
 }
 
 async function mediaAndEmailActions(page: Page, record: RecordTiming): Promise<void> {
@@ -311,16 +378,12 @@ async function mediaAndEmailActions(page: Page, record: RecordTiming): Promise<v
     finalSelector: '[aria-label="Email retry receipts"]',
   });
   const checkReceipt = button(`Check retry status for ${timingDelivery}`);
-  const retryUrl = new URL((await retryResponse).url());
-  const operationId = retryUrl.searchParams.get('operationId');
-  expect(operationId, 'The retry was issued with an operation ID').not.toBeNull();
-  await waitForBackgroundStatus(
-    page.request,
-    `${retryUrl.pathname.replace(/\/retry$/, '/retries')}/${operationId}`,
-    'status',
-    'sent',
-  );
-  await checkReceipt.click();
+  const receiptPath = (await retryResponse).headers().location;
+  expect(receiptPath).toMatch(/\/retries\/[0-9a-f-]+$/);
+  await waitForBackgroundStatus(page.request, receiptPath, 'status', 'sent');
+  await record('check email retry receipt', checkReceipt, `${timingDelivery}: Sent`, {
+    finalSelector: '[aria-label="Email retry receipts"] p',
+  });
   await expect(receipts.getByText(`${timingDelivery}: Sent`, { exact: true })).toBeVisible();
   const filter = page.getByLabel('Show');
   await record('filter delivery results', filter, coach.email, {

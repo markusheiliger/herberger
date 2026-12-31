@@ -38,9 +38,9 @@ export function CreationStatus({ checked, recovery, pending, onCheck, onRetry }:
             Check submission
           </PendingButton>
           {recovery === 'missing' ? (
-            <button type="button" disabled={pending} onClick={onRetry}>
+            <PendingButton type="button" pending={pending} pendingLabel="Retrying…" onClick={onRetry}>
               Retry original submission
-            </button>
+            </PendingButton>
           ) : null}
         </>
       )}
