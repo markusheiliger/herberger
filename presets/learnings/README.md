@@ -36,8 +36,8 @@ Three sections, from `templates/learnings-template.md`:
 - **Settled themes**: the rule each appended task adopted, with its sources and task IDs.
 - **Open spec decisions**: questions no source document answers, with the quality word, the
   requirement, the evidence and a recommended reviewer command. On GitHub, the implement workflow
-  opens one review thread per unanswered decision when it marks the pull request ready for review,
-  showing that command ready to paste. The spec is not edited after handover, because that would
+  opens one review thread per unanswered decision before it marks the pull request ready for review,
+  showing that command ready to paste; the pull request stays a draft until every decision is settled. The spec is not edited after handover, because that would
   make it stale: the reviewer replies `/answer <text>` (recorded under the decision as
   `- **Answer**: …`), `/task <change>` (a review task that changes code, never a spec document) or
   `/issue <title>` (a follow-up spec with a `## Supersedes` section), and resolves the thread; the

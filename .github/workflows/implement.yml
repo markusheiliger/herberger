@@ -206,9 +206,10 @@ jobs:
       note: ${{ inputs.note }}
     secrets: inherit
 
-  # Runs after a passing test while the branch is still at the tested commit: marks the spec
-  # Implemented and the pull request ready for review, requests Copilot, and lists on the pull
-  # request the open spec decisions and the items that need human verification.
+  # Runs after a passing test while the branch is still at the tested commit: opens one review thread
+  # per open spec decision and per item that needs human verification. While any is left, the pull
+  # request stays a draft with the speckit:handoff label until the reviewer settled them (review.yml);
+  # otherwise it marks the spec Implemented and the pull request ready for review and requests Copilot.
   review:
     needs: decide
     if: needs.decide.outputs.action == 'review'
@@ -234,7 +235,7 @@ jobs:
         with:
           python-version: '3.13'
 
-      - name: Mark ready for review and request Copilot
+      - name: Hand the pull request over for review
         run: python workflow-source/.github/workflows/implement/implement.py review
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

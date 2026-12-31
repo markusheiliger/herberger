@@ -328,6 +328,54 @@ class DecideTests(unittest.TestCase):
                 implement.finish()
             self.assertEqual(failed, fail.called)
 
+    def test_review_step_waits_for_items_before_the_code_review(self):
+        class FakeGitHub:
+            repository = "o/r"
+
+            def __init__(self):
+                self.labels, self.comments, self.drafts, self.requested, self.upserts = [], [], [], [], []
+
+            def add_label(self, number, name):
+                self.labels.append(("add", number, name))
+
+            def remove_label(self, number, name):
+                self.labels.append(("remove", number, name))
+
+            def comment(self, number, body):
+                self.comments.append((number, body))
+
+            def upsert_comment(self, number, marker, body):
+                self.upserts.append((number, marker))
+
+            def get(self, path):
+                return {"number": 9, "node_id": "PR_9", "draft": True}
+
+            def set_draft(self, node_id, draft):
+                self.drafts.append(draft)
+
+            def request_reviews(self, number, reviewers, log):
+                self.requested += reviewers
+                return reviewers
+
+        values = {"ISSUE": "7", "BRANCH": "specs/s", "PULL_REQUEST": "9"}
+        for threads in (2, 0):
+            fake = FakeGitHub()
+            with patch.dict(os.environ, values, clear=True), \
+                    patch.object(implement, "post_item_review", return_value=threads), \
+                    patch.object(implement, "handoff_comment", return_value="list" if threads else ""), \
+                    patch.object(implement.items, "mark_implemented") as marked:
+                implement.Run(fake).complete()
+            if threads:
+                self.assertEqual([("add", 9, "speckit:handoff")], fake.labels)
+                self.assertEqual(([], [], False), (fake.drafts, fake.requested, marked.called))
+                self.assertEqual([(9, "<!-- speckit-handoff: s -->")], fake.upserts)
+                self.assertIn("Before the code review starts, settle the 2", fake.comments[0][1])
+            else:
+                marked.assert_called_once_with("s", "specs/s")
+                self.assertEqual(([False], [implement.COPILOT_REVIEWER]), (fake.drafts, fake.requested))
+                self.assertEqual([("remove", 9, "speckit:handoff")], fake.labels)
+                self.assertIn("ready for review", fake.comments[0][1])
+
     def test_decide_reviews_only_while_the_branch_is_at_the_tested_commit(self):
         class FakeGitHub:
             repository = "o/r"
