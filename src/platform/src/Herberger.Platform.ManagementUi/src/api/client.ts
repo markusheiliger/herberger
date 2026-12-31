@@ -33,6 +33,7 @@ export class ApiError extends Error {
 export interface ApiResponse<T> {
   data: T;
   etag: string | null;
+  location: string | null;
 }
 
 export interface Page<T> {
@@ -116,7 +117,11 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
   }
 
   try {
-    return { data: (text.length > 0 ? JSON.parse(text) : undefined) as T, etag: response.headers.get('ETag') };
+    return {
+      data: (text.length > 0 ? JSON.parse(text) : undefined) as T,
+      etag: response.headers.get('ETag'),
+      location: response.headers.get('Location'),
+    };
   } catch (error) {
     throw new ApiError(networkProblem, { cause: error });
   }

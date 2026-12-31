@@ -3,6 +3,7 @@ import { api } from '../api/client';
 import type { ManagedVideo } from '../api/types';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog } from '../components/Dialog';
+import { MediaCleanup, useMediaCleanup } from '../components/MediaCleanup';
 import { PageTitle } from '../components/PageTitle';
 import { useAction } from '../components/useAction';
 import { usePagedList } from '../components/usePagedList';
@@ -12,6 +13,7 @@ import { formatBytes, formatDateTime, inspectionStateLabel } from '../format';
 export function Media() {
   const list = usePagedList<ManagedVideo>('/videos');
   const [deleting, setDeleting] = useState<ManagedVideo | null>(null);
+  const cleanup = useMediaCleanup();
   const remove = useAction();
 
   const confirmDelete = async () => {
@@ -20,9 +22,9 @@ export function Media() {
       return;
     }
     const ok = await remove.run(async () => {
-      await api(`/videos/${video.id}`, { method: 'DELETE', ifMatch: video.version });
+      const { location } = await api(`/videos/${video.id}`, { method: 'DELETE', ifMatch: video.version });
       list.remove((v) => v.id === video.id);
-      return `${video.originalFileName} is deleted.`;
+      return `${video.originalFileName} is hidden. ${cleanup.track(location, video.originalFileName)}`;
     });
     setDeleting(null);
     if (!ok) {
@@ -65,6 +67,7 @@ export function Media() {
           },
         ]}
       />
+      <MediaCleanup receipts={cleanup.receipts} />
       <ConfirmDialog
         open={deleting !== null}
         title="Delete video"

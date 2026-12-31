@@ -58,10 +58,17 @@ test('processing lists the stage, last change and failure reason of every reques
 });
 
 test('deleting results needs confirmation and sends If-Match', async () => {
+  const receipt = '/media-deletions/00000000-0000-0000-0000-000000000001';
   const calls = fakeApi([
     { path: '/me', body: administrator },
     { path: '/analyses', body: page([completed]) },
-    { method: 'DELETE', path: `/artifacts/${artifact.id}`, status: 204 },
+    {
+      method: 'DELETE',
+      path: `/artifacts/${artifact.id}`,
+      status: 202,
+      headers: { Location: `/api/management/v1${receipt}` },
+    },
+    { path: receipt, body: { status: 'completed', discovering: false, totalObjects: 1, remainingObjects: 0 } },
   ]);
   const user = userEvent.setup();
   renderApp('/analyses');
@@ -72,7 +79,10 @@ test('deleting results needs confirmation and sends If-Match', async () => {
 
   await user.click(within(dialog).getByRole('button', { name: 'Delete results', hidden: true }));
 
-  expect(await screen.findByRole('status')).toHaveTextContent('Deleted the overlay video of final.mp4.');
+  expect(
+    await screen.findByText('Overlay video of final.mp4 is hidden. Storage cleanup is tracked below.'),
+  ).toBeInTheDocument();
+  expect(await screen.findByText('Overlay video of final.mp4: Storage cleanup complete.')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Delete overlay video of final.mp4' })).not.toBeInTheDocument();
   expect(calls.find((c) => c.method === 'DELETE')?.headers['If-Match']).toBe('"3"');
 });

@@ -3,6 +3,7 @@ import { api } from '../api/client';
 import type { ManagedAnalysis, ManagedArtifact } from '../api/types';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog } from '../components/Dialog';
+import { MediaCleanup, useMediaCleanup } from '../components/MediaCleanup';
 import { PageTitle } from '../components/PageTitle';
 import { useAction } from '../components/useAction';
 import { usePagedList } from '../components/usePagedList';
@@ -23,6 +24,7 @@ export function Analyses() {
   const list = usePagedList<ManagedAnalysis>(stage === '' ? '/analyses' : `/analyses?stage=${stage}`);
   const [deleting, setDeleting] = useState<Deleting | null>(null);
   const remove = useAction();
+  const cleanup = useMediaCleanup();
 
   const confirmDelete = async () => {
     const target = deleting;
@@ -31,9 +33,10 @@ export function Analyses() {
     }
     const { analysis, artifact } = target;
     const ok = await remove.run(async () => {
-      await api(`/artifacts/${artifact.id}`, { method: 'DELETE', ifMatch: artifact.version });
+      const { location } = await api(`/artifacts/${artifact.id}`, { method: 'DELETE', ifMatch: artifact.version });
       list.replace({ ...analysis, artifacts: analysis.artifacts.filter((a) => a.id !== artifact.id) }, (a) => a.id);
-      return `Deleted the ${artifactKindLabel(artifact.kind).toLowerCase()} of ${analysis.videoFileName}.`;
+      const name = `${artifactKindLabel(artifact.kind)} of ${analysis.videoFileName}`;
+      return `${name} is hidden. ${cleanup.track(location, name)}`;
     });
     setDeleting(null);
     if (!ok) {
@@ -102,6 +105,7 @@ export function Analyses() {
           },
         ]}
       />
+      <MediaCleanup receipts={cleanup.receipts} />
       <ConfirmDialog
         open={deleting !== null}
         title="Delete results"

@@ -5,6 +5,7 @@ export interface FakeRoute {
   path: string | RegExp;
   status?: number;
   body?: unknown;
+  headers?: Record<string, string>;
   /** Waits for this promise before answering, to observe the pending state. */
   delay?: Promise<void>;
   disconnect?: boolean;
@@ -50,7 +51,7 @@ export function fakeApi(routes: FakeRoute[]): Call[] {
       const result: unknown = typeof route.body === 'function' ? route.body() : route.body;
       return new Response(result === undefined ? null : JSON.stringify(result), {
         status,
-        headers: { 'Content-Type': status >= 400 ? 'application/problem+json' : 'application/json' },
+        headers: { 'Content-Type': status >= 400 ? 'application/problem+json' : 'application/json', ...route.headers },
       });
     }),
   );

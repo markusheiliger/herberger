@@ -115,6 +115,9 @@ test('an administrator completes the administration walkthrough using only the k
   await keyboardPress(page, deletion.getByRole('button', { name: 'Delete video' }));
   await expect(page.getByRole('row', { name: new RegExp(fixtureVideo) })).toHaveCount(0);
   await expect(page.getByText('There are no videos yet. Coaches upload them with the Client.')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Media cleanup' })).toContainText(
+    `${fixtureVideo}: Storage cleanup complete.`,
+  );
 
   await keyboardPress(page, page.getByRole('link', { name: 'Email deliveries' }));
   await expect(page.getByText('Delivery uncertain')).toBeVisible();
