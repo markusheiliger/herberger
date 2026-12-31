@@ -25,9 +25,16 @@ public static class SecretsConfiguration
     /// <summary>Secrets the Platform and <c>initialize</c> cannot run without.</summary>
     public static readonly IReadOnlyList<string> Required = [PostgresPassword, S3AccessKey, S3SecretKey];
 
-    public static ConfigurationManager AddPlatformSecrets(this ConfigurationManager builder, string? directory = null)
+    public static ConfigurationManager AddPlatformSecrets(this ConfigurationManager builder, string? directory = null, bool requireFiles = false)
     {
         ArgumentNullException.ThrowIfNull(builder);
+        if (requireFiles)
+        {
+            // Override values from environment, command line and appsettings before adding the file provider.
+            builder.AddInMemoryCollection(Required.Append(SmtpPassword).Append(TlsCertificatePassword)
+                .Append($"ConnectionStrings:{ConnectionStringName}").Select(key => new KeyValuePair<string, string?>(key, null)));
+        }
+
         var path = directory ?? Environment.GetEnvironmentVariable("HERBERGER_SECRETS_DIR") ?? DefaultDirectory;
         if (!Directory.Exists(path))
         {

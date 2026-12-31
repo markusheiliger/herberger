@@ -62,7 +62,8 @@ public static partial class InitializeCommand
             if (result.ExitCode != 0)
             {
                 activity?.SetStatus(ActivityStatusCode.Error, result.FailedStep);
-                return await ReportFailureAsync(result).ConfigureAwait(false);
+                var redactor = app.Services.GetRequiredService<SecretRedactor>();
+                return await ReportFailureAsync(result with { Message = redactor.Redact(result.Message!) }).ConfigureAwait(false);
             }
 
             return result.ExitCode;
