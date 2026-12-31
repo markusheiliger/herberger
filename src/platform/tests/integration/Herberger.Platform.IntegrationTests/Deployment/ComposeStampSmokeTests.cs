@@ -32,7 +32,7 @@ public sealed class ComposeStampSmokeTests
         // Prevent a fast reinitialization from hiding a stale result being accepted.
         await stamp.ComposeAsync("stop", "init");
         await stamp.ComposeAsync("restart", "platform");
-        var probe = await stamp.ComposeAsync("exec", "-T", "platform", "curl", "-ksS", "--retry", "10", "--retry-connrefused",
+        var probe = await stamp.ComposeAsync("exec", "-T", "platform", "curl", "-ksS", "--retry", "4", "--retry-delay", "1", "--retry-connrefused",
             "-w", "\n%{http_code}", "https://localhost:8443/health/ready");
         Assert.EndsWith("\n503", probe, StringComparison.Ordinal);
         Assert.Contains("\"status\":\"initializing\"", probe, StringComparison.Ordinal);
@@ -111,13 +111,13 @@ public sealed class ComposeStampSmokeTests
         }
 
         public async Task<(int ExitCode, string Output)> RunAsync(params string[] args) =>
-            await RunCoreAsync(TestContext.Current.CancellationToken, _authenticatedSmtp, args);
+            await RunCoreAsync(_authenticatedSmtp, args, TestContext.Current.CancellationToken);
 
         public async ValueTask DisposeAsync()
         {
             try
             {
-                var result = await RunCoreAsync(CancellationToken.None, false, ["down", "--volumes", "--remove-orphans", "--timeout", "5"]);
+                var result = await RunCoreAsync(false, ["down", "--volumes", "--remove-orphans", "--timeout", "5"], CancellationToken.None);
                 Assert.True(result.ExitCode == 0, result.Output);
             }
             finally
@@ -126,7 +126,7 @@ public sealed class ComposeStampSmokeTests
             }
         }
 
-        private async Task<(int ExitCode, string Output)> RunCoreAsync(CancellationToken cancellationToken, bool smtpOverride, string[] args)
+        private async Task<(int ExitCode, string Output)> RunCoreAsync(bool smtpOverride, string[] args, CancellationToken cancellationToken)
         {
             var start = new ProcessStartInfo("docker") { RedirectStandardOutput = true, RedirectStandardError = true };
             foreach (var arg in new[]
