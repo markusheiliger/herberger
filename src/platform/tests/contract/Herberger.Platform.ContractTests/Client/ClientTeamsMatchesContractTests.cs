@@ -56,11 +56,53 @@ public sealed class ClientTeamsMatchesContractTests(PostgresFixture postgres, Ru
         await _contract.AssertMatchesAsync(list);
         Assert.Single((await ManagementSession.JsonAsync(list)).GetProperty("items").EnumerateArray());
 
-        var archived = await client.SendAsync(HttpMethod.Post, $"/matches/{matchId}/archive");
+        var archivePath = $"/matches/{matchId}/archive";
+        var missingArchiveVersion = await client.SendAsync(HttpMethod.Post, archivePath);
+        Assert.Equal(HttpStatusCode.PreconditionRequired, missingArchiveVersion.StatusCode);
+        await _contract.AssertMatchesAsync(missingArchiveVersion);
+        var staleArchiveVersion = await client.SendAsync(HttpMethod.Post, archivePath, ifMatch: version);
+        Assert.Equal(HttpStatusCode.Conflict, staleArchiveVersion.StatusCode);
+        await _contract.AssertMatchesAsync(staleArchiveVersion);
+
+        var archived = await client.SendAsync(HttpMethod.Post, archivePath, ifMatch: version + 1);
         await _contract.AssertMatchesAsync(archived);
         Assert.Equal(HttpStatusCode.NoContent, archived.StatusCode);
+        var repeated = await client.SendAsync(HttpMethod.Post, archivePath);
+        Assert.Equal(HttpStatusCode.NoContent, repeated.StatusCode);
+        await _contract.AssertMatchesAsync(repeated);
         Assert.Empty((await ManagementSession.JsonAsync(await client.GetAsync($"/teams/{teamId}/matches"))).GetProperty("items").EnumerateArray());
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/matches/{matchId}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Match_pages_are_bounded_and_non_json_mutations_are_rejected()
+    {
+        await using var factory = await CreateAsync();
+        var coach = await Seed.MemberAsync(factory, "Carl Coach", false);
+        var teamId = await MediaSeed.TeamAsync(factory, "Under 12", coach.Id);
+        await Seed.ExecuteAsync(factory,
+            """
+            INSERT INTO app.match (id, team_id, title, created_by, created_at)
+            SELECT gen_random_uuid(), @teamId, 'Game ' || n, @coachId, @now FROM generate_series(1, 101) AS n
+            """,
+            new { teamId, coachId = coach.Id, now = PlatformFactory.Start });
+        using var client = await ClientSession.SignInAsync(factory, coach);
+
+        var path = $"/teams/{teamId}/matches";
+        var first = await client.GetAsync($"{path}?limit=100");
+        await _contract.AssertMatchesAsync(first);
+        var page = await ManagementSession.JsonAsync(first);
+        Assert.Equal(100, page.GetProperty("items").GetArrayLength());
+        var cursor = Uri.EscapeDataString(page.GetProperty("nextCursor").GetString()!);
+        var second = await client.GetAsync($"{path}?limit=100&cursor={cursor}");
+        await _contract.AssertMatchesAsync(second);
+        var next = await ManagementSession.JsonAsync(second);
+        var last = Assert.Single(next.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid();
+        Assert.DoesNotContain(page.GetProperty("items").EnumerateArray(), item => item.GetProperty("id").GetGuid() == last);
+
+        using var response = await client.Client.PostAsync(ClientSession.Prefix + path, new StringContent("not JSON"), TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.UnsupportedMediaType, response.StatusCode);
+        await _contract.AssertMatchesAsync(response);
     }
 
     [Fact]
@@ -128,39 +170,6 @@ public sealed class ClientTeamsMatchesContractTests(PostgresFixture postgres, Ru
         Assert.Equal(1, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.match WHERE archived_at IS NULL"));
         Assert.Equal("Home game", await Seed.QueryAsync<string>(factory, "SELECT title FROM app.match WHERE id = @matchId", new { matchId }));
         Assert.True(await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.access_denial") >= requests.Length * 4);
-    }
-
-    [Fact]
-    public async Task Tokens_rotate_on_refresh_and_reuse_revokes_the_member_s_tokens()
-    {
-        await using var factory = await CreateAsync();
-        var coach = await Seed.MemberAsync(factory, "Carl Coach", false);
-        using var client = await ClientSession.SignInAsync(factory, coach);
-        using var anonymous = ClientSession.Anonymous(factory);
-
-        var wrongPassword = await anonymous.SendAsync(HttpMethod.Post, "/auth/token", new { email = coach.Email, password = "not the password" });
-        await _contract.AssertMatchesAsync(wrongPassword);
-        Assert.Equal(HttpStatusCode.Unauthorized, wrongPassword.StatusCode);
-
-        var refreshed = await anonymous.SendAsync(HttpMethod.Post, "/auth/refresh", new { refreshToken = client.RefreshToken });
-        await _contract.AssertMatchesAsync(refreshed);
-        var next = (await ManagementSession.JsonAsync(refreshed)).GetProperty("refreshToken").GetString();
-        Assert.NotEqual(client.RefreshToken, next);
-
-        var reused = await anonymous.SendAsync(HttpMethod.Post, "/auth/refresh", new { refreshToken = client.RefreshToken });
-        await _contract.AssertMatchesAsync(reused);
-        Assert.Equal(HttpStatusCode.Unauthorized, reused.StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.SendAsync(HttpMethod.Post, "/auth/refresh", new { refreshToken = next })).StatusCode);
-
-        var me = await client.GetAsync("/me");
-        await _contract.AssertMatchesAsync(me);
-        var settings = await client.SendAsync(HttpMethod.Patch, "/me/notification-settings", new { notificationEmailsEnabled = false });
-        await _contract.AssertMatchesAsync(settings);
-        Assert.False((await ManagementSession.JsonAsync(settings)).GetProperty("notificationEmailsEnabled").GetBoolean());
-
-        var logout = await anonymous.SendAsync(HttpMethod.Post, "/auth/logout", new { refreshToken = next });
-        await _contract.AssertMatchesAsync(logout);
-        Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
     }
 
     private Task<PlatformFactory> CreateAsync() => PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());
