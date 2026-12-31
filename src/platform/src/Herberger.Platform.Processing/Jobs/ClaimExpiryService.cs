@@ -31,11 +31,17 @@ public sealed partial class ClaimExpiryService(
         {
             try
             {
-                var expired = await services.GetRequiredService<JobCoordinator>().ExpireStaleClaimsAsync(stoppingToken).ConfigureAwait(false);
-                if (expired > 0)
+                var coordinator = services.GetRequiredService<JobCoordinator>();
+                int expired;
+                do
                 {
-                    LogExpired(logger, expired);
+                    expired = await coordinator.ExpireStaleClaimsAsync(stoppingToken).ConfigureAwait(false);
+                    if (expired > 0)
+                    {
+                        LogExpired(logger, expired);
+                    }
                 }
+                while (expired == 100);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

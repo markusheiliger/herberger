@@ -1,4 +1,3 @@
-using System.Globalization;
 using Herberger.Platform.Domain.Common;
 using Herberger.Platform.Domain.Notifications;
 using Herberger.Platform.Domain.Processing;
@@ -27,7 +26,7 @@ public sealed record AttemptEndedData(Guid AttemptId, string Result);
 /// <summary>
 /// Coordinates jobs for Staff Managers; it never runs detection or rendering itself (FR-032). Every attempt that
 /// ends — by outcome, release, expiry or revocation — settles its job in the same transaction: the job succeeds, is
-/// made available again, or after <see cref="Job.MaxAttempts"/> attempts fails and the job-failed emails are queued
+/// made available again, or after <see cref="Job.MaxAttempts"/> attempts fails and the job-failure recipients are captured
 /// (FR-030, FR-038a). After the commit, a Workflow Core <see cref="AttemptEndedEvent"/> keyed by the job is published
 /// (research R7).
 /// </summary>
@@ -133,7 +132,7 @@ public sealed partial class JobCoordinator(
         return stored;
     }
 
-    /// <summary>Ends every open attempt without progress for 5 minutes as expired (FR-030). Returns how many ended.</summary>
+    /// <summary>Expires a bounded batch of open attempts without progress for 5 minutes (FR-030).</summary>
     public async Task<int> ExpireStaleClaimsAsync(CancellationToken cancellationToken)
     {
         var now = time.GetUtcNow();
@@ -179,7 +178,6 @@ public sealed partial class JobCoordinator(
     private async Task<IReadOnlyList<EndedAttempt>> SettleAsync(
         DbSession session, IReadOnlyList<EndedAttempt> attempts, AttemptResult result, string? failureReason, CancellationToken cancellationToken)
     {
-        IReadOnlyList<Domain.Members.Member>? administrators = null;
         foreach (var attempt in attempts)
         {
             var row = await new GetJobForUpdateQuery(attempt.JobId).ExecuteAsync(session, cancellationToken).ConfigureAwait(false)
@@ -204,23 +202,8 @@ public sealed partial class JobCoordinator(
 
             if (settlement == JobSettlement.FinalFailure)
             {
-                administrators ??= NotificationRules.JobFailedRecipients(
-                    await ListAdministratorsQuery.ExecuteAsync(session, cancellationToken).ConfigureAwait(false));
-                foreach (var administrator in administrators)
-                {
-                    await outbox.EnqueueAsync(
-                        session,
-                        EmailTemplate.JobFailed,
-                        administrator.Email,
-                        new Dictionary<string, string?>
-                        {
-                            ["jobKind"] = EnumText.ToText(job.Kind),
-                            ["analysisId"] = job.AnalysisId.ToString(),
-                            ["attemptCount"] = job.AttemptCount.ToString(CultureInfo.InvariantCulture),
-                            ["failureReason"] = job.FailureReason,
-                        },
-                        cancellationToken).ConfigureAwait(false);
-                }
+                await new CaptureJobFailureRecipientsCommand(job.Id, time.GetUtcNow())
+                    .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
             }
         }
 
