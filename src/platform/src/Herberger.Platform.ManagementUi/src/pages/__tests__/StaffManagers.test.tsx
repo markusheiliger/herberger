@@ -125,6 +125,7 @@ test('revoking needs confirmation that names the consequences', async () => {
   expect(screen.getByText('Settlement pending')).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Check settlement for Garage rig' }));
   expect(await screen.findByText('Settlement completed')).toBeInTheDocument();
+  expect(screen.getByRole('status')).toHaveTextContent('Garage rig: Settlement completed.');
 });
 
 test('a registration lists the jobs it claimed', async () => {

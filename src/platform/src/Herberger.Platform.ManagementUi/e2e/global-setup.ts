@@ -14,6 +14,10 @@ import {
   fixtureTime,
   fixtureVideo,
   keyboardMember,
+  timingDelivery,
+  timingJob,
+  timingMember,
+  timingVideo,
 } from './environment';
 import { SmtpCapture, waitForLink } from './smtp-capture';
 
@@ -221,6 +225,7 @@ async function seed(): Promise<void> {
     password: coach.password,
   });
   await admin.request('POST', '/members/invitations', { ...keyboardMember, isAdministrator: false });
+  await admin.request('POST', '/members/invitations', { ...timingMember, isAdministrator: false });
 }
 
 async function seedAdministration(postgres: StartedTestContainer): Promise<void> {
@@ -241,17 +246,25 @@ async function seedAdministration(postgres: StartedTestContainer): Promise<void>
       SELECT '00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000001', 'Training match', id, '${fixtureTime}'
       FROM app.member WHERE email = '${coach.email}';
       INSERT INTO app.video (id, match_id, uploaded_by, original_file_name, source_key, inspection_state, size_bytes, created_at)
-      SELECT '00000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000002', id,
-             '${fixtureVideo}', 'e2e/training.mp4', 'pending', 1024, '${fixtureTime}'
-      FROM app.member WHERE email = '${coach.email}';
+      SELECT v.id::uuid, '00000000-0000-4000-8000-000000000002', m.id, v.name,
+             'e2e/' || v.name, 'pending', 1024, '${fixtureTime}'
+      FROM app.member m CROSS JOIN (VALUES
+        ('00000000-0000-4000-8000-000000000003', '${fixtureVideo}'),
+        ('00000000-0000-4000-8000-000000000013', '${timingVideo}')
+      ) v(id, name) WHERE m.email = '${coach.email}';
       INSERT INTO app.analysis (id, video_id, requested_by, stage, stage_changed_at, created_at)
-      SELECT '00000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000003', id, 'completed',
-             '${fixtureTime}', '${fixtureTime}'
-      FROM app.member WHERE email = '${coach.email}';
+      SELECT a.id::uuid, a.video_id::uuid, m.id, 'completed', '${fixtureTime}', '${fixtureTime}'
+      FROM app.member m CROSS JOIN (VALUES
+        ('00000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000003'),
+        ('00000000-0000-4000-8000-000000000014', '00000000-0000-4000-8000-000000000013')
+      ) a(id, video_id) WHERE m.email = '${coach.email}';
       INSERT INTO app.job (id, analysis_id, kind, required_cpu_cores, required_memory_mib, requires_gpu, state, created_at)
-      VALUES ('${fixtureJob}', '00000000-0000-4000-8000-000000000004', 'detection', 1, 1024, false, 'available', '${fixtureTime}');
+      VALUES ('${fixtureJob}', '00000000-0000-4000-8000-000000000004', 'detection', 1, 1024, false, 'available', '${fixtureTime}'),
+             ('${timingJob}', '00000000-0000-4000-8000-000000000014', 'detection', 1, 1024, false, 'available', '${fixtureTime}');
       INSERT INTO app.email_delivery (id, template, recipient, model, status, attempt_count, last_error, created_at)
       VALUES ('00000000-0000-4000-8000-000000000005', 'job-failed', '${fixtureDelivery}',
+              '{}', 'failed', 3, 'Delivery uncertain', '${fixtureTime}'),
+             ('00000000-0000-4000-8000-000000000015', 'job-failed', '${timingDelivery}',
               '{}', 'failed', 3, 'Delivery uncertain', '${fixtureTime}');
       COMMIT;
     `,

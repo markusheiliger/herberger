@@ -164,13 +164,15 @@ test('an administrator completes the administration walkthrough using only the k
   await expect(deletion.getByRole('button', { name: 'Cancel' })).toBeFocused();
   await keyboardPress(page, deletion.getByRole('button', { name: 'Delete video' }));
   await expect(page.getByRole('row', { name: new RegExp(fixtureVideo) })).toHaveCount(0);
-  await expect(page.getByText('There are no videos yet. Coaches upload them with the Client.')).toBeVisible();
   await expect(page.getByRole('region', { name: 'Media cleanup' })).toContainText(
     `${fixtureVideo}: Storage cleanup complete.`,
   );
 
   await keyboardPress(page, page.getByRole('link', { name: 'Email deliveries' }));
-  await expect(page.getByText('Delivery uncertain')).toBeVisible();
+  const failedDelivery = page.getByRole('row').filter({
+    has: page.getByRole('cell', { name: fixtureDelivery, exact: true }),
+  });
+  await expect(failedDelivery).toContainText('Delivery uncertain');
   await keyboardPress(page, page.getByRole('button', { name: `Retry email to ${fixtureDelivery}` }));
   await expect(page.getByRole('region', { name: 'Email retry receipts' })).toContainText(fixtureDelivery);
 
@@ -302,7 +304,8 @@ test('the session unavailable screen is accessible and its check is keyboard rea
   await page.route(endpoint, (route) => route.fulfill({ status: 503 }));
   await page.goto('/settings');
   await expect(page.getByRole('heading', { name: 'Session unavailable' })).toBeFocused();
-  await expect(page.getByRole('main').getByRole('alert')).toHaveText('Your session could not be checked. Try again.');
+  const message = 'Your session could not be checked. Try again.';
+  await expect(page.getByRole('alert').filter({ hasText: message })).toBeVisible();
   await expectAccessible(page);
   await page.unroute(endpoint);
   await keyboardPress(page, page.getByRole('button', { name: 'Check session again' }));

@@ -217,24 +217,30 @@ function RegisterForm({
   );
 }
 
+function settlementLabel(status: StaffManager['settlementStatus']): string {
+  switch (status) {
+    case 'completed':
+      return 'Settlement completed';
+    case 'retrying':
+      return 'Settlement retrying';
+    case 'pending':
+      return 'Settlement pending';
+    default:
+      return 'Settlement status unavailable';
+  }
+}
+
 function Settlement({ manager, onUpdate }: { manager: StaffManager; onUpdate: (manager: StaffManager) => void }) {
   const action = useAction();
-  const status =
-    manager.settlementStatus === 'completed'
-      ? 'Settlement completed'
-      : manager.settlementStatus === 'retrying'
-        ? 'Settlement retrying'
-        : manager.settlementStatus === 'pending'
-          ? 'Settlement pending'
-          : 'Settlement status unavailable';
   const check = () =>
     action.run(async () => {
       const { data } = await api<StaffManager>(`/staff-managers/${manager.id}`);
       onUpdate(data);
+      return `${data.displayName}: ${settlementLabel(data.settlementStatus)}.`;
     });
   return (
     <>
-      <p aria-live="polite">{status}</p>
+      <p>{settlementLabel(manager.settlementStatus)}</p>
       <PendingButton
         type="button"
         aria-label={`Check settlement for ${manager.displayName}`}
