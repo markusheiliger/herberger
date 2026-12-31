@@ -94,7 +94,6 @@ public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore obje
         }
 
         var cancellationToken = context.CancellationToken;
-        string? playbackKey = null;
         var reason = Data.RejectionReason;
         if (reason is null)
         {
@@ -106,18 +105,33 @@ public sealed class FinishIntakeStep(PlatformDatabase database, ObjectStore obje
             }
 
             var url = await objectStore.GetPresignedReadUrlAsync(video.SourceKey, ObjectStore.ProcessingReadLifetime).ConfigureAwait(false);
-            playbackKey = MediaIntakeWorkflow.PlaybackKey(Data.VideoId);
-            if (!await preparer.PrepareAsync(url, playbackKey, cancellationToken).ConfigureAwait(false))
+            var playbackKey = MediaIntakeWorkflow.PlaybackKey(Data.VideoId);
+            if (await preparer.PrepareAsync(
+                url, file => PublishPlaybackAsync(file, playbackKey, cancellationToken), cancellationToken).ConfigureAwait(false))
             {
-                playbackKey = null;
-                reason = PreparationFailedReason;
+                return ExecutionResult.Next();
             }
+
+            reason = PreparationFailedReason;
         }
 
-        var state = reason is null ? InspectionState.Accepted : InspectionState.Rejected;
         await database.WriteAsync(
-            s => new RecordInspectionCommand(Data.VideoId, state, reason, playbackKey, Data.Properties).ExecuteAsync(s, cancellationToken),
+            s => new RecordInspectionCommand(Data.VideoId, InspectionState.Rejected, reason, null, Data.Properties).ExecuteAsync(s, cancellationToken),
             cancellationToken).ConfigureAwait(false);
         return ExecutionResult.Next();
     }
+
+    private Task PublishPlaybackAsync(Stream file, string playbackKey, CancellationToken cancellationToken) =>
+        database.WriteAsync(
+            async session =>
+            {
+                // The update locks the video against deletion until its playback object is stored.
+                var accepted = await new RecordInspectionCommand(Data.VideoId, InspectionState.Accepted, null, playbackKey, Data.Properties)
+                    .ExecuteAsync(session, cancellationToken).ConfigureAwait(false);
+                if (accepted)
+                {
+                    await objectStore.PutAsync(playbackKey, file, MediaPreparer.PlaybackContentType, cancellationToken).ConfigureAwait(false);
+                }
+            },
+            cancellationToken);
 }
