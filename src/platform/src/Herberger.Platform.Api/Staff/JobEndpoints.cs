@@ -221,7 +221,7 @@ public static class JobEndpoints
 
         var unmet = request.ResourceNeedsUnmet ?? false;
         var result = JobAttempt.ResultOf(request.Result == "succeeded", unmet);
-        var failureReason = result == AttemptResult.Succeeded ? null : JobAttempt.FailureReasonOf(unmet, request.FailureReason);
+        var failureReason = result == AttemptResult.Succeeded ? null : JobAttempt.FailureReasonOf(unmet);
         var outcome = new OutcomeResponse(EnumText.ToText(result), uploadIds, failureReason, unmet, time.GetUtcNow());
         var stored = await coordinator.ReportOutcomeAsync(attempt.Id, result, failureReason, JsonSerializer.Serialize(outcome, _payloadJson), cancellationToken)
             .ConfigureAwait(false);

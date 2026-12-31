@@ -105,15 +105,14 @@ public sealed class JobTests
         Assert.Equal(expected, JobAttempt.ResultOf(reportedSuccess, resourceNeedsUnmet));
         if (resourceNeedsUnmet)
         {
-            Assert.Equal(JobAttempt.ResourceNeedsUnmetReason, JobAttempt.FailureReasonOf(true, "whatever"));
+            Assert.Equal(JobAttempt.ResourceNeedsUnmetReason, JobAttempt.FailureReasonOf(true));
         }
     }
 
     [Fact]
     public void Failure_reason_is_platform_authored()
     {
-        Assert.Equal(JobAttempt.DefaultFailureReason, JobAttempt.FailureReasonOf(false, "  "));
-        Assert.Equal(JobAttempt.DefaultFailureReason, JobAttempt.FailureReasonOf(false, "caller text"));
+        Assert.Equal(JobAttempt.DefaultFailureReason, JobAttempt.FailureReasonOf(false));
     }
 
     [Fact]
