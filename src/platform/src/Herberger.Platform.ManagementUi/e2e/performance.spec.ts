@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import { expect, test as base, type APIRequestContext, type Locator, type Page, type Request } from '@playwright/test';
 import { backgroundTimeout, waitForBackgroundStatus } from './background-work';
 import {
   administrator,
@@ -13,12 +13,14 @@ import { interruptionBeforeCreation, lostRegistrationResponse } from './recovery
 import { waitForLink } from './smtp-capture';
 import { claimJob, finishJob, limitPageSize, uploadArtifact } from './staff-fixtures';
 
+const managementApi = '/api/management/v1';
 type Timing = { acknowledgement: number; completion: number };
 type TimingOptions = {
   event?: 'click' | 'change';
   pending?: string | null;
   finalSelector?: string;
   act?: () => Promise<unknown>;
+  read?: { path: string; status?: number };
 };
 type RecordTiming = (action: string, trigger: Locator, final: string, options?: TimingOptions) => Promise<void>;
 
@@ -30,6 +32,59 @@ const listTiming = { pending: pendingList, finalSelector: pendingList };
 const inlineNavigation = { pending: null, finalSelector: 'main h1:focus' };
 const dialogClosed = { pending: null, finalSelector: `body:not(:has(${dialog})) main h1` };
 const coachingCandidates = /\/api\/management\/v1\/members\?.*\beligibleForCoaching=true\b/;
+
+const test = base.extend<{ managementReadDiagnostics: undefined }>({
+  managementReadDiagnostics: [
+    async ({ page }, use, testInfo) => {
+      const failures: string[] = [];
+      const record = (request: Request, outcome: string) => {
+        const path = new URL(request.url()).pathname;
+        if (
+          request.method() === 'GET' &&
+          path.startsWith(`${managementApi}/`) &&
+          !path.startsWith(`${managementApi}/auth/`)
+        ) {
+          failures.push(`GET ${path.replace(/[0-9a-f-]{36}/gi, ':id')}: ${outcome}`);
+        }
+      };
+      page.on('requestfailed', (request) => record(request, request.failure()?.errorText ?? 'No response'));
+      page.on('response', (response) => {
+        if (!response.ok()) record(response.request(), `HTTP ${response.status()}`);
+      });
+      await use(undefined);
+      if (testInfo.status !== testInfo.expectedStatus && failures.length > 0) {
+        await testInfo.attach('Management read failures', { body: failures.join('\n'), contentType: 'text/plain' });
+      }
+    },
+    { auto: true },
+  ],
+});
+
+async function withListRead<T>(
+  page: Page,
+  { path, status = 200 }: NonNullable<TimingOptions['read']>,
+  act: () => Promise<T>,
+): Promise<T> {
+  const [, result] = await Promise.all([
+    page
+      .waitForRequest(
+        (request) => request.method() === 'GET' && new URL(request.url()).pathname === managementApi + path,
+      )
+      .then(async (request) => {
+        const response = await request.response();
+        const outcome =
+          response === null ? (request.failure()?.errorText ?? 'no response') : `HTTP ${response.status()}`;
+        expect(response?.status(), `GET ${path}: ${outcome}`).toBe(status);
+      }),
+    act(),
+  ]);
+  return result;
+}
+
+async function navigateToList(page: Page, name: string, path: string): Promise<void> {
+  await test.step(`open ${name} and read its list`, () =>
+    withListRead(page, { path }, () => page.getByRole('link', { name, exact: true }).click()));
+}
 
 async function readTiming(page: Page, attribute: string): Promise<Timing> {
   const body = page.locator('body');
@@ -102,7 +157,8 @@ test('management actions acknowledge within 100 ms and their p95 finishes within
   const timings: Array<[string, Timing]> = [];
   const record: RecordTiming = async (action, trigger, final, options = {}) => {
     await test.step(action, async () => {
-      timings.push([action, await measure(page, trigger, final, options)]);
+      const measureAction = () => measure(page, trigger, final, options);
+      timings.push([action, await (options.read ? withListRead(page, options.read, measureAction) : measureAction())]);
     });
   };
   await accountActions(page, record);
@@ -140,12 +196,10 @@ test('management actions acknowledge within 100 ms and their p95 finishes within
     pending: 'main > [aria-live]',
     finalSelector: 'main h1',
   });
-  await record(
-    'navigate to members and load first page',
-    page.getByRole('link', { name: 'Members' }),
-    ' shown',
-    listTiming,
-  );
+  await record('navigate to members and load first page', page.getByRole('link', { name: 'Members' }), ' shown', {
+    ...listTiming,
+    read: { path: '/members' },
+  });
   await memberAndTeamActions(page, record);
   await staffActions(page, request, record);
   await mediaAndEmailActions(page, record);
@@ -269,8 +323,11 @@ async function memberAndTeamActions(page: Page, record: RecordTiming): Promise<v
     'Invitation sent to timing-recovery@e2e.example.org.',
   );
   memberRecovery();
+  // Chromium intercepts every request while any Playwright route is installed, even non-matching ones.
+  // Leave real navigation reads outside the fault-injection and page-size override scopes.
+  await page.unrouteAll({ behavior: 'wait' });
 
-  await page.getByRole('link', { name: 'Teams' }).click();
+  await navigateToList(page, 'Teams', '/teams');
   await expect(page.getByRole('row').filter({ hasText: 'Training team' })).toBeVisible();
   await page.getByLabel('Team name').fill('Timing team');
   await record('create team', button('Create team'), 'Timing team is created.');
@@ -281,15 +338,13 @@ async function memberAndTeamActions(page: Page, record: RecordTiming): Promise<v
   await record('rename team', confirm('Save name'), 'The team is now called Renamed timing team.');
   await limitPageSize(page, coachingCandidates, 1);
   const coachList = { pending: `${dialog} ${pendingList}`, finalSelector: `${dialog} ${pendingList}` };
-  await record(
-    'open coach editor and load candidates',
-    button('Edit coaches of Renamed timing team'),
-    '1 shown',
-    coachList,
-  );
+  await record('open coach editor and load candidates', button('Edit coaches of Renamed timing team'), '1 shown', {
+    ...coachList,
+    read: { path: '/members' },
+  });
   const candidate = page.getByRole('dialog').getByLabel(coach.displayName, { exact: true });
   await expect(candidate).toHaveCount(0);
-  await record('page coach candidates', confirm('Load more'), '2 shown', coachList);
+  await record('page coach candidates', confirm('Load more'), '2 shown', { ...coachList, read: { path: '/members' } });
   await expect(candidate).toBeVisible();
   // Native fields echo edits immediately; the coach checkbox also updates a derived selection count.
   await record('select a coach', candidate, '1 selected.', { pending: null, finalSelector: `${dialog} fieldset p` });
@@ -302,40 +357,44 @@ async function memberAndTeamActions(page: Page, record: RecordTiming): Promise<v
   await record('check team submission', button('Check submission'), 'The record was not found.');
   await record('retry team submission', button('Retry original submission'), 'Timing Recovery Team is created.');
   teamRecovery();
+  await page.unrouteAll({ behavior: 'wait' });
 
   const teams = /\/api\/management\/v1\/teams\?/;
-  await limitPageSize(page, teams, 1);
   // Members, Teams, Media, Processing, Staff Managers, Email deliveries and Access denials
   // share AppShell navigation and usePagedList/DataTable for first and subsequent pages.
-  await page.getByRole('link', { name: 'Members' }).click();
-  await record(
-    'navigate to teams and load first page',
-    page.getByRole('link', { name: 'Teams' }),
-    '1 shown',
-    listTiming,
-  );
-  await record('load next team page', button('Load more'), '2 shown', listTiming);
+  await navigateToList(page, 'Members', '/members');
+  await limitPageSize(page, teams, 1);
+  await record('navigate to teams and load first page', page.getByRole('link', { name: 'Teams' }), '1 shown', {
+    ...listTiming,
+    read: { path: '/teams' },
+  });
+  await record('load next team page', button('Load more'), '2 shown', { ...listTiming, read: { path: '/teams' } });
   await page.goto('/unknown-management-page');
   await record(
     'return to administration from an unknown route',
     page.getByRole('link', { name: 'Back to club administration' }),
     ' shown',
-    listTiming,
+    { ...listTiming, read: { path: '/members' } },
   );
   await page.route(teams, (route) => route.fulfill({ status: 503 }), { times: 1 });
-  await page.goto('/teams');
-  await record('reload failed team list', button('Try again'), '1 shown', listTiming);
+  await withListRead(page, { path: '/teams', status: 503 }, () => page.goto('/teams'));
+  await record('reload failed team list', button('Try again'), '1 shown', { ...listTiming, read: { path: '/teams' } });
   await page.route(/\/api\/management\/v1\/teams\?.*cursor=/, (route) => route.fulfill({ status: 503 }), { times: 1 });
   await record('failed next team page', button('Load more'), 'Retry next page', {
     pending: pendingList,
     finalSelector: '.table-wrap button',
+    read: { path: '/teams', status: 503 },
   });
-  await record('retry next team page', button('Retry next page'), '2 shown', listTiming);
+  await record('retry next team page', button('Retry next page'), '2 shown', {
+    ...listTiming,
+    read: { path: '/teams' },
+  });
+  await page.unrouteAll({ behavior: 'wait' });
 }
 
 async function staffActions(page: Page, request: APIRequestContext, record: RecordTiming): Promise<void> {
   const button = (name: string) => page.getByRole('button', { name, exact: true });
-  await page.getByRole('link', { name: 'Staff Managers' }).click();
+  await navigateToList(page, 'Staff Managers', '/staff-managers');
   await page.getByLabel('Name', { exact: true }).fill('Timing Manager');
   await page.getByLabel('Contact email').fill('timing-manager@e2e.example.org');
   await record('register Staff Manager', button('Register Staff Manager'), 'Secret for Timing Manager', {
@@ -385,6 +444,7 @@ async function staffActions(page: Page, request: APIRequestContext, record: Reco
     finalSelector: '[aria-label="Attempt history"] ol',
   });
   await button('Close').click();
+  await page.unrouteAll({ behavior: 'wait' });
   const result = await uploadArtifact(
     request,
     credential,
@@ -427,6 +487,7 @@ async function staffActions(page: Page, request: APIRequestContext, record: Reco
     'Timing Recovered Manager is registered, but its secret could not be recovered.',
   );
   registration();
+  await page.unrouteAll({ behavior: 'wait' });
 
   const abandonedRegistration = await lostRegistrationResponse(page);
   const name = page.getByLabel('Name', { exact: true });
@@ -446,19 +507,21 @@ async function staffActions(page: Page, request: APIRequestContext, record: Reco
   await expect(name).toBeFocused();
   await expect(button('Check registration')).toHaveCount(0);
   abandonedRegistration();
+  await page.unrouteAll({ behavior: 'wait' });
 }
 
 async function mediaAndEmailActions(page: Page, record: RecordTiming): Promise<void> {
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   const confirmation = { pending: null, finalSelector: `${dialog} h2` };
   const cleanup = page.getByRole('region', { name: 'Media cleanup' });
-  await page.getByRole('link', { name: 'Processing' }).click();
+  await navigateToList(page, 'Processing', '/analyses');
   await expect(page.getByRole('row').filter({ hasText: timingVideo })).toContainText('Completed');
   const stage = page.getByLabel('Show');
   await record('filter processing', stage, timingVideo, {
     event: 'change',
     pending: pendingList,
     finalSelector: 'tbody',
+    read: { path: '/analyses' },
     act: () => stage.selectOption('completed'),
   });
   await record(
@@ -474,7 +537,7 @@ async function mediaAndEmailActions(page: Page, record: RecordTiming): Promise<v
     timeout: backgroundTimeout,
   });
 
-  await page.getByRole('link', { name: 'Media' }).click();
+  await navigateToList(page, 'Media', '/videos');
   await record(
     'open video removal',
     button(`Delete video ${timingVideo} of Training match`),
@@ -486,7 +549,7 @@ async function mediaAndEmailActions(page: Page, record: RecordTiming): Promise<v
   });
   await expect(cleanup).toContainText(`${timingVideo}: Storage cleanup complete.`, { timeout: backgroundTimeout });
 
-  await page.getByRole('link', { name: 'Email deliveries' }).click();
+  await navigateToList(page, 'Email deliveries', '/email-deliveries');
   const receipts = page.getByRole('region', { name: 'Email retry receipts' });
   const retryResponse = page.waitForResponse(/\/api\/management\/v1\/email-deliveries\/[^/]+\/retry\?/);
   await record('retry email', button(`Retry email to ${timingDelivery}`), `${timingDelivery}:`, {
@@ -505,6 +568,7 @@ async function mediaAndEmailActions(page: Page, record: RecordTiming): Promise<v
     event: 'change',
     pending: pendingList,
     finalSelector: 'tbody',
+    read: { path: '/email-deliveries' },
     act: () => filter.selectOption('sent'),
   });
 }
