@@ -310,7 +310,19 @@ type AttemptSelection = { attemptId: string; view: 'log' | 'history' };
 
 function AttemptsDialog({ manager, onClose }: { manager: StaffManager; onClose: () => void }) {
   const list = usePagedList<ManagerAttempt>(`/staff-managers/${manager.id}/attempts`);
-  const [details, setDetails] = useState<AttemptSelection | null>(null);
+  const [details, setDetails] = useState<{ selection: AttemptSelection; retry: number; loaded: boolean } | null>(null);
+  const openDetails = (attemptId: string, view: AttemptSelection['view']) => {
+    setDetails((current) => {
+      if (current?.selection.attemptId === attemptId && current.selection.view === view) {
+        return current.loaded ? current : { ...current, retry: current.retry + 1 };
+      }
+      return { selection: { attemptId, view }, retry: 0, loaded: false };
+    });
+  };
+  const markLoaded = (selection: AttemptSelection) => {
+    setDetails((current) => (current?.selection === selection ? { ...current, loaded: true } : current));
+  };
+
   return (
     <Dialog title={`Jobs of ${manager.displayName}`} open onClose={onClose}>
       <DataTable
@@ -331,22 +343,43 @@ function AttemptsDialog({ manager, onClose }: { manager: StaffManager; onClose: 
           { header: 'Trace ID', cell: (a) => <code>{a.traceId}</code> },
           {
             header: 'Diagnostics',
-            cell: (a) => (
-              <div className="row-actions">
-                {a.hasLog ? (
-                  <button type="button" onClick={() => setDetails({ attemptId: a.attemptId, view: 'log' })}>
-                    View log
+            cell: (a) => {
+              const shown =
+                details?.loaded && details.selection.attemptId === a.attemptId ? details.selection.view : null;
+              return (
+                <div className="row-actions">
+                  {a.hasLog ? (
+                    <button
+                      type="button"
+                      aria-current={shown === 'log' || undefined}
+                      aria-disabled={shown === 'log' || undefined}
+                      onClick={() => openDetails(a.attemptId, 'log')}
+                    >
+                      {shown === 'log' ? 'View log (shown)' : 'View log'}
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    aria-current={shown === 'history' || undefined}
+                    aria-disabled={shown === 'history' || undefined}
+                    onClick={() => openDetails(a.attemptId, 'history')}
+                  >
+                    {shown === 'history' ? 'History (shown)' : 'History'}
                   </button>
-                ) : null}
-                <button type="button" onClick={() => setDetails({ attemptId: a.attemptId, view: 'history' })}>
-                  History
-                </button>
-              </div>
-            ),
+                </div>
+              );
+            },
           },
         ]}
       />
-      {details === null ? null : <AttemptDetails key={`${details.attemptId}:${details.view}`} selection={details} />}
+      {details === null ? null : (
+        <AttemptDetails
+          key={`${details.selection.attemptId}:${details.selection.view}`}
+          selection={details.selection}
+          retry={details.retry}
+          onLoaded={markLoaded}
+        />
+      )}
       <div className="dialog-actions">
         <button type="button" data-initial-focus onClick={onClose}>
           Close
@@ -356,7 +389,15 @@ function AttemptsDialog({ manager, onClose }: { manager: StaffManager; onClose: 
   );
 }
 
-function AttemptDetails({ selection }: { selection: AttemptSelection }) {
+function AttemptDetails({
+  selection,
+  retry,
+  onLoaded,
+}: {
+  selection: AttemptSelection;
+  retry: number;
+  onLoaded: (selection: AttemptSelection) => void;
+}) {
   const { attemptId, view } = selection;
   const { run, pending, error } = useAction({ reportError: false });
   const [log, setLog] = useState<string | null>(null);
@@ -373,13 +414,13 @@ function AttemptDetails({ selection }: { selection: AttemptSelection }) {
       } else {
         setHistory((await api<AttemptHistory>(pagePath(path, null))).data);
       }
+      onLoaded(selection);
     });
   });
 
-  // Each click makes a new selection, but the same attempt and view keep their current result.
   useEffect(() => {
     readInitial();
-  }, [selection]);
+  }, [selection, retry]);
 
   useLayoutEffect(() => {
     if (pending || nextPage.current === null) return;

@@ -274,31 +274,47 @@ test('an administrator completes the administration walkthrough using only the k
   await keyboardPress(page, retryPage);
   await expect(attempts.getByText('2 shown', { exact: true })).toBeFocused();
   await expect(attempts.getByRole('row').filter({ hasText: 'Rendering, attempt 1' })).toBeVisible();
-  const viewLog = attempts.getByRole('button', { name: 'View log' });
-  const viewHistory = attempts
-    .getByRole('row')
-    .filter({ hasText: 'Detection, attempt 1' })
-    .getByRole('button', { name: 'History' });
+  const detection = attempts.getByRole('row').filter({ hasText: 'Detection, attempt 1' });
+  const viewLog = detection.getByRole('button', { name: 'View log', exact: true });
+  const viewHistory = detection.getByRole('button', { name: 'History', exact: true });
   const logError = 'The job log could not be read. Try again.';
   await failNextDialogRequest(page, /\/api\/management\/v1\/job-attempts\/[^/]+\/log$/, logError);
   await keyboardPress(page, viewLog);
   await expectDialogFailure(page, attempts, logError);
   await expect(viewLog).toBeFocused();
   await keyboardPress(page, viewLog);
-  await expect(attempts.getByRole('region', { name: 'Job log' })).toContainText(log);
+  const jobLog = attempts.getByRole('region', { name: 'Job log' });
+  await expect(jobLog).toContainText(log);
   await expect(attempts.getByRole('alert')).toBeEmpty();
-  await expect(viewLog).toBeFocused();
+  await test.step('the displayed job log is current and cannot be activated again', async () => {
+    const currentLog = detection.getByRole('button', { name: 'View log (shown)', exact: true });
+    await expect(currentLog).toBeFocused();
+    await expect(currentLog).toHaveAttribute('aria-current', 'true');
+    await expect(currentLog).toBeDisabled();
+    await page.keyboard.press('Enter');
+    await expect(currentLog).toBeFocused();
+    await expect(jobLog).toContainText(log);
+  });
   const historyError = 'The attempt history could not be read. Try again.';
   await failNextDialogRequest(page, /\/api\/management\/v1\/job-attempts\/[^/]+\/history\?/, historyError);
   await keyboardPress(page, viewHistory);
   await expectDialogFailure(page, attempts, historyError);
   await expect(viewHistory).toBeFocused();
+  await expect(viewLog).toBeEnabled();
   await keyboardPress(page, viewHistory);
   const history = attempts.getByRole('region', { name: 'Attempt history' });
   await expect(history).toContainText('Upload started');
   await expect(attempts.getByRole('alert')).toBeEmpty();
-  await expect(viewHistory).toBeFocused();
-  await expect(history).not.toContainText('Upload completed');
+  await test.step('the displayed history is current and leaves pagination keyboard reachable', async () => {
+    const currentHistory = detection.getByRole('button', { name: 'History (shown)', exact: true });
+    await expect(currentHistory).toBeFocused();
+    await expect(currentHistory).toHaveAttribute('aria-current', 'true');
+    await expect(currentHistory).toBeDisabled();
+    await page.keyboard.press('Space');
+    await expect(currentHistory).toBeFocused();
+    await expect(history).toContainText('Upload started');
+    await expect(history).not.toContainText('Upload completed');
+  });
   const moreEvents = history.getByRole('button', { name: 'Load more events' });
   const pageError = 'More events could not be read. Try again.';
   await failNextDialogRequest(page, /\/api\/management\/v1\/job-attempts\/[^/]+\/history\?.*cursor=/, pageError);
