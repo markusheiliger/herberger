@@ -24,6 +24,9 @@ from gitops import commit_and_push
 SPECS_SCRIPT = Path(__file__).resolve().parents[3] / "extensions" / "herberger" / "scripts" / "specs.py"
 
 
+HANDOFF_HEADING = "Decisions before code review"
+
+
 def handoff_marker(spec):
     """Starts the pull request comment that lists the items to settle."""
     return f"<!-- speckit-handoff: {spec} -->"
@@ -167,6 +170,7 @@ def thread_body(kind, item_id, heading, details, recommended):
     others = "\n".join(f"- `{PLACEHOLDER[c]}`: {text}" for c, text in COMMANDS[kind].items() if c != name)
     placeholder = " Replace each `<...>` placeholder first." if re.search(r"<[^<>\n]+>", recommended) else ""
     return (f"{item_marker(kind, item_id)}\n{heading}" + (f"\n\n{details}" if details else "")
-            + f"\n\n**Recommended:** reply with this command, then resolve the thread; `{name}` "
+            + f"\n\n**Recommended:** reply with this command, resolve the thread, then submit a **Comment** "
+            + f"review to apply it; `{name}` "
             + f"{COMMANDS[kind][name]}{placeholder}\n\n{command_block(recommended)}\n\n"
             + f"<details><summary>Other commands</summary>\n\n{others}\n\n</details>")

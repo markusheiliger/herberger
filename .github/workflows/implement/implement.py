@@ -61,8 +61,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 import tasks  # noqa: E402
 import items  # noqa: E402
-from github import (COPILOT_REVIEWER, HANDOFF_LABEL, ITEM, MARKER, STATUS_PREFIX, cancelled,  # noqa: E402
-                    command_block, from_env, label_names, normalized, summary)
+from github import (COPILOT_REVIEWER, HANDOFF_LABEL, ITEM, MARKER, STATUS_PREFIX, assignees,  # noqa: E402
+                    cancelled, command_block, from_env, label_names, normalized, summary)
 
 WORKFLOW = "implement.yml"
 MAX_FIX_ROUNDS = 3
@@ -353,7 +353,8 @@ class Run:
         request stays a draft with the handoff label and the Review workflow starts the code review once
         the reviewer settled them all; otherwise the code review starts now."""
         threads = post_item_review(self.github, self.pull, self.spec, self.log)
-        handoff = handoff_comment(self.github.repository, self.branch, self.spec, threads)
+        deciders = assignees(self.github.get(f"issues/{self.issue}")) if threads else []
+        handoff = handoff_comment(self.github.repository, self.branch, self.spec, threads, deciders)
         if handoff:
             self.github.upsert_comment(self.pull, items.handoff_marker(self.spec), handoff)
         done = f"Every task is done, converge found no gaps and Build passed ({self.url})."
@@ -412,10 +413,10 @@ def stop_comment(reason, url, branch, retry="", issue=None):
             + f"\n\n<details><summary>Other ways to continue</summary>\n\n- {decide}\n\n</details>")
 
 
-ITEM_REVIEW = """One thread per item to settle before the code review starts. Each thread recommends a command; reply \
-with it (or another one the thread lists) and resolve the thread. The command says how the item is settled, resolving \
-says you are done with it. Nothing is applied until you submit your review, with any verdict (**Comment** while the \
-pull request is a draft); then every resolved thread with a command is applied in one commit:
+ITEM_REVIEW = """**Decisions before code review:** you are not reviewing code yet. Reply in each thread below with \
+a command (each recommends one), resolve the thread, then submit a **Comment** review: nothing is applied until you \
+submit, then every resolved thread with a command is applied in one commit. The command says how the item is \
+settled, resolving says you are done with it.
 
 - Decisions: `/answer <text>` records your answer in `learnings.md`, `/task <change>` appends a Review fixes \
 task, `/issue <title>` with a `## Spec input` body creates a follow-up spec issue.
@@ -503,23 +504,26 @@ def post_item_review(github, pull, spec, log=print):
     return len(comments)
 
 
-def handoff_comment(repository, branch, spec, threads=0):
-    """What the reviewer must decide or check before the code review (with item threads) or before
-    merging (without), or "" when nothing is left. `threads` is how many of the items have their own
-    review thread."""
+def handoff_comment(repository, branch, spec, threads=0, deciders=()):
+    """What the reviewer must decide or check before the code review (with item threads, mentioning the
+    `deciders`) or before merging (without), or "" when nothing is left. `threads` is how many of the
+    items have their own review thread."""
     folder = Path("specs") / spec
     read = lambda name: (folder / name).read_text(encoding="utf-8") if (folder / name).exists() else ""
     decisions, checks = items.open_decisions(read("learnings.md")), items.human_checks(read("ledger.md"))
     if not (decisions or checks):
         return ""
     base = f"{env('GITHUB_SERVER_URL', 'https://github.com')}/{repository}/blob/{branch}/specs/{spec}"
-    lines = [f"### Before {'the code review' if threads else 'merging'}", ""]
+    lines = [f"### {items.HANDOFF_HEADING if threads else 'Before merging'}", ""]
     if threads:
-        lines += ["Each item below has its own review thread on its line in `learnings.md` or `ledger.md`, with a "
-                  "recommended command. Reply with a command and resolve the thread; when you submit your review "
-                  "(**Comment** while this pull request is a draft), every resolved thread with a command is "
-                  "applied in one commit. This pull request stays a draft until no item is left; then it becomes "
-                  "ready for review and Copilot reviews the code.", ""]
+        who = " ".join(f"@{login}" for login in deciders)
+        lines += [(f"{who}: i" if who else "I") + "mplementation is done and needs your decisions before the code "
+                  "review starts. You are not reviewing code yet: this pull request stays a draft until every "
+                  "item below is settled, then it becomes ready for review and Copilot reviews the code.", "",
+                  "**To settle an item:** reply in its review thread on `learnings.md` or `ledger.md` with a "
+                  "command (each thread recommends one), resolve the thread, then submit a **Comment** review. "
+                  "Nothing is applied until you submit; then every resolved thread with a command is applied in "
+                  "one commit.", ""]
     if decisions:
         lines += [f"**Open spec decisions** ({len(decisions)}): the spec does not settle these, and the "
                   f"implementation follows one reading. Details in [learnings.md]({base}/learnings.md).", ""]

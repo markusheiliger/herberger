@@ -323,7 +323,8 @@ def handoff_settled(github, pull, spec, log):
         return f" Still to settle before the code review: {', '.join(left)}."
     items.mark_implemented(spec, pull["head"]["ref"])
     why = "Every open spec decision and human check is settled."
-    github.upsert_comment(pull["number"], items.handoff_marker(spec), f"### Before the code review\n\n{why}")
+    github.upsert_comment(pull["number"], items.handoff_marker(spec), f"### {items.HANDOFF_HEADING}\n\n{why} "
+                          "This pull request is ready for review; Copilot reviews the code first.")
     issue = github.spec_issues().get(spec)
     items.start_code_review(github, pull, issue["number"] if issue else pull["number"], why, log)
     log("Every item is settled: marked the spec Implemented and the pull request ready for review.")

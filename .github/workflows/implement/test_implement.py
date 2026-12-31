@@ -280,6 +280,7 @@ class DecideTests(unittest.TestCase):
                 (spec_dir / "learnings.md").write_text(learnings, encoding="utf-8")
                 (spec_dir / "ledger.md").write_text(ledger, encoding="utf-8")
                 comment = implement.handoff_comment("o/r", "specs/s", "s")
+                framed = implement.handoff_comment("o/r", "specs/s", "s", 5, ["alice", "bob"])
                 threads = implement.item_threads("s")
                 posted, fake = [], type("G", (), {
                     "paginate": lambda self, path: [{"id": 3, "body": "<!-- speckit-item: check SC-005 -->\nold"},
@@ -310,6 +311,10 @@ class DecideTests(unittest.TestCase):
         self.assertNotIn("OD9", comment)
         self.assertIn("- SC-005: club network latency", comment)
         self.assertNotIn("FR-001", comment)
+        self.assertTrue(comment.startswith("### Before merging"))
+        self.assertTrue(framed.startswith("### Decisions before code review\n\n@alice @bob: implementation is done"))
+        self.assertIn("You are not reviewing code yet", framed)
+        self.assertIn("then submit a **Comment** review", framed)
 
     def test_review_step_marks_ready_at_the_tested_commit_and_finish_reports_it(self):
         values = {"ISSUE": "7", "BRANCH": "specs/example", "DEFAULT_BRANCH": "main", "GITHUB_REF_NAME": "main",
