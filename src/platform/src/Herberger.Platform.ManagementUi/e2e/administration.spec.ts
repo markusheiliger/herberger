@@ -1,8 +1,18 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { administrator, coach, fixtureDelivery, fixtureJob, fixtureVideo, keyboardMember } from './environment';
+import { backgroundTimeout, waitForBackgroundStatus } from './background-work';
+import {
+  administrator,
+  coach,
+  fixtureDelivery,
+  fixtureJob,
+  fixtureRenderJob,
+  fixtureVideo,
+  keyboardMember,
+} from './environment';
+import { interruptionBeforeCreation, lostRegistrationResponse } from './recovery-fixtures';
 import { waitForLink } from './smtp-capture';
-import { claimJob, finishJob, uploadArtifact } from './staff-fixtures';
+import { claimJob, finishJob, limitPageSize, uploadArtifact } from './staff-fixtures';
 
 /** Presses Tab until the target has focus, proving it is reachable with the keyboard alone. */
 async function tabTo(page: Page, target: Locator): Promise<void> {
@@ -19,6 +29,7 @@ async function keyboardFill(page: Page, field: Locator, value: string): Promise<
   await tabTo(page, field);
   await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.type(value);
+  await expect(field).toHaveValue(value);
 }
 
 async function keyboardPress(page: Page, button: Locator): Promise<void> {
@@ -113,20 +124,55 @@ test('an administrator completes the administration walkthrough using only the k
   await expect(page.getByRole('status')).toHaveText('A new invitation to Erin Example is on its way.');
 
   await keyboardPress(page, page.getByRole('link', { name: 'Staff Managers' }));
+  await expect(page.getByRole('heading', { level: 1, name: 'Staff Managers' })).toBeFocused();
+  await expect(
+    page.getByText('No Staff Manager is registered yet.', { exact: false }).or(page.getByText(/^\d+ shown$/)),
+  ).toBeVisible();
   await keyboardFill(page, page.getByLabel('Name', { exact: true }), 'Training Manager');
   await keyboardFill(page, page.getByLabel('Contact email'), 'manager@e2e.example.org');
   await keyboardPress(page, page.getByRole('button', { name: 'Register Staff Manager' }));
-  const secret = await page.getByLabel('Secret', { exact: true }).inputValue();
+  const secretDialog = page.getByRole('dialog', { name: 'Secret for Training Manager' });
+  await expect(secretDialog).toBeVisible();
+  const secret = await secretDialog.getByLabel('Secret', { exact: true }).inputValue();
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  const copy = page.getByRole('button', { name: 'Copy secret' });
+  await expect(copy).toBeFocused();
+  await keyboardPress(page, copy);
+  await expect(page.getByText('Copied.', { exact: true })).toBeVisible();
+  await expect(copy).toBeFocused();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(secret);
+  await expectAccessible(page);
   await keyboardPress(page, page.getByRole('button', { name: 'I have stored the secret' }));
   const jobCredential = await claimJob(request, secret, fixtureJob);
+  await claimJob(request, secret, fixtureRenderJob);
   const log = 'Detection worker started.';
   await uploadArtifact(request, jobCredential, 'job-log', 'worker.log', 'text/plain', log);
+  await limitPageSize(page, /\/staff-managers\/[^/]+\/attempts\?/, 1);
+  await limitPageSize(page, /\/job-attempts\/[^/]+\/history\?/, 2);
   await keyboardPress(page, page.getByRole('button', { name: 'Show jobs of Training Manager' }));
   const attempts = page.getByRole('dialog', { name: 'Jobs of Training Manager' });
+  await expect(attempts.getByText('1 shown', { exact: true })).toBeVisible();
+  await page.route(/\/staff-managers\/[^/]+\/attempts\?.*cursor=/, (route) => route.fulfill({ status: 503 }), {
+    times: 1,
+  });
+  await keyboardPress(page, attempts.getByRole('button', { name: 'Load more', exact: true }));
+  const retryPage = attempts.getByRole('button', { name: 'Retry next page' });
+  await expect(retryPage).toBeFocused();
+  await keyboardPress(page, retryPage);
+  await expect(attempts.getByText('2 shown', { exact: true })).toBeFocused();
+  await expect(attempts.getByRole('row').filter({ hasText: 'Rendering, attempt 1' })).toBeVisible();
   await keyboardPress(page, attempts.getByRole('button', { name: 'View log' }));
   await expect(attempts.getByRole('region', { name: 'Job log' })).toContainText(log);
-  await keyboardPress(page, attempts.getByRole('button', { name: 'History' }));
-  await expect(attempts.getByRole('region', { name: 'Attempt history' })).toContainText('Upload completed');
+  await keyboardPress(
+    page,
+    attempts.getByRole('row').filter({ hasText: 'Detection, attempt 1' }).getByRole('button', { name: 'History' }),
+  );
+  const history = attempts.getByRole('region', { name: 'Attempt history' });
+  await expect(history).toContainText('Upload started');
+  await expect(history).not.toContainText('Upload completed');
+  await keyboardPress(page, history.getByRole('button', { name: 'Load more events' }));
+  await expect(history).toContainText('Upload completed');
+  await expect(history.getByRole('heading', { name: 'Events', exact: true })).toBeFocused();
   await expectAccessible(page);
   await keyboardPress(page, attempts.getByRole('button', { name: 'Close' }));
   const resultUpload = await uploadArtifact(
@@ -140,13 +186,32 @@ test('an administrator completes the administration walkthrough using only the k
   await finishJob(request, jobCredential, resultUpload);
   await keyboardPress(page, page.getByRole('button', { name: 'Revoke Training Manager' }));
   const manager = page.getByRole('dialog', { name: 'Revoke Staff Manager' });
+  const revoked = page.waitForResponse(/\/api\/management\/v1\/staff-managers\/[^/]+\/revoke$/);
   await keyboardPress(page, manager.getByRole('button', { name: 'Revoke Staff Manager' }));
   await expect(page.getByRole('status')).toContainText('Training Manager is revoked.');
-  await keyboardPress(page, page.getByRole('button', { name: 'Check settlement for Training Manager' }));
-  await expect(page.getByRole('row', { name: /Training Manager/ })).toContainText(/Settlement (pending|completed)/);
+  await waitForBackgroundStatus(
+    page.request,
+    (await revoked).url().replace(/\/revoke$/, ''),
+    'settlementStatus',
+    'completed',
+  );
+  const settlement = page.getByRole('button', { name: 'Check settlement for Training Manager' });
+  await keyboardPress(page, settlement);
+  await expect(page.getByRole('status')).toHaveText('Training Manager: Settlement completed.');
+  await expect(page.getByRole('row', { name: /Training Manager/ })).toContainText('Settlement completed');
+  await expect(settlement).toBeFocused();
+  await expectAccessible(page);
 
   await keyboardPress(page, page.getByRole('link', { name: 'Processing' }));
+  const stage = page.getByLabel('Show');
   const analysis = page.getByRole('row').filter({ hasText: fixtureVideo });
+  await expect(analysis).toContainText('Completed');
+  await tabTo(page, stage);
+  await page.keyboard.press('End');
+  await expect(stage).toHaveValue('withdrawn');
+  await expect(analysis).toHaveCount(0);
+  await page.keyboard.press('Home');
+  await expect(stage).toHaveValue('');
   await expect(analysis).toContainText('Completed');
   const deleteResults = analysis.getByRole('button', { name: `Delete detection results of ${fixtureVideo}` });
   await keyboardPress(page, deleteResults);
@@ -157,6 +222,7 @@ test('an administrator completes the administration walkthrough using only the k
   await expect(deleteResults).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Media cleanup' })).toContainText(
     `Detection results of ${fixtureVideo}: Storage cleanup complete.`,
+    { timeout: backgroundTimeout },
   );
   await keyboardPress(page, page.getByRole('link', { name: 'Media' }));
   await keyboardPress(page, page.getByRole('button', { name: `Delete video ${fixtureVideo} of Training match` }));
@@ -166,24 +232,40 @@ test('an administrator completes the administration walkthrough using only the k
   await expect(page.getByRole('row', { name: new RegExp(fixtureVideo) })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Media cleanup' })).toContainText(
     `${fixtureVideo}: Storage cleanup complete.`,
+    { timeout: backgroundTimeout },
   );
 
   await keyboardPress(page, page.getByRole('link', { name: 'Email deliveries' }));
-  const failedDelivery = page.getByRole('row').filter({
+  const deliveryRow = page.getByRole('row').filter({
     has: page.getByRole('cell', { name: fixtureDelivery, exact: true }),
   });
-  await expect(failedDelivery).toContainText('Delivery uncertain');
+  await expect(deliveryRow).toContainText('Delivery uncertain');
+  const retryResponse = page.waitForResponse(/\/api\/management\/v1\/email-deliveries\/[^/]+\/retry\?/);
   await keyboardPress(page, page.getByRole('button', { name: `Retry email to ${fixtureDelivery}` }));
-  await expect(page.getByRole('region', { name: 'Email retry receipts' })).toContainText(fixtureDelivery);
+  const receiptPath = (await retryResponse).headers().location;
+  expect(receiptPath).toMatch(/\/retries\/[0-9a-f-]+$/);
+  await waitForBackgroundStatus(page.request, receiptPath, 'status', 'sent');
+  await keyboardPress(page, page.getByRole('button', { name: `Check retry status for ${fixtureDelivery}` }));
+  const receipt = page.getByRole('region', { name: 'Email retry receipts' });
+  await expect(receipt.getByText(`${fixtureDelivery}: Sent`, { exact: true })).toBeFocused();
+  const deliveryFilter = page.getByLabel('Show');
+  await tabTo(page, deliveryFilter);
+  await page.keyboard.press('End');
+  await expect(deliveryFilter).toHaveValue('');
+  await expect(deliveryRow).toContainText('Sent');
+  await expectAccessible(page);
 
   await keyboardPress(page, page.getByRole('link', { name: 'Access denials' }));
   await expect(page.getByRole('table', { name: 'Access denials' })).toBeVisible();
   await keyboardPress(page, page.getByRole('link', { name: 'Settings' }));
   const notifications = page.getByLabel('Send me notification emails');
+  const wasEnabled = await notifications.isChecked();
   await tabTo(page, notifications);
   await page.keyboard.press('Space');
   await keyboardPress(page, page.getByRole('button', { name: 'Save settings' }));
-  await expect(page.getByRole('status')).toHaveText('You will no longer receive notification emails.');
+  await expect(page.getByRole('status')).toHaveText(
+    wasEnabled ? 'You will no longer receive notification emails.' : 'You will receive notification emails.',
+  );
   await keyboardPress(page, page.getByRole('button', { name: 'Sign out' }));
   await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeVisible();
 });
@@ -220,7 +302,68 @@ test('a member activates and recovers an account using only the keyboard', async
   await keyboardFill(page, page.getByLabel('Password'), reset);
   await keyboardPress(page, page.getByRole('button', { name: 'Sign in' }));
   await expect(page.getByRole('heading', { name: 'No permission' })).toBeFocused();
+  await keyboardPress(page, page.getByRole('button', { name: 'Sign out' }));
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeFocused();
 });
+
+test('an administrator reconciles unconfirmed submissions using only the keyboard', async ({ page }) => {
+  expect((await page.request.post('/api/management/v1/auth/sign-in', { data: administrator })).ok()).toBe(true);
+  await enterAdministrationPage(page, '/members', 'Members');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+
+  const memberRecovery = await interruptionBeforeCreation(page, '/members/invitations', '/members');
+  const email = 'keyboard-recovery@e2e.example.org';
+  await keyboardFill(page, page.getByLabel('Email address'), email);
+  await keyboardFill(page, page.getByLabel('Name', { exact: true }), 'Keyboard Recovery Member');
+  await keyboardPress(page, button('Send invitation'));
+  await verifyCreationRecovery(page, `Invitation sent to ${email}.`);
+  memberRecovery();
+
+  await page.route(/\/api\/management\/v1\/teams\?/, (route) => route.fulfill({ status: 503 }), { times: 1 });
+  await keyboardPress(page, page.getByRole('link', { name: 'Teams' }));
+  await keyboardPress(page, button('Try again'));
+  await expect(page.getByText(/^\d+ shown$/)).toBeFocused();
+  const teamRecovery = await interruptionBeforeCreation(page, '/teams', '/teams');
+  const team = 'Keyboard Recovery Team';
+  await keyboardFill(page, page.getByLabel('Team name'), team);
+  await keyboardPress(page, button('Create team'));
+  await verifyCreationRecovery(page, `${team} is created.`);
+  teamRecovery();
+
+  await keyboardPress(page, page.getByRole('link', { name: 'Staff Managers' }));
+  const name = page.getByLabel('Name', { exact: true });
+  await keyboardFill(page, name, 'Keyboard Recovered Manager');
+  await keyboardFill(page, page.getByLabel('Contact email'), 'keyboard-recovered-manager@e2e.example.org');
+  await page.route('**/api/management/v1/staff-managers', (route) => route.abort('failed'), { times: 1 });
+  await keyboardPress(page, button('Register Staff Manager'));
+  await keyboardPress(page, button('Start over'));
+  await expect(name).toBeFocused();
+  const registration = await lostRegistrationResponse(page);
+  await keyboardPress(page, button('Register Staff Manager'));
+  await expect(page.getByRole('alert')).toContainText('The registration could not be confirmed.');
+  await expectAccessible(page);
+  await keyboardPress(page, button('Check registration'));
+  await expect(
+    page.getByText(/Keyboard Recovered Manager is registered, but its secret could not be recovered/),
+  ).toBeFocused();
+  await expect(page.getByRole('row').filter({ hasText: 'Keyboard Recovered Manager' })).toHaveCount(1);
+  await expect(page.getByLabel('Secret', { exact: true })).toHaveCount(0);
+  registration();
+  await expectAccessible(page);
+});
+
+async function verifyCreationRecovery(page: Page, success: string): Promise<void> {
+  await expect(page.getByText('The record could not be checked. Check again before retrying.')).toBeFocused();
+  await keyboardPress(page, page.getByRole('button', { name: 'Check submission' }));
+  await expect(
+    page.getByText('The record was not found. You can retry the original submission or check again.'),
+  ).toBeFocused();
+  await expectAccessible(page);
+  await keyboardPress(page, page.getByRole('button', { name: 'Retry original submission' }));
+  await expect(page.getByRole('status')).toHaveText(success);
+  await expect(page.getByText('The previous submission was confirmed.')).toBeFocused();
+  await expectAccessible(page);
+}
 
 test('a lost invitation response checks the submitted ID without replaying the invitation', async ({ page }) => {
   await signIn(page, administrator.email, administrator.password);

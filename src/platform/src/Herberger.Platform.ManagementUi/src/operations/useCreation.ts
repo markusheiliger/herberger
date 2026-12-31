@@ -42,7 +42,7 @@ export function useCreation<Record, Draft extends object>(
 
   const send = (submission: Submission<Draft>, retry: boolean) =>
     action.run(async () => {
-      setChecked(false);
+      setChecked(retry);
       try {
         const { data } = await api<Record>(createPath, {
           method: 'POST',

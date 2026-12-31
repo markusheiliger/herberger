@@ -6,7 +6,7 @@ export interface ActionState {
   pending: boolean;
   error: ApiError | null;
   /** Runs the work; shows the pending state at once and a final notice when it ends. Returns whether it succeeded. */
-  run: (work: () => Promise<string | undefined>) => Promise<boolean>;
+  run: (work: () => Promise<string | undefined>, focusResultFrom?: HTMLElement) => Promise<boolean>;
 }
 
 /** One user action with pending feedback and a final success or error notice (FR-016). */
@@ -17,7 +17,7 @@ export function useAction(): ActionState {
   const [error, setError] = useState<ApiError | null>(null);
 
   const run = useCallback(
-    async (work: () => Promise<string | undefined>) => {
+    async (work: () => Promise<string | undefined>, focusResultFrom?: HTMLElement) => {
       if (running.current) {
         return false;
       }
@@ -27,7 +27,7 @@ export function useAction(): ActionState {
       try {
         const message = await work();
         if (message !== undefined) {
-          notify('success', message);
+          notify('success', message, focusResultFrom);
         }
         return true;
       } catch (caught) {

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react';
 import type { PagedList } from './usePagedList';
 
 export interface Column<T> {
@@ -16,11 +16,27 @@ interface DataTableProps<T> {
 
 /** An accessible table of one paged list, with "Load more" and an empty state that says what to do. */
 export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTableProps<T>) {
+  const action = useRef<HTMLButtonElement>(null);
+  const retry = useRef<HTMLButtonElement>(null);
+  const status = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    if (list.loading || action.current === null) return;
+    if (!action.current.isConnected && document.activeElement === document.body) {
+      (retry.current ?? status.current)?.focus();
+    }
+    action.current = null;
+  }, [list.loading]);
+
+  const load = (event: MouseEvent<HTMLButtonElement>, fetchPage: () => void) => {
+    if (event.currentTarget === document.activeElement) action.current = event.currentTarget;
+    fetchPage();
+  };
+
   if (list.error !== null && list.items.length === 0) {
     return (
       <div className="list-error">
         <p aria-live="assertive">{list.error.message}</p>
-        <button type="button" onClick={list.reload}>
+        <button type="button" ref={retry} onClick={(event) => load(event, list.reload)}>
           Try again
         </button>
       </div>
@@ -28,7 +44,11 @@ export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTabl
   }
 
   if (!list.loading && list.items.length === 0) {
-    return <p className="empty">{empty}</p>;
+    return (
+      <p className="empty" ref={status} tabIndex={-1}>
+        {empty}
+      </p>
+    );
   }
 
   return (
@@ -54,12 +74,12 @@ export function DataTable<T>({ caption, columns, list, rowKey, empty }: DataTabl
           ))}
         </tbody>
       </table>
-      <p aria-live="polite" className="list-status">
+      <p aria-live="polite" className="list-status" ref={status} tabIndex={-1}>
         {list.loading ? 'Loading…' : list.error === null ? `${list.items.length} shown` : ''}
       </p>
       {list.error === null ? null : <p aria-live="assertive">{list.error.message}</p>}
       {list.hasMore ? (
-        <button type="button" onClick={list.loadMore} aria-busy={list.loading}>
+        <button type="button" onClick={(event) => load(event, list.loadMore)} aria-busy={list.loading}>
           {list.loading ? 'Loading…' : list.error === null ? 'Load more' : 'Retry next page'}
         </button>
       ) : null}

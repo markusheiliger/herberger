@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, apiText, isUnconfirmed, pagePath } from '../api/client';
 import type { AttemptHistory, ManagerAttempt, StaffManager, StaffManagerRegistered } from '../api/types';
 import { DataTable } from '../components/DataTable';
@@ -122,6 +122,7 @@ function RegisterForm({
   const [displayName, setDisplayName] = useState('');
   const [contactEmail, setContactEmail] = useState('');
   const [unconfirmedId, setUnconfirmedId] = useState<string | null>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
 
   const recover = async (registrationId: string) => {
     try {
@@ -175,6 +176,7 @@ function RegisterForm({
       <h2 id="register-manager-heading">Register a Staff Manager</h2>
       <form onSubmit={(event) => void submit(event)} noValidate>
         <TextField
+          ref={nameInput}
           label="Name"
           hint="For example the contributor's name and computer."
           value={displayName}
@@ -203,11 +205,18 @@ function RegisterForm({
               type="button"
               pending={action.pending}
               pendingLabel="Checking…"
-              onClick={() => void action.run(() => recover(unconfirmedId))}
+              onClick={(event) => void action.run(() => recover(unconfirmedId), event.currentTarget)}
             >
               Check registration
             </PendingButton>
-            <button type="button" disabled={action.pending} onClick={() => setUnconfirmedId(null)}>
+            <button
+              type="button"
+              disabled={action.pending}
+              onClick={() => {
+                setUnconfirmedId(null);
+                nameInput.current?.focus();
+              }}
+            >
               Start over
             </button>
           </div>
@@ -351,6 +360,8 @@ function AttemptDetails({ attemptId, view }: { attemptId: string; view: 'log' | 
   const { run, pending, error } = useAction();
   const [log, setLog] = useState<string | null>(null);
   const [history, setHistory] = useState<AttemptHistory | null>(null);
+  const eventsHeading = useRef<HTMLHeadingElement>(null);
+  const nextPage = useRef<HTMLButtonElement>(null);
   const path = `/job-attempts/${attemptId}/${view}`;
 
   useEffect(() => {
@@ -363,13 +374,23 @@ function AttemptDetails({ attemptId, view }: { attemptId: string; view: 'log' | 
     });
   }, [path, run, view]);
 
-  const loadMore = () =>
-    run(async () => {
+  useLayoutEffect(() => {
+    if (pending || nextPage.current === null) return;
+    if (!nextPage.current.isConnected && document.activeElement === document.body) {
+      eventsHeading.current?.focus();
+    }
+    nextPage.current = null;
+  }, [pending]);
+
+  const loadMore = (trigger: HTMLButtonElement) => {
+    if (trigger === document.activeElement) nextPage.current = trigger;
+    return run(async () => {
       if (history?.nextCursor) {
         const { data } = await api<AttemptHistory>(pagePath(path, history.nextCursor));
         setHistory({ ...data, events: [...history.events, ...data.events] });
       }
     });
+  };
 
   return (
     <section aria-label={view === 'log' ? 'Job log' : 'Attempt history'}>
@@ -387,7 +408,9 @@ function AttemptDetails({ attemptId, view }: { attemptId: string; view: 'log' | 
               {history.progress.lastAt ? `, last ${formatDateTime(history.progress.lastAt)}` : ''}
               {history.progress.lastPercent == null ? '' : `, last progress ${history.progress.lastPercent}%`}
             </p>
-            <h4>Events</h4>
+            <h4 ref={eventsHeading} tabIndex={-1}>
+              Events
+            </h4>
             {history.events.length === 0 ? (
               <p>No events recorded.</p>
             ) : (
@@ -406,7 +429,7 @@ function AttemptDetails({ attemptId, view }: { attemptId: string; view: 'log' | 
                 type="button"
                 pending={pending}
                 pendingLabel="Loading events…"
-                onClick={() => void loadMore()}
+                onClick={(event) => void loadMore(event.currentTarget)}
               >
                 Load more events
               </PendingButton>
