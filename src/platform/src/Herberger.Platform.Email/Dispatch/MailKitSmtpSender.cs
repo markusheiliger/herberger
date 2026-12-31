@@ -7,6 +7,8 @@ using MimeKit;
 
 namespace Herberger.Platform.Email.Dispatch;
 
+internal sealed class SmtpDeliveryUncertainException(Exception innerException) : IOException("Delivery uncertain", innerException);
+
 /// <summary>Sends email through the configured external SMTP relay with MailKit.</summary>
 public sealed class MailKitSmtpSender(IOptions<SmtpOptions> options) : ISmtpSender
 {
@@ -22,18 +24,64 @@ public sealed class MailKitSmtpSender(IOptions<SmtpOptions> options) : ISmtpSend
         message.Subject = email.Subject;
         message.Body = new BodyBuilder { HtmlBody = email.HtmlBody, TextBody = email.TextBody }.ToMessageBody();
 
-        using var client = new SmtpClient { Timeout = 30_000 };
+        using var handoff = new DataHandoff();
+        using var client = new SmtpClient(handoff) { Timeout = 30_000 };
         await client.ConnectAsync(
             smtp.Host,
             smtp.Port,
             smtp.UseStartTls ? SecureSocketOptions.StartTls : SecureSocketOptions.None,
             cancellationToken).ConfigureAwait(false);
-        if (!string.IsNullOrEmpty(smtp.UserName))
+        if (!string.IsNullOrWhiteSpace(smtp.UserName))
         {
             await client.AuthenticateAsync(smtp.UserName, smtp.Password ?? string.Empty, cancellationToken).ConfigureAwait(false);
         }
 
-        await client.SendAsync(new SendRequest(message), cancellationToken).ConfigureAwait(false);
-        await client.DisconnectAsync(true, cancellationToken).ConfigureAwait(false);
+        client.Capabilities &= ~(SmtpCapabilities.Chunking | SmtpCapabilities.BinaryMime);
+        handoff.Observe = true;
+        try
+        {
+            await client.SendAsync(new SendRequest(message), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (handoff.MessageHandedOver
+            && ex is IOException or System.Net.Sockets.SocketException or SmtpProtocolException or TimeoutException)
+        {
+            throw new SmtpDeliveryUncertainException(ex);
+        }
+    }
+
+    // Observe only the DATA terminator, without recording credentials, commands or message contents.
+    private sealed class DataHandoff : IProtocolLogger
+    {
+        private ulong _tail;
+
+        public bool Observe { get; set; }
+
+        public bool MessageHandedOver { get; private set; }
+
+        public IAuthenticationSecretDetector? AuthenticationSecretDetector { get; set; }
+
+        public void LogClient(byte[] buffer, int offset, int count)
+        {
+            if (!Observe || MessageHandedOver)
+            {
+                return;
+            }
+
+            foreach (var value in buffer.AsSpan(offset, count))
+            {
+                _tail = ((_tail << 8) | value) & 0xffffffffffUL;
+                if (_tail == 0x0d0a2e0d0aUL)
+                {
+                    MessageHandedOver = true;
+                    break;
+                }
+            }
+        }
+
+        public void LogConnect(Uri uri) { }
+
+        public void LogServer(byte[] buffer, int offset, int count) { }
+
+        public void Dispose() { }
     }
 }
