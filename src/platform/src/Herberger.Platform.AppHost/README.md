@@ -39,6 +39,7 @@ local SMTP sink on that port.
 ## Development prerequisites
 
 - .NET 10 SDK
+- A local ASP.NET Core development HTTPS certificate (`dotnet dev-certs https --trust`)
 - Node.js with npm, after `npm install` in
   [`Herberger.Platform.ManagementUi`](../Herberger.Platform.ManagementUi/README.md)
 - A running Docker-compatible container engine for PostgreSQL and RustFS

@@ -29,15 +29,26 @@ var initialize = builder.AddDotnetProject("initialize", PlatformProject)
 
 var platform = builder.AddDotnetProject("platform", PlatformProject)
     .WithHttpEndpoint(name: "http")
+    .WithHttpsEndpoint(name: "https")
     .WithPlatformConfiguration(database, rustfs, s3AccessKey, s3SecretKey)
-    .WithHttpHealthCheck("/health/ready")
+    .WithHttpHealthCheck("/health/ready", endpointName: "http")
     .WaitForCompletion(initialize);
 
 var managementUi = builder.AddViteApp("management-ui", "../Herberger.Platform.ManagementUi")
+    .WithEndpoint("http", endpoint =>
+    {
+        endpoint.Name = "https";
+        endpoint.UriScheme = "https";
+    })
     .WithReference(platform)
     .WaitFor(platform);
+#pragma warning disable ASPIRECERTIFICATES001 // Aspire's development-only Vite certificate support.
+managementUi.WithHttpsDeveloperCertificate();
+#pragma warning restore ASPIRECERTIFICATES001
 
-platform.WithEnvironment("Herberger__PublicBaseUrl", managementUi.GetEndpoint("http"));
+var publicOrigin = managementUi.GetEndpoint("https");
+initialize.WithEnvironment("Herberger__PublicBaseUrl", publicOrigin);
+platform.WithEnvironment("Herberger__PublicBaseUrl", publicOrigin);
 
 builder.Build().Run();
 
