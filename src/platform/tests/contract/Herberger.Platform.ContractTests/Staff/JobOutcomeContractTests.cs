@@ -169,6 +169,18 @@ public sealed class JobOutcomeContractTests(PostgresFixture postgres, RustFsFixt
         Assert.DoesNotContain("https://herberger.app/problems/not-found", rejections.Keys);
         Assert.True(rejections.ContainsKey(releaseError!));
 
+        using var firstPageResponse = await admin.GetAsync($"{historyPath}?limit=2");
+        await _management.AssertMatchesAsync(firstPageResponse);
+        var firstPage = await ManagementSession.JsonAsync(firstPageResponse);
+        Assert.Equal(["claimed", "upload-started"], firstPage.GetProperty("events").EnumerateArray().Select(e => e.GetProperty("kind").GetString()));
+        var nextCursor = firstPage.GetProperty("nextCursor").GetString();
+        Assert.NotNull(nextCursor);
+        using var lastPageResponse = await admin.GetAsync($"{historyPath}?limit=2&cursor={Uri.EscapeDataString(nextCursor)}");
+        await _management.AssertMatchesAsync(lastPageResponse);
+        var lastPage = await ManagementSession.JsonAsync(lastPageResponse);
+        Assert.Equal(["upload-completed", "outcome"], lastPage.GetProperty("events").EnumerateArray().Select(e => e.GetProperty("kind").GetString()));
+        Assert.Null(lastPage.GetProperty("nextCursor").GetString());
+
         var (retry, _) = await manager.ClaimAsync(jobId);
         factory.Time.Advance(TimeSpan.FromMinutes(5));
         Assert.Equal(1, await factory.Services.GetRequiredService<JobCoordinator>().ExpireStaleClaimsAsync(TestContext.Current.CancellationToken));

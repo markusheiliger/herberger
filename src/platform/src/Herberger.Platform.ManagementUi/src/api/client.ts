@@ -79,9 +79,13 @@ async function readProblem(response: Response): Promise<Problem> {
   };
 }
 
-export async function api<T>(path: string, options: RequestOptions = {}): Promise<ApiResponse<T>> {
+async function request(
+  path: string,
+  options: RequestOptions,
+  accept: string,
+): Promise<{ response: Response; text: string }> {
   const method = options.method ?? 'GET';
-  const headers: Record<string, string> = { Accept: 'application/json' };
+  const headers: Record<string, string> = { Accept: accept };
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json';
   }
@@ -116,6 +120,11 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
     throw new ApiError(networkProblem, { cause: error });
   }
 
+  return { response, text };
+}
+
+export async function api<T>(path: string, options: RequestOptions = {}): Promise<ApiResponse<T>> {
+  const { response, text } = await request(path, options, 'application/json');
   try {
     return {
       data: (text.length > 0 ? JSON.parse(text) : undefined) as T,
@@ -125,6 +134,10 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
   } catch (error) {
     throw new ApiError(networkProblem, { cause: error });
   }
+}
+
+export async function apiText(path: string): Promise<string> {
+  return (await request(path, {}, 'text/plain')).text;
 }
 
 export function isUnconfirmed(error: unknown): boolean {

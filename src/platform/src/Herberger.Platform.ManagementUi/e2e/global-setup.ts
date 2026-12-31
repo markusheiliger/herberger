@@ -4,7 +4,16 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
-import { administrator, baseURL, coach, e2ePort, fixtureDelivery, fixtureTime, fixtureVideo } from './environment';
+import {
+  administrator,
+  baseURL,
+  coach,
+  e2ePort,
+  fixtureDelivery,
+  fixtureJob,
+  fixtureTime,
+  fixtureVideo,
+} from './environment';
 import { SmtpCapture } from './smtp-capture';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -235,6 +244,8 @@ async function seedAdministration(postgres: StartedTestContainer): Promise<void>
       SELECT '00000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000003', id, 'completed',
              '${fixtureTime}', '${fixtureTime}'
       FROM app.member WHERE email = '${coach.email}';
+      INSERT INTO app.job (id, analysis_id, kind, required_cpu_cores, required_memory_mib, requires_gpu, state, created_at)
+      VALUES ('${fixtureJob}', '00000000-0000-4000-8000-000000000004', 'detection', 1, 1024, false, 'available', '${fixtureTime}');
       INSERT INTO app.email_delivery (id, template, recipient, model, status, attempt_count, last_error, created_at)
       VALUES ('00000000-0000-4000-8000-000000000005', 'job-failed', '${fixtureDelivery}',
               '{}', 'failed', 3, 'Delivery uncertain', '${fixtureTime}');

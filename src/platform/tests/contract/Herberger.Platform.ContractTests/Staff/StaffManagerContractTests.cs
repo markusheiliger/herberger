@@ -86,6 +86,36 @@ public sealed class StaffManagerContractTests(PostgresFixture postgres, RustFsFi
     }
 
     [Fact]
+    public async Task An_exact_registration_lookup_does_not_replay_the_secret()
+    {
+        await using var factory = await CreateAsync();
+        var club = await StaffSeed.ClubAsync(factory, [1]);
+        using var admin = await ManagementSession.SignInAsync(factory, club.Administrator);
+        var registrationId = Guid.NewGuid();
+        var request = new { registrationId, displayName = "Garage rig", contactEmail = "rig@example.net" };
+        using var create = await admin.SendAsync(HttpMethod.Post, "/staff-managers", request);
+        await _management.AssertMatchesAsync(create);
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        var registered = await ManagementSession.JsonAsync(create);
+        Assert.Equal(registrationId, registered.GetProperty("id").GetGuid());
+        var secret = registered.GetProperty("secret").GetString()!;
+
+        using var duplicate = await admin.SendAsync(HttpMethod.Post, "/staff-managers", request with { displayName = "Replacement" });
+        await _management.AssertMatchesAsync(duplicate);
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+        Assert.DoesNotContain(secret, await duplicate.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
+
+        using var response = await admin.GetAsync($"/staff-managers/{registrationId}");
+        await _management.AssertMatchesAsync(response);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var recovered = await ManagementSession.JsonAsync(response);
+        Assert.Equal(request.displayName, recovered.GetProperty("displayName").GetString());
+        Assert.False(recovered.TryGetProperty("secret", out _));
+        using var manager = StaffSession.For(factory, secret);
+        Assert.Equal(HttpStatusCode.OK, (await manager.GetAsync("/manager/me")).StatusCode);
+    }
+
+    [Fact]
     public async Task Discovery_filters_by_kind_and_declared_resources()
     {
         await using var factory = await CreateAsync();

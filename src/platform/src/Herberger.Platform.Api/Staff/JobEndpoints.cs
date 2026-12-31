@@ -251,7 +251,7 @@ public static class JobEndpoints
             var kind = Job.ArtifactKindOf(EnumText.Parse<JobKind>(attempt.JobKind));
             if (request.ArtifactUploadIds is not [{ } uploadId]
                 || await OwnedUploadAsync(uploadId, http, uploads, cancellationToken).ConfigureAwait(false) is not
-                    { Session: { Status: "completed", ResultId: { } artifactId } completed }
+                { Session: { Status: "completed", ResultId: { } artifactId } completed }
                 || completed.ContentType != Job.ArtifactContentTypeOf(kind))
             {
                 return ProblemMapping.Problem(ProblemTypes.Conflict, "A successful outcome needs one completed artifact upload of the expected kind from this attempt.");

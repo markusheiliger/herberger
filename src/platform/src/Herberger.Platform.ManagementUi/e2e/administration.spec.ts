@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { administrator, coach, fixtureDelivery, fixtureVideo } from './environment';
+import { administrator, coach, fixtureDelivery, fixtureJob, fixtureVideo } from './environment';
 
 /** Presses Tab until the target has focus, proving it is reachable with the keyboard alone. */
 async function tabTo(page: Page, target: Locator): Promise<void> {
@@ -39,7 +39,7 @@ async function expectAccessible(page: Page): Promise<void> {
   expect(results.violations, results.violations.map((v) => `${v.id}: ${v.help}`).join('\n')).toEqual([]);
 }
 
-test('an administrator completes the administration walkthrough using only the keyboard', async ({ page }) => {
+test('an administrator completes the administration walkthrough using only the keyboard', async ({ page, request }) => {
   const memberEmail = 'erin@e2e.example.org';
   const teamName = 'U15 Girls';
 
@@ -101,11 +101,46 @@ test('an administrator completes the administration walkthrough using only the k
   await keyboardFill(page, page.getByLabel('Name', { exact: true }), 'Training Manager');
   await keyboardFill(page, page.getByLabel('Contact email'), 'manager@e2e.example.org');
   await keyboardPress(page, page.getByRole('button', { name: 'Register Staff Manager' }));
+  const secret = await page.getByLabel('Secret', { exact: true }).inputValue();
   await keyboardPress(page, page.getByRole('button', { name: 'I have stored the secret' }));
+  const staff = '/api/staff/v1';
+  const claim = await request.post(`${staff}/manager/jobs/${fixtureJob}/claims`, {
+    headers: { Authorization: `Bearer ${secret}` },
+  });
+  expect(claim.status()).toBe(201);
+  const { jobCredential } = (await claim.json()) as { jobCredential: string };
+  const headers = { Authorization: `Bearer ${jobCredential}` };
+  const log = 'Detection worker started.';
+  const uploads = `${staff}/job/artifacts/uploads`;
+  const upload = await request.post(uploads, {
+    headers,
+    data: { kind: 'job-log', fileName: 'worker.log', contentType: 'text/plain', sizeBytes: log.length },
+  });
+  expect(upload.status()).toBe(201);
+  const { uploadId } = (await upload.json()) as { uploadId: string };
+  expect(
+    (
+      await request.put(`${uploads}/${uploadId}/parts/1`, {
+        headers: { ...headers, 'Content-Type': 'application/octet-stream' },
+        data: Buffer.from(log),
+      })
+    ).status(),
+  ).toBe(204);
+  expect((await request.post(`${uploads}/${uploadId}/complete`, { headers })).ok()).toBe(true);
+  await keyboardPress(page, page.getByRole('button', { name: 'Show jobs of Training Manager' }));
+  const attempts = page.getByRole('dialog', { name: 'Jobs of Training Manager' });
+  await keyboardPress(page, attempts.getByRole('button', { name: 'View log' }));
+  await expect(attempts.getByRole('region', { name: 'Job log' })).toContainText(log);
+  await keyboardPress(page, attempts.getByRole('button', { name: 'History' }));
+  await expect(attempts.getByRole('region', { name: 'Attempt history' })).toContainText('Upload completed');
+  await expectAccessible(page);
+  await keyboardPress(page, attempts.getByRole('button', { name: 'Close' }));
   await keyboardPress(page, page.getByRole('button', { name: 'Revoke Training Manager' }));
   const manager = page.getByRole('dialog', { name: 'Revoke Staff Manager' });
   await keyboardPress(page, manager.getByRole('button', { name: 'Revoke Staff Manager' }));
   await expect(page.getByRole('status')).toContainText('Training Manager is revoked.');
+  await keyboardPress(page, page.getByRole('button', { name: 'Check settlement for Training Manager' }));
+  await expect(page.getByRole('row', { name: /Training Manager/ })).toContainText(/Settlement (pending|completed)/);
 
   await keyboardPress(page, page.getByRole('link', { name: 'Processing' }));
   await expect(page.getByRole('row', { name: new RegExp(fixtureVideo) })).toContainText('Completed');
