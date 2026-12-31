@@ -29,6 +29,19 @@ rounds. If the file does not exist, or the section is empty, skip this section.
   artifacts leave the situation open.
 - In the report's metrics, add `Learnings: <n> guidance(s) matched, <f> finding(s) from them`.
 
+## Dependency order
+
+Implementation runs tasks.md one phase at a time, in file order. Add a detection pass in the
+Inconsistency category: for each task, check whether it needs a schema, migration, contract path,
+service or behavior that only a task listed after it creates.
+
+- A task that depends on a task in a later phase is a HIGH finding; recommend moving the
+  prerequisite (or the part of it the earlier phase needs, as its own task) into the earliest
+  phase that needs it.
+- A task that depends on a task listed after it in the same phase is a HIGH finding too; recommend
+  moving the prerequisite before it.
+- Name both task IDs and what is needed in each finding.
+
 
 ## User Input
 

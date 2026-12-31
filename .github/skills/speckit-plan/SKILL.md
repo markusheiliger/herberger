@@ -6,7 +6,7 @@ compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: github-spec-kit
   source: preset:learnings
-  version: 1.3.0
+  version: 1.4.1
 ---
 
 # Speckit Plan Skill

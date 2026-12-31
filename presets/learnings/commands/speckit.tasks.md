@@ -20,4 +20,18 @@ convergence tasks. If the file does not exist, or the section is empty, skip thi
 - Never cite the learnings file in a task.
 - In the completion report, add one line: `Learnings: <n> guidance(s) matched, <t> task(s) from them`.
 
+## Dependency order
+
+Implementation runs one phase at a time, in file order, and stops when a task needs work that a
+later phase does. Order tasks so that never happens:
+
+- No task depends on a task in a later phase. When a story needs a schema, migration, contract path,
+  service or behavior that a later story also uses, create it in the earliest phase that needs it
+  (Foundational when several stories need it), and let the later task extend it.
+- Within a phase, list a task after the tasks it depends on. In particular, a contract or OpenAPI
+  change comes before the contract tests that validate against it, and a migration before the tests
+  and code that use its tables.
+- Before writing tasks.md, check each task against every task listed after it; move what it needs
+  earlier.
+
 {CORE_TEMPLATE}
