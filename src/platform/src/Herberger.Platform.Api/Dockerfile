@@ -25,6 +25,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=api /app/ ./
+RUN install -d -o app -g app -m 0750 /var/lib/herberger/bootstrap
 ENV ASPNETCORE_ENVIRONMENT=Production \
     DOTNET_ENVIRONMENT=Production \
     DOTNET_CLI_TELEMETRY_OPTOUT=1
