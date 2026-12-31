@@ -6,6 +6,16 @@ type Timing = { acknowledgement: number; completion: number };
 const pendingButton = 'button[aria-busy="true"]';
 const pendingList = '.list-status';
 
+async function readTiming(page: Page, attribute: string): Promise<Timing> {
+  const body = page.locator('body');
+  await expect(body).toHaveAttribute(attribute, /completion/);
+  const value = await body.getAttribute(attribute);
+  if (value === null) {
+    throw new Error(`The browser did not record ${attribute}.`);
+  }
+  return JSON.parse(value) as Timing;
+}
+
 async function measure(
   page: Page,
   trigger: Locator,
@@ -43,8 +53,7 @@ async function measure(
     { event, pending, final },
   );
   await act();
-  await expect(page.locator('body')).toHaveAttribute('data-timing', /completion/);
-  return JSON.parse((await page.locator('body').getAttribute('data-timing'))!) as Timing;
+  return readTiming(page, 'data-timing');
 }
 
 test('management actions acknowledge within 100 ms and their p95 finishes within one second', async ({ page }) => {
@@ -78,11 +87,7 @@ test('management actions acknowledge within 100 ms and their p95 finishes within
     observer.observe(document, { subtree: true, attributes: true, childList: true, characterData: true });
   });
   await page.reload();
-  await expect(page.locator('body')).toHaveAttribute('data-entry-timing', /completion/);
-  timings.push([
-    'session check',
-    JSON.parse((await page.locator('body').getAttribute('data-entry-timing'))!) as Timing,
-  ]);
+  timings.push(['session check', await readTiming(page, 'data-entry-timing')]);
 
   await page.getByLabel('Email address').fill('timing@e2e.example.org');
   await page.getByLabel('Name', { exact: true }).fill('Timing Member');
@@ -143,7 +148,7 @@ test('management actions acknowledge within 100 ms and their p95 finishes within
   await page.goto('/teams');
   timings.push([
     'paged read',
-    await measure(page, page.getByRole('button', { name: 'Load more' }), 'click', pendingList, 'Timing team'),
+    await measure(page, page.getByRole('button', { name: 'Load more' }), 'click', pendingList, '2 shown'),
   ]);
 
   await page.getByRole('link', { name: 'Email deliveries' }).click();

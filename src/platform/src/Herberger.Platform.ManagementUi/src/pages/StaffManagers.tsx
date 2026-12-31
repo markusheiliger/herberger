@@ -90,7 +90,7 @@ export function StaffManagers() {
         open={revoking !== null}
         title="Revoke Staff Manager"
         message={`Revoke ${revoking?.displayName ?? ''}? Its secret stops working at once, the jobs it is running are stopped and offered to other Managers, and ${revoking?.contactEmail ?? ''} is emailed. This can't be undone; register it again to continue.`}
-        confirmLabel="Revoke"
+        confirmLabel="Revoke Staff Manager"
         pending={revoke.pending}
         pendingLabel="Revoking…"
         onConfirm={() => void confirmRevoke()}

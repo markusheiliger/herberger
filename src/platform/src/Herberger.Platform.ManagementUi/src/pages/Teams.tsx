@@ -1,45 +1,21 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { api, pagePath, type Page } from '../api/client';
+import { useState, type FormEvent } from 'react';
+import { api } from '../api/client';
 import type { Member, Team } from '../api/types';
+import { CreationStatus } from '../components/CreationStatus';
 import { DataTable } from '../components/DataTable';
 import { ConfirmDialog, Dialog } from '../components/Dialog';
 import { PageTitle } from '../components/PageTitle';
 import { PendingButton } from '../components/PendingButton';
 import { TextField } from '../components/TextField';
+import { useCreation } from '../operations/useCreation';
 import { useAction } from '../components/useAction';
 import { usePagedList } from '../components/usePagedList';
 
-/** Loads every member for choosing coaches; clubs are small, and the loop stops after 20 pages. */
-function useAllMembers(): Member[] {
-  const [members, setMembers] = useState<Member[]>([]);
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      const all: Member[] = [];
-      let cursor: string | null = null;
-      for (let page = 0; page < 20; page++) {
-        const { data }: { data: Page<Member> } = await api<Page<Member>>(pagePath('/members', cursor, 100));
-        all.push(...data.items);
-        cursor = data.nextCursor;
-        if (cursor === null) {
-          break;
-        }
-      }
-      if (!cancelled) {
-        setMembers(all);
-      }
-    })().catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-  return members;
-}
+const maxCoaches = 500;
+const maxRosterBytes = 32 * 1024;
 
 export function Teams() {
   const list = usePagedList<Team>('/teams');
-  const members = useAllMembers();
-  const names = new Map(members.map((m) => [m.id, m.displayName]));
   const [renaming, setRenaming] = useState<Team | null>(null);
   const [coaching, setCoaching] = useState<Team | null>(null);
   const [archiving, setArchiving] = useState<Team | null>(null);
@@ -51,8 +27,8 @@ export function Teams() {
       return;
     }
     await archive.run(async () => {
-      const { data } = await api<Team>(`/teams/${team.id}/archive`, { method: 'POST', ifMatch: team.version });
-      list.replace(data, (t) => t.id);
+      await api(`/teams/${team.id}/archive`, { method: 'POST', ifMatch: team.version });
+      list.reload();
       return `${team.name} is archived.`;
     });
     setArchiving(null);
@@ -61,7 +37,7 @@ export function Teams() {
   return (
     <>
       <PageTitle title="Teams" />
-      <CreateTeamForm onCreated={list.prepend} />
+      <CreateTeamForm onCreated={list.reload} />
       <h2>All teams</h2>
       <DataTable
         caption="Teams of the club"
@@ -73,10 +49,7 @@ export function Teams() {
           { header: 'Status', cell: (t) => (t.archived ? 'Archived' : 'Active') },
           {
             header: 'Coaches',
-            cell: (t) =>
-              t.coachIds.length === 0
-                ? 'No coaches yet'
-                : t.coachIds.map((id) => names.get(id) ?? 'Unknown member').join(', '),
+            cell: (t) => (t.coachIds.length === 0 ? 'No coaches yet' : `${t.coachIds.length} assigned`),
           },
           {
             header: 'Actions',
@@ -109,7 +82,7 @@ export function Teams() {
           team={renaming}
           onDone={(team) => {
             if (team !== undefined) {
-              list.replace(team, (t) => t.id);
+              list.reload();
             }
             setRenaming(null);
           }}
@@ -118,10 +91,9 @@ export function Teams() {
       {coaching === null ? null : (
         <CoachesDialog
           team={coaching}
-          members={members.filter((m) => m.status !== 'revoked')}
           onDone={(team) => {
             if (team !== undefined) {
-              list.replace(team, (t) => t.id);
+              list.reload();
             }
             setCoaching(null);
           }}
@@ -141,19 +113,20 @@ export function Teams() {
   );
 }
 
-function CreateTeamForm({ onCreated }: { onCreated: (team: Team) => void }) {
-  const action = useAction();
-  const [name, setName] = useState('');
+const emptyTeam = { name: '' };
 
-  const submit = async (event: FormEvent) => {
+function CreateTeamForm({ onCreated }: { onCreated: () => void }) {
+  const [draft, setDraft] = useState(emptyTeam);
+  const action = useCreation<Team, typeof emptyTeam>('/teams', '/teams', (team, submitted) => {
+    onCreated();
+    setDraft((current) => (current === submitted ? emptyTeam : current));
+    return `${team.name} is created.`;
+  });
+
+  const submit = (event: FormEvent) => {
     event.preventDefault();
-    const created = await action.run(async () => {
-      const { data } = await api<Team>('/teams', { method: 'POST', body: { name } });
-      onCreated(data);
-      return `${data.name} is created.`;
-    });
-    if (created) {
-      setName('');
+    if (action.recovery === undefined) {
+      void action.create(draft);
     }
   };
 
@@ -163,16 +136,28 @@ function CreateTeamForm({ onCreated }: { onCreated: (team: Team) => void }) {
       <form onSubmit={(event) => void submit(event)} noValidate>
         <TextField
           label="Team name"
-          value={name}
+          value={draft.name}
           maxLength={120}
-          onChange={(e) => setName(e.target.value)}
+          onChange={(e) => setDraft({ name: e.target.value })}
           error={action.error?.fieldError('name') ?? (action.error?.status === 409 ? action.error.message : undefined)}
           required
         />
-        <PendingButton type="submit" pending={action.pending} pendingLabel="Creating…">
+        <PendingButton
+          type="submit"
+          disabled={action.recovery !== undefined}
+          pending={action.pending}
+          pendingLabel="Creating…"
+        >
           Create team
         </PendingButton>
       </form>
+      <CreationStatus
+        checked={action.checked}
+        recovery={action.recovery}
+        pending={action.pending}
+        onCheck={() => void action.check()}
+        onRetry={() => void action.retry()}
+      />
     </section>
   );
 }
@@ -217,9 +202,12 @@ function RenameDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => v
   );
 }
 
-function CoachesDialog({ team, members, onDone }: { team: Team; members: Member[]; onDone: (team?: Team) => void }) {
+function CoachesDialog({ team, onDone }: { team: Team; onDone: (team?: Team) => void }) {
   const action = useAction();
+  const members = usePagedList<Member>('/members?eligibleForCoaching=true');
   const [selected, setSelected] = useState(new Set(team.coachIds));
+  const body = { memberIds: [...selected] };
+  const tooLarge = selected.size > maxCoaches || new TextEncoder().encode(JSON.stringify(body)).length > maxRosterBytes;
 
   const toggle = (id: string, checked: boolean) =>
     setSelected((current) => {
@@ -234,12 +222,15 @@ function CoachesDialog({ team, members, onDone }: { team: Team; members: Member[
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (tooLarge) {
+      return;
+    }
     let updated: Team | undefined;
     const ok = await action.run(async () => {
       updated = (
         await api<Team>(`/teams/${team.id}/coaches`, {
           method: 'PUT',
-          body: { memberIds: [...selected] },
+          body,
           ifMatch: team.version,
         })
       ).data;
@@ -255,25 +246,41 @@ function CoachesDialog({ team, members, onDone }: { team: Team; members: Member[
       <form onSubmit={(event) => void submit(event)} noValidate>
         <fieldset>
           <legend>Choose the members who coach this team. Administrators can coach too.</legend>
-          {members.length === 0 ? (
-            <p>There are no members to choose from. Invite members on the Members page first.</p>
-          ) : null}
-          {members.map((m) => (
-            <div className="checkbox" key={m.id}>
-              <input
-                id={`coach-${m.id}`}
-                type="checkbox"
-                checked={selected.has(m.id)}
-                onChange={(e) => toggle(m.id, e.target.checked)}
-              />
-              <label htmlFor={`coach-${m.id}`}>
-                {m.displayName}
-                {m.isAdministrator ? ' (administrator)' : ''}
-                {m.status === 'invited' ? ' (invited)' : ''}
-              </label>
-            </div>
-          ))}
+          <p>
+            {selected.size} selected. Select at most {maxCoaches} coaches (32 KiB per roster).
+          </p>
+          <DataTable
+            caption="Eligible members"
+            list={members}
+            rowKey={(member) => member.id}
+            empty="There are no members to choose from. Invite members on the Members page first."
+            columns={[
+              {
+                header: 'Member',
+                cell: (member) => (
+                  <div className="checkbox">
+                    <input
+                      id={`coach-${member.id}`}
+                      type="checkbox"
+                      checked={selected.has(member.id)}
+                      onChange={(e) => toggle(member.id, e.target.checked)}
+                    />
+                    <label htmlFor={`coach-${member.id}`}>
+                      {member.displayName}
+                      {member.isAdministrator ? ' (administrator)' : ''}
+                      {member.status === 'invited' ? ' (invited)' : ''}
+                    </label>
+                  </div>
+                ),
+              },
+            ]}
+          />
         </fieldset>
+        {tooLarge ? (
+          <p aria-live="assertive" className="field-error">
+            Select fewer coaches to save this roster.
+          </p>
+        ) : null}
         {action.error?.fieldError('memberIds') === undefined ? null : (
           <p className="field-error">{action.error.fieldError('memberIds')}</p>
         )}
@@ -281,7 +288,7 @@ function CoachesDialog({ team, members, onDone }: { team: Team; members: Member[
           <button type="button" onClick={() => onDone()}>
             Cancel
           </button>
-          <PendingButton type="submit" pending={action.pending} pendingLabel="Saving…">
+          <PendingButton type="submit" disabled={tooLarge} pending={action.pending} pendingLabel="Saving…">
             Save coaches
           </PendingButton>
         </div>

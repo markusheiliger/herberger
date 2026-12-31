@@ -11,6 +11,7 @@ export function PendingButton({ pending, pendingLabel, children, className, ...r
     <button
       {...rest}
       className={className}
+      aria-label={pending && rest['aria-label'] ? `${pendingLabel} (${rest['aria-label']})` : rest['aria-label']}
       aria-busy={pending}
       aria-disabled={pending || rest.disabled === true}
       onClick={pending ? (event) => event.preventDefault() : rest.onClick}

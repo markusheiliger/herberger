@@ -2,10 +2,6 @@ using System.Net;
 using System.Text.Json;
 using Herberger.Platform.ContractTests.Infrastructure;
 using Herberger.Platform.IntegrationTests.Infrastructure;
-using Herberger.Platform.Persistence.Paging;
-using Herberger.Platform.Persistence.Sql;
-using Herberger.Platform.Persistence.Teams;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Herberger.Platform.IntegrationTests.Management;
 
@@ -94,6 +90,7 @@ public sealed class MembersEndpointsTests(PostgresFixture postgres, RustFsFixtur
         using var anonymous = ManagementSession.Anonymous(factory);
         var activated = await anonymous.SendAsync(HttpMethod.Post, $"/auth/invitations/{token}/activate", new { password = ManagementSession.DefaultPassword });
         Assert.Equal(HttpStatusCode.NoContent, activated.StatusCode);
+        await _contract.AssertMatchesAsync(activated);
 
         var reused = await anonymous.SendAsync(HttpMethod.Post, $"/auth/invitations/{token}/activate", new { password = ManagementSession.DefaultPassword });
         Assert.Equal(HttpStatusCode.NotFound, reused.StatusCode);
@@ -294,13 +291,17 @@ public sealed class MembersEndpointsTests(PostgresFixture postgres, RustFsFixtur
 
         Assert.Equal(HttpStatusCode.Accepted, unknown.StatusCode);
         Assert.Equal(HttpStatusCode.Accepted, known.StatusCode);
+        await _contract.AssertMatchesAsync(unknown);
+        await _contract.AssertMatchesAsync(known);
         Assert.Equal(1, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.email_delivery WHERE template = 'recovery'"));
 
         var token = await Seed.QueryAsync<string>(factory, "SELECT model->>'token' FROM app.email_delivery WHERE template = 'recovery'");
         var reset = await anonymous.SendAsync(HttpMethod.Post, $"/auth/recovery/{token}", new { password = "a brand new long password" });
         Assert.Equal(HttpStatusCode.NoContent, reset.StatusCode);
+        await _contract.AssertMatchesAsync(reset);
         var signIn = await anonymous.SendAsync(HttpMethod.Post, "/auth/sign-in", new { email = coach.Email, password = "a brand new long password" });
         Assert.Equal(HttpStatusCode.OK, signIn.StatusCode);
+        await _contract.AssertMatchesAsync(signIn);
     }
 
     [Fact]
@@ -325,17 +326,21 @@ public sealed class MembersEndpointsTests(PostgresFixture postgres, RustFsFixtur
         await using var factory = await CreateAsync();
         var administrator = await Seed.MemberAsync(factory, "Ada Admin", true);
         using var session = await ManagementSession.SignInAsync(factory, administrator);
+        using var client = await ClientSession.SignInAsync(factory, administrator);
         var assigned = await ManagementSession.JsonAsync(await session.SendAsync(HttpMethod.Post, "/teams", new { name = "Under 12" }));
         await session.SendAsync(HttpMethod.Post, "/teams", new { name = "Under 14" });
-        await session.SendAsync(
-            HttpMethod.Put, $"/teams/{assigned.GetProperty("id").GetGuid()}/coaches", new { memberIds = new[] { administrator.Id } }, assigned.GetProperty("version").GetInt32());
+        Assert.Empty((await ManagementSession.JsonAsync(await client.GetAsync("/teams"))).GetProperty("items").EnumerateArray());
+        var rosterPath = $"/teams/{assigned.GetProperty("id").GetGuid()}/coaches";
+        var updated = await session.SendAsync(HttpMethod.Put, rosterPath, new { memberIds = new[] { administrator.Id } },
+            assigned.GetProperty("version").GetInt32());
+        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+        var teams = (await ManagementSession.JsonAsync(await client.GetAsync("/teams"))).GetProperty("items");
+        Assert.Equal("Under 12", Assert.Single(teams.EnumerateArray()).GetProperty("name").GetString());
 
-        // Client endpoints arrive with User Story 3 (T077); they use this query for team scope.
-        var teams = await factory.Services.GetRequiredService<PlatformDatabase>().ReadAsync(
-            s => new ListTeamsQuery(administrator.Id, new PageRequest(50, null)).ExecuteAsync(s, TestContext.Current.CancellationToken),
-            TestContext.Current.CancellationToken);
-
-        Assert.Equal(["Under 12"], teams.Items.Select(t => t.Name));
+        var removed = await session.SendAsync(HttpMethod.Put, rosterPath, new { memberIds = Array.Empty<Guid>() },
+            (await ManagementSession.JsonAsync(updated)).GetProperty("version").GetInt32());
+        Assert.Equal(HttpStatusCode.OK, removed.StatusCode);
+        Assert.Empty((await ManagementSession.JsonAsync(await client.GetAsync("/teams"))).GetProperty("items").EnumerateArray());
     }
 
     private Task<PlatformFactory> CreateAsync() => PlatformFactory.CreateAsync(postgres, objectStore, SmtpCaptureServer.UnreachablePort());

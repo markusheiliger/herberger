@@ -40,7 +40,7 @@ test('inviting a member sends the antiforgery token and adds them to the list', 
   };
   const calls = fakeApi([
     { path: '/me', body: administrator },
-    { path: '/members', body: page([coach]) },
+    { path: '/members', body: () => page(calls.some((call) => call.method === 'POST') ? [coach, invited] : [coach]) },
     { method: 'POST', path: '/members/invitations', status: 201, body: invited },
   ]);
   const user = userEvent.setup();
@@ -51,10 +51,15 @@ test('inviting a member sends the antiforgery token and adds them to the list', 
   await user.click(screen.getByRole('button', { name: 'Send invitation' }));
 
   expect(await screen.findByRole('status')).toHaveTextContent('Invitation sent to new@example.org.');
-  expect(screen.getByRole('cell', { name: 'New Member' })).toBeInTheDocument();
+  expect(await screen.findByRole('cell', { name: 'New Member' })).toBeInTheDocument();
   const post = calls.find((c) => c.method === 'POST');
   expect(post?.headers['X-XSRF-TOKEN']).toBe('token-1');
-  expect(post?.body).toEqual({ email: 'new@example.org', displayName: 'New Member', isAdministrator: false });
+  expect(post?.body).toEqual({
+    email: 'new@example.org',
+    displayName: 'New Member',
+    isAdministrator: false,
+    creationId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+  });
 });
 
 test('a field error is shown next to its field', async () => {
@@ -86,7 +91,11 @@ test('a field error is shown next to its field', async () => {
 test('revoking asks for confirmation with Cancel focused, then sends If-Match', async () => {
   const calls = fakeApi([
     { path: '/me', body: administrator },
-    { path: '/members', body: page([coach]) },
+    {
+      path: '/members',
+      body: () =>
+        page([calls.some((call) => call.method === 'POST') ? { ...coach, status: 'revoked', version: 4 } : coach]),
+    },
     { method: 'POST', path: `/members/${coach.id}/revoke`, body: { ...coach, status: 'revoked', version: 4 } },
   ]);
   const user = userEvent.setup();
@@ -99,8 +108,25 @@ test('revoking asks for confirmation with Cancel focused, then sends If-Match', 
 
   await user.click(within(dialog).getByRole('button', { name: 'Revoke access', hidden: true }));
   expect(await screen.findByRole('status')).toHaveTextContent('Cole Coach’s access is revoked.');
-  expect(screen.getByRole('cell', { name: 'Access revoked' })).toBeInTheDocument();
+  expect(await screen.findByRole('cell', { name: 'Access revoked' })).toBeInTheDocument();
   expect(calls.find((c) => c.method === 'POST')?.headers['If-Match']).toBe('"3"');
+});
+
+test('removing administrator access requires an action-named confirmation', async () => {
+  const calls = fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/members', body: page([{ ...coach, isAdministrator: true }]) },
+    { method: 'PATCH', path: `/members/${coach.id}`, body: coach },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/members');
+  await user.click(await screen.findByRole('button', { name: 'Remove administrator access for Cole Coach' }));
+  expect(calls.some((call) => call.method === 'PATCH')).toBe(false);
+  const dialog = await screen.findByRole('dialog', { name: 'Remove administrator access', hidden: true });
+  expect(within(dialog).getByRole('button', { name: 'Cancel', hidden: true })).toHaveFocus();
+  await user.click(within(dialog).getByRole('button', { name: 'Remove administrator access', hidden: true }));
+  expect(await screen.findByRole('status')).toHaveTextContent('Cole Coach no longer has administrator access.');
+  expect(calls.find((call) => call.method === 'PATCH')?.body).toEqual({ isAdministrator: false });
 });
 
 test('more members load on request', async () => {
@@ -115,4 +141,36 @@ test('more members load on request', async () => {
   await user.click(await screen.findByRole('button', { name: 'Load more' }));
   expect(await screen.findByText('Second Page')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
+});
+
+test('a lost invitation is reconciled without clearing a replacement draft', async () => {
+  let finish = () => {};
+  const delay = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const invited = { ...coach, email: 'original@example.org', displayName: 'Original', status: 'invited' };
+  const calls = fakeApi([
+    { path: '/me', body: administrator },
+    { path: '/members', body: page([]) },
+    { method: 'POST', path: '/members/invitations', disconnect: true, delay },
+    { path: /^\/members\/[0-9a-f-]{36}$/, body: invited },
+  ]);
+  const user = userEvent.setup();
+  renderApp('/members');
+  const email = await screen.findByLabelText('Email address');
+  await user.type(email, invited.email);
+  await user.type(screen.getByLabelText('Name'), invited.displayName);
+  await user.click(screen.getByRole('button', { name: 'Send invitation' }));
+  await user.clear(email);
+  await user.type(email, 'next@example.org');
+  finish();
+
+  expect(await screen.findByText('The previous submission was confirmed.')).toHaveFocus();
+  expect(email).toHaveValue('next@example.org');
+  const posts = calls.filter((call) => call.method === 'POST');
+  expect(posts).toHaveLength(1);
+  const { creationId } = posts[0]?.body as { creationId: string };
+  expect(calls.filter((call) => call.path.startsWith('/members/') && call.method === 'GET')).toEqual([
+    expect.objectContaining({ path: `/members/${creationId}` }),
+  ]);
 });

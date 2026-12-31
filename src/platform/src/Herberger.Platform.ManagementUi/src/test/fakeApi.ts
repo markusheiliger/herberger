@@ -7,6 +7,7 @@ export interface FakeRoute {
   body?: unknown;
   /** Waits for this promise before answering, to observe the pending state. */
   delay?: Promise<void>;
+  disconnect?: boolean;
 }
 
 export interface Call {
@@ -42,8 +43,12 @@ export function fakeApi(routes: FakeRoute[]): Call[] {
       if (route.delay !== undefined) {
         await route.delay;
       }
+      if (route.disconnect) {
+        throw new TypeError('Connection was lost.');
+      }
       const status = route.status ?? 200;
-      return new Response(route.body === undefined ? null : JSON.stringify(route.body), {
+      const result: unknown = typeof route.body === 'function' ? route.body() : route.body;
+      return new Response(result === undefined ? null : JSON.stringify(result), {
         status,
         headers: { 'Content-Type': status >= 400 ? 'application/problem+json' : 'application/json' },
       });

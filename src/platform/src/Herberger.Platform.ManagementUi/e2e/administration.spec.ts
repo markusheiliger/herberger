@@ -5,7 +5,7 @@ import { administrator, coach, fixtureDelivery, fixtureVideo } from './environme
 /** Presses Tab until the target has focus, proving it is reachable with the keyboard alone. */
 async function tabTo(page: Page, target: Locator): Promise<void> {
   for (let presses = 0; presses < 60; presses++) {
-    if (await target.evaluate((element) => element === document.activeElement)) {
+    if (await target.evaluate((element) => element === document.activeElement, undefined, { timeout: 5000 })) {
       return;
     }
     await page.keyboard.press('Tab');
@@ -76,7 +76,7 @@ test('an administrator completes the administration walkthrough using only the k
   await page.keyboard.press('Space');
   await keyboardPress(page, coaches.getByRole('button', { name: 'Save coaches' }));
   await expect(page.getByRole('status')).toHaveText(`The coaches of ${teamName} are saved.`);
-  await expect(page.getByRole('row', { name: new RegExp(teamName) })).toContainText(coach.displayName);
+  await expect(page.getByRole('row', { name: new RegExp(teamName) })).toContainText('1 assigned');
 
   await keyboardPress(page, page.getByRole('button', { name: `Rename ${teamName}` }));
   await keyboardFill(page, page.getByLabel('New team name'), 'U16 Girls');
@@ -119,7 +119,7 @@ test('an administrator completes the administration walkthrough using only the k
   await keyboardPress(page, page.getByRole('link', { name: 'Email deliveries' }));
   await expect(page.getByText('Delivery uncertain')).toBeVisible();
   await keyboardPress(page, page.getByRole('button', { name: `Retry email to ${fixtureDelivery}` }));
-  await expect(page.getByRole('status')).toContainText('queued again');
+  await expect(page.getByRole('region', { name: 'Email retry receipts' })).toContainText(fixtureDelivery);
 
   await keyboardPress(page, page.getByRole('link', { name: 'Access denials' }));
   await expect(page.getByRole('table', { name: 'Access denials' })).toBeVisible();
@@ -187,6 +187,14 @@ test('every page has no WCAG 2.2 AA violations', async ({ page }) => {
   }
 
   await page.goto('/members');
+  const inviteButton = page.getByRole('button', { name: 'Send invitation' });
+  const size = await inviteButton.boundingBox();
+  expect(size?.width).toBeGreaterThanOrEqual(24);
+  expect(size?.height).toBeGreaterThanOrEqual(24);
+  await inviteButton.click();
+  const failure = page.getByRole('alert');
+  await expect(failure).toHaveAttribute('aria-live', 'assertive');
+  await expect(failure).not.toBeEmpty();
   await page.getByRole('button', { name: 'Revoke access for Casey Coach' }).click();
   await expect(page.getByRole('dialog', { name: 'Revoke access' })).toBeVisible();
   await expectAccessible(page);
