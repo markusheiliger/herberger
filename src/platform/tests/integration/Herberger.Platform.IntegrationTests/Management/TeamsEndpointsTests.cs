@@ -17,11 +17,18 @@ public sealed class TeamsEndpointsTests(PostgresFixture postgres, RustFsFixture 
         await using var factory = await CreateAsync();
         using var session = await AdministratorAsync(factory);
 
-        var created = await session.SendAsync(HttpMethod.Post, "/teams", new { name = "Under 12" });
+        var creationId = Guid.NewGuid();
+        var created = await session.SendAsync(HttpMethod.Post, "/teams", new { name = "Under 12", creationId });
         await _contract.AssertMatchesAsync(created);
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var team = await ManagementSession.JsonAsync(created);
         var id = team.GetProperty("id").GetGuid();
+        Assert.Equal(creationId, id);
+        Assert.Equal($"{ManagementSession.Prefix}/teams/{id}", created.Headers.Location?.OriginalString);
+        var duplicate = await session.SendAsync(HttpMethod.Post, "/teams", new { name = "Different", creationId });
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+        await _contract.AssertMatchesAsync(duplicate);
+        Assert.Equal("Under 12", (await ManagementSession.JsonAsync(await session.GetAsync($"/teams/{id}"))).GetProperty("name").GetString());
 
         var renamed = await session.SendAsync(HttpMethod.Patch, $"/teams/{id}", new { name = "Under 13" }, team.GetProperty("version").GetInt32());
         await _contract.AssertMatchesAsync(renamed);
@@ -32,6 +39,10 @@ public sealed class TeamsEndpointsTests(PostgresFixture postgres, RustFsFixture 
         var archived = await session.SendAsync(HttpMethod.Post, $"/teams/{id}/archive", ifMatch: afterRename.GetProperty("version").GetInt32());
         await _contract.AssertMatchesAsync(archived);
         Assert.True((await ManagementSession.JsonAsync(archived)).GetProperty("archived").GetBoolean());
+        var read = await session.GetAsync($"/teams/{id}");
+        await _contract.AssertMatchesAsync(read);
+        Assert.Equal(archived.Headers.ETag, read.Headers.ETag);
+        Assert.True((await ManagementSession.JsonAsync(read)).GetProperty("archived").GetBoolean());
 
         var list = await session.GetAsync("/teams");
         await _contract.AssertMatchesAsync(list);
@@ -89,6 +100,45 @@ public sealed class TeamsEndpointsTests(PostgresFixture postgres, RustFsFixture 
         await _contract.AssertMatchesAsync(assigned);
         var coachIds = (await ManagementSession.JsonAsync(assigned)).GetProperty("coachIds").EnumerateArray().Select(e => e.GetGuid()).ToHashSet();
         Assert.Equal(new HashSet<Guid> { administrator.Id, coach.Id, invited.Id }, coachIds);
+
+        var revoked = await session.SendAsync(HttpMethod.Post, $"/members/{invited.Id}/revoke", ifMatch: 1);
+        Assert.Equal(HttpStatusCode.OK, revoked.StatusCode);
+        var pagedIds = new HashSet<Guid>();
+        string? cursor = null;
+        do
+        {
+            var page = await session.GetAsync($"/teams/{id}/coaches?limit=1&cursor={Uri.EscapeDataString(cursor ?? string.Empty)}");
+            await _contract.AssertMatchesAsync(page);
+            var body = await ManagementSession.JsonAsync(page);
+            pagedIds.Add(Assert.Single(body.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+            cursor = body.GetProperty("nextCursor").GetString();
+        }
+        while (cursor is not null);
+
+        Assert.Equal(new HashSet<Guid> { administrator.Id, coach.Id }, pagedIds);
+    }
+
+    [Fact]
+    public async Task Oversized_coach_replacements_leave_the_roster_and_version_unchanged()
+    {
+        await using var factory = await CreateAsync();
+        var administrator = await Seed.MemberAsync(factory, "Ada Admin", true);
+        using var session = await ManagementSession.SignInAsync(factory, administrator);
+        var created = await session.SendAsync(HttpMethod.Post, "/teams", new { name = "Under 12" });
+        var path = $"/teams/{(await ManagementSession.JsonAsync(created)).GetProperty("id").GetGuid()}";
+        var roster = await session.SendAsync(HttpMethod.Put, path + "/coaches", new { memberIds = new[] { administrator.Id } }, 1);
+        var version = (await ManagementSession.JsonAsync(roster)).GetProperty("version").GetInt32();
+
+        var tooMany = await session.SendAsync(HttpMethod.Put, path + "/coaches", new { memberIds = Enumerable.Repeat(administrator.Id, 501) }, version);
+        var tooLarge = await session.SendAsync(HttpMethod.Put, path + "/coaches", new { memberIds = Array.Empty<Guid>(), padding = new string('x', 32768) }, version);
+        Assert.Equal(HttpStatusCode.BadRequest, tooMany.StatusCode);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, tooLarge.StatusCode);
+        await _contract.AssertMatchesAsync(tooMany);
+        await _contract.AssertMatchesAsync(tooLarge);
+
+        var read = await session.GetAsync(path);
+        Assert.Equal(roster.Headers.ETag, read.Headers.ETag);
+        Assert.Equal(administrator.Id, Assert.Single((await ManagementSession.JsonAsync(read)).GetProperty("coachIds").EnumerateArray()).GetGuid());
     }
 
     [Fact]
