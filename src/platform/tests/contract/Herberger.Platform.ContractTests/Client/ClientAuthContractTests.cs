@@ -44,6 +44,7 @@ public sealed class ClientAuthContractTests(PostgresFixture postgres, RustFsFixt
         var coach = await Seed.MemberAsync(factory, "Carl Coach", false);
         using var client = await ClientSession.SignInAsync(factory, coach);
         using var anonymous = ClientSession.Anonymous(factory);
+        using var otherSession = await ClientSession.SignInAsync(factory, coach);
         factory.Time.Advance(TimeSpan.FromHours(2));
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/me")).StatusCode);
 
@@ -58,6 +59,9 @@ public sealed class ClientAuthContractTests(PostgresFixture postgres, RustFsFixt
         var denied = await anonymous.SendAsync(HttpMethod.Post, "/auth/refresh", new { refreshToken });
         await _contract.AssertMatchesAsync(denied);
         Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        var otherRefresh = await anonymous.SendAsync(HttpMethod.Post, "/auth/refresh", new { refreshToken = otherSession.RefreshToken });
+        await _contract.AssertMatchesAsync(otherRefresh);
+        Assert.Equal(HttpStatusCode.OK, otherRefresh.StatusCode);
     }
 
     [Fact]
