@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Navigate, Route, Routes, useLocation } from 'react-router';
+import { Link, Navigate, Route, Routes, useLocation } from 'react-router';
 import { PageTitle } from './components/PageTitle';
 import { AccessDenials } from './pages/AccessDenials';
 import { Analyses } from './pages/Analyses';
@@ -115,7 +115,8 @@ function NotFound() {
   return (
     <>
       <PageTitle title="Page not found" />
-      <p>There is no page at this address. Use the menu to go to a section of club administration.</p>
+      <p>There is no page at this address.</p>
+      <Link to="/">Back to club administration</Link>
     </>
   );
 }

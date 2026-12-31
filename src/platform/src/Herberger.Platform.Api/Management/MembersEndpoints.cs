@@ -151,9 +151,6 @@ public static class MembersEndpoints
                     return (MemberNotFound(), null);
                 }
 
-                private static IResult MemberNotFound() =>
-                    ProblemMapping.Problem(ProblemTypes.NotFound, "This member doesn't exist. Reload the list to see the current state.");
-
                 if (member.Version != expected)
                 {
                     return (ETags.Stale(), null);
@@ -184,6 +181,9 @@ public static class MembersEndpoints
         ETags.Set(http.Response, member!.Version);
         return TypedResults.Ok(MemberResponse.From(member));
     }
+
+    private static IResult MemberNotFound() =>
+        ProblemMapping.Problem(ProblemTypes.NotFound, "This member doesn't exist. Reload the list to see the current state.");
 
     private static async Task QueueInvitationAsync(DbSession session, Member member, MemberTokenService tokens, EmailOutbox outbox, CancellationToken cancellationToken)
     {

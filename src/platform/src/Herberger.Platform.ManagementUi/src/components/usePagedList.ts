@@ -21,13 +21,26 @@ interface ListState<T> {
   error: ApiError | null;
 }
 
-type Loaded<T> = { page: Page<T> } | { error: ApiError | null };
+type Loaded<T> = { page: Page<T> } | { error: ApiError };
 
 async function load<T>(path: string, cursor: string | null): Promise<Loaded<T>> {
   try {
     return { page: (await api<Page<T>>(pagePath(path, cursor))).data };
   } catch (caught) {
-    return { error: caught instanceof ApiError ? caught : null };
+    return {
+      error:
+        caught instanceof ApiError
+          ? caught
+          : new ApiError(
+              {
+                type: 'about:blank',
+                title: 'The list could not be loaded.',
+                status: 0,
+                detail: 'The list could not be loaded. Try again.',
+              },
+              { cause: caught },
+            ),
+    };
   }
 }
 
@@ -67,9 +80,14 @@ export function usePagedList<T>(path: string): PagedList<T> {
   }, [path, generation]);
 
   const loadMore = useCallback(() => {
+    if (state.loading || state.cursor === null) {
+      return;
+    }
     setState((current) => ({ ...current, loading: true, error: null }));
-    void load<T>(path, state.cursor).then((loaded) => setState((current) => applied(current, loaded, true)));
-  }, [path, state.cursor]);
+    void load<T>(path, state.cursor).then((loaded) =>
+      setState((current) => (current.source === source ? applied(current, loaded, true) : current)),
+    );
+  }, [path, source, state.cursor, state.loading]);
 
   return {
     items: state.items,

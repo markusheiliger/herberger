@@ -134,22 +134,6 @@ public sealed class Member
             return Result.Success();
         }
 
-        /// <summary>Replaces an active member's password and invalidates their sessions.</summary>
-        public Result ChangePassword(string passwordHash)
-        {
-            ArgumentException.ThrowIfNullOrEmpty(passwordHash);
-            if (Status != MemberStatus.Active)
-            {
-                return Result.Failure(DomainError.Conflict("Only active members can change their password."));
-            }
-
-            PasswordHash = passwordHash;
-            SecurityStamp = NewSecurityStamp();
-            AccessFailedCount = 0;
-            LockoutEnd = null;
-            return Result.Success();
-        }
-
         if (!isAdministrator && WouldRemoveLastAdministrator(activeAdministratorCount))
         {
             return Result.Failure(DomainError.LastAdministrator());
@@ -157,6 +141,22 @@ public sealed class Member
 
         IsAdministrator = isAdministrator;
         SecurityStamp = NewSecurityStamp();
+        return Result.Success();
+    }
+
+    /// <summary>Replaces an active member's password and invalidates their sessions.</summary>
+    public Result ChangePassword(string passwordHash)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(passwordHash);
+        if (Status != MemberStatus.Active)
+        {
+            return Result.Failure(DomainError.Conflict("Only active members can change their password."));
+        }
+
+        PasswordHash = passwordHash;
+        SecurityStamp = NewSecurityStamp();
+        AccessFailedCount = 0;
+        LockoutEnd = null;
         return Result.Success();
     }
 

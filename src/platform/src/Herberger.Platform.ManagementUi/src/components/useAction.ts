@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { ApiError } from '../api/client';
 import { useNotify } from './Notices';
 
@@ -12,11 +12,16 @@ export interface ActionState {
 /** One user action with pending feedback and a final success or error notice (FR-016). */
 export function useAction(): ActionState {
   const notify = useNotify();
+  const running = useRef(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
 
   const run = useCallback(
     async (work: () => Promise<string | undefined>) => {
+      if (running.current) {
+        return false;
+      }
+      running.current = true;
       setPending(true);
       setError(null);
       try {
@@ -39,6 +44,7 @@ export function useAction(): ActionState {
         notify('error', apiError.message);
         return false;
       } finally {
+        running.current = false;
         setPending(false);
       }
     },

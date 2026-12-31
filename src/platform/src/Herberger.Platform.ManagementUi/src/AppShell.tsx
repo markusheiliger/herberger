@@ -1,5 +1,5 @@
-import { useLayoutEffect, type ReactNode } from 'react';
-import { NavLink, useLocation } from 'react-router';
+import type { ReactNode } from 'react';
+import { NavLink } from 'react-router';
 import { appName } from './components/PageTitle';
 import { useSession } from './session';
 
@@ -15,17 +15,10 @@ const sections = [
 ];
 
 /**
- * The page frame: a skip link as the first focusable element, the administration sections, and the main area.
- * After navigation, focus moves to the new page's heading so screen-reader and keyboard users start there. It
- * moves before the page is painted, so keys pressed on the new page are never sent to the previous focus.
+ * The page frame: a skip link, the administration sections, and the main area.
  */
 export function AppShell({ children }: { children: ReactNode }) {
   const { state, signOut } = useSession();
-  const location = useLocation();
-
-  useLayoutEffect(() => {
-    document.getElementById('page-title')?.focus();
-  }, [location.pathname]);
 
   return (
     <>

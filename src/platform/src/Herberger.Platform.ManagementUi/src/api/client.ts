@@ -14,8 +14,8 @@ export interface Problem {
 export class ApiError extends Error {
   readonly problem: Problem;
 
-  constructor(problem: Problem) {
-    super(problem.detail ?? problem.title);
+  constructor(problem: Problem, options?: ErrorOptions) {
+    super(problem.detail ?? problem.title, options);
     this.name = 'ApiError';
     this.problem = problem;
   }
@@ -45,6 +45,7 @@ export interface RequestOptions {
   body?: unknown;
   /** The record's version, sent as `If-Match`. */
   ifMatch?: number;
+  timeoutMs?: number;
 }
 
 export function readCookie(name: string): string | undefined {
@@ -94,23 +95,35 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
   }
 
   let response: Response;
+  let text: string;
   try {
     response = await fetch(apiBase + path, {
       method,
       headers,
       credentials: 'same-origin',
       body: options.body === undefined ? null : JSON.stringify(options.body),
+      signal: AbortSignal.timeout(options.timeoutMs ?? 15_000),
     });
-  } catch {
-    throw new ApiError(networkProblem);
+    if (!response.ok) {
+      throw new ApiError(await readProblem(response));
+    }
+    text = await response.text();
+  } catch (error) {
+    if (error instanceof ApiError) {
+      throw error;
+    }
+    throw new ApiError(networkProblem, { cause: error });
   }
 
-  if (!response.ok) {
-    throw new ApiError(await readProblem(response));
+  try {
+    return { data: (text.length > 0 ? JSON.parse(text) : undefined) as T, etag: response.headers.get('ETag') };
+  } catch (error) {
+    throw new ApiError(networkProblem, { cause: error });
   }
+}
 
-  const text = await response.text();
-  return { data: (text.length > 0 ? JSON.parse(text) : undefined) as T, etag: response.headers.get('ETag') };
+export function isUnconfirmed(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 0;
 }
 
 /** Adds `limit` and `cursor` to a list path. */
