@@ -9,7 +9,7 @@ using WorkflowCore.Models;
 namespace Herberger.Platform.IntegrationTests.Processing;
 
 /// <summary>
-/// Research R7 risk: Workflow Core must persist to PostgreSQL in the <c>workflow</c> schema on .NET 10
+/// Research R7 risk: Workflow Core must persist to PostgreSQL in the <c>wfc</c> schema on .NET 10
 /// and resume a waiting workflow in a new host. If this fails, record an architecture change under
 /// constitution Principle V instead of choosing a replacement.
 /// </summary>
