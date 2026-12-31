@@ -1,3 +1,4 @@
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type AddressInfo, type Server, type Socket } from 'node:net';
 
 export interface CapturedMail {
@@ -7,17 +8,20 @@ export interface CapturedMail {
 
 /** A minimal SMTP server that accepts every message and keeps it, so tests can read invitation links. */
 export class SmtpCapture {
-  readonly messages: CapturedMail[] = [];
   private readonly server: Server;
 
-  private constructor(server: Server) {
+  private constructor(
+    server: Server,
+    private readonly mailbox: string,
+  ) {
     this.server = server;
   }
 
-  static async start(): Promise<SmtpCapture> {
+  static async start(mailbox: string): Promise<SmtpCapture> {
+    writeFileSync(mailbox, '', { mode: 0o600 });
     const sockets: { capture?: SmtpCapture } = {};
     const server = createServer((socket) => sockets.capture?.handle(socket));
-    const capture = new SmtpCapture(server);
+    const capture = new SmtpCapture(server, mailbox);
     sockets.capture = capture;
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     return capture;
@@ -29,24 +33,6 @@ export class SmtpCapture {
 
   async stop(): Promise<void> {
     await new Promise<void>((resolve) => this.server.close(() => resolve()));
-  }
-
-  /** Waits for a message to the recipient and returns the token of the link with the given path prefix. */
-  async waitForLink(recipient: string, pathPrefix: string, timeoutMs = 60_000): Promise<string> {
-    const deadline = Date.now() + timeoutMs;
-    const pattern = new RegExp(`${pathPrefix}/([A-Za-z0-9_\\-~.%]+)`);
-    while (Date.now() < deadline) {
-      for (const message of this.messages) {
-        if (message.to.some((to) => to.toLowerCase() === recipient.toLowerCase())) {
-          const match = pattern.exec(decodeQuotedPrintable(message.data));
-          if (match?.[1] !== undefined) {
-            return decodeURIComponent(match[1]);
-          }
-        }
-      }
-      await new Promise((resolve) => setTimeout(resolve, 250));
-    }
-    throw new Error(`No email to ${recipient} with a ${pathPrefix} link arrived within ${timeoutMs} ms.`);
   }
 
   private handle(socket: Socket): void {
@@ -66,7 +52,7 @@ export class SmtpCapture {
           current.data = buffer.slice(0, end);
           buffer = buffer.slice(end + 5);
           inData = false;
-          this.messages.push(current);
+          appendFileSync(this.mailbox, `${JSON.stringify(current)}\n`);
           current = { to: [], data: '' };
           socket.write('250 OK\r\n');
           continue;
@@ -101,6 +87,30 @@ export class SmtpCapture {
     });
     socket.on('error', () => undefined);
   }
+}
+
+/** Reads the fixture's private mailbox from either global setup or a Playwright worker. */
+export async function waitForLink(recipient: string, pathPrefix: string, timeoutMs = 60_000): Promise<string> {
+  const mailbox = process.env.HERBERGER_E2E_MAILBOX;
+  if (!mailbox) {
+    throw new Error('The end-to-end fixture mailbox is not configured.');
+  }
+  const deadline = Date.now() + timeoutMs;
+  const pattern = new RegExp(`${pathPrefix}/([A-Za-z0-9_\\-~.%]+)`);
+  while (Date.now() < deadline) {
+    // Drop the last line, which may still be getting appended by the SMTP capture process.
+    for (const line of readFileSync(mailbox, 'utf8').split('\n').slice(0, -1)) {
+      const message = JSON.parse(line) as CapturedMail;
+      if (message.to.some((to) => to.toLowerCase() === recipient.toLowerCase())) {
+        const match = pattern.exec(decodeQuotedPrintable(message.data));
+        if (match?.[1] !== undefined) {
+          return decodeURIComponent(match[1]);
+        }
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error(`No email to ${recipient} with a ${pathPrefix} link arrived within ${timeoutMs} ms.`);
 }
 
 function decodeQuotedPrintable(text: string): string {

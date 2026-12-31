@@ -13,8 +13,9 @@ import {
   fixtureJob,
   fixtureTime,
   fixtureVideo,
+  keyboardMember,
 } from './environment';
-import { SmtpCapture } from './smtp-capture';
+import { SmtpCapture, waitForLink } from './smtp-capture';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const apiDirectory = path.resolve(here, '../../Herberger.Platform.Api');
@@ -50,6 +51,9 @@ export default async function globalSetup(): Promise<void> {
     throw new Error('The Management Web UI is not built. Run `npm run build` first.');
   }
 
+  const secrets = mkdtempSync(path.join(tmpdir(), 'herberger-e2e-'));
+  const mailbox = path.join(secrets, 'mailbox');
+  process.env.HERBERGER_E2E_MAILBOX = mailbox;
   const [postgres, rustfs, smtp] = await Promise.all([
     new GenericContainer('postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325')
       .withEnvironment({ POSTGRES_USER: 'herberger', POSTGRES_PASSWORD: 'e2e-postgres', POSTGRES_DB: 'herberger' })
@@ -65,10 +69,9 @@ export default async function globalSetup(): Promise<void> {
       .withExposedPorts(9000)
       .withWaitStrategy(Wait.forHttp('/health', 9000))
       .start(),
-    SmtpCapture.start(),
+    SmtpCapture.start(mailbox),
   ]);
 
-  const secrets = mkdtempSync(path.join(tmpdir(), 'herberger-e2e-'));
   const bootstrap = path.join(secrets, 'bootstrap');
   mkdirSync(bootstrap);
   const certificatePassword = 'e2e-certificate';
@@ -129,7 +132,7 @@ export default async function globalSetup(): Promise<void> {
   globalThis.herbergerE2e = { postgres, rustfs, smtp, init, platform, secrets };
 
   await waitUntilReady(platform, init, () => output);
-  await seed(smtp);
+  await seed();
   await seedAdministration(postgres);
 }
 
@@ -197,9 +200,9 @@ class Session {
   }
 }
 
-async function seed(smtp: SmtpCapture): Promise<void> {
+async function seed(): Promise<void> {
   const anonymous = new Session();
-  const adminToken = await smtp.waitForLink(administrator.email, '/invitations');
+  const adminToken = await waitForLink(administrator.email, '/invitations');
   await anonymous.request('POST', `/auth/invitations/${encodeURIComponent(adminToken)}/activate`, {
     password: administrator.password,
   });
@@ -213,10 +216,11 @@ async function seed(smtp: SmtpCapture): Promise<void> {
     isAdministrator: false,
   });
 
-  const coachToken = await smtp.waitForLink(coach.email, '/invitations');
+  const coachToken = await waitForLink(coach.email, '/invitations');
   await anonymous.request('POST', `/auth/invitations/${encodeURIComponent(coachToken)}/activate`, {
     password: coach.password,
   });
+  await admin.request('POST', '/members/invitations', { ...keyboardMember, isAdministrator: false });
 }
 
 async function seedAdministration(postgres: StartedTestContainer): Promise<void> {

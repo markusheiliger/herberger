@@ -1,6 +1,8 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { administrator, coach, fixtureDelivery, fixtureJob, fixtureVideo } from './environment';
+import { administrator, coach, fixtureDelivery, fixtureJob, fixtureVideo, keyboardMember } from './environment';
+import { waitForLink } from './smtp-capture';
+import { claimJob, finishJob, uploadArtifact } from './staff-fixtures';
 
 /** Presses Tab until the target has focus, proving it is reachable with the keyboard alone. */
 async function tabTo(page: Page, target: Locator): Promise<void> {
@@ -116,30 +118,9 @@ test('an administrator completes the administration walkthrough using only the k
   await keyboardPress(page, page.getByRole('button', { name: 'Register Staff Manager' }));
   const secret = await page.getByLabel('Secret', { exact: true }).inputValue();
   await keyboardPress(page, page.getByRole('button', { name: 'I have stored the secret' }));
-  const staff = '/api/staff/v1';
-  const claim = await request.post(`${staff}/manager/jobs/${fixtureJob}/claims`, {
-    headers: { Authorization: `Bearer ${secret}` },
-  });
-  expect(claim.status()).toBe(201);
-  const { jobCredential } = (await claim.json()) as { jobCredential: string };
-  const headers = { Authorization: `Bearer ${jobCredential}` };
+  const jobCredential = await claimJob(request, secret, fixtureJob);
   const log = 'Detection worker started.';
-  const uploads = `${staff}/job/artifacts/uploads`;
-  const upload = await request.post(uploads, {
-    headers,
-    data: { kind: 'job-log', fileName: 'worker.log', contentType: 'text/plain', sizeBytes: log.length },
-  });
-  expect(upload.status()).toBe(201);
-  const { uploadId } = (await upload.json()) as { uploadId: string };
-  expect(
-    (
-      await request.put(`${uploads}/${uploadId}/parts/1`, {
-        headers: { ...headers, 'Content-Type': 'application/octet-stream' },
-        data: Buffer.from(log),
-      })
-    ).status(),
-  ).toBe(204);
-  expect((await request.post(`${uploads}/${uploadId}/complete`, { headers })).ok()).toBe(true);
+  await uploadArtifact(request, jobCredential, 'job-log', 'worker.log', 'text/plain', log);
   await keyboardPress(page, page.getByRole('button', { name: 'Show jobs of Training Manager' }));
   const attempts = page.getByRole('dialog', { name: 'Jobs of Training Manager' });
   await keyboardPress(page, attempts.getByRole('button', { name: 'View log' }));
@@ -148,6 +129,15 @@ test('an administrator completes the administration walkthrough using only the k
   await expect(attempts.getByRole('region', { name: 'Attempt history' })).toContainText('Upload completed');
   await expectAccessible(page);
   await keyboardPress(page, attempts.getByRole('button', { name: 'Close' }));
+  const resultUpload = await uploadArtifact(
+    request,
+    jobCredential,
+    'detection-results',
+    'results.json',
+    'application/json',
+    '{"players":[]}',
+  );
+  await finishJob(request, jobCredential, resultUpload);
   await keyboardPress(page, page.getByRole('button', { name: 'Revoke Training Manager' }));
   const manager = page.getByRole('dialog', { name: 'Revoke Staff Manager' });
   await keyboardPress(page, manager.getByRole('button', { name: 'Revoke Staff Manager' }));
@@ -156,10 +146,22 @@ test('an administrator completes the administration walkthrough using only the k
   await expect(page.getByRole('row', { name: /Training Manager/ })).toContainText(/Settlement (pending|completed)/);
 
   await keyboardPress(page, page.getByRole('link', { name: 'Processing' }));
-  await expect(page.getByRole('row', { name: new RegExp(fixtureVideo) })).toContainText('Completed');
+  const analysis = page.getByRole('row').filter({ hasText: fixtureVideo });
+  await expect(analysis).toContainText('Completed');
+  const deleteResults = analysis.getByRole('button', { name: `Delete detection results of ${fixtureVideo}` });
+  await keyboardPress(page, deleteResults);
+  const results = page.getByRole('dialog', { name: 'Delete results' });
+  await expect(results.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await expectAccessible(page);
+  await keyboardPress(page, results.getByRole('button', { name: 'Delete results' }));
+  await expect(deleteResults).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Media cleanup' })).toContainText(
+    `Detection results of ${fixtureVideo}: Storage cleanup complete.`,
+  );
   await keyboardPress(page, page.getByRole('link', { name: 'Media' }));
   await keyboardPress(page, page.getByRole('button', { name: `Delete video ${fixtureVideo} of Training match` }));
   const deletion = page.getByRole('dialog', { name: 'Delete video' });
+  await expect(deletion.getByRole('button', { name: 'Cancel' })).toBeFocused();
   await keyboardPress(page, deletion.getByRole('button', { name: 'Delete video' }));
   await expect(page.getByRole('row', { name: new RegExp(fixtureVideo) })).toHaveCount(0);
   await expect(page.getByText('There are no videos yet. Coaches upload them with the Client.')).toBeVisible();
@@ -182,6 +184,40 @@ test('an administrator completes the administration walkthrough using only the k
   await expect(page.getByRole('status')).toHaveText('You will no longer receive notification emails.');
   await keyboardPress(page, page.getByRole('button', { name: 'Sign out' }));
   await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeVisible();
+});
+
+test('a member activates and recovers an account using only the keyboard', async ({ page }) => {
+  const password = 'first password for keyboard e2e';
+  const reset = 'new password for keyboard e2e';
+  const inviteToken = await waitForLink(keyboardMember.email, '/invitations', 20_000);
+  await page.goto(`/invitations/${encodeURIComponent(inviteToken)}`);
+  await expect(page.getByRole('heading', { name: 'Activate your account' })).toBeFocused();
+  await expectAccessible(page);
+  await keyboardFill(page, page.getByLabel('New password', { exact: true }), password);
+  await keyboardFill(page, page.getByLabel('Repeat the new password'), password);
+  await keyboardPress(page, page.getByRole('button', { name: 'Activate account' }));
+  await expect(page.getByRole('status')).toHaveText('Your account is active.');
+  await keyboardPress(page, page.getByRole('main').getByRole('link', { name: 'Sign in' }));
+
+  await keyboardPress(page, page.getByRole('link', { name: 'Forgot your password?' }));
+  await expect(page.getByRole('heading', { name: 'Reset your password' })).toBeFocused();
+  await expectAccessible(page);
+  await keyboardFill(page, page.getByLabel('Email address'), keyboardMember.email);
+  await keyboardPress(page, page.getByRole('button', { name: 'Send reset link' }));
+  await expect(page.getByRole('status')).toHaveText('Check your email.');
+  const recoveryToken = await waitForLink(keyboardMember.email, '/recovery', 20_000);
+  await page.goto(`/recovery/${encodeURIComponent(recoveryToken)}`);
+  await expect(page.getByRole('heading', { name: 'Choose a new password' })).toBeFocused();
+  await expectAccessible(page);
+  await keyboardFill(page, page.getByLabel('New password', { exact: true }), reset);
+  await keyboardFill(page, page.getByLabel('Repeat the new password'), reset);
+  await keyboardPress(page, page.getByRole('button', { name: 'Change password' }));
+  await expect(page.getByRole('status')).toHaveText('Your password is changed.');
+  await keyboardPress(page, page.getByRole('main').getByRole('link', { name: 'Sign in' }));
+  await keyboardFill(page, page.getByLabel('Email address'), keyboardMember.email);
+  await keyboardFill(page, page.getByLabel('Password'), reset);
+  await keyboardPress(page, page.getByRole('button', { name: 'Sign in' }));
+  await expect(page.getByRole('heading', { name: 'No permission' })).toBeFocused();
 });
 
 test('a lost invitation response checks the submitted ID without replaying the invitation', async ({ page }) => {
@@ -260,6 +296,19 @@ test('direct entry to Settings checks the session and has no WCAG 2.2 AA violati
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });
 
+test('the session unavailable screen is accessible and its check is keyboard reachable', async ({ page }) => {
+  const endpoint = '**/api/management/v1/me';
+  expect((await page.request.post('/api/management/v1/auth/sign-in', { data: administrator })).ok()).toBe(true);
+  await page.route(endpoint, (route) => route.fulfill({ status: 503 }));
+  await page.goto('/settings');
+  await expect(page.getByRole('heading', { name: 'Session unavailable' })).toBeFocused();
+  await expect(page.getByRole('main').getByRole('alert')).toHaveText('Your session could not be checked. Try again.');
+  await expectAccessible(page);
+  await page.unroute(endpoint);
+  await keyboardPress(page, page.getByRole('button', { name: 'Check session again' }));
+  await expect(page.getByRole('heading', { name: 'Settings' })).toBeFocused();
+});
+
 test('there are no coaching screens, and a coach is told whom to ask', async ({ page }) => {
   await signIn(page, administrator.email, administrator.password);
   const navigation = page.getByRole('navigation', { name: 'Administration' });
@@ -278,6 +327,10 @@ test('there are no coaching screens, and a coach is told whom to ask', async ({ 
     await expect(page.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Back to club administration' })).toBeVisible();
   }
+  await expect(page.getByRole('heading', { name: 'Page not found' })).toBeFocused();
+  await expectAccessible(page);
+  await keyboardPress(page, page.getByRole('link', { name: 'Back to club administration' }));
+  await expect(page.getByRole('heading', { level: 1, name: 'Members' })).toBeFocused();
 
   await page.getByRole('button', { name: 'Sign out' }).click();
   await signIn(page, coach.email, coach.password);
