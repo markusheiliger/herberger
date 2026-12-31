@@ -57,6 +57,32 @@ public sealed class UploadSessionTests(PostgresFixture postgres, RustFsFixture o
     }
 
     [Fact]
+    public async Task Out_of_sync_parts_can_be_resent_without_publishing_a_video()
+    {
+        await using var factory = await CreateAsync();
+        var (client, matchId) = await CoachWithMatchAsync(factory);
+        using var _ = client;
+        var uploadId = (await ManagementSession.JsonAsync(await client.SendAsync(
+            HttpMethod.Post, $"/matches/{matchId}/videos/uploads", new { fileName = "game.mkv", sizeBytes = 10L, contentType = "video/x-matroska" })))
+            .GetProperty("uploadId").GetGuid();
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PutPartAsync(matchId, uploadId, 1, Bytes(10, 1))).StatusCode);
+        var storedUpload = await factory.Services.GetRequiredService<UploadSessionService>().GetAsync(uploadId, TestContext.Current.CancellationToken);
+        Assert.NotNull(storedUpload);
+        var session = storedUpload.Value.Session;
+        var store = await MediaSeed.StoreAsync(factory);
+        using var replacement = new MemoryStream(Bytes(10, 2));
+        await store.UploadPartAsync(session.TargetKey, session.S3UploadId, 1, replacement, 10, TestContext.Current.CancellationToken);
+
+        var path = $"/matches/{matchId}/videos/uploads/{uploadId}/complete";
+        var incomplete = await client.SendAsync(HttpMethod.Post, path);
+        Assert.Equal(HttpStatusCode.Conflict, incomplete.StatusCode);
+        Assert.Equal([1], (await ManagementSession.JsonAsync(incomplete)).GetProperty("partsToResend").EnumerateArray().Select(p => p.GetInt32()));
+        Assert.Equal(0, await Seed.QueryAsync<int>(factory, "SELECT count(*)::int FROM app.video"));
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PutPartAsync(matchId, uploadId, 1, Bytes(10, 2))).StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, (await client.SendAsync(HttpMethod.Post, path)).StatusCode);
+    }
+
+    [Fact]
     public async Task Sessions_inactive_for_24_hours_are_aborted()
     {
         await using var factory = await CreateAsync();
