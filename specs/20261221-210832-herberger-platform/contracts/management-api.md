@@ -83,7 +83,8 @@ These are verified by the end-to-end tests listed in [quickstart](../quickstart.
   failure. 95% of actions finish within 1 s (FR-016, SC-006).
 - **Accessibility**: WCAG 2.2 Level AA, every task can be completed with the keyboard, and
   automated axe checks of every page report no violations (FR-015, SC-007). The keyboard-only
-  walkthrough runs in the default suite; manual review does not replace it. Research R18 lists
+  walkthrough runs in the default suite; the assistive-technology review, a release acceptance
+  check, does not replace it. Research R18 lists
   the rules every screen follows.
 - **Wording and conventions**: domain terms match `docs/ux-conventions.md` and the Client
   (Principle VIII).

@@ -116,8 +116,10 @@ assign access, create a team, then revoke the member's access and confirm they a
    they lack permission and whom to contact.
 5. **Given** any administrative action, **When** it is submitted, **Then** the UI acknowledges
    it within 100 ms and shows a final success or failure state.
-6. **Given** the Management Web UI, **When** it is used by keyboard only or with assistive
-   technology, **Then** every administrative task can be completed, meeting WCAG 2.2 Level AA.
+6. **Given** the Management Web UI, **When** it is used by keyboard only, **Then** every
+   administrative task can be completed, and automated accessibility checks find no WCAG 2.2
+   Level AA violation on any page. Use with assistive technology is reviewed at release
+   (SC-007).
 7. **Given** the Management Web UI, **When** an administrator looks for coaching features
    (match preparation, video review, presentation), **Then** none are offered; those remain in
    the desktop Client.
@@ -527,7 +529,9 @@ Principle V.
   a missing secret, the Platform never reports ready or serves a request before initialization
   has succeeded.
 - **SC-002**: An operator can bring a fresh club stamp from deployment to ready by following
-  the documented steps in under 30 minutes.
+  the documented steps in under 30 minutes. This is a release acceptance check
+  ([quickstart](quickstart.md) §7.1): whether the documentation is enough without help can only
+  be shown by a person following it unaided.
 - **SC-003**: In access-control tests, 100% of requests from unauthenticated callers, revoked
   members, revoked Managers, members without permission, and job credentials used outside their
   job are rejected without returning protected data.
@@ -535,13 +539,20 @@ Principle V.
   same state as before the restart and no completed result is lost; workflows continue within
   1 minute of the Platform becoming ready again.
 - **SC-005**: An authorized coach can start playback of an accepted video, or seek within it,
-  within 2 seconds on the club's local network.
+  within 2 seconds on a Compose stamp under each of two reference network profiles applied to the stamp's Client traffic: a wired club LAN (100 Mbit/s, 5 ms added round-trip latency) and club Wi-Fi (50 Mbit/s, 20 ms added round-trip latency, 0.1% packet loss). The same measurement on a club's
+  own network and playback device is a release acceptance check ([quickstart](quickstart.md)
+  §8): only that club's hardware and network can show the result there.
 - **SC-006**: Every Management Web UI action is acknowledged within 100 ms and 95% complete
   within 1 second; longer work shows progress and a final result.
-- **SC-007**: The Management Web UI passes a WCAG 2.2 Level AA review, and every administrative
-  task can be completed by keyboard alone.
+- **SC-007**: Automated accessibility checks (axe) report no WCAG 2.2 Level AA violation on any
+  Management Web UI page, and an automated keyboard-only test completes every administrative
+  task. A review with assistive technology is a release acceptance check
+  ([quickstart](quickstart.md) §7.2): screen-reader operation, meaningful focus order and
+  understandable wording can only be judged by a person.
 - **SC-008**: An administrator can invite a member, assign them to a team, and later revoke
-  their access in under 3 minutes in total without assistance.
+  their access in under 3 minutes in total without assistance. This is a release acceptance
+  check ([quickstart](quickstart.md) §7.3): only an administrator new to the UI can show that it
+  needs no assistance.
 - **SC-009**: Every interface consumed by the Client, Staff Manager, Staff SDK or Management Web
   UI is covered by a committed contract (shared contracts published in `src/shared/platform-api`)
   and a passing contract test.

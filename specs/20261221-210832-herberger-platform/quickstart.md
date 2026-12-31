@@ -65,7 +65,7 @@ npm --prefix src/platform/src/Herberger.Platform.ManagementUi run e2e   # Playwr
 | Management Web UI tasks are completed by keyboard only, with axe reporting no violations | SC-007 | e2e |
 
 The keyboard-only walkthrough runs in the default suite with deterministic fixtures (research
-R18). The manual review in §7.2 does not replace it.
+R18). The assistive-technology review in §7.2, a release acceptance check, does not replace it.
 
 ## 3. Local orchestration (User Story 7)
 
@@ -121,7 +121,7 @@ override, if used.
 - With a nonblank `HERBERGER_SMTP_USERNAME`, removing `secrets/smtp_password` makes the next
   start fail with a message naming the secret (see the [operations contract](contracts/operations.md)).
 
-Whether an operator gets a fresh stamp to ready in under 30 minutes (SC-002) is a manual
+Whether an operator gets a fresh stamp to ready in under 30 minutes (SC-002) is a release
 acceptance check (§7.1).
 
 ## 6. Performance check (Principle IX)
@@ -141,21 +141,26 @@ To run only k6 against an existing test stamp, follow the
 - Management actions: visible acknowledgement within 100 ms and 95% complete within 1 second
   (Playwright timings, SC-006).
 - Management HTTP reads: 95% complete within 1 second (k6).
-- Media range reads: first byte within 500 ms (k6, SC-005).
-- Authenticated media playback and seek: each within 2 s on the local stamp (k6 browser, SC-005).
+- Media range reads: first byte within 500 ms under each reference network profile (k6, SC-005).
+- Authenticated media playback and seek: each within 2 s on the local stamp under each reference
+  network profile, the wired club LAN and club Wi-Fi of research R16 (k6 browser, SC-005).
 - The Platform container stays within 1 GiB with no OOMs or restarts, and the run observes two
   live FFmpeg or ffprobe processes overlapping an authenticated batch from ten distinct Staff
   Managers (research R16).
 
-## 7. Manual acceptance checks
+## 7. Release acceptance checks
 
-These success criteria can only be verified by a person. Reviewers carry them out during pull
-request review, before merge, and post the filled-in results table in the review that approves
-the merge. They never replace the automated tests above (Principle VII). Research R17 states
-which evidence closes each check and which checks belong to a release or to the Staff
-features instead.
+These success criteria can only be verified by a person; each check states why no automated
+check suffices. They are carried out at the Release level and recorded in the release checklist
+(`docs/platform-release-checklist.md`). They never block a merge and never replace the automated
+tests above (Principle VII). Research R17 states which automated evidence covers each criterion
+before merge.
 
 ### 7.1 Operator brings a fresh stamp online (SC-002)
+
+**Why a person**: whether the deployment documentation is enough without help can only be shown
+by someone following it unaided; the Compose smoke test (§5) proves the steps work, not that they
+are understandable.
 
 1. On a clean machine with Docker, start a timer and follow
    [`src/platform/deploy/README.md`](../../src/platform/deploy/README.md) without other help.
@@ -168,17 +173,23 @@ features instead.
 
 ### 7.2 Management Web UI accessibility review (SC-007)
 
+**Why a person**: screen-reader operation, meaningful focus order and understandable labels and
+error text can only be judged by a person; axe and the keyboard-only tests (§2) cover the rest.
+
 1. Review every Management Web UI page against `docs/ux-conventions.md` and WCAG 2.2 Level AA,
    including what axe cannot check: meaningful focus order, understandable labels and error
    text, and use with a screen reader.
 2. Complete each administrative task by keyboard alone.
-3. Pass when no WCAG 2.2 AA failure remains; record each finding as a review comment.
+3. Pass when no WCAG 2.2 AA failure remains; record each finding in the release checklist.
 
 | Date | Reviewer | Browser and assistive technology | Findings | Result |
 |---|---|---|---|---|
 | | | | | |
 
 ### 7.3 Administrator manages a member without assistance (SC-008)
+
+**Why a person**: only an administrator who has not used the UI before can show that the flow
+needs no assistance; the administration e2e tests (§2) prove that it works.
 
 1. Give an administrator who has not used the UI before a running stamp and no instructions.
 2. Time them while they invite a member, assign the member to an existing team, and later
@@ -189,12 +200,13 @@ features instead.
 |---|---|---|---|---|
 | | | | | |
 
-## 8. Deployment acceptance check
+## 8. Release acceptance check on a club's network
 
-This check depends on a club's own network and playback device, so it is carried out when a
-club's stamp is deployed, not before merge (research R17). The automated gate for this feature
-is the local Compose check in §6. The release checklist (`docs/platform-release-checklist.md`)
-asks for the recorded result.
+**Why a person**: this check depends on a club's own network and playback device, which no
+reproducible environment has. It is a release acceptance check, carried out at the Release
+level for a club's deployment and recorded in the release checklist
+(`docs/platform-release-checklist.md`); it never blocks a merge (research R17). The automated
+gate for this feature is the Compose check under both reference network profiles in §6.
 
 ### 8.1 Media latency on the club's network (SC-005)
 

@@ -49,7 +49,8 @@ S3-compatible store, with a private bucket ([data model](data-model.md)).
 
 **Testing**: xUnit v3 with Testcontainers (PostgreSQL and RustFS) and `WebApplicationFactory`;
 OpenAPI drift and response-schema contract tests; `FakeTimeProvider`; Vitest and Testing
-Library; Playwright with axe; k6 for performance budgets (R15, R16).
+Library; Playwright with axe; k6 for performance budgets, with Toxiproxy applying the reference
+network profiles to media checks (R15, R16).
 
 **Target Platform**: A Linux container image, deployed with Docker Compose (one stamp per
 club). No host operating system or CPU architecture is claimed as supported (FR-045).
@@ -60,8 +61,8 @@ contracts.
 **Performance Goals**:
 - **Responsiveness**: Management Web UI acknowledges input within 100 ms; 95% of actions
   complete within 1 s.
-- **Media**: first byte of a range read within 500 ms on the local network; playback or seek
-  starts within 2 s.
+- **Media**: first byte of a range read within 500 ms; playback or seek starts within 2 s; both
+  under each reference network profile, wired club LAN and club Wi-Fi (R16).
 - **Recovery**: workflows resume within 60 s of readiness.
 
 **Constraints**:
@@ -91,9 +92,9 @@ All Technical Context items are resolved; none still needs clarification. See
 | IV. Qualified Support Claims | **No support claims**: no host OS, CPU or GPU support is claimed. Releases publish the combinations they tested (FR-045); a release qualification run belongs to the release, not to this feature (R17). **Compatibility test**: Workflow Core on .NET 10 is verified by a test before it is relied on (R7 risk). | Pass |
 | V. Reviewable Compliance | **Affected scope**: the spec lists the affected components and boundaries. **Verification**: contracts, access control, initialization and support claims each have stated checks (FR-041 to FR-045; [quickstart](quickstart.md)). **Layout extension**: the three new projects are recorded in R1. | Pass |
 | VI. Code Quality | **Build checks**: analyzers with warnings as errors, `.editorconfig`, `dotnet format`, ESLint, Prettier and `tsc` (R15). One area per project (R1). **Documentation**: contracts are documented where they are defined (OpenAPI). **Errors**: handled through problem documents (R13). | Pass |
-| VII. Testing Standards | **Real dependencies**: unit tests for domain rules; integration tests against real PostgreSQL and RustFS. **Contract tests** for every interface another component consumes (Client, Staff and Management APIs). **Deterministic**: tests use `FakeTimeProvider` and no external network. **Before merge**: the full suite passes; every check runs through `src/platform/actions/{prepare,build,test}`, on its own or in any pipeline (R15). **Tasks** are completable without a person; SC-002, the review part of SC-007 and SC-008 are manual acceptance checks ([quickstart](quickstart.md) §7) carried out at review, with the evidence each one needs stated in R17. The full integration suite must finish within its time budget (R17). | Pass |
-| VIII. User Experience Consistency | **Shared conventions**: `docs/ux-conventions.md` defines terms and patterns shared with the Client (R14). **UX targets**: immediate feedback and final states, WCAG 2.2 AA checked with axe on every page, a keyboard-only walkthrough in the default test suite, and user-safe error text (FR-015 to FR-017; R18). | Pass |
-| IX. Performance Requirements | **Targets** stated above and measured automatically with k6 and Playwright timings, failing the test run when missed (R15, R16). **Bounded work**: lists use keyset pagination with at most 100 items; media streams. **Job resources**: jobs declare CPU, memory and GPU needs, and unmet needs fail explicitly (FR-028a). | Pass |
+| VII. Testing Standards | **Real dependencies**: unit tests for domain rules; integration tests against real PostgreSQL and RustFS. **Contract tests** for every interface another component consumes (Client, Staff and Management APIs). **Deterministic**: tests use `FakeTimeProvider` and no external network. **Before merge**: the full suite passes; every check runs through `src/platform/actions/{prepare,build,test}`, on its own or in any pipeline (R15). **Tasks** are completable without a person; SC-002, the assistive-technology review of SC-007 and SC-008 are release acceptance checks ([quickstart](quickstart.md) §7), each stating why a person is needed, carried out at the Release level and never blocking a merge; R17 states the automated evidence before merge. The full integration suite must finish within its time budget (R17). | Pass |
+| VIII. User Experience Consistency | **Shared conventions**: `docs/ux-conventions.md` defines terms and patterns shared with the Client (R14). **UX targets**: immediate feedback and final states, WCAG 2.2 AA checked with axe on every page, a keyboard-only test of every administrative task in the default test suite, and user-safe error text (FR-015 to FR-017; R18). | Pass |
+| IX. Performance Requirements | **Targets** stated above and measured automatically with k6 and Playwright timings, failing the test run when missed; media targets under both reference network profiles on the Compose stamp (R15, R16). **Bounded work**: lists use keyset pagination with at most 100 items; media streams. **Job resources**: jobs declare CPU, memory and GPU needs, and unmet needs fail explicitly (FR-028a). | Pass |
 
 **Post-design re-check** (after Phase 1): **Pass**. The [data model](data-model.md) and
 [contracts](contracts/) introduce no new service, store or component dependency, and keep

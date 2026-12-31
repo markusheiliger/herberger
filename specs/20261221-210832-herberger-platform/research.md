@@ -360,8 +360,9 @@ integration test before it is relied on (constitution Principle IV).
 - **Decision**:
   - **UI responsiveness**: Management Web UI actions acknowledge input within 100 ms;
     95% complete within 1 s (SC-006).
-  - **Media**: a range request returns its first byte within 500 ms on the local network,
-    leaving room for the Client to start playback within 2 s (SC-005).
+  - **Media**: a range request returns its first byte within 500 ms, leaving room for the
+    Client to start playback within 2 s (SC-005), under each of two reference network profiles applied to the stamp's Client traffic: a wired club LAN (100 Mbit/s, 5 ms added round-trip latency) and club Wi-Fi (50 Mbit/s, 20 ms added round-trip latency, 0.1% packet loss). Toxiproxy in front
+    of the Platform on the Compose stamp applies each profile.
   - **Recovery**: workflows resume within 60 s of readiness (SC-004).
   - **Resource budget**: the Platform container stays under 1 GiB of memory with 2 FFmpeg
     processes and 10 active Managers.
@@ -370,8 +371,8 @@ integration test before it is relied on (constitution Principle IV).
     gates visible Management acknowledgement and completion (quickstart §6).
   - `src/platform/actions/test/performance.py`
     runs k6 against a disposable Compose stamp: Management HTTP reads complete within 1 s
-    at p95, the first byte of a range read arrives within 500 ms, and authenticated playback
-    and seek each start within 2 s. The script also gates cgroup peak memory, OOMs and
+    at p95; under each reference network profile, the first byte of a range read arrives
+    within 500 ms and authenticated playback and seek each start within 2 s. The script also gates cgroup peak memory, OOMs and
     restarts, and requires two live FFmpeg or ffprobe processes to overlap an authenticated
     batch from ten distinct Staff Managers (quickstart §6).
   - [`WorkflowRecoveryTests.cs`](../../src/platform/tests/integration/Herberger.Platform.IntegrationTests/Processing/WorkflowRecoveryTests.cs)
@@ -468,12 +469,15 @@ picks the reading that keeps the spec's intent and the published contracts consi
     scenario 6.
 - **Evidence that closes the acceptance checks** (Principles IV, VII):
   - **Decision**:
-    - **Manual checks** (SC-002, the review part of SC-007, SC-008): a reviewer other than the
-      implementer runs [quickstart](quickstart.md) §7 and posts the filled-in tables in the
-      review that approves the merge.
-    - **Media latency on a club's network** (SC-005): this feature's gate is the local Compose
-      k6 check (R16). The result on a club's own network and playback device is recorded at
-      that club's deployment, not before merge (quickstart §8).
+    - **Release acceptance checks** (SC-002, the assistive-technology review of SC-007,
+      SC-008; [quickstart](quickstart.md) §7): each needs a person, for the reason its check
+      states. They are carried out at the Release level and recorded in
+      `docs/platform-release-checklist.md`, and never block a merge. Before merge, the automated
+      evidence is the Compose smoke test (SC-002), axe and the keyboard-only tests of every
+      administrative task (SC-007), and the administration e2e tests (SC-008).
+    - **Media latency** (SC-005): this feature's gate is the k6 check on the Compose stamp under
+      both reference network profiles (R16). The measurement on a club's own network and
+      playback device is a release acceptance check (quickstart §8).
     - **Release qualification** (FR-045, Principle IV): the feature ships the release
       checklist and makes no support claim. A release run and its published matrix belong to
       the release.
@@ -484,9 +488,10 @@ picks the reading that keeps the spec's intent and the published contracts consi
       runner, using parallel test collections that share one container per collection. A run
       that doesn't finish counts as a failed run, not as missing evidence.
   - **Rationale**: Each check names who closes it, when and with what evidence, so none is
-    left open at review.
-  - **Alternatives considered**: Leaving the evidence to the reviewer: rejected because these
-    checks are then raised again at every review.
+    left open at merge.
+  - **Alternatives considered**: Carrying the person-only checks out in every pull request
+    review: rejected because a merge would then wait for a person (Principle VII) and the checks
+    would repeat for every change instead of once per release.
 
 ## R18. Cross-cutting rules for every endpoint and screen
 
